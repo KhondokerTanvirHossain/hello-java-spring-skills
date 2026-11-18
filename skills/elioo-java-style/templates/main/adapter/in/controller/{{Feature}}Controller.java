@@ -1,0 +1,92 @@
+package {{root}}.{{feature}}.adapter.in.controller;
+
+import java.util.List;
+
+import jakarta.validation.Valid;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import {{root}}.core.filters.HeaderNames;
+import {{root}}.core.response.ApiResponse;
+import {{root}}.core.response.PaginationMeta;
+import {{root}}.core.util.exception.ErrorCodes;
+import {{root}}.{{feature}}.application.port.in.{{Feature}}UseCase;
+import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
+import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}ResponseDto;
+import {{root}}.{{feature}}.domain.{{Feature}}Type;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Mono;
+
+/**
+ * A {{owner}}'s own {{Feature}} records.
+ *
+ * <ul>
+ *   <li>POST /api/v1/{{service}}/{{role}}/{{resource}} - create one</li>
+ *   <li>GET  /api/v1/{{service}}/{{role}}/{{resource}}?type= - list the caller's records of one type</li>
+ * </ul>
+ *
+ * <p>Identity is the header the edge injects after verifying the token; it is never
+ * re-validated here. HTTP binding only: no business rule lives in this class.
+ */
+@RestController
+@RequestMapping("/api/v1/{{service}}/{{role}}/{{resource}}")
+@Tag(name = "{{Feature}}", description = "FILL: one line on what the endpoints do")
+@RequiredArgsConstructor
+@Slf4j
+public class {{Feature}}Controller {
+
+    private final {{Feature}}UseCase useCase;
+
+    @Operation(
+        summary = "Create a {{Feature}}",
+        description = "FILL: what it does and which ErrorCodes it can answer with."
+    )
+    @PostMapping
+    public Mono<ResponseEntity<ApiResponse<{{Feature}}ResponseDto>>> create(
+            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
+            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Valid @RequestBody Create{{Feature}}RequestDto request) {
+
+        log.debug("POST /{{role}}/{{resource}} type={}", request.getType());
+
+        return useCase.create(identity, request)
+            .map(created -> ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(ApiResponse.created(created, "{{Feature}} created successfully")))
+            .doOnSuccess(response -> log.debug("POST /{{role}}/{{resource}} done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("POST /{{role}}/{{resource}} failed: error={}", ErrorCodes.of(e)));
+    }
+
+    @Operation(
+        summary = "List the caller's {{Feature}} records",
+        description = "Live records of one type, newest first. Always enveloped with meta.pagination."
+    )
+    @GetMapping
+    public Mono<ResponseEntity<ApiResponse<List<{{Feature}}ResponseDto>>>> listOwn(
+            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
+            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @RequestParam("type") {{Feature}}Type type) {
+
+        log.debug("GET /{{role}}/{{resource}} type={}", type);
+
+        return useCase.listOwn(identity, type)
+            .collectList()
+            .map(records -> ResponseEntity.ok(
+                ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
+            .doOnSuccess(response -> log.debug("GET /{{role}}/{{resource}} done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("GET /{{role}}/{{resource}} failed: error={}", ErrorCodes.of(e)));
+    }
+}
