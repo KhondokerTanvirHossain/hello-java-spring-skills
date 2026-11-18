@@ -2874,7 +2874,11 @@ username: PT123456789</script>
     { id: "P16", title: "Services that check time take an injected Clock", where: "Behaviour test 1: a dose 'taken at most 5 minutes in the future' rule",
       now: "Services call Instant.now() directly, so the exact boundary of a time rule can be tested only in the database CHECK.",
       change: "A Clock bean in core/config; time-checking services inject it and call Instant.now(clock); unit tests pass Clock.fixed(...).",
-      cost: "One bean and a constructor parameter per time-checking service.", lean: "Accept. Both directions of a time rule become testable at the boundary." }
+      cost: "One bean and a constructor parameter per time-checking service.", lean: "Accept. Both directions of a time rule become testable at the boundary." },
+    { id: "P17", title: "Constraint violations are logged by constraint name, not exception text", where: "Kit adapters (P9 log-with-cause) and PostgreSQL's DETAIL: Key (column)=(value) message",
+      now: "A unique or foreign-key violation on a personal value writes that value to error.log through the logged exception.",
+      change: "Map integrity violations to an ErrorCode and log the constraint name and ids only; other database errors keep P9.",
+      cost: "One mapping per adapter or one helper in core/base, plus a test per constraint.", lean: "Accept. It closes the one path where P9 and 'never log personal data' collide." }
   ];
   const verdicts = {};
   let db = null;

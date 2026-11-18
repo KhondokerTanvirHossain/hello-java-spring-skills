@@ -19,7 +19,7 @@ hello-java-spring-skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the four jobs, the proposal protocol
 │       ├── GUIDE.md                   the complete guide, §0–§14
-│       ├── decisions.md               every proposal and verdict (P1–P16)
+│       ├── decisions.md               every proposal and verdict (P1–P17)
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}})
 │       └── kit/                       files a new project copies on day one (unverified until elioo-java-template)
 ├── tests/

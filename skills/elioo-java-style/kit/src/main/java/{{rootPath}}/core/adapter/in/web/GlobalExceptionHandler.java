@@ -25,11 +25,14 @@ import reactor.core.publisher.Mono;
 /**
  * The one exception handler for the whole root package (GUIDE §8).
  *
+ * <p>No package restriction on the advice: a routing error (no route, wrong method) has no handler, and an
+ * advice restricted to packages is skipped for it, so Spring's default body would answer.
+ *
  * <p>Logs WARN for 4xx and ERROR for 5xx with path, status and code only: never the exception
  * message (P2) and never the stack trace, which was logged once where the cause was caught (P9).
  * Details in the response carry field names and ids, never submitted values.
  */
-@RestControllerAdvice(basePackages = "{{root}}")
+@RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
 

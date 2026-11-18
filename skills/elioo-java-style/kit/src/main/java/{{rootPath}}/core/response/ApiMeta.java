@@ -8,7 +8,6 @@ import java.util.UUID;
 import org.slf4j.MDC;
 
 import {{root}}.core.filters.MDCKeys;
-
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.AllArgsConstructor;

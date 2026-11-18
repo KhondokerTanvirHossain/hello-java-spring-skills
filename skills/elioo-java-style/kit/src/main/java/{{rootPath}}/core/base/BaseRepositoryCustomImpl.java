@@ -1,6 +1,5 @@
 package {{root}}.core.base;
 
-import java.lang.reflect.Field;
 import java.util.Map;
 
 import org.springframework.data.domain.Pageable;
@@ -39,7 +38,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         this.entityTemplate = entityTemplate;
         this.entityClass = entityClass;
         this.mapping = entityTemplate.getConverter().getMappingContext().getRequiredPersistentEntity(entityClass);
-        this.softDeletable = hasField(entityClass, SOFT_DELETE_FIELD);
+        // Through the mapping, so a deletedAt inherited from a base class counts too.
+        this.softDeletable = mapping.getPersistentProperty(SOFT_DELETE_FIELD) != null;
     }
 
     @Override
@@ -103,14 +103,5 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         }
         Criteria live = Criteria.where(SOFT_DELETE_FIELD).isNull();
         return criteria == null || criteria.isEmpty() ? live : criteria.and(live);
-    }
-
-    private static boolean hasField(Class<?> type, String name) {
-        for (Field field : type.getDeclaredFields()) {
-            if (name.equals(field.getName())) {
-                return true;
-            }
-        }
-        return false;
     }
 }

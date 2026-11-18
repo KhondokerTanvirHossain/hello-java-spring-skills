@@ -261,4 +261,21 @@ Cost: one bean and a constructor parameter per time-checking service.
 Lean: accept. Both directions of a time rule become testable at the boundary.
 Guide section: 5, 11
 
-## Next id: P17
+## P17 Constraint violations are logged by constraint name, not exception text
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-19
+Evidence: final review of the kit (2026-11-19). Adapters log ERROR with the exception (P9), and
+PostgreSQL's message for a unique or foreign-key violation includes
+`DETAIL: Key (column)=(value)`. On a table with a unique personal value (an identity or a
+mobile number), that value reaches `error.log`.
+Today: the stack trace and message of every database error are logged as they are.
+Change: adapters map `DataIntegrityViolationException` / R2DBC integrity errors to an
+`ErrorCode` (`CONFLICT`-style) and log the constraint name and ids only; other database errors
+keep P9's log-with-cause.
+Cost: one mapping per adapter (or one helper in `core/base`), and a test per constraint.
+Lean: accept. It closes the one path where P9 and "never log personal data" collide.
+Guide section: 7, 9
+
+## Next id: P18

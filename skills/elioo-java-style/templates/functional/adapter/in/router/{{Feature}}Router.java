@@ -2,14 +2,14 @@ package {{root}}.{{feature}}.adapter.in.router;
 
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
+import org.springdoc.core.annotations.RouterOperation;
+import org.springdoc.core.annotations.RouterOperations;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
-import org.springdoc.core.annotations.RouterOperation;
-import org.springdoc.core.annotations.RouterOperations;
 
 import {{root}}.core.constant.RouteNames;
 import {{root}}.core.filters.HeaderNames;

@@ -136,17 +136,21 @@ Kit: `kit/gradle/settings.gradle`.
 The root `build.gradle` configures every module once. Modules add only what is theirs.
 
 ```groovy
+// Root build.gradle (multi-module). In a single-module repo, put the subprojects {} body at
+// top level and add the service's dependencies from service.build.gradle. GUIDE §2.
 plugins {
-    id 'org.springframework.boot' version '3.4.2' apply false
-    id 'io.spring.dependency-management' version '1.1.7' apply false
-    id 'com.diffplug.spotless' version '6.25.0' apply false
-    id 'org.sonarqube' version '5.1.0.4882'
+    alias(libs.plugins.spring.boot) apply false
+    alias(libs.plugins.spring.dependency.management) apply false
+    alias(libs.plugins.spotless) apply false
+    alias(libs.plugins.sonarqube)
 }
 
 allprojects {
     group = 'com.elioo'
     version = '0.0.1-SNAPSHOT'
-    repositories { mavenCentral() }
+    repositories {
+        mavenCentral()
+    }
 }
 
 subprojects {
@@ -157,15 +161,24 @@ subprojects {
     apply plugin: 'com.diffplug.spotless'
 
     java {
-        toolchain { languageVersion = JavaLanguageVersion.of(21) }
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
     }
 
     configurations {
-        compileOnly { extendsFrom annotationProcessor }
+        compileOnly {
+            extendsFrom annotationProcessor
+        }
     }
 
+    // The Boot BOM manages Testcontainers at 1.x; the catalog's version must win.
+    ext['testcontainers.version'] = libs.versions.testcontainers.get()
+
     dependencyManagement {
-        imports { mavenBom 'org.springframework.boot:spring-boot-dependencies:3.4.2' }
+        imports {
+            mavenBom "org.springframework.boot:spring-boot-dependencies:${libs.versions.spring.boot.get()}"
+        }
     }
 
     dependencies {
@@ -179,17 +192,33 @@ subprojects {
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
 
+    // Spring binds parameter names by reflection.
     tasks.withType(JavaCompile).configureEach {
         options.compilerArgs.add('-parameters')
     }
 
     checkstyle {
+        toolVersion = libs.versions.checkstyle.get()
         configFile = rootProject.file('config/checkstyle/checkstyle.xml')
+        maxWarnings = 0
+        ignoreFailures = false
     }
+    // Checkstyle 10.x pulls in both guava and the legacy google-collections; prefer guava.
+    configurations.checkstyle {
+        resolutionStrategy.capabilitiesResolution.withCapability('com.google.collections:google-collections') {
+            select('com.google.guava:guava:0')
+        }
+    }
+    // The rules describe production code; tests legitimately block and have long fixtures.
+    tasks.matching { it.name in ['checkstyleTest', 'checkstyleIntegrationTest'] }.configureEach {
+        enabled = false
+    }
+
+    apply from: rootProject.file('gradle/spotless.gradle')
 
     tasks.named('test') {
         useJUnitPlatform()
-        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI
+        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
         systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
         finalizedBy jacocoTestReport
     }
@@ -206,32 +235,43 @@ What each block is for:
   `testAnnotationProcessor`): tests use builders too.
 - **`-parameters`**: Spring binds `@PathVariable`/`@RequestParam` and constructor names by
   reflection; without it, binding by name breaks.
-- **Checkstyle, JaCoCo, Spotless** applied to every module (§12).
+- **Checkstyle, JaCoCo, Spotless** applied to every module (§12). Checkstyle is off for
+  `checkstyleTest` and `checkstyleIntegrationTest`: tests may `.block()` and have long fixtures.
+- **`ext['testcontainers.version']`**: the Boot BOM pins Testcontainers at 1.x; this makes the
+  catalog's version win.
 - **`LOG_DIR` system property in tests**: `logback-spring.xml` (§7) writes files under
   `LOG_DIR`; tests point it into `build/` so they never need the production path.
 
 ### Service build file
 
 ```groovy
-// services/health-record/build.gradle
+// services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
 plugins {
     id 'org.springframework.boot'
 }
 
-bootJar { archiveFileName = 'health-record.jar' }
+bootJar {
+    archiveFileName = '{{service}}.jar'
+}
 
 dependencies {
-    implementation project(':shared:web-starter')
-    implementation project(':shared:observability-starter')
-    implementation project(':shared:db-starter')
+    // Shared starters, once they exist (GUIDE §3). Until then the service has core/ from the kit.
+    // implementation project(':shared:web-starter')
+    // implementation project(':shared:observability-starter')
+    // implementation project(':shared:db-starter')
 
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
+    implementation 'io.micrometer:micrometer-tracing-bridge-brave'
     implementation 'org.liquibase:liquibase-core'
+    implementation 'org.springframework:spring-jdbc'   // Liquibase needs a JDBC DataSource beside R2DBC
     implementation libs.modelmapper
     implementation libs.springdoc.webflux
+    implementation libs.resilience4j.reactor
+    implementation libs.resilience4j.circuitbreaker
+    implementation libs.logstash.encoder
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
@@ -240,15 +280,48 @@ dependencies {
     testImplementation libs.archunit
 }
 
-jacocoTestCoverageVerification {
-    violationRules {
-        rule { limit { counter = 'LINE';   minimum = 0.70 } }
-        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+// Excluded from coverage, as in the source repos: wiring, data shapes and the shared base layer.
+def jacocoExcludes = [
+    '**/config/**',
+    '**/dto/**',
+    '**/entity/**',
+    '**/*Application.class',
+    '**/exception/**',
+    '**/core/base/**',
+    '**/core/util/**'
+]
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect { fileTree(dir: it, exclude: jacocoExcludes) }))
     }
 }
 
-tasks.named('check') { dependsOn jacocoTestCoverageVerification }
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(jacocoTestReport.classDirectories)
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}
 ```
+
+`spring-jdbc` is there because Liquibase runs over a JDBC `DataSource` beside R2DBC. JaCoCo
+excludes wiring, data shapes and the shared base layer, as the source repos do.
 
 In a single-module repo the root `build.gradle` holds both halves: the `subprojects {}`
 content at top level plus the service's dependencies.
@@ -259,29 +332,39 @@ Every version that the Boot BOM does not manage lives in `gradle/libs.versions.t
 files never type a version; they say `libs.testcontainers.postgres`.
 
 ```toml
+# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
+# Versions are the ones the source repos use today; bump them here only.
 [versions]
-spring-boot     = "3.4.2"
-testcontainers  = "2.0.3"
-modelmapper     = "3.2.2"
-springdoc       = "2.8.4"
-archunit        = "1.3.0"
-wiremock        = "3.3.1"
-logstash        = "7.4"
-resilience4j    = "2.2.0"
+spring-boot                 = "3.4.2"
+spring-dependency-management = "1.1.7"
+spotless                    = "6.25.0"
+sonarqube                   = "5.1.0.4882"
+checkstyle                  = "10.12.4"
+testcontainers              = "2.0.3"
+modelmapper                 = "3.2.2"
+springdoc                   = "2.8.4"
+archunit                    = "1.3.0"
+wiremock                    = "3.3.1"
+logstash                    = "7.4"
+resilience4j                = "2.2.0"
 
 [libraries]
-modelmapper              = { module = "org.modelmapper:modelmapper",                    version.ref = "modelmapper" }
-springdoc-webflux        = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui", version.ref = "springdoc" }
-testcontainers-postgres  = { module = "org.testcontainers:testcontainers-postgresql",    version.ref = "testcontainers" }
-testcontainers-junit     = { module = "org.testcontainers:testcontainers-junit-jupiter", version.ref = "testcontainers" }
-testcontainers-r2dbc     = { module = "org.testcontainers:testcontainers-r2dbc",         version.ref = "testcontainers" }
-archunit                 = { module = "com.tngtech.archunit:archunit-junit5",            version.ref = "archunit" }
-wiremock                 = { module = "org.wiremock:wiremock-standalone",                version.ref = "wiremock" }
-logstash-encoder         = { module = "net.logstash.logback:logstash-logback-encoder",  version.ref = "logstash" }
-resilience4j-reactor     = { module = "io.github.resilience4j:resilience4j-reactor",     version.ref = "resilience4j" }
+modelmapper                 = { module = "org.modelmapper:modelmapper",                         version.ref = "modelmapper" }
+springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
+resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
+logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
+testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
+testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
+testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
+archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
+wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 
 [plugins]
-spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
+spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
+spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
+sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }
 ```
 
 An old repo with typed versions migrates to the catalog when its build is next touched.
@@ -292,16 +375,36 @@ Unit tests and integration tests are separate suites. `./gradlew test` is fast a
 Docker; `./gradlew check` (and so `./gradlew build`) runs both.
 
 ```groovy
+// The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
+// `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 testing {
     suites {
-        test { useJUnitJupiter() }
+        test {
+            useJUnitJupiter()
+        }
         integrationTest(JvmTestSuite) {
             dependencies {
                 implementation project()
-                implementation libs.testcontainers.postgres
-                implementation libs.testcontainers.junit
-                implementation libs.testcontainers.r2dbc
-                implementation libs.wiremock
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'io.projectreactor:reactor-test'
+                implementation 'org.liquibase:liquibase-core'
+                implementation 'org.postgresql:postgresql'
+                implementation catalog.findLibrary('testcontainers-postgres').get()
+                implementation catalog.findLibrary('testcontainers-junit').get()
+                implementation catalog.findLibrary('testcontainers-r2dbc').get()
+                implementation catalog.findLibrary('wiremock').get()
+                compileOnly 'org.projectlombok:lombok'
+                annotationProcessor 'org.projectlombok:lombok'
             }
             targets {
                 all {
@@ -315,9 +418,14 @@ testing {
     }
 }
 
-tasks.named('check') { dependsOn testing.suites.integrationTest }
+tasks.named('check') {
+    dependsOn testing.suites.integrationTest   // never removed from check
+}
 ```
 
+`integrationTestImplementation.extendsFrom implementation` lets the suite see the service's own
+dependencies (WebFlux, R2DBC); `implementation project()` alone does not pass them on, and
+`spring-boot-starter-test` is declared again because suites do not inherit test dependencies.
 Sources live in `src/integrationTest/java` and `src/integrationTest/resources` (§4, §11).
 The suite is never removed from `check`.
 
@@ -935,7 +1043,7 @@ DEBUG; at INFO each request is two to four lines.
 · DEBUG VitalSignController          POST /patient/vitals type=BLOOD_PRESSURE
 · DEBUG VitalSignService             Recording vital sign: type=BLOOD_PRESSURE
 · DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
-  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=PT123456789, type=BLOOD_PRESSURE
+  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=8d2c…, type=BLOOD_PRESSURE
 · DEBUG VitalSignController          POST /patient/vitals done: status=201 CREATED
   INFO  IWebFilter                   Response sent: 201 CREATED in 44 ms
 
@@ -946,12 +1054,12 @@ DEBUG; at INFO each request is two to four lines.
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
 400 wrong shape
-  WARN  VitalSignService             Vital sign rejected: patientId=PT123456789, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
 · DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
   WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
 
 500 database down
-  ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=PT123456789
+  ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…
         io.r2dbc.postgresql…PostgresConnectionException: Cannot connect …   (the only stack trace)
 · DEBUG …                            (passing lines, error=DATABASE_ERROR)
   ERROR GlobalExceptionHandler       Application error at …: 500 DATABASE_ERROR      (no stack trace)
@@ -963,7 +1071,9 @@ DEBUG; at INFO each request is two to four lines.
 - Personal data in clear: a username, mobile number, email or name. Mask it with
   `PiiMasker`, or better, log the id.
 - Tokens and credentials: `Authorization: Bearer …`, passwords, codes sent to users.
-- Identity-header values and header maps (`request.getHeaders()`).
+- Identity-header values in clear, and header maps (`request.getHeaders()`). Where a rejection
+  must say whose request it was, log `PiiMasker.username(identity)` (P2); otherwise the trace id
+  is enough.
 - Cached values.
 - Whole objects: a domain object, entity or DTO passed to `{}`. Log its id instead
   (`patientId={}`); the field name says which id you mean.
@@ -1125,8 +1235,8 @@ own enum (§3).
 
 ### Handle
 
-One `GlobalExceptionHandler` (`@RestControllerAdvice` for the root package) in
-`core/adapter/in/web/`. It maps `AppException`, `WebExchangeBindException` (Bean
+One `GlobalExceptionHandler` (`@RestControllerAdvice`, with no package restriction, so routing
+errors with no handler reach it too) in `core/adapter/in/web/`. It maps `AppException`, `WebExchangeBindException` (Bean
 Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
 `ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
 a 500), and a last-resort `Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
@@ -1188,7 +1298,7 @@ public class ApiResponse<T> {
   "success": true,
   "status": 201,
   "message": "Vital sign recorded successfully",
-  "data": { "id": "3f9c1e0a-…", "patientId": "PT123456789", "type": "BLOOD_PRESSURE", "unit": "mmHg",
+  "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "BLOOD_PRESSURE", "unit": "mmHg",
             "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
   "meta": { "timestamp": "2026-11-18T16:42:07.156+06:00", "requestId": "9b2e41c07d3a", "version": "v1" }
 }
@@ -1366,7 +1476,7 @@ public class VitalSignR2dbcRepositoryImpl extends BaseRepositoryCustomImpl<Vital
 A filtered, paged read from request parameters:
 
 ```java
-Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(VitalSignEntity.class, filters);
+Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTemplate, VitalSignEntity.class, filters);
 return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
 
@@ -1879,7 +1989,7 @@ its rules.
 ## 14. Decisions
 
 `decisions.md`, next to this file, records every proposed improvement and Tanvir's verdict:
-P1–P7 and P9–P12 accepted, P8 rejected, P13–P15 proposed.
+P1–P7 and P9–P12 accepted, P8 rejected; P13 onward are proposed and wait for a verdict.
 
 - The guide holds only what Tanvir has accepted. A rule that came from a proposal says
   `(accepted: P<n>)`.

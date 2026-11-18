@@ -83,7 +83,7 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|spring-jdbc|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()' ;;
@@ -130,6 +130,8 @@ check_guide() {
     done
   done
   guide_section "$f" 13 | grep -q '^12\. ' || fail guide "§13: the 12 numbered steps are missing (no '12. ' line)"
+  hits=$(grep -n 'patientId=PT' "$f")
+  [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
   [ $FAILS -eq $before ] && ok guide
 }
 
@@ -203,6 +205,9 @@ src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+src/test/resources/archunit.properties
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
 .github/workflows/ci-cd.yml
 Dockerfile'
 
@@ -219,6 +224,20 @@ check_kit() {
     grep -q 'findLiveById' "$base/BaseRepositoryCustomImpl.java" 2>/dev/null \
       || fail kit "BaseRepositoryCustomImpl.java does not define findLiveById"
   fi
+  grep -q '^archRule.failOnEmptyShould=false' "$d/src/test/resources/archunit.properties" 2>/dev/null \
+    || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
+  grep -q 'CREATE SCHEMA IF NOT EXISTS' "$d/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
+    || fail kit "create-schema.sql does not create the schema"
+  grep -q 'create-schema.sql' "$d/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
+    || fail kit "db.changelog-master.yaml does not include create-schema.sql"
+  grep -q 'integrationTestImplementation.extendsFrom implementation' "$d/gradle/integration-test-suite.gradle" 2>/dev/null \
+    || fail kit "integrationTest suite does not see the service's implementation dependencies"
+  grep -q 'jacocoExcludes' "$d/gradle/service.build.gradle" 2>/dev/null \
+    || fail kit "JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
+  ! grep -q 'basePackages' "$d/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
+    || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
+  hits=$(grep -rn 'getDeclaredField' "$d/src/main/java" 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
   [ $FAILS -eq $before ] && ok kit
 }
 
@@ -254,6 +273,27 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findAll(): $h"; done <<< "$hits"
   hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
+  # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
+  # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
+  while IFS= read -r j; do
+    awk -v file="$j" '
+      function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
+        if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
+      /^import static / { blank = 0; next }
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); g = grp(n)
+        if (prev != "") {
+          if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
+          else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n
+          else if (g == pg && blank) printf "FAIL hygiene: blank line inside an import group: %s:%d %s\n", file, NR, n
+          else if (g > pg && !blank) printf "FAIL hygiene: no blank line between import groups: %s:%d %s\n", file, NR, n
+        }
+        prev = n; pg = g; blank = 0; next }
+      /^$/ { blank = 1; next }
+      /^(public |final |abstract |class |interface |enum |@)/ { exit }
+    ' "$j"
+  done < <(find "${dirs[@]}" -name '*.java') > /tmp/.check-imports.$$
+  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < /tmp/.check-imports.$$
+  rm -f /tmp/.check-imports.$$
   [ $FAILS -eq $before ] && ok hygiene
 }
 

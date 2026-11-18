@@ -54,7 +54,7 @@ public class {{Feature}}Handler {
     public Mono<ServerResponse> listOwn(ServerRequest request) {
         String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
         {{Feature}}Type type = request.queryParam("type")
-                .map({{Feature}}Type::valueOf)
+                .map({{Feature}}Handler::parseType)
                 .orElseThrow(() -> new AppException(ErrorCode.FIELD_REQUIRED, "type"));
         log.debug("GET {{resource}} type={}", type);
 
@@ -63,6 +63,15 @@ public class {{Feature}}Handler {
                 .flatMap(records -> ServerResponse.ok().bodyValue(
                         ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
                 .doOnError(e -> log.debug("GET {{resource}} failed: error={}", ErrorCodes.of(e)));
+    }
+
+    /** An unknown value is a client error (400 FIELD_INVALID), never a 500. */
+    private static {{Feature}}Type parseType(String value) {
+        try {
+            return {{Feature}}Type.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            throw new AppException(ErrorCode.FIELD_INVALID, "type", e);
+        }
     }
 
     /** Bean Validation by hand: functional endpoints have no @Valid. The detail names the field, never its value. */

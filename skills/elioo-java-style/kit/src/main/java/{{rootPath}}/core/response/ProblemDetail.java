@@ -8,7 +8,6 @@ import java.util.Locale;
 import org.springframework.http.HttpStatus;
 
 import {{root}}.core.validation.ErrorCode;
-
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.AllArgsConstructor;
