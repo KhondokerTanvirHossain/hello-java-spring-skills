@@ -515,15 +515,333 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 
 ## 4. Package layout, file by file
 
-_Written in a later task._
+The root package is the service's package (`com.elioo.healthrecord`). Under it: the
+application class, `core/`, then one package per feature slice. Sub-slices nest
+(`persona/doctor/discovery`). Leave out any folder a slice does not need.
+
+### The whole tree
+
+```
+services/health-record/                  (or the repo root, single module)
+├── build.gradle
+├── Dockerfile
+├── rest.http                            one hand-run request per endpoint (§12)
+├── src/main/java/com/elioo/healthrecord/
+│   ├── HealthRecordApplication.java
+│   ├── core/
+│   │   ├── adapter/in/web/GlobalExceptionHandler.java
+│   │   ├── base/                        BaseDomain, BaseEntity, GenericRepository,
+│   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
+│   │   │                                DynamicCriteriaBuilder
+│   │   ├── config/                      HooksConfig, WebClientConfig, ModelMapperConfig,
+│   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
+│   │   ├── filters/                     IWebFilter, MDCKeys, HeaderNames
+│   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
+│   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
+│   │   ├── util/                        PiiMasker
+│   │   ├── util/exception/              AppException, ErrorCodes
+│   │   ├── event/                       in-process ApplicationEvents
+│   │   └── featureflag/                 a small slice of its own
+│   ├── patient/                         another slice
+│   ├── devicesync/adapter/out/api/      an outbound HTTP adapter
+│   └── vitalsign/                       the example slice
+│       ├── domain/
+│       │   ├── VitalSign.java
+│       │   └── VitalType.java
+│       ├── application/
+│       │   ├── port/in/VitalSignUseCase.java
+│       │   ├── port/in/dto/request/RecordVitalSignRequestDto.java
+│       │   ├── port/in/dto/response/VitalSignResponseDto.java
+│       │   ├── port/out/VitalSignPersistencePort.java
+│       │   └── service/VitalSignService.java
+│       └── adapter/
+│           ├── in/controller/VitalSignController.java
+│           ├── out/persistence/VitalSignPersistenceAdapter.java
+│           ├── out/persistence/entity/VitalSignEntity.java
+│           ├── out/persistence/repository/VitalSignR2dbcRepository.java
+│           └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java
+├── src/main/resources/
+│   ├── application.properties           + application-{local,dev,staging,prod}.properties
+│   ├── logback-spring.xml
+│   └── db/changelog/
+│       ├── db.changelog-master.yaml
+│       └── create-vital-sign-table.sql
+├── src/test/java/com/elioo/healthrecord/
+│   ├── ArchitectureTest.java
+│   └── vitalsign/
+│       ├── application/service/VitalSignServiceTest.java
+│       └── adapter/in/controller/VitalSignControllerTest.java
+└── src/integrationTest/java/com/elioo/healthrecord/integration/
+    ├── AbstractIntegrationTest.java
+    ├── LiquibaseMigrationTest.java
+    └── vitalsign/VitalSignApiIntegrationTest.java
+```
+
+### Root package
+
+`HealthRecordApplication.java`: the `@SpringBootApplication` entry point and nothing else.
+No `@ComponentScan` of other roots; shared modules auto-configure themselves (§3).
+
+### core/
+
+Code every slice uses, and no feature logic. In a multi-module repo it lives in `shared/`
+instead (§3). Until the shared starters exist, a new project copies it from
+`kit/src/main/java/{{rootPath}}/core/`.
+
+| Folder / file | What goes there | Never there |
+|---|---|---|
+| `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
+| `core/base/` | `BaseDomain`, `BaseEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `DynamicCriteriaBuilder` (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
+| `core/config/` | Spring wiring: `HooksConfig` (MDC across threads, §7), `WebClientConfig`, `ModelMapperConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
+| `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
+| `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 7807), `PaginationMeta` (§8) | A second envelope |
+| `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
+| `core/util/PiiMasker.java` | The single place personal data is masked for logs (§7) | Local mask helpers |
+| `core/util/exception/AppException.java` | The one exception type the code throws (§8) | Other exception types for business errors |
+| `core/util/exception/ErrorCodes.java` | `ErrorCodes.of(e)`: what a pass-through log line may say about a failure (§7) | |
+| `core/event/` | In-process Spring `ApplicationEvent`s consumed inside this service | Contracts with other services; outbound events go through a messaging slice |
+| `core/featureflag/` | A small hexagonal slice: `port/in` strategy, `port/out` client port, `adapter/out/api` to the flag service | A slice reading the flag service directly |
+
+### A slice
+
+One package per feature, hexagonal inside. Each file's template is under
+`templates/main/` with the same relative path.
+
+| Path in the slice | Holds | Rules |
+|---|---|---|
+| `domain/{{Feature}}.java` | The framework-free model and its rules as methods (`hasValidValueShape()`). No suffix. | Lombok allowed; no Spring, Jakarta, R2DBC, ModelMapper or adapter type |
+| `domain/{{Feature}}Type.java` | Enums that carry their data (a unit per type) | No switch statements spread around the slice |
+| `application/port/in/{{Feature}}UseCase.java` | The slice's public surface; Javadoc on every method says who calls it and what it guarantees | The only type another slice may call |
+| `application/port/in/dto/request/*RequestDto.java` | Request bodies with Bean Validation and `@Schema` on every field | Rules needing two fields together go in the domain |
+| `application/port/in/dto/response/*ResponseDto.java` | What the API returns, built with `static from(domain)`; leaves out audit actors and `deleted_at` | |
+| `application/port/out/{{Feature}}PersistencePort.java` | Only the operations this slice needs, in domain types | Never an entity in a signature |
+| `application/port/out/*ClientPort.java` | What the slice needs from another service, in domain types | |
+| `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, applies the rules, calls the ports, logs every stage (§7) | Throws `AppException(ErrorCode)` only; never imports an adapter |
+| `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
+| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps entity ↔ domain by hand or with ModelMapper for flat shapes; wraps database errors (§9) | No `*Mapper` class |
+| `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `Persistable<String>`, audit columns, `deleted_at` (§9) | |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `GenericRepository` plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends BaseRepositoryCustomImpl`; the exact `{Name}Impl` name is required or the context does not start | |
+| `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
+| `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
+
+A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
+
+### src/main/resources
+
+| File | Holds |
+|---|---|
+| `application.properties` | Shared defaults; every secret and URL comes from an environment variable (§12) |
+| `application-{local,dev,staging,prod}.properties` | Profile overrides |
+| `logback-spring.xml` | Console, JSON file and error file appenders (§7) |
+| `db/changelog/db.changelog-master.yaml` | The ordered list of changesets (§10) |
+| `db/changelog/<verb>-<thing>-table.sql` | One file per change (§10) |
+
+A repo on Flyway keeps `db/migration/V<n>__<description>.sql` instead.
+
+### src/test and src/integrationTest
+
+- `src/test/java/<root>/` mirrors the main tree: a class's unit test sits in the same
+  package (`vitalsign/application/service/VitalSignServiceTest.java`).
+  `ArchitectureTest.java` sits at the root package. These run without Docker.
+- `src/integrationTest/java/<root>/integration/` holds `AbstractIntegrationTest`,
+  `LiquibaseMigrationTest`, and one package per slice (`integration/vitalsign/`). These need
+  Docker (§11). Resources for it go in `src/integrationTest/resources`.
+
+### Rules
+
+- **Enforced** Package names are lowercase with no separators (`changepassword`, never `change_password` or `changePassword`) (Checkstyle).
+- **Enforced** `*Controller` lives only in `adapter.in.controller`, `*UseCase` only in `application.port.in`, `*PersistencePort` only in `application.port.out`, `*PersistenceAdapter` only in `adapter.out.persistence`, `*Entity` only in `adapter.out.persistence.entity`, `*RequestDto`/`*ResponseDto` only in `application/port/in/dto/request|response` (ArchitectureTest).
+- **Enforced** `ApiResponse` exists once, in `core.response`; `ErrorCode` exists once, in `core.validation` (ArchitectureTest).
+- **Convention** `core/` holds no feature logic; the application class holds nothing but `main`.
+- **Convention** Outbound HTTP lives in `adapter/out/api/` with `client/` and `dto/` beneath it.
+- **Convention** Unit tests mirror the main package tree under `src/test`; integration tests live under `src/integrationTest/java/<root>/integration/`.
+- **Convention** A slice leaves out folders it does not need; sub-slices nest the same layout.
 
 ## 5. Naming and dependency direction
 
-_Written in a later task._
+The suffix of a class decides its package; the package says what it is.
+
+| Suffix | Lives only in | Is |
+|---|---|---|
+| `*Controller` | `adapter/in/controller` | `@RestController`: HTTP binding, `@Valid`, the identity header, wraps in `ApiResponse` |
+| `*UseCase` | `application/port/in` | The slice's public surface: the only thing another slice may call |
+| `*RequestDto` / `*ResponseDto` | `application/port/in/dto/{request,response}` | Wire shapes; Bean Validation on requests, `static from(domain)` on responses |
+| `*Service` | `application/service` | Implements the use case; business rules live here and in the domain |
+| `*PersistencePort` / `*ClientPort` | `application/port/out` | What the service needs from outside, in domain types only |
+| `*PersistenceAdapter` | `adapter/out/persistence` | Implements the port; maps entity ↔ domain; wraps database errors in `AppException(DATABASE_ERROR)` |
+| `*ClientAdapter` | `adapter/out/api` | Outbound HTTP; `WebClient` in `client/`, wire DTOs in `dto/` |
+| `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<String>`, UUID minted in `isNew()` |
+| `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `GenericRepository` plus a fragment named exactly `{Name}Impl` |
+| `*Router` / `*Handler` | `adapter/in/router` / `adapter/in/handler` | Functional repos only (§6) |
+| no suffix | `domain` | The framework-free model: `VitalSign`, not `VitalSignDomain` |
+| `*Config` / `*Util` | `core/config` / `core/util` | Spring configuration / static helpers |
+
+Method names on a use case say who acts on what: `recordOwn`, `listOwn`, `findForDoctor`.
+Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_SHAPE_INVALID`).
+
+### Never
+
+- A version suffix on a class (`…V2`). The package or the path says the version.
+- A `*Mapper` class. Mapping happens in the persistence adapter: ModelMapper for flat
+  objects, a private method when nesting is involved.
+- `.block()` (or `.blockFirst()`, `.blockLast()`) outside tests.
+- Package names with `_` or capitals.
+
+### Dependency direction
+
+```
+adapter/in ──▶ application/port/in ◀── application/service ──▶ application/port/out ◀── adapter/out
+                                              │
+                                              ▼
+                                           domain
+```
+
+- `domain` imports no Spring, Jakarta, R2DBC, ModelMapper or adapter type.
+- `application` imports no `adapter`.
+- Another slice is reached through its `*UseCase` only, never its service, adapter, entity
+  or repository.
+- Controllers return DTOs, never domain objects.
+- Shared vendor types stay in `adapter/out` (§3).
+
+### Lombok and types
+
+- Domain, DTO, entity: `@Data @Builder @NoArgsConstructor @AllArgsConstructor`.
+- Beans: `@RequiredArgsConstructor` with `private final` fields; never field injection.
+- Every class with logic: `@Slf4j`.
+- `Instant` for time; a local zone (for example `Asia/Dhaka`) only when formatting for
+  people.
+- Ids are `String` UUIDs.
+- Reactive end to end: `Mono`/`Flux` from controller to repository.
+
+`ArchitectureTest` (kit: `kit/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
+layer and suffix rules on every build.
+
+### Rules
+
+- **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
+- **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, ModelMapper or `adapter` type (ArchitectureTest).
+- **Enforced** `application` depends on no `adapter` (ArchitectureTest).
+- **Enforced** No `.block()` outside tests (Checkstyle).
+- **Convention** Domain classes carry no suffix; no class carries a version suffix.
+- **Convention** No `*Mapper` classes; mapping lives in the persistence adapter.
+- **Convention** Another slice is called only through its `*UseCase`.
+- **Convention** Controllers return DTOs, never domain objects.
+- **Convention** Lombok: `@Data @Builder @NoArgsConstructor @AllArgsConstructor` on data classes, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection.
+- **Convention** `Instant` for time; String UUID ids.
 
 ## 6. Inbound: controllers and functional repos
 
-_Written in a later task._
+### Which style
+
+- **New service or new slice: `@RestController`** in `adapter/in/controller`. `@Valid` runs
+  the custom constraints, one `GlobalExceptionHandler` covers every controller, and
+  springdoc reads `@Operation`.
+- **One style per service.** A repo that is already functional (router + handler) stays
+  functional, and new endpoints there follow it. Never convert a repo just for style.
+- Functional fits a route table that is the product itself: a gateway, a proxy, routes built
+  at runtime, per-group filter chains.
+
+### A controller
+
+- Path: `/api/v<n>/<service>/<role>/<resource>`, for example
+  `/api/v2/health-record/patient/vitals`. `<role>` is who calls it (`patient`, `doctor`,
+  `admin`), so access can be guarded by path wherever the system guards routes.
+- Identity comes from the header the edge injects after verifying the token
+  (`HeaderNames.IDENTITY`). It is resolved here and passed to the use case; the token is
+  never re-validated in the service.
+- `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
+  strings).
+- The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
+  lists) and returned as `Mono<ResponseEntity<ApiResponse<T>>>` (§8).
+- `@Tag` on the class, `@Operation` on every method, `@Parameter` on headers, `@Schema` on
+  DTO fields.
+- Class Javadoc lists the endpoints and says where identity comes from.
+- Log: entry at DEBUG, outcome at DEBUG, failure at DEBUG with `ErrorCodes.of(e)`. The
+  request filter already logs every request at INFO (§7).
+- No business rule, no repository, no entity.
+
+```java
+@RestController
+@RequestMapping("/api/v2/health-record/patient/vitals")
+@Tag(name = "Patient Vitals", description = "Record and list a patient's own vital signs")
+@RequiredArgsConstructor
+@Slf4j
+public class VitalSignController {
+
+    private final VitalSignUseCase useCase;
+
+    @Operation(
+        summary = "Record a vital sign",
+        description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
+            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID."
+    )
+    @PostMapping
+    public Mono<ResponseEntity<ApiResponse<VitalSignResponseDto>>> recordOwn(
+            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
+            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Valid @RequestBody RecordVitalSignRequestDto request) {
+
+        log.debug("POST /patient/vitals type={}", request.getType());
+
+        return useCase.recordOwn(identity, request)
+            .map(created -> ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(ApiResponse.created(created, "Vital sign recorded successfully")))
+            .doOnSuccess(response -> log.debug("POST /patient/vitals done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("POST /patient/vitals failed: error={}", ErrorCodes.of(e)));
+    }
+
+    @Operation(summary = "List the caller's vital signs",
+        description = "Live readings of one type, newest first. Always enveloped with meta.pagination.")
+    @GetMapping
+    public Mono<ResponseEntity<ApiResponse<List<VitalSignResponseDto>>>> listOwn(
+            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
+            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @RequestParam("type") VitalType type) {
+
+        log.debug("GET /patient/vitals type={}", type);
+
+        return useCase.listOwn(identity, type)
+            .collectList()
+            .map(readings -> ResponseEntity.ok(
+                ApiResponse.ok(readings, "Vital signs retrieved successfully", PaginationMeta.single(readings.size()))));
+    }
+}
+```
+
+Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
+
+### In a functional repo
+
+When the repo already routes functionally, a slice gets a router and a handler instead of a
+controller:
+
+- `adapter/in/router/{{Feature}}Router.java`: a `@Configuration` with one
+  `RouterFunction<ServerResponse>` bean. Paths come from `RouteNames` constants. Literal
+  paths are registered before `{variable}` paths (`/vitals/latest` before `/vitals/{id}`),
+  or the variable route captures them. Group checks go in `.before(…)`.
+- `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
+  injected `jakarta.validation.Validator`, calls the use case, wraps the result in
+  `ApiResponse`. No per-handler `onErrorResume`.
+- Errors go through one `WebExceptionHandler` (`@RestControllerAdvice` does not apply to
+  functional endpoints). It maps exactly as §8's handler does.
+- API docs go in `@RouterOperations` on the router bean.
+- Identity, logging and envelope rules are the same as for a controller.
+
+Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
+`templates/functional/adapter/in/handler/{{Feature}}Handler.java`.
+
+### Rules
+
+- **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
+- **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
+- **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`.
+- **Convention** Identity comes from the header the edge injects (`HeaderNames.IDENTITY`), resolved in the controller; the token is never re-validated in the service.
+- **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
+- **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
+- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, one `WebExceptionHandler`, docs in `@RouterOperations`.
 
 ## 7. Logging
 
