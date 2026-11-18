@@ -845,11 +845,394 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 
 ## 7. Logging
 
-_Written in a later task._
+Log a lot, at the right level. Every layer logs every outcome; only the place where a thing
+is decided or fails logs above DEBUG. Production at INFO shows one line per event; DEBUG
+shows its whole path.
+
+### Levels
+
+| Level | Use for | Example |
+|---|---|---|
+| INFO | State changes and outcomes an operator would ask about | `Vital sign recorded: id={}, patientId={}, type={}` |
+| WARN | A rejected or unresolvable request that is not a system fault, logged where the rejection is decided | `Patient not found: identity={}` with `PiiMasker.username(…)` |
+| ERROR | An unexpected failure, logged where the cause is caught, the exception passed last so the stack trace is kept | `log.error("Vital sign insert failed: patientId={}", id, e)` |
+| DEBUG | Anything per request or per row: entries, reads, cache hits, lines that pass an outcome along | `Recording vital sign: type={}` |
+
+### Layer × outcome
+
+| Layer | Entry | Success | Rejection | Failure |
+|---|---|---|---|---|
+| Controller / handler | DEBUG | DEBUG | DEBUG, passing | DEBUG, passing |
+| Service | DEBUG | INFO, the outcome | WARN, where it decides | DEBUG, passing |
+| Persistence / client adapter | DEBUG | DEBUG | — | ERROR + exception, where it is caught |
+| `GlobalExceptionHandler` | — | — | WARN: status, code, path | ERROR: status, code, path, no stack trace |
+| `IWebFilter` | INFO: one request line | INFO: one response line | INFO: response line | INFO: response line |
+
+- Every reactive chain keeps `doOnSuccess`/`doOnComplete` and `doOnError`.
+- **A passing line logs `ErrorCodes.of(e)`**: the `ErrorCode` name for an `AppException`,
+  the exception's class name otherwise. It never logs `e.getMessage()`: a message can carry
+  personal data.
+- **An error is logged once**, with its exception, where the cause was caught. Every other
+  layer passes it along at DEBUG. The handler logs status, code and path only. An error
+  thrown outside any adapter gets its own ERROR line at the throw site.
+- No logging inside validators or repository interfaces.
+
+```java
+public Mono<VitalSignResponseDto> recordOwn(String identity, RecordVitalSignRequestDto request) {
+    log.debug("Recording vital sign: type={}", request.getType());
+
+    return resolvePatient(identity)
+            .flatMap(patient -> {
+                VitalSign reading = /* built from the request, see the template */;
+                if (!reading.hasValidValueShape()) {
+                    log.warn("Vital sign rejected: patientId={}, type={}, code={}",
+                            patient.getId(), reading.getType(), ErrorCode.VITAL_VALUE_SHAPE_INVALID);
+                    return Mono.<VitalSign>error(new AppException(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
+                }
+                return vitalSignPersistencePort.create(reading);
+            })
+            .map(VitalSignResponseDto::from)
+            .doOnSuccess(saved -> log.info("Vital sign recorded: id={}, patientId={}, type={}",
+                    saved.getId(), saved.getPatientId(), saved.getType()))
+            .doOnError(e -> log.debug("Recording vital sign failed: type={}, error={}",
+                    request.getType(), ErrorCodes.of(e)));
+}
+
+/** identity -> patient. A miss is a rejected request (WARN), not a system fault. */
+private Mono<Patient> resolvePatient(String identity) {
+    return patientUseCase.findByIdentity(identity)
+            .switchIfEmpty(Mono.defer(() -> {
+                log.warn("Patient not found: identity={}", PiiMasker.username(identity));
+                return Mono.error(new AppException(ErrorCode.PATIENT_NOT_FOUND));
+            }));
+}
+```
+
+```java
+// core/util/exception/ErrorCodes.java
+public final class ErrorCodes {
+
+    private ErrorCodes() {
+    }
+
+    public static String of(Throwable e) {
+        if (e instanceof AppException appException) {
+            return appException.getErrorCode().name();
+        }
+        return e == null ? "null" : e.getClass().getSimpleName();
+    }
+}
+```
+
+### What one request prints
+
+`POST /api/v2/health-record/patient/vitals`, four outcomes. Lines marked `·` appear only at
+DEBUG; at INFO each request is two to four lines.
+
+```
+201 recorded
+  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[x-identity, content-type, trace-id] contentType=application/json
+· DEBUG VitalSignController          POST /patient/vitals type=BLOOD_PRESSURE
+· DEBUG VitalSignService             Recording vital sign: type=BLOOD_PRESSURE
+· DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
+  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=PT123456789, type=BLOOD_PRESSURE
+· DEBUG VitalSignController          POST /patient/vitals done: status=201 CREATED
+  INFO  IWebFilter                   Response sent: 201 CREATED in 44 ms
+
+404 unknown patient
+  WARN  VitalSignService             Patient not found: identity=PT1****789          (decided here)
+· DEBUG VitalSignService             Recording vital sign failed: type=PULSE, error=PATIENT_NOT_FOUND
+· DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
+  WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
+
+400 wrong shape
+  WARN  VitalSignService             Vital sign rejected: patientId=PT123456789, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
+· DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
+  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
+
+500 database down
+  ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=PT123456789
+        io.r2dbc.postgresql…PostgresConnectionException: Cannot connect …   (the only stack trace)
+· DEBUG …                            (passing lines, error=DATABASE_ERROR)
+  ERROR GlobalExceptionHandler       Application error at …: 500 DATABASE_ERROR      (no stack trace)
+```
+
+### Never in a log line
+
+- Clinical values and free text (PHI): `value=120 secondaryValue=80`, `note="chest pain"`.
+- Personal data in clear: a username, mobile number, email or name. Mask it with
+  `PiiMasker`, or better, log the id.
+- Tokens and credentials: `Authorization: Bearer …`, passwords, codes sent to users.
+- Identity-header values and header maps (`request.getHeaders()`).
+- Cached values.
+- Whole objects: a domain object, entity or DTO passed to `{}`. Log its id instead
+  (`patientId={}`); the field name says which id you mean.
+- `e.getMessage()`, anywhere.
+
+Prompt and response bodies, OCR text and similar payloads are DEBUG at most, and only when
+they hold no personal data.
+
+### PiiMasker
+
+`core/util/PiiMasker` is the one masker for logs. No local mask helpers: ten copies once
+produced three different masks for the same number.
+
+| Call | In | Out |
+|---|---|---|
+| `PiiMasker.mobile(v)` | `+8801711111111` | `****1111` (last 4) |
+| `PiiMasker.username(v)` | `PT123456789` | `PT1****789` (first 3, last 3) |
+| `PiiMasker.email(v)` | `rahim@example.com` | `r****@example.com` |
+| `PiiMasker.name(v)` | `Rahim` | `R****` |
+
+Null, blank or too-short input returns `****`. A partly shown value in an API response is a
+wire contract, kept in its own method and never routed through `PiiMasker`.
+Kit: `kit/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
+
+### The request filter
+
+`core/filters/IWebFilter` (a `WebFilter`) does four things per request:
+
+1. Sets timing and trace headers (`HeaderNames.TRACE_ID`, the received time).
+2. Puts `traceId`, `spanId`, `Method`, `Uri` and `Trace-Id` in the MDC.
+3. Logs **one** request line at INFO with method, path, header names and content type, and
+   **one** response line with status and duration. Header names only, never values; health
+   and docs paths are skipped as noise.
+4. Writes the MDC map into the Reactor context: `.contextWrite(ctx -> ctx.put("mdcContextMap", mdcContextMap))`.
+
+```java
+private void logRequest(ServerHttpRequest request) {
+    if (isNoise(request.getURI().getPath())) {
+        return;
+    }
+    log.info("Request received: {} {} headers={} contentType={}",
+        request.getMethod(),
+        request.getPath().value(),
+        request.getHeaders().keySet(),
+        request.getHeaders().getContentType());
+}
+
+private void logResponse(ServerWebExchange exchange, long startedAtMs) {
+    exchange.getResponse().beforeCommit(() -> {
+        log.info("Response sent: {} in {} ms",
+            exchange.getResponse().getStatusCode(),
+            System.currentTimeMillis() - startedAtMs);
+        return Mono.empty();
+    });
+}
+```
+
+### MDC across threads
+
+`core/config/HooksConfig` registers `Hooks.onEachOperator` so every Reactor operator copies
+`mdcContextMap` from the subscriber context back into the MDC of whatever thread runs it.
+Without it the trace id disappears after the first thread hop. The filter writes the map;
+`HooksConfig` reads it. Kit: `kit/src/main/java/{{rootPath}}/core/config/HooksConfig.java`.
+
+### logback-spring.xml
+
+Three appenders, all on the root logger:
+
+- `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri` and
+  `Trace-Id`. Keep this format; log collectors parse it.
+- `JsonFile`: `LogstashEncoder` to `${LOG_DIR}/app-json.log` with the MDC keys, rolling by
+  hour and size (10 MB, 30 days).
+- `ErrorFile`: ERROR only, to `${LOG_DIR}/error.log`, rolling daily.
+
+`LOG_DIR` defaults to `/var/log/elioo/<app>`; tests set it under `build/` (§2). Levels per
+package switch by environment without a deploy:
+
+```properties
+logging.level.root=INFO
+logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
+```
+
+Kit: `kit/src/main/resources/logback-spring.xml`.
+
+### Rules
+
+- **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
+- **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
+- **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
+- **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
+- **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
+- **Convention** `PiiMasker` is the only masker for logs; response masking is separate.
+- **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
+- **Convention** The MDC travels through the filter's `contextWrite` and `HooksConfig`.
+- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders; package levels come from the environment.
+- **Convention** No logging in validators or repository interfaces.
+- **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
 
 ## 8. Errors and responses
 
-_Written in a later task._
+One exception type, one catalogue, one handler, one envelope.
+
+### Throw
+
+`new AppException(ErrorCode.X)`, `new AppException(ErrorCode.X, detail)` or
+`new AppException(ErrorCode.X, detail, cause)`. The code carries its HTTP status. Business
+errors are never another exception type, never `ResponseStatusException`, never a status set
+by hand.
+
+```java
+@Getter
+public class AppException extends RuntimeException {
+
+    private final ErrorCode errorCode;
+    private final String details;
+
+    public AppException(ErrorCode errorCode) { … }
+    public AppException(ErrorCode errorCode, String details) { … }
+    public AppException(ErrorCode errorCode, String details, Throwable cause) { … }
+
+    public int getHttpStatus() {
+        return errorCode.getHttpStatus();
+    }
+}
+```
+
+**Details carry ids, never personal data.** `"Patient not found"` or
+`"patientId=3f9c…"`; never `"User not found with username: " + username`. The detail can
+reach the response. Log the masked value yourself at the throw site (§7). A unit test on the
+handler asserts the detail never contains the input identity.
+
+### Catalogue
+
+One enum, `core/validation/ErrorCode`: UPPER_SNAKE_CASE, domain-prefixed, each constant
+with its HTTP status and a default message free of personal data.
+
+```java
+@Getter
+public enum ErrorCode {
+
+    FIELD_REQUIRED(400, "Field is required"),
+    FIELD_INVALID(400, "Field has invalid value"),
+    PATIENT_NOT_FOUND(404, "Patient not found"),
+    VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
+    AUTH_FORBIDDEN(403, "Access denied"),
+    DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+    DATABASE_ERROR(500, "Database operation failed"),
+    INTERNAL_ERROR(500, "Unexpected error");
+
+    private final int httpStatus;
+    private final String message;
+
+    ErrorCode(int httpStatus, String message) { … }
+}
+```
+
+In a multi-module repo `ErrorCode` is an interface in `core-commons` and each service has its
+own enum (§3).
+
+### Handle
+
+One `GlobalExceptionHandler` (`@RestControllerAdvice` for the root package) in
+`core/adapter/in/web/`. It maps `AppException`, `WebExchangeBindException` (Bean
+Validation), `ConstraintViolationException`, `ServerWebInputException`, and a last-resort
+`Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
+path, never the message and never the stack trace (the cause was logged where it was caught).
+
+```java
+@ExceptionHandler(AppException.class)
+public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException ex, ServerHttpRequest request) {
+    ErrorCode errorCode = ex.getErrorCode();
+    int httpStatus = errorCode.getHttpStatus();
+
+    if (httpStatus >= 500) {
+        log.error("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+    } else {
+        log.warn("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+    }
+
+    ProblemDetail problem = buildProblemDetail(errorCode, ex.getDetails(), request);
+    return Mono.just(ResponseEntity.status(httpStatus).body(ApiResponse.error(problem)));
+}
+```
+
+A functional repo has the same mapping in one `WebExceptionHandler` (§6).
+Kit: `kit/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
+
+### The envelope
+
+Every response body is an `ApiResponse` from `core/response/`:
+
+```java
+@Data @Builder @NoArgsConstructor @AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class ApiResponse<T> {
+    private boolean success;
+    private int status;
+    private String message;
+    private T data;
+    private ProblemDetail error;
+    private ApiMeta meta;
+
+    public static <T> ApiResponse<T> ok(T data, String message) { … }
+    public static <T> ApiResponse<T> ok(T data, String message, PaginationMeta pagination) { … }
+    public static <T> ApiResponse<T> created(T data, String message) { … }
+    public static <T> ApiResponse<T> error(ProblemDetail problem) { … }
+}
+```
+
+- `ApiMeta`: `timestamp`, `requestId` (the trace id), `version`, and `pagination` for lists.
+- `PaginationMeta`: `offset`, `limit`, `totalElements`, `totalPages`; `PaginationMeta.single(n)`
+  for an unpaged list.
+- `ProblemDetail` (RFC 7807): `type` (problem base URI + slug), `title`, `status`, `detail`,
+  `instance` (the path), `code` (the `ErrorCode` name), `timestamp`.
+
+```json
+{
+  "success": true,
+  "status": 201,
+  "message": "Vital sign recorded successfully",
+  "data": { "id": "3f9c1e0a-…", "patientId": "PT123456789", "type": "BLOOD_PRESSURE", "unit": "mmHg",
+            "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
+  "meta": { "timestamp": "2026-11-18T16:42:07.156+06:00", "requestId": "9b2e41c07d3a", "version": "v1" }
+}
+```
+
+```json
+{
+  "success": false,
+  "status": 404,
+  "error": {
+    "type": "https://api.eliooo.org/errors/not-found",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "Patient not found",
+    "instance": "/api/v2/health-record/patient/vitals",
+    "code": "PATIENT_NOT_FOUND",
+    "timestamp": "2026-11-18T16:42:07.156+06:00"
+  },
+  "meta": { "timestamp": "2026-11-18T16:42:07.156+06:00", "requestId": "9b2e41c07d3a", "version": "v1" }
+}
+```
+
+### Compensation: Mono.usingWhen, not onErrorResume
+
+When a step has an outside side effect (an account created at the identity provider, an
+uploaded file) and a later step fails, undo it with `Mono.usingWhen(resource, use,
+onComplete, onError, onCancel)`. `onErrorResume` does not run on cancellation, so a client
+that disconnects mid-request leaves an orphan.
+
+```java
+return Mono.usingWhen(
+        identityPort.createAccount(request),                       // the side effect
+        account -> persistencePort.create(toDomain(request, account)),
+        account -> Mono.empty(),                                   // success: keep it
+        (account, e) -> identityPort.deleteAccount(account.id()),  // failure: undo
+        account -> identityPort.deleteAccount(account.id()));      // cancelled: undo
+```
+
+### Rules
+
+- **Convention** Business errors are thrown as `AppException(ErrorCode[, detail[, cause]])` only.
+- **Enforced** One `ErrorCode` catalogue in `core.validation`, each code with its HTTP status (ArchitectureTest).
+- **Convention** Error codes are UPPER_SNAKE_CASE with a domain prefix; messages hold no personal data.
+- **Convention** One `GlobalExceptionHandler` per root package; never a second `@RestControllerAdvice`.
+- **Convention** The handler logs WARN (4xx) or ERROR (5xx) with status, code and path; no message, no stack trace. (accepted: P9)
+- **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
+- **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are RFC 7807 `ProblemDetail` inside it.
+- **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 
 ## 9. Persistence
 
