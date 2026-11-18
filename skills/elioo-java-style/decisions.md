@@ -246,4 +246,19 @@ Cost: a map copy per signal, or one dependency and a property.
 Lean: accept after measuring: missing trace ids on outcome lines defeat the logging rules.
 Guide section: 7
 
-## Next id: P16
+## P16 Services that check time take an injected Clock
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-19
+Evidence: behaviour test 1 (2026-11-19), a medication-dose slice whose rule is "taken at most
+5 minutes in the future": with `Instant.now()` in the service, the exact boundary could be
+tested only in the database CHECK, not in the service unit test.
+Today: services call `Instant.now()` directly.
+Change: a `Clock` bean in `core/config`; services that apply a time rule inject it and call
+`Instant.now(clock)`; unit tests pass `Clock.fixed(...)`.
+Cost: one bean and a constructor parameter per time-checking service.
+Lean: accept. Both directions of a time rule become testable at the boundary.
+Guide section: 5, 11
+
+## Next id: P17

@@ -19,6 +19,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'io.micrometer:micrometer-tracing-bridge-brave'
     implementation 'org.liquibase:liquibase-core'
+    implementation 'org.springframework:spring-jdbc'   // Liquibase needs a JDBC DataSource beside R2DBC
     implementation libs.modelmapper
     implementation libs.springdoc.webflux
     implementation libs.resilience4j.reactor

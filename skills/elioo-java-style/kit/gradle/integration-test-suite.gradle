@@ -1,5 +1,8 @@
 // The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
 // `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
 testing {
     suites {
         test {
@@ -12,10 +15,10 @@ testing {
                 implementation 'io.projectreactor:reactor-test'
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
-                implementation libs.testcontainers.postgres
-                implementation libs.testcontainers.junit
-                implementation libs.testcontainers.r2dbc
-                implementation libs.wiremock
+                implementation catalog.findLibrary('testcontainers-postgres').get()
+                implementation catalog.findLibrary('testcontainers-junit').get()
+                implementation catalog.findLibrary('testcontainers-r2dbc').get()
+                implementation catalog.findLibrary('wiremock').get()
                 compileOnly 'org.projectlombok:lombok'
                 annotationProcessor 'org.projectlombok:lombok'
             }

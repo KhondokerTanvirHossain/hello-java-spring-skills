@@ -11,6 +11,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebInputException;
 
 import {{root}}.core.response.ApiResponse;
@@ -69,6 +70,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ServerWebInputException.class)
     public Mono<ResponseEntity<ApiResponse<Void>>> handleInput(ServerWebInputException ex, ServerHttpRequest request) {
         return respond(ErrorCode.REQUEST_INVALID, null, request);
+    }
+
+    /**
+     * Spring's own status errors (no route: 404, wrong method: 405, unsupported media type: 415)
+     * keep their status. Registered after ServerWebInputException, its subclass, which is
+     * matched first as the more specific type.
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public Mono<ResponseEntity<ApiResponse<Void>>> handleStatus(ResponseStatusException ex, ServerHttpRequest request) {
+        int status = ex.getStatusCode().value();
+        String path = request.getPath().value();
+        log.warn("Request refused at {}: {}", path, status);
+        ProblemDetail problem = ProblemDetail.builder()
+            .type(problemBaseUri + "http-" + status)
+            .title(ex.getStatusCode().toString())
+            .status(status)
+            .instance(path)
+            .code("HTTP_" + status)
+            .build();
+        return Mono.just(ResponseEntity.status(status).body(ApiResponse.error(problem)));
     }
 
     /**

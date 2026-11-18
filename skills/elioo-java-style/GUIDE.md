@@ -1127,8 +1127,9 @@ own enum (§3).
 
 One `GlobalExceptionHandler` (`@RestControllerAdvice` for the root package) in
 `core/adapter/in/web/`. It maps `AppException`, `WebExchangeBindException` (Bean
-Validation), `ConstraintViolationException`, `ServerWebInputException`, and a last-resort
-`Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
+Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
+`ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
+a 500), and a last-resort `Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
 path, never the message and never the stack trace (the cause was logged where it was caught).
 The one exception is the last-resort `Exception` handler: an exception that reaches it was
 caught and logged nowhere, so it logs ERROR with the exception there; the fix is to catch it

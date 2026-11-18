@@ -107,12 +107,17 @@ To propose:
    `Lean:`, `Guide section:`.
 3. Tell Tanvir in the reply: id, title, lean, in one or two lines.
 
+Declining a request because it was rejected is the whole answer: explain, name the guide's way
+instead, and change no code. If you see other violations, report them as findings; fix them
+only if asked.
+
 Proposals may come from any repo; they only ever change `decisions.md`. When Tanvir accepts
 one, the named guide section changes in the same commit and the rule gets `(accepted: P<n>)`.
 
 ## Kit
 
-Copy `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
+An existing repo with no `core/` gets only the kit pieces the new code needs, copied in and
+listed in your reply; one that has a `core/` keeps its own. Copy all of `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
 `{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`. Never copy it over an existing
 repo's build or `core/`. The kit and templates are **unverified until `elioo-java-template`
 exists**: say so when you use them, and run `./gradlew build` before calling anything done.
