@@ -1,0 +1,126 @@
+---
+name: elioo-java-style
+description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java (WebFlux, R2DBC, hexagonal slices, heavy leveled logging) from GUIDE.md; anything beyond the guide is proposed, never applied. Not for other languages or front-end code.
+---
+
+# elioo Java style
+
+Write Java the way Tanvir does. `GUIDE.md` (next to this file) is the complete style: every
+rule there is something he does or has accepted. You apply it; you never improve on it
+silently.
+
+Files next to this one:
+
+- `GUIDE.md`: the guide, sections `## 0.` to `## 14.`
+- `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
+- `templates/`: one file per kind of file you write, with `{{placeholders}}` (see `templates/README.md`)
+- `kit/`: files a **new** project copies on day one (see `kit/README.md`)
+
+## First, read the repo
+
+Before writing anything:
+
+1. Read the target repo's `CLAUDE.md`, `.claude/rules/` (if any) and build files
+   (`settings.gradle`, `build.gradle`, `gradle/libs.versions.toml`).
+2. Detect and note:
+   - package root (keep it: `com.acme.clinic` stays `com.acme.clinic`; `com.elioo.*` is only for new elioo code)
+   - single module or `shared/` + `services/`
+   - inbound style: `@RestController` or router + handler (`adapter/in/router`, `adapter/in/handler`)
+   - migrations: Liquibase (`db/changelog/`) or Flyway (`db/migration/V<n>__*.sql`)
+   - names the repo already uses (identity header, `RouteNames`, `ErrorCode` location)
+3. **The repo's written rules win** (CLAUDE.md, `.claude/rules`, build config). The guide fills
+   everything they do not cover. Whatever the repo already does structurally (package root,
+   routing style, migration tool, module shape) also wins. A Flyway repo gets a Flyway file,
+   never a Liquibase changeset. Unwritten habits in nearby code are not rules: follow the guide
+   in the code you write and mention the difference.
+
+## Reading one section
+
+Never load the whole guide for a small task. Find the section, then read only its range:
+
+```bash
+grep -n '^## ' GUIDE.md          # numbered headings with line numbers
+```
+
+Then Read `GUIDE.md` with `offset` = the heading's line and `limit` = up to the next heading.
+Each section is complete on its own and ends with `### Rules`, each rule badged
+**Enforced**, **Enforced (kit)** or **Convention**.
+
+## The four jobs
+
+| Job | Read these sections | Also |
+|---|---|---|
+| 1. New service or multi-module project | §0, §1, §2, §3, §9, §12 | copy `kit/` (only for a new project) |
+| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 | `templates/` |
+| 3. Change existing code | §0 and only the sections the change touches | |
+| 4. Review | the `### Rules` of every section the code touches | report, don't edit |
+
+For a review, report each finding with the rule it breaks (`§7: passing line logs
+e.getMessage()`), the file and line, and the fix. Change nothing unless asked.
+
+## Order of work for a slice (TDD)
+
+From GUIDE §13; each step starts from its template:
+
+1. Package tree (§4), leaving out folders the slice does not need.
+2. Domain class first, framework-free, rules as methods (`templates/main/domain/`).
+3. `*UseCase` in `application/port/in` with request/response DTOs.
+4. Failing service tests: both directions of every rule (`templates/test/...ServiceTest.java`). Run them; watch them fail.
+5. `*Service` until they pass: logs per §7, errors per §8.
+6. `*PersistencePort` in domain types.
+7. Persistence adapter, entity, repository, `{Name}Impl` fragment.
+8. Changeset + `include` (§10), or the next Flyway `V<n>__*.sql` in a Flyway repo.
+9. Controller (or router + handler in a functional repo) and its test.
+10. Integration test on real Postgres, every new constraint; a request in `rest.http`.
+11. Route registration wherever the system guards routes: say so if it is outside this repo.
+12. `./gradlew build`. If ArchUnit or Checkstyle refuses, the code moves, not the rule.
+
+## Logging, in one paragraph
+
+Log a lot, at the right level (§7). Every layer logs entry, success and failure; only the
+place that decides or catches logs above DEBUG. INFO for outcomes (`Vital sign recorded:
+id={}, patientId={}`), WARN where a request is rejected, ERROR with the exception last where a
+failure is caught (once), DEBUG for entries and for lines that pass an outcome along. A
+passing line logs `ErrorCodes.of(e)`, never `e.getMessage()`. Never log PHI, personal data in
+clear, tokens, header values or whole objects: log ids, mask with `PiiMasker` when you must.
+Every reactive chain keeps `doOnSuccess`/`doOnError`.
+
+## Proposals: where the line is
+
+The guide is what Tanvir has accepted, so:
+
+- Code the task touches is written or corrected to match the guide. That is applying, not improving.
+- A guide violation **outside** what the task touches is reported as a finding, not fixed.
+- Anything **beyond** the guide (a new rule, another pattern, a library, a new check) is
+  proposed and never applied.
+- "Make this better" means: fix guide violations in that code, and propose everything else.
+- A review reports; it fixes only when asked.
+
+To propose:
+
+1. Read `decisions.md` first. If the same change is **rejected**, do not propose it again and
+   do not apply it: say it was rejected, quote its reason and id (for example P8, masking
+   annotations such as `@Sensitive`: "log ids, never objects" instead). If it is already
+   **proposed**, point to that entry.
+2. Add an entry using the `## Next id` number, then bump that line. Fields: `Status: proposed`,
+   `Decided: -`, `Proposed:` today, `Evidence:` file and line, `Today:`, `Change:`, `Cost:`,
+   `Lean:`, `Guide section:`.
+3. Tell Tanvir in the reply: id, title, lean, in one or two lines.
+
+Proposals may come from any repo; they only ever change `decisions.md`. When Tanvir accepts
+one, the named guide section changes in the same commit and the rule gets `(accepted: P<n>)`.
+
+## Kit
+
+Copy `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
+`{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`. Never copy it over an existing
+repo's build or `core/`. The kit and templates are **unverified until `elioo-java-template`
+exists**: say so when you use them, and run `./gradlew build` before calling anything done.
+
+## Never
+
+- Never write the name of an employer platform into new code; new code is elioo
+  (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
+- Never `.block()` outside tests, `findById`/`findAll` on a repository, `BaseService` /
+  `BaseController` / `updateByFilter`, a `*Mapper` class, or a second exception handler.
+- Never claim a build passed without running it.
