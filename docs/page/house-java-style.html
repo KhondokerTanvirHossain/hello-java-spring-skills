@@ -260,11 +260,14 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
           <thead><tr><th>Rank</th><th>Source</th><th>What it decides</th><th>Status</th></tr></thead>
           <tbody>
             <tr><td class="mono">1</td><td><code>user-management</code><br><span class="muted">ARCHITECTURE_RULEBOOK.md, .claude/rules, ArchitectureTest, Checkstyle</span></td><td>Slice layout, naming, the one contract (ApiResponse, ErrorCode, AppException), persistence, Liquibase, PiiMasker, log levels, test style, build gates</td><td><span class="badge b-agr">Agreed</span></td></tr>
-            <tr><td class="mono">2</td><td><code>pin-service</code>, <code>program-management</code> (helloperson)</td><td>Only what rank 1 does not cover: the request/response web filter, MDC propagation, WireMock for outbound HTTP, the logback appenders</td><td><span class="badge b-agr">Agreed</span></td></tr>
+            <tr><td class="mono">2</td><td><code>pin-service</code>, <code>program-management</code></td><td>Only what rank 1 does not cover: the request/response web filter, MDC propagation, WireMock for outbound HTTP, the logback appenders</td><td><span class="badge b-agr">Agreed</span></td></tr>
             <tr><td class="mono">3</td><td><code>elioo-health</code> (elioo-llm, elioo-aws-*, elioo-gcp-*)</td><td>How a shared library module is built: real auto-configuration, properties, <code>java-library</code> + <code>maven-publish</code></td><td><span class="badge b-agr">Agreed</span></td></tr>
             <tr><td class="mono">4</td><td><code>sms-alert-v2</code></td><td>Only the layout idea: <code>shared/</code> split by concern, <code>services/</code> for deployables</td><td><span class="badge b-agr">Agreed</span></td></tr>
           </tbody>
         </table>
+      </div>
+      <div class="callout"><h4>Where the guide lives</h4>
+        <p class="muted">This page shows the guide; the source of truth is <code>hello-java-spring-skills/skills/elioo-java-style/GUIDE.md</code>, with verdicts in <code>decisions.md</code> beside it. The skill reads those files, never this page.</p>
       </div>
       <div class="callout"><h4>What changed from your older code</h4>
         <p class="muted">The guide is written for elioo: packages <code>com.elioo.*</code>, properties <code>elioo.*</code>, GitHub Actions and GitHub Packages. Gen 1 (pin-service, program-management) is no longer the default. These are retired: <code>BaseRouter</code>/<code>BaseHandler</code> (deleted as dead code), <code>ExceptionHandlerUtil(HttpStatus, msg)</code>, Gson <code>toString</code> with <code>@Sensitive</code>, logging whole objects at INFO, and <code>onErrorResume</code> for compensation. Their replacements are <code>@RestController</code>, <code>AppException(ErrorCode)</code>, <code>PiiMasker</code>, the levels table, and <code>Mono.usingWhen</code>.</p>
@@ -303,7 +306,7 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
             <li><span class="badge b-agr">Agreed</span><span>Package root is <code>com.elioo.shared.&lt;module&gt;</code>, separate from every service root.</span></li>
             <li><span class="badge b-agr">Agreed</span><span><code>java-library</code> plus <code>maven-publish</code>. Expose types other modules compile against with <code>api</code>; keep everything else <code>implementation</code>.</span></li>
             <li><span class="badge b-agr">Agreed</span><span>No business logic. A retry policy for one bank's API is a service's code, not shared code.</span></li>
-            <li><span class="badge b-pro">P5</span><span>Publish the shared starters so the core is no longer copied into each repo.</span></li>
+            <li><span class="badge b-agr">P5</span><span>Publish the shared starters so the core is no longer copied into each repo.</span></li>
           </ul>
         </div>
       </div>
@@ -517,7 +520,7 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
         <div class="code"><div class="bar"><span class="path">404 · RFC 7807 ProblemDetail in the envelope</span><button class="copy" data-copy="json-err">Copy</button></div><pre data-src="json-err" data-lang="json"></pre></div>
       </div>
       <p class="muted">Field names come from <code>core/response</code> (<code>ApiResponse</code>, <code>ApiMeta</code>, <code>ProblemDetail</code>); the values are illustrative.</p>
-      <div class="callout warn"><h4><span class="badge b-pro">P2</span> Error details carry ids, never personal data</h4><p>Today <code>ChamberService</code> throws <code>"User not found with username: " + username</code>, and <code>GlobalExceptionHandler</code> logs <code>ex.getMessage()</code>. A doctor's username is their mobile number, so it lands in the logs and can reach the response <code>detail</code>. The example slice throws <code>new AppException(ErrorCode.PATIENT_NOT_FOUND)</code> and logs the masked username itself.</p></div>
+      <div class="callout"><h4><span class="badge b-agr">P2</span> Error details carry ids, never personal data</h4><p>Today <code>ChamberService</code> throws <code>"User not found with username: " + username</code>, and <code>GlobalExceptionHandler</code> logs <code>ex.getMessage()</code>. A doctor's username is their mobile number, so it lands in the logs and can reach the response <code>detail</code>. The example slice throws <code>new AppException(ErrorCode.PATIENT_NOT_FOUND)</code> and logs the masked username itself.</p></div>
       <div class="callout"><h4>Compensation: <code>Mono.usingWhen</code>, not <code>onErrorResume</code></h4><p class="muted">When a step has an outside side effect (an identity-provider account, an uploaded file), undo it with <code>Mono.usingWhen</code>. <code>onErrorResume</code> does not run on cancellation, so a client that disconnects mid-request leaves an orphan. <code>DoctorRegistrationService</code> is the model. <span class="badge b-con">Convention</span></p></div>
     </section>
 
@@ -2562,10 +2565,10 @@ username: PT123456789</script>
       { n: ROOT + "/", d: "Root package. The application class, core/, then one package per feature slice. Sub-slices nest, e.g. persona/doctor/discovery.", r: [[E, "Package names are all lowercase with no separators (Checkstyle)."]], c: [
         { n: "HealthRecordApplication.java", d: "The @SpringBootApplication entry point. Nothing else lives here.", src: "App", lang: "java", r: [[C, "No @ComponentScan of other roots; shared modules auto-configure themselves."]] },
         { n: "core/", d: "Code every slice uses. Once a second service needs a piece of it, that piece moves to a shared/ starter (proposal P5).", r: [[C, "core/ holds no feature logic."]], c: [
-          { n: "adapter/in/web/GlobalExceptionHandler.java", d: "The one @RestControllerAdvice for the whole root package. Maps AppException and validation errors to RFC 7807 inside ApiResponse; logs WARN for 4xx and ERROR for 5xx.", src: "Handler", lang: "java", r: [[C, "Never add a second @RestControllerAdvice."], [P, "P9: log the stack trace once, where the error happened."]] },
+          { n: "adapter/in/web/GlobalExceptionHandler.java", d: "The one @RestControllerAdvice for the whole root package. Maps AppException and validation errors to RFC 7807 inside ApiResponse; logs WARN for 4xx and ERROR for 5xx.", src: "Handler", lang: "java", r: [[C, "Never add a second @RestControllerAdvice."], [A, "P9: the stack trace is logged once, where the error was caught; the handler logs status, code and path."]] },
           { n: "base/", d: "The CRUD spine: BaseDomain and BaseEntity markers, GenericRepository and BaseRepositoryCustomImpl (selectByCriteria, live-row scoping), DynamicCriteriaBuilder. BaseController is legacy.", r: [[A, "Every repository: GenericRepository + {Name}Impl. Reads via selectByCriteria/countByCriteria, never the inherited findAll() or findById(), which skip the deleted_at filter."], [A, "DynamicCriteriaBuilder checks filter keys on reads only. It is not called on the update path."], [A, "Never BaseService, BaseUseCase, BaseController or updateByFilter in a new slice. See §4 for the full table."], [A, "Target: SafeRepository<E> in shared/db-starter replaces all of this."]] },
           { n: "config/", d: "Spring wiring: HooksConfig (MDC across threads), WebClientConfig, HttpClientConfig, ModelMapperConfig, R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig.", src: "Hooks", lang: "java", r: [[C, "Transactions use TransactionalOperator via .as(transactionalOperator::transactional), never @Transactional."]] },
-          { n: "filters/", d: "IWebFilter: sets the timing headers, puts traceId/Method/Uri in the MDC, logs request and response. MDCKeys and HeaderNames enums.", src: "WebFilterNow", lang: "java", r: [[P, "P1: today it logs every header value, Authorization and username included."]] },
+          { n: "filters/", d: "IWebFilter: sets the timing headers, puts traceId/Method/Uri in the MDC, logs request and response. MDCKeys and HeaderNames enums.", src: "WebFilterNow", lang: "java", r: [[A, "P1: one request line and one response line, header names only, never values."]] },
           { n: "response/", d: "ApiResponse (the one envelope), ApiMeta (timestamp, requestId, version), ProblemDetail (RFC 7807), PaginationMeta.", src: "ApiResponse", lang: "java", r: [[E, "One envelope: ApiResponse.ok / created / error (ArchUnit)."]] },
           { n: "validation/", d: "ErrorCode (the one catalogue), constraint/ (@ValidBangladeshMobile, @ValidNationalId, @ValidBmdcNumber …), rules/, validator/.", src: "ErrorCode", lang: "java", r: [[E, "One error catalogue, each code carrying its HTTP status (ArchUnit)."], [C, "Reuse the custom constraints; never re-implement them."]] },
           { n: "util/PiiMasker.java", d: "The single place PII is masked for logs: mobile, username, email, name.", src: "PiiMasker", lang: "java", r: [[C, "No local mask helpers. Response masking is separate and stays as it is."]] },
@@ -2575,7 +2578,7 @@ username: PT123456789</script>
           { n: "featureflag/", d: "A small hexagonal slice of its own: port/in FeatureStrategy, port/out client port, adapter/out/api to the FF4j service.", r: [[C, "Wrap a flagged path in the strategy; never read the flag service directly from a slice."]] }
         ] },
         { n: "patient/", d: "Another slice. VitalSignService reaches it only through PatientUseCase.", r: [[C, "Call its *UseCase, never its service, adapter, entity or repository."]] },
-        { n: "devicesync/adapter/out/api/", d: "How outbound HTTP looks: {X}ClientAdapter implements a *ClientPort; client/ holds the WebClient calls, dto/ the wire shapes with toDomain().", src: "ClientAdapter", lang: "java", r: [[P, "P6: timeout plus Resilience4j circuit breaker on every outbound call."], [C, "Tests stub the remote service with WireMock."]] },
+        { n: "devicesync/adapter/out/api/", d: "How outbound HTTP looks: {X}ClientAdapter implements a *ClientPort; client/ holds the WebClient calls, dto/ the wire shapes with toDomain().", src: "ClientAdapter", lang: "java", r: [[A, "P6: timeout plus Resilience4j circuit breaker on every outbound call."], [C, "Tests stub the remote service with WireMock."]] },
         { n: "vitalsign/", d: "The example slice. One package per feature, hexagonal inside. Leave out any folder it does not need.", r: [[E, "Layer and suffix placement checked by ArchitectureTest."]], c: [
           { n: "domain/", d: "Framework-free model and its rules. Lombok is fine; Spring, Jakarta, R2DBC and ModelMapper are not.", r: [[E, "domain depends on no framework or adapter type."]], c: [
             { n: "VitalSign.java", d: "The reading, with the business rule as a method (hasValidValueShape). No suffix.", src: "VitalSign", lang: "java", r: [[E, "Framework-free."], [C, "Business rules live here or in the service, never in the controller or adapter."]] },
@@ -2605,7 +2608,7 @@ username: PT123456789</script>
       ] },
       { n: "src/test/java/com/elioo/healthrecord/", d: "Mirrors the main package tree. Unit tests next to their class's package; integration tests under integration/.", c: [
         { n: "ArchitectureTest.java", d: "ArchUnit rules for layers and suffix placement.", src: "ArchTest", lang: "java", r: [[E, "Runs in every build."]] },
-        { n: "integration/AbstractIntegrationTest.java", d: "Singleton Postgres container, WebTestClient, DatabaseClient, mock configs for the identity provider and other outside services.", src: "AbstractIT", lang: "java", r: [[P, "P7: clean the tables found in information_schema, not a hand-written list."]] },
+        { n: "integration/AbstractIntegrationTest.java", d: "Singleton Postgres container, WebTestClient, DatabaseClient, mock configs for the identity provider and other outside services.", src: "AbstractIT", lang: "java", r: [[A, "P7: clean the tables found in information_schema, not a hand-written list."]] },
         { n: "integration/vitalsign/VitalSignApiIntegrationTest.java", d: "End to end on real Postgres: status, envelope, the row in the table, and the CHECK constraint on its own.", src: "IT", lang: "java", r: [[C, "Every path with a database constraint is tested here, not only with mocks."]] },
         { n: "vitalsign/application/service/VitalSignServiceTest.java", d: "Mockito unit test: one @Nested class per method, both directions of each rule, verify(port, never()) on rejections.", src: "ServiceTest", lang: "java", r: [[C, "StepVerifier for every Mono and Flux."]] },
         { n: "vitalsign/adapter/in/controller/VitalSignControllerTest.java", d: "Controller with a mocked use case: status code, envelope, errors passed through untouched.", src: "ControllerTest", lang: "java", r: [[C, "// Given and // When & Then comments mark the parts."]] }
@@ -2855,7 +2858,23 @@ username: PT123456789</script>
     { id: "P12", title: "ErrorCode becomes an interface in shared core-commons", where: "Needed once core/ moves into shared starters (P5)",
       now: "Each service has one concrete ErrorCode enum, which shared code cannot extend.",
       change: "core-commons declares interface ErrorCode { name(); getHttpStatus(); getMessage(); }. AppException takes it; each service keeps its own enum. The handler's base package and the problem URL become properties.",
-      cost: "A rename per service when it adopts the starter.", lean: "Accept. Agreed in chat." }
+      cost: "A rename per service when it adopts the starter.", lean: "Accept. Agreed in chat." },
+    { id: "P13", title: "Liquibase files use formatted SQL headers", where: "Every changeset file under db/changelog/",
+      now: "Plain SQL files included from db.changelog-master.yaml: Liquibase derives the id and author from the path, and nothing records a rollback.",
+      change: "Each new file starts with --liquibase formatted sql and --changeset elioo:<yyyymmdd>-<slug>, and ends each change with a --rollback line.",
+      cost: "Three header lines per file; existing files stay as they are.", lean: "Accept. The id and the rollback live next to the SQL they describe." },
+    { id: "P14", title: "ArchitectureTest bans findById/findAll outside core.base", where: "No source repo has the rule; BasePersistenceAdapter.getById used findById and returned deleted rows",
+      now: "The kit's GenericRepository no longer exposes findById/findAll, but repos that keep R2dbcRepository rely on review alone.",
+      change: "An ArchUnit rule: no class outside ..core.base.. calls findById, findAll or deleteById on a Spring Data repository.",
+      cost: "One rule; existing callers fail the build until they move to findLiveById or selectByCriteria.", lean: "Accept for repos that keep R2dbcRepository; redundant with the kit's GenericRepository." },
+    { id: "P15", title: "HooksConfig restores the MDC on every signal, not only on subscribe", where: "core/config/HooksConfig.java (user-management, lines 27-46)",
+      now: "The MDC is set in onSubscribe only; a doOnSuccess or doOnError line that runs on another thread can print without traceId.",
+      change: "Set the MDC from the context map in onNext, onError and onComplete too, or move to Reactor's automatic context propagation.",
+      cost: "A map copy per signal, or one dependency and a property.", lean: "Accept after measuring: missing trace ids on outcome lines defeat the logging rules." },
+    { id: "P16", title: "Services that check time take an injected Clock", where: "Behaviour test 1: a dose 'taken at most 5 minutes in the future' rule",
+      now: "Services call Instant.now() directly, so the exact boundary of a time rule can be tested only in the database CHECK.",
+      change: "A Clock bean in core/config; time-checking services inject it and call Instant.now(clock); unit tests pass Clock.fixed(...).",
+      cost: "One bean and a constructor parameter per time-checking service.", lean: "Accept. Both directions of a time rule become testable at the boundary." }
   ];
   const verdicts = {};
   let db = null;
