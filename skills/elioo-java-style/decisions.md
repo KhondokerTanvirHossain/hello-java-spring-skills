@@ -191,7 +191,7 @@ Status: accepted
 Decided: 2026-11-18
 Evidence: needed once `core/` moves into shared starters (P5).
 Today: each service has one concrete `ErrorCode` enum, which shared code cannot extend.
-Change: core-commons declares `interface ErrorCode { String name(); HttpStatus getHttpStatus();
+Change: core-commons declares `interface ErrorCode { String name(); int getHttpStatus();
 String getMessage(); }`. `AppException` takes it; each service keeps its own enum. The
 handler's base package and the problem URL become properties.
 Cost: a rename per service when it adopts the starter.
