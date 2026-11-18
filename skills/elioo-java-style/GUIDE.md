@@ -1552,16 +1552,338 @@ Templates: `templates/resources/db/changelog/create-{{table-kebab}}-table.sql`,
 
 ## 11. Tests
 
-_Written in a later task._
+Mocks for logic, real Postgres for anything with a constraint. Tests are written first
+(§13).
+
+### Kinds of test
+
+| Kind | Where | Tools | Runs in |
+|---|---|---|---|
+| Unit: service | `src/test/java/<root>/<slice>/application/service/*ServiceTest` | `MockitoExtension`, `@Mock` ports, `@InjectMocks`, StepVerifier, AssertJ, `ArgumentCaptor` | `./gradlew test` (no Docker) |
+| Unit: controller | `src/test/java/<root>/<slice>/adapter/in/controller/*ControllerTest` | Mocked use case; asserts status and envelope | `test` |
+| Architecture | `src/test/java/<root>/ArchitectureTest` | ArchUnit: layers, suffix → package | `test` |
+| Integration | `src/integrationTest/java/<root>/integration/<slice>/*ApiIntegrationTest` | `AbstractIntegrationTest`: one Postgres container for the whole run, `WebTestClient`, `DatabaseClient` | `integrationTest`, part of `check` (needs Docker) |
+| Schema | `src/integrationTest/java/<root>/integration/LiquibaseMigrationTest` | Applies the changelog to an empty Postgres, asserts the schema, applies it again as a no-op | `integrationTest` |
+| Outbound HTTP | integration tests | WireMock on a dynamic port; base URL injected with `@DynamicPropertySource`; stubs in `*WireMockStubs` | `integrationTest` |
+| Paid or real cloud APIs | anywhere | `@EnabledIfEnvironmentVariable(named = "RUN_EXTERNAL_TESTS", matches = "true")` | by hand only |
+
+### Shape of every test class
+
+- `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
+  test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
+- Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
+  builder helpers.
+- Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- Unhappy paths assert the `ErrorCode` and `verify(port, never())` on what must not happen.
+- `ArgumentCaptor` checks what the service passed to a port.
+- `// Given`, `// When & Then` comments mark the parts when a test has more than a few lines.
+- Never mutate a mock's argument inside `thenAnswer`; build a new object.
+
+```java
+@ExtendWith(MockitoExtension.class)
+@DisplayName("VitalSignService")
+class VitalSignServiceTest {
+
+    private static final String IDENTITY = "PT123456789";
+    private static final String PATIENT_ID = "patient-1";
+
+    @Mock private PatientUseCase patientUseCase;
+    @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @InjectMocks private VitalSignService service;
+
+    private void stubPatientResolves() {
+        when(patientUseCase.findByIdentity(IDENTITY))
+                .thenReturn(Mono.just(Patient.builder().id(PATIENT_ID).build()));
+    }
+
+    @Nested
+    @DisplayName("recordOwn()")
+    class RecordOwn {
+
+        // Both directions of the shape rule, written before the code:
+        @Test
+        @DisplayName("rejects blood pressure without a diastolic value")
+        void rejectsBloodPressureWithOneValue() {
+            stubPatientResolves();
+
+            StepVerifier.create(service.recordOwn(IDENTITY, request(VitalType.BLOOD_PRESSURE, "120", null)))
+                    .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
+                    .verify();
+
+            verify(vitalSignPersistencePort, never()).create(any());
+        }
+
+        @Test
+        @DisplayName("persists blood pressure with both values, the patient FK and its unit")
+        void persistsBloodPressure() { … }
+
+        @Test
+        @DisplayName("rejects a pulse that carries a second value")
+        void rejectsPulseWithTwoValues() { … }
+
+        @Test
+        @DisplayName("errors PATIENT_NOT_FOUND and never touches the port when the patient is unknown")
+        void unknownPatient() { … }
+    }
+}
+```
+
+Templates: `templates/test/application/service/{{Feature}}ServiceTest.java`,
+`templates/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
+
+### Integration tests
+
+`AbstractIntegrationTest` (kit) is the base of every integration test:
+
+- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `@AutoConfigureWebTestClient`,
+  `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
+  services (identity provider, notification sender).
+- One `PostgreSQLContainer` started once in a static block and shared by every subclass
+  (singleton), wired in with `@DynamicPropertySource` for both R2DBC and Liquibase.
+- `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
+  asserts the list is not empty, and truncates them all with `CASCADE`. A table added by a
+  later changeset is cleaned without anyone remembering it, and an empty list fails instead
+  of passing vacuously.
+
+```java
+@BeforeEach
+void cleanDatabase() {
+    List<String> tables = databaseClient.sql("""
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'health_record' AND table_type = 'BASE TABLE'
+              AND table_name NOT LIKE 'databasechangelog%'
+            """)
+            .map(row -> row.get("table_name", String.class))
+            .all().collectList().block();
+    assertThat(tables).as("tables to clean").isNotEmpty();
+    databaseClient.sql("TRUNCATE " + String.join(", ",
+            tables.stream().map(t -> "health_record." + t).toList()) + " CASCADE").then().block();
+}
+```
+
+An integration test checks the status, the envelope, the row in the table, and every
+database constraint on its own (insert past the service and assert the constraint's name in
+the error):
+
+```java
+@Test
+@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
+void databaseRefusesWrongShape() {
+    String patientId = givenPatient("PT123456789");
+
+    StepVerifier.create(databaseClient.sql("""
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
+                    VALUES ('x', :p, 'PULSE', 72, 1, 'bpm', now())
+                    """)
+                    .bind("p", patientId)
+                    .then())
+            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_shape_chk"))
+            .verify();
+}
+```
+
+Template: `templates/integrationTest/{{Feature}}ApiIntegrationTest.java`.
+Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/`.
+
+### Guards that must fail for the right reason
+
+- **A regression test is replayed against the old code** before it counts. It must fail
+  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
+  but was: …`), not a `NullPointerException` in the test's own setup.
+- **For a rule with two directions** (accept X, still reject Y), write both tests before the
+  implementation. A one-directional fix passes the safe case and hides the dangerous one.
+- **A path with a database constraint is tested on real Postgres**, never only with a mock:
+  a mock cannot fail the way the database fails.
+- **A check derived from the system** (tables from `information_schema`) guards itself
+  against an empty result.
+- **Match the field, not the document**: assert on `$.error.code`, not on a substring of the
+  whole body.
+
+### Rules
+
+- **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
+- **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
+- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
+- **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
+- **Enforced** `ArchitectureTest` runs in every build.
+- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
+- **Convention** Every database constraint is exercised against real Postgres in an integration test.
+- **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
+- **Convention** A regression test is replayed against the old code and its failure names the bug.
 
 ## 12. Build and ship
 
-_Written in a later task._
+`./gradlew build` runs every gate. CI runs the same command.
+
+### Gates
+
+| Gate | What it checks | Config |
+|---|---|---|
+| Tests | Unit tests (`test`) and Testcontainers tests (`integrationTest`, needs Docker) | `tasks.named('test')`, `testing.suites` (§2) |
+| Spotless | Import order (`java`, `javax`, `jakarta`, `org`, `com`, others), unused imports, trailing whitespace, final newline, 4-space indent | `spotless { java { … } }` (kit `gradle/spotless.gradle`) |
+| Checkstyle | No `.block()` in main code, lowercase packages, file ≤ 900 lines, method ≤ 120, parameters ≤ 13 (limits only go down) | `config/checkstyle/checkstyle.xml` |
+| ArchUnit | Layers and which suffix lives in which package | `ArchitectureTest` |
+| JaCoCo | Floor of 70% line / 50% branch, raised over time | `jacocoTestCoverageVerification` |
+| SonarQube | Quality gate; CI waits for it | `sonar.qualitygate.wait=true` |
+
+`./gradlew spotlessApply` fixes formatting. If ArchUnit or Checkstyle refuses, the code
+moves, not the rule.
+
+### Dockerfile
+
+Two stages: Gradle builds the jar, then an unpacked, layered copy runs on
+`eclipse-temurin:21-jre` with `/var/log/elioo/` created. No secrets or env files in the image.
+
+```dockerfile
+FROM gradle:8.12.1-jdk21 AS builder
+WORKDIR /workspace
+COPY . .
+RUN --mount=type=cache,target=/root/.gradle gradle :services:health-record:bootJar -x test
+RUN mkdir -p build/dependency && (cd build/dependency; jar -xf /workspace/services/health-record/build/libs/health-record.jar)
+
+FROM eclipse-temurin:21-jre
+WORKDIR /workspace
+RUN mkdir -p /var/log/elioo/
+ARG DEPENDENCY=/workspace/build/dependency
+COPY --from=builder ${DEPENDENCY}/BOOT-INF/lib app/lib
+COPY --from=builder ${DEPENDENCY}/META-INF app/META-INF
+COPY --from=builder ${DEPENDENCY}/BOOT-INF/classes app
+ENTRYPOINT ["java", "-cp", "app:app/lib/*", "com.elioo.healthrecord.HealthRecordApplication"]
+```
+
+### GitHub Actions
+
+`.github/workflows/ci-cd.yml`: on every push, `./gradlew clean check` (Docker is available,
+so Testcontainers works); on `main`, the Sonar gate, then the image to GHCR tagged with the
+commit SHA; one deploy at a time.
+
+```yaml
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false        # one deploy at a time
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew clean check
+      - run: ./gradlew sonar -Dsonar.qualitygate.wait=true
+        if: github.ref == 'refs/heads/main'
+        env: { SONAR_TOKEN: '${{ secrets.SONAR_TOKEN }}' }
+  image:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions: { contents: read, packages: write }
+    # docker login ghcr.io, build, push ghcr.io/<repo>:<sha>
+```
+
+Kit: `kit/.github/workflows/ci-cd.yml`, `kit/Dockerfile`.
+
+### Configuration
+
+- `application.properties` holds shared defaults; every secret, URL and credential comes
+  from an environment variable (`${DB_PASSWORD}`); nothing secret is committed.
+- Profiles: `local`, `dev`, `staging`, `prod` (`application-<profile>.properties`), chosen
+  by `SPRING_PROFILES_ACTIVE`.
+- R2DBC for the app and JDBC for Liquibase, both from the environment.
+- Log levels per package from the environment (§7).
+
+```properties
+spring.application.name=health-record
+spring.profiles.active=${SPRING_PROFILES_ACTIVE:local}
+spring.r2dbc.url=${DB_R2DBC_URL}
+spring.r2dbc.username=${DB_USERNAME}
+spring.r2dbc.password=${DB_PASSWORD}
+spring.liquibase.url=${DB_JDBC_URL}
+spring.liquibase.user=${DB_USERNAME}
+spring.liquibase.password=${DB_PASSWORD}
+spring.liquibase.change-log=classpath:db/changelog/db.changelog-master.yaml
+logging.level.root=INFO
+logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
+```
+
+Kit: `kit/src/main/resources/application.properties`.
+
+### rest.http
+
+Every endpoint gets one hand-run request in `rest.http` at the service root, with the
+identity header set by hand for local runs:
+
+```http
+### Record a blood pressure reading (local: set the identity header yourself)
+POST http://localhost:8080/api/v2/health-record/patient/vitals
+Content-Type: application/json
+x-identity: PT123456789
+Trace-Id: local-{{$uuid}}
+
+{ "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }
+```
+
+### Rules
+
+- **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
+- **Enforced** Checkstyle: no `.block()` in main code, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down.
+- **Enforced** ArchUnit `ArchitectureTest` runs in every build.
+- **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
+- **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
+- **Convention** Two-stage layered Dockerfile on `eclipse-temurin:21-jre`; no secrets in the image.
+- **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
+- **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
+- **Convention** Every endpoint has a request in `rest.http`.
 
 ## 13. Adding a slice
 
-_Written in a later task._
+TDD order. Each step names the template it starts from (`templates/`) and the section with
+its rules.
+
+1. Create the package tree (§4), leaving out folders the slice does not need.
+2. Write the domain class first, framework-free, with its business rules as methods
+   (`main/domain/{{Feature}}.java`, `{{Feature}}Type.java`; §5).
+3. Add `{{Feature}}UseCase` in `application/port/in`, with the request and response DTOs
+   beside it (`…/port/in/…`; §4, §6).
+4. Write failing tests for the service: both directions of every rule
+   (`test/application/service/{{Feature}}ServiceTest.java`; §11). Run them and watch them fail.
+5. Make `{{Feature}}Service` implement the use case, with logs per §7 and errors per §8, until
+   the tests pass.
+6. Add `{{Feature}}PersistencePort` in domain types (§9).
+7. Add the persistence adapter, entity, repository and its `{Name}Impl` fragment (§9).
+8. Add the Liquibase changeset as a new file plus an `include` (§10); in a Flyway repo, the
+   next `V<n>__<description>.sql`.
+9. Add `{{Feature}}Controller` returning `ApiResponse<…ResponseDto>` (§6), with its
+   controller test (§11); in a functional repo, the router and handler.
+10. Add the integration test against real Postgres, including every new constraint (§11),
+    and a request in `rest.http` (§12).
+11. Register a new protected route wherever the system guards routes (the edge's route
+    permissions, the identity provider's roles). Each is its own explicit step; say so if it
+    cannot be done from this repo.
+12. Run `./gradlew build`. If ArchUnit or Checkstyle refuses, the code moves, not the rule.
+
+### Rules
+
+- **Convention** A slice is built in this order, tests before the code they test (TDD).
+- **Convention** A step the repo does not need is skipped and said so; a step that cannot be done from the repo (route registration elsewhere) is reported, not dropped silently.
+- **Enforced** Step 12, `./gradlew build`, runs every gate in §12.
 
 ## 14. Decisions
 
-_Written in a later task._
+`decisions.md`, next to this file, records every proposed improvement and Tanvir's verdict:
+P1–P7 and P9–P12 accepted, P8 rejected, P13 proposed.
+
+- The guide holds only what Tanvir has accepted. A rule that came from a proposal says
+  `(accepted: P<n>)`.
+- Something better than the guide is **proposed, never applied**: a new entry in
+  `decisions.md` with status `proposed`, evidence, change, cost and a lean, and a line in the
+  reply.
+- Code the task touches is brought in line with the guide; a violation outside the task is
+  reported, not fixed; a review reports and fixes only when asked.
+- A **rejected** proposal is never proposed again. Before proposing, read `decisions.md`.
+- When a proposal is accepted, the section it names changes in the same commit and the entry
+  records the date.
