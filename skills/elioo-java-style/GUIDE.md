@@ -1130,6 +1130,9 @@ One `GlobalExceptionHandler` (`@RestControllerAdvice` for the root package) in
 Validation), `ConstraintViolationException`, `ServerWebInputException`, and a last-resort
 `Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
 path, never the message and never the stack trace (the cause was logged where it was caught).
+The one exception is the last-resort `Exception` handler: an exception that reaches it was
+caught and logged nowhere, so it logs ERROR with the exception there; the fix is to catch it
+where it starts.
 
 ```java
 @ExceptionHandler(AppException.class)
@@ -1229,7 +1232,7 @@ return Mono.usingWhen(
 - **Enforced** One `ErrorCode` catalogue in `core.validation`, each code with its HTTP status (ArchitectureTest).
 - **Convention** Error codes are UPPER_SNAKE_CASE with a domain prefix; messages hold no personal data.
 - **Convention** One `GlobalExceptionHandler` per root package; never a second `@RestControllerAdvice`.
-- **Convention** The handler logs WARN (4xx) or ERROR (5xx) with status, code and path; no message, no stack trace. (accepted: P9)
+- **Convention** The handler logs WARN (4xx) or ERROR (5xx) with status, code and path; no message, no stack trace; only the last-resort handler logs the stack of an exception nothing caught. (accepted: P9)
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are RFC 7807 `ProblemDetail` inside it.
 - **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
@@ -1725,7 +1728,7 @@ Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/`.
 |---|---|---|
 | Tests | Unit tests (`test`) and Testcontainers tests (`integrationTest`, needs Docker) | `tasks.named('test')`, `testing.suites` (§2) |
 | Spotless | Import order (`java`, `javax`, `jakarta`, `org`, `com`, others), unused imports, trailing whitespace, final newline, 4-space indent | `spotless { java { … } }` (kit `gradle/spotless.gradle`) |
-| Checkstyle | No `.block()` in main code, lowercase packages, file ≤ 900 lines, method ≤ 120, parameters ≤ 13 (limits only go down) | `config/checkstyle/checkstyle.xml` |
+| Checkstyle | No `.block()` in main code, no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, file ≤ 900 lines, method ≤ 120, parameters ≤ 13 (limits only go down); off for test sources | `config/checkstyle/checkstyle.xml` |
 | ArchUnit | Layers and which suffix lives in which package | `ArchitectureTest` |
 | JaCoCo | Floor of 70% line / 50% branch, raised over time | `jacocoTestCoverageVerification` |
 | SonarQube | Quality gate; CI waits for it | `sonar.qualitygate.wait=true` |
@@ -1830,7 +1833,7 @@ Trace-Id: local-{{$uuid}}
 ### Rules
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
-- **Enforced** Checkstyle: no `.block()` in main code, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down.
+- **Enforced** Checkstyle: no `.block()` in main code, no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down.
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
@@ -1875,7 +1878,7 @@ its rules.
 ## 14. Decisions
 
 `decisions.md`, next to this file, records every proposed improvement and Tanvir's verdict:
-P1–P7 and P9–P12 accepted, P8 rejected, P13 proposed.
+P1–P7 and P9–P12 accepted, P8 rejected, P13–P15 proposed.
 
 - The guide holds only what Tanvir has accepted. A rule that came from a proposal says
   `(accepted: P<n>)`.

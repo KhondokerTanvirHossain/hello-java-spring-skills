@@ -1,0 +1,33 @@
+# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
+# Versions are the ones the source repos use today; bump them here only.
+[versions]
+spring-boot                 = "3.4.2"
+spring-dependency-management = "1.1.7"
+spotless                    = "6.25.0"
+sonarqube                   = "5.1.0.4882"
+checkstyle                  = "10.12.4"
+testcontainers              = "2.0.3"
+modelmapper                 = "3.2.2"
+springdoc                   = "2.8.4"
+archunit                    = "1.3.0"
+wiremock                    = "3.3.1"
+logstash                    = "7.4"
+resilience4j                = "2.2.0"
+
+[libraries]
+modelmapper                 = { module = "org.modelmapper:modelmapper",                         version.ref = "modelmapper" }
+springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
+resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
+logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
+testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
+testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
+testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
+archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
+wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
+
+[plugins]
+spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
+spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
+spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
+sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }

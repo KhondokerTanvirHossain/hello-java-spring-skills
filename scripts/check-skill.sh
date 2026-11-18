@@ -240,13 +240,13 @@ check_skill() {
 # --- hygiene -----------------------------------------------------------------
 # Examples must not teach leaks or unsafe reads. Scans .java files only (READMEs
 # may name the forbidden forms). getMessage() is banned outright, not only on
-# one-line log calls, so a call split over lines cannot slip past; the two
-# exception classes are the only places that may touch a message.
+# one-line log calls, so a call split over lines cannot slip past. The only
+# allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
   local before=$FAILS dirs=() hits
   for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
-  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | grep -vE '/(AppException|ErrorCodes)\.java:')
+  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | sed -E 's/[Ee]rrorCode\.getMessage\(\)//g' | grep -F 'getMessage()')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "getMessage(): $h"; done <<< "$hits"
   hits=$(grep -rnE --include='*.java' 'getHeaders\(\)[,)]' "${dirs[@]}")
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "header values passed whole: $h"; done <<< "$hits"

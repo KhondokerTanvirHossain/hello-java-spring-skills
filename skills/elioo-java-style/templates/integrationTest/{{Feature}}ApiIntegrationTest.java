@@ -2,6 +2,8 @@ package {{root}}.integration.{{feature}};
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.UUID;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -19,7 +21,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
 
     /** FILL: insert the owning {{owner}} row the way the {{owner}} slice stores it; return its id. */
     private String given{{Owner}}(String identity) {
-        String id = java.util.UUID.randomUUID().toString();
+        String id = UUID.randomUUID().toString();
         databaseClient.sql("INSERT INTO {{schema}}.{{owner_table}} (id) VALUES (:id)")
                 .bind("id", id)
                 .then()

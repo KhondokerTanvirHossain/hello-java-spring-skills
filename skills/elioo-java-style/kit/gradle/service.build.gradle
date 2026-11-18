@@ -1,0 +1,55 @@
+// services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
+plugins {
+    id 'org.springframework.boot'
+}
+
+bootJar {
+    archiveFileName = '{{service}}.jar'
+}
+
+dependencies {
+    // Shared starters, once they exist (GUIDE §3). Until then the service has core/ from the kit.
+    // implementation project(':shared:web-starter')
+    // implementation project(':shared:observability-starter')
+    // implementation project(':shared:db-starter')
+
+    implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
+    implementation 'io.micrometer:micrometer-tracing-bridge-brave'
+    implementation 'org.liquibase:liquibase-core'
+    implementation libs.modelmapper
+    implementation libs.springdoc.webflux
+    implementation libs.resilience4j.reactor
+    implementation libs.resilience4j.circuitbreaker
+    implementation libs.logstash.encoder
+    runtimeOnly 'org.postgresql:r2dbc-postgresql'
+    runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
+
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation libs.archunit
+}
+
+apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}

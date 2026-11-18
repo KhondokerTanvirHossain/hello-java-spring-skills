@@ -1,0 +1,36 @@
+// The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
+// `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+testing {
+    suites {
+        test {
+            useJUnitJupiter()
+        }
+        integrationTest(JvmTestSuite) {
+            dependencies {
+                implementation project()
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'io.projectreactor:reactor-test'
+                implementation 'org.liquibase:liquibase-core'
+                implementation 'org.postgresql:postgresql'
+                implementation libs.testcontainers.postgres
+                implementation libs.testcontainers.junit
+                implementation libs.testcontainers.r2dbc
+                implementation libs.wiremock
+                compileOnly 'org.projectlombok:lombok'
+                annotationProcessor 'org.projectlombok:lombok'
+            }
+            targets {
+                all {
+                    testTask.configure {
+                        shouldRunAfter(test)
+                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn testing.suites.integrationTest   // never removed from check
+}

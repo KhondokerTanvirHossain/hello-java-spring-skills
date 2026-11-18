@@ -1,0 +1,41 @@
+package {{root}}.core.validation;
+
+import lombok.Getter;
+
+/**
+ * The single error-code catalogue for this service (GUIDE §8).
+ *
+ * <p>Each constant carries its own HTTP status and default message. UPPER_SNAKE_CASE,
+ * domain-prefixed for domain errors ({@code PATIENT_NOT_FOUND}). Never personal data or PHI in
+ * a message. When this service adopts a shared core-commons, this becomes an enum implementing
+ * the shared {@code ErrorCode} interface (GUIDE §3, P12).
+ */
+@Getter
+public enum ErrorCode {
+
+    // Request shape
+    FIELD_REQUIRED(400, "Field is required"),
+    FIELD_INVALID(400, "Field has invalid value"),
+    REQUEST_INVALID(400, "Request could not be read"),
+
+    // Access
+    AUTH_FORBIDDEN(403, "Access denied"),
+
+    // Generic lookups; prefer a domain-prefixed code such as PATIENT_NOT_FOUND
+    NOT_FOUND(404, "Resource not found"),
+
+    // Domain codes go here, one block per slice
+
+    // Infrastructure
+    DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+    DATABASE_ERROR(500, "Database operation failed"),
+    INTERNAL_ERROR(500, "Unexpected error");
+
+    private final int httpStatus;
+    private final String message;
+
+    ErrorCode(int httpStatus, String message) {
+        this.httpStatus = httpStatus;
+        this.message = message;
+    }
+}

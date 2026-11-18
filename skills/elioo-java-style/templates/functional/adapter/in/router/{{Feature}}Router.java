@@ -8,15 +8,14 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springdoc.core.annotations.RouterOperation;
+import org.springdoc.core.annotations.RouterOperations;
 
 import {{root}}.core.constant.RouteNames;
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{feature}}.adapter.in.handler.{{Feature}}Handler;
-
-import org.springdoc.core.annotations.RouterOperation;
-import org.springdoc.core.annotations.RouterOperations;
 
 /**
  * Routes for {{Feature}} in a functional repo (GUIDE §6). Only where the repo already routes

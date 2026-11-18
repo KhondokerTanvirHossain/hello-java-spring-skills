@@ -214,4 +214,36 @@ file).
 Lean: accept. The id and rollback live next to the SQL they describe.
 Guide section: 10
 
-## Next id: P14
+## P14 ArchitectureTest bans findById/findAll outside core.base
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-19
+Evidence: the source repos' ArchitectureTest has no rule for it; user-management's
+`BasePersistenceAdapter.getById` used `findById` and returned soft-deleted rows.
+Today: the kit's `GenericRepository` no longer exposes `findById`/`findAll`, but a repo whose
+repositories still extend `R2dbcRepository` relies on review alone.
+Change: an ArchUnit rule: no class outside `..core.base..` calls `findById`, `findAll` or
+`deleteById` on a Spring Data repository.
+Cost: one rule; existing callers fail the build until they move to `findLiveById` or
+`selectByCriteria`.
+Lean: accept for repos that keep `R2dbcRepository`; redundant with the kit's
+`GenericRepository`.
+Guide section: 9
+
+## P15 HooksConfig restores the MDC on every signal, not only on subscribe
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-19
+Evidence: user-management `core/config/HooksConfig.java:27-46` sets the MDC in `onSubscribe`
+only; `onNext`, `onError` and `onComplete` pass straight through.
+Today: a `doOnSuccess`/`doOnError` log line that runs on a different thread from the
+subscription can print without `traceId`.
+Change: set the MDC from the context map in `onNext`, `onError` and `onComplete` too (or move
+to Reactor's automatic context propagation with Micrometer's context-propagation library).
+Cost: a map copy per signal, or one dependency and a property.
+Lean: accept after measuring: missing trace ids on outcome lines defeat the logging rules.
+Guide section: 7
+
+## Next id: P16
