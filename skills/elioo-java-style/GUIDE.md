@@ -1236,11 +1236,319 @@ return Mono.usingWhen(
 
 ## 9. Persistence
 
-_Written in a later task._
+R2DBC on PostgreSQL. Reads are live-row only, writes go by id, and the database is reached
+only from `adapter/out/persistence`.
+
+### The base layer: what to build on
+
+| Piece | Rule | Why |
+|---|---|---|
+| `GenericRepository<E>` + `{Name}Impl extends BaseRepositoryCustomImpl<E>` | Always, for every repository | Reads, counts and paging are scoped to live rows in one place |
+| `selectByCriteria` / `countByCriteria` / `findLiveById` | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
+| `update(id, fields)` | Partial updates by id | Every key is resolved through the entity mapping; unknown keys are rejected; deleted rows are not touched |
+| `DynamicCriteriaBuilder` | Filters that come from a request | Rejects field names the entity does not declare |
+| A narrow, slice-specific port + hand-written adapter | Always | The port says what the slice does, nothing more |
+| `BasePersistenceAdapter` / `BasePersistencePort` | Not in the kit. In an existing repo that has them: only for plain lookup tables | They expose a dozen operations, and their id lookup returned deleted rows |
+| `BaseService` / `BaseUseCase` / `BaseController` | Never in a new slice | Business rules hidden in inherited hooks; generic endpoints with no authorisation |
+| `updateByFilter` | Never; removed | Filter keys reached the SQL text unchecked, it updated deleted rows, and it was a mass update over HTTP |
+| `SafeRepository<E>` (in `shared/db-starter`) | The target that replaces the rows above; built and proven first in a separate project | Unsafe methods are not in its API at all; allow-listed fields; live rows only; audit columns from context; a batch loader against N+1; statement-count tests |
+
+Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer:
+
+```java
+// core/base/GenericRepository.java: no findById, no findAll, no deleteById in the API
+@NoRepositoryBean
+public interface GenericRepository<T extends BaseEntity>
+        extends Repository<T, String>, GenericRepositoryCustom<T> {
+
+    <S extends T> Mono<S> save(S entity);
+}
+
+// core/base/GenericRepositoryCustom.java
+public interface GenericRepositoryCustom<T> {
+    Mono<T> findLiveById(String id);
+    Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
+    Flux<T> selectByCriteria(Criteria criteria);
+    Mono<Long> countByCriteria(Criteria criteria);
+    Mono<T> update(String id, Map<String, Object> fields);
+}
+```
+
+`GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
+the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
+extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
+Deleting is soft: `update(id, Map.of("deletedAt", now, "updatedBy", actor))`.
+
+### Entity
+
+`adapter/out/persistence/entity/{{Feature}}Entity.java`:
+
+- `@Table(schema = "health_record", name = "vital_sign")`: snake_case, singular, schema
+  always named.
+- `implements BaseEntity, Persistable<String>`; the String UUID is minted in `isNew()`,
+  which decides INSERT vs UPDATE.
+- `@Column("snake_case")` on every field.
+- Audit columns `created_by`, `created_at`, `updated_by`, `updated_at`, and `deleted_at`
+  (NULL = live).
+- `@Data @NoArgsConstructor @AllArgsConstructor`; no logic beyond `isNew()`.
+
+```java
+@Table(schema = "health_record", name = "vital_sign")
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class VitalSignEntity implements BaseEntity, Persistable<String> {
+
+    @Id
+    private String id;
+
+    @Column("patient_id")
+    private String patientId;
+
+    // … one field per column …
+
+    @Column("created_by")  private String createdBy;
+    @Column("created_at")  private Instant createdAt;
+    @Column("updated_by")  private String updatedBy;
+    @Column("updated_at")  private Instant updatedAt;
+    @Column("deleted_at")  private Instant deletedAt;
+
+    @Override
+    public boolean isNew() {
+        // Null id => INSERT: generate the UUID primary key.
+        boolean isNull = this.id == null;
+        if (isNull) {
+            this.id = UUID.randomUUID().toString();
+        }
+        return isNull;
+    }
+}
+```
+
+### Repository
+
+`{{Feature}}R2dbcRepository extends GenericRepository<{{Feature}}Entity>` plus the queries
+criteria cannot express. Every hand-written query filters `deleted_at IS NULL` and names
+the schema. No logging in a repository interface.
+
+```java
+public interface VitalSignR2dbcRepository extends GenericRepository<VitalSignEntity> {
+
+    @Query("""
+            SELECT * FROM health_record.vital_sign
+            WHERE patient_id = :patientId
+              AND type = :type
+              AND deleted_at IS NULL
+            ORDER BY measured_at DESC
+            """)
+    Flux<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") String patientId,
+                                                     @Param("type") String type);
+}
+```
+
+The fragment must be named exactly `<RepositoryInterfaceName>Impl`; a missing or misspelt
+one fails context startup:
+
+```java
+@Repository
+public class VitalSignR2dbcRepositoryImpl extends BaseRepositoryCustomImpl<VitalSignEntity> {
+
+    public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate) {
+        super(entityTemplate, VitalSignEntity.class);
+    }
+}
+```
+
+A filtered, paged read from request parameters:
+
+```java
+Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(VitalSignEntity.class, filters);
+return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by("measuredAt").descending()));
+```
+
+### Port and adapter
+
+- The port (`application/port/out/{{Feature}}PersistencePort`) has only the operations
+  the slice needs, named for what they do (`create`, `findLiveByPatientIdAndType`), in
+  domain types.
+- The adapter implements it, maps entity ↔ domain by hand (private `toEntity`/`toDomain`)
+  or with ModelMapper for flat shapes, and turns every database error into
+  `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
+  once, here.
+- Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never
+  the object.
+
+```java
+@Override
+public Mono<VitalSign> create(VitalSign vitalSign) {
+    return repository.save(toEntity(vitalSign))
+            .map(this::toDomain)
+            .doOnSuccess(saved -> log.debug("Vital sign persisted: id={}", saved.getId()))
+            .doOnError(e -> log.error("Vital sign insert failed: patientId={}", vitalSign.getPatientId(), e))
+            .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e));
+}
+```
+
+### Transactions
+
+`TransactionalOperator`, never `@Transactional`:
+
+```java
+return persistencePort.create(reading)
+        .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
+        .as(transactionalOperator::transactional);
+```
+
+The operator is applied in the service around the steps that must commit together.
+
+### N+1
+
+Never call a repository inside `flatMap` over a list of rows. Collect the ids and read once
+with `selectByCriteria(Criteria.where("patientId").in(ids))`, then join in memory.
+
+### Outbound HTTP adapters
+
+`adapter/out/api/{{Remote}}ClientAdapter` implements a `*ClientPort`. `client/` holds the
+`WebClient` calls, `dto/` the wire shapes with `toDomain()`. Every outbound call has a
+timeout and a circuit breaker; a failure is logged ERROR with the exception here and mapped
+to `AppException(DOWNSTREAM_UNAVAILABLE, detail, cause)`.
+
+```java
+return client.readings(patientId, since)
+        .timeout(TIMEOUT)
+        .transformDeferred(CircuitBreakerOperator.of(deviceHubCircuitBreaker))
+        .map(DeviceReadingDto::toDomain)
+        .doOnComplete(() -> log.debug("Device readings fetched: patientId={}", patientId))
+        .doOnError(e -> log.error("Device hub call failed: patientId={}", patientId, e))
+        .onErrorMap(e -> new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e));
+```
+
+Templates: `templates/main/adapter/out/persistence/…`, `templates/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
+Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
+
+### Rules
+
+- **Convention** Every repository is `GenericRepository<E>` plus a fragment named exactly `{Name}Impl` extending `BaseRepositoryCustomImpl<E>`.
+- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
+- **Convention** Updates go by id through `update(id, fields)`, which resolves keys through the entity mapping and skips deleted rows; there is no `updateByFilter`. (accepted: P10)
+- **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
+- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest); each is `Persistable<String>` with the UUID minted in `isNew()`, `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Convention** Ports are narrow and slice-specific, in domain types; adapters map by hand or with ModelMapper, never with a `*Mapper` class.
+- **Convention** Adapters wrap every database error in `AppException(DATABASE_ERROR, detail, cause)` and log it once at ERROR with the exception.
+- **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
+- **Convention** Transactions use `TransactionalOperator`, never `@Transactional`.
+- **Convention** No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
+- **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.
 
 ## 10. Liquibase
 
-_Written in a later task._
+Liquibase is the default. A repo that already uses Flyway keeps Flyway (§0).
+
+### Where things go
+
+```
+src/main/resources/db/changelog/
+├── db.changelog-master.yaml          the ordered list; new work appends one include
+├── create-doctor-chamber-table.sql
+└── create-vital-sign-table.sql       one new file per change
+```
+
+```yaml
+databaseChangeLog:
+  # existing includes stay exactly as they are
+  - include:
+      file: db/changelog/create-doctor-chamber-table.sql
+  - include:
+      file: db/changelog/create-vital-sign-table.sql
+```
+
+- One new SQL file per change, named `<verb>-<thing>[-table].sql`
+  (`create-vital-sign-table.sql`, `add-unit-to-vital-sign.sql`), appended to
+  `db.changelog-master.yaml` as an `include`.
+- **Never edit an applied file.** The checksum covers the whole file; an edit fails startup
+  everywhere it was applied. A fix is a new file.
+- Liquibase runs over JDBC at startup (`spring.liquibase.*`); the app uses R2DBC.
+
+### The model changeset
+
+- A header comment: what the table holds, its parent, and the column conventions.
+- `CREATE TABLE IF NOT EXISTS <schema>.<table>`, snake_case, singular.
+- `id character varying(128)` primary key (application UUID).
+- Foreign keys named `<table>_<column>_fkey`.
+- Audit columns and `deleted_at`.
+- A partial index on live rows: `WHERE deleted_at IS NULL`.
+- A `CHECK` constraint for every rule the domain enforces: a rule enforced in code is
+  enforced in the database too.
+- `COMMENT ON` the table and every column; PHI columns say `PHI.`
+
+```sql
+-- Vital sign table.
+--
+-- One row per reading a patient records (blood pressure, pulse, glucose ...).
+-- Child of health_record.patient (1:N).
+--   id          application-generated UUID stored as VARCHAR(128) (Persistable<String>).
+--   patient_id  FK -> health_record.patient(id).
+--   audit       created_at/created_by, updated_at/updated_by.
+--   deleted_at  soft delete; NULL = live row.
+
+CREATE TABLE IF NOT EXISTS health_record.vital_sign (
+    id               character varying(128) NOT NULL,
+    patient_id       character varying(128) NOT NULL,
+    type             character varying(32)  NOT NULL,
+    value            numeric(8, 2)          NOT NULL,
+    secondary_value  numeric(8, 2),
+    unit             character varying(16)  NOT NULL,
+    measured_at      timestamp with time zone NOT NULL,
+    created_by       character varying(128) DEFAULT 'System'::character varying,
+    created_at       timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+    updated_by       character varying(128),
+    updated_at       timestamp with time zone,
+    deleted_at       timestamp with time zone,
+    CONSTRAINT vital_sign_pkey PRIMARY KEY (id),
+    CONSTRAINT vital_sign_patient_id_fkey FOREIGN KEY (patient_id)
+        REFERENCES health_record.patient (id),
+    CONSTRAINT vital_sign_shape_chk CHECK (
+        (type = 'BLOOD_PRESSURE') = (secondary_value IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_vital_sign_patient_type_measured
+    ON health_record.vital_sign (patient_id, type, measured_at DESC)
+    WHERE deleted_at IS NULL;
+
+COMMENT ON TABLE  health_record.vital_sign                 IS 'Vital-sign readings recorded by a patient.';
+COMMENT ON COLUMN health_record.vital_sign.id              IS 'Primary key - application-generated UUID.';
+COMMENT ON COLUMN health_record.vital_sign.value           IS 'Primary value; systolic for BLOOD_PRESSURE. PHI.';
+-- … one COMMENT ON per column …
+```
+
+### The migration test
+
+`LiquibaseMigrationTest` (in `src/integrationTest`) applies every changeset to an empty
+Postgres container, then applies them again and asserts nothing ran: the second run is a
+no-op. Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java`.
+
+### Pending: P13
+
+Proposal P13 (status `proposed` in `decisions.md`) would start every new file with
+`--liquibase formatted sql` and `--changeset elioo:<yyyymmdd>-<slug>`, and add a `--rollback`
+line. Until Tanvir accepts it, files stay plain SQL as above.
+
+Templates: `templates/resources/db/changelog/create-{{table-kebab}}-table.sql`,
+`templates/resources/db/changelog/master-include.yaml`.
+
+### Rules
+
+- **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include`.
+- **Convention** Never edit an applied changeset file; a fix is a new file.
+- **Enforced** `LiquibaseMigrationTest` applies every changeset to an empty Postgres and again as a no-op.
+- **Convention** Tables are snake_case singular with a named schema, a `varchar(128)` UUID primary key, named foreign keys, audit columns and `deleted_at`.
+- **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
+- **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
+- **Convention** `COMMENT ON` the table and every column; PHI columns are marked.
+- **Convention** A Flyway repo keeps Flyway; no Liquibase files are added to it.
 
 ## 11. Tests
 
