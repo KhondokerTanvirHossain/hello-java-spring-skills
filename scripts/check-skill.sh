@@ -24,7 +24,7 @@ check_names() {
   local before=$FAILS targets=() hits
   for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
   [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement' "${targets[@]}" 2>/dev/null)
+  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
   if [ -n "$hits" ]; then
     while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
   fi
@@ -44,14 +44,14 @@ decision_statuses() {
 check_decisions() {
   local before=$FAILS f=$S/decisions.md n count st expected
   [ -f "$f" ] || { fail decisions "$f missing"; return; }
-  for n in $(seq 1 13); do
+  for n in $(seq 1 18); do
     count=$(grep -c "^## P$n " "$f")
     [ "$count" -eq 1 ] || fail decisions "heading '## P$n ' appears $count times (want 1)"
   done
   local statuses; statuses=$(decision_statuses "$f")
-  for n in $(seq 1 13); do
+  for n in $(seq 1 18); do
     st=$(printf '%s\n' "$statuses" | awk -v id="P$n" '$1 == id { print $2 }')
-    case $n in 8) expected=rejected ;; 13) expected=proposed ;; *) expected=accepted ;; esac
+    case $n in 8|15) expected=rejected ;; *) expected=accepted ;; esac
     [ "$st" = "$expected" ] || fail decisions "P$n status '${st:-none}' (want $expected)"
   done
   # Entries after P13 may exist (later proposals); each needs a valid status.
@@ -59,6 +59,11 @@ check_decisions() {
     case $st in accepted|rejected|proposed) ;; *) fail decisions "$id status '$st' not accepted|rejected|proposed" ;; esac
   done <<< "$statuses"
   grep -q '^## Next id: P[0-9][0-9]*' "$f" || fail decisions "missing '## Next id: P<n>' line"
+  grep -q '^## Team review 2026-11-21' "$f" || fail decisions "missing '## Team review 2026-11-21' section (D1-D20)"
+  grep -q '^## Fixed defects' "$f" || fail decisions "missing '## Fixed defects' section (D20)"
+  for n in $(seq 1 20); do
+    grep -q "^| D$n |" "$f" || fail decisions "team review table has no row for D$n"
+  done
   [ $FAILS -eq $before ] && ok decisions
 }
 
@@ -84,7 +89,7 @@ guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
     2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
-    3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
+    3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
@@ -94,7 +99,7 @@ guide_phrases() {
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
-    13) echo 'TDD' ;;
+    13) echo 'TDD|Postgres Testcontainers' ;;
   esac
 }
 
@@ -130,6 +135,14 @@ check_guide() {
     done
   done
   guide_section "$f" 13 | grep -q '^12\. ' || fail guide "§13: the 12 numbered steps are missing (no '12. ' line)"
+  # The §2 code blocks are the kit's build files, verbatim: a sample that drifts from the kit
+  # teaches a build that is not the one proven by build-sample.sh.
+  for pair in 'Root build file|gradle/build.gradle' 'Service build file|gradle/service.build.gradle' \
+              'Version catalog|gradle/libs.versions.toml' 'The integrationTest suite|gradle/integration-test-suite.gradle'; do
+    heading=${pair%%|*}; kitfile=$S/kit/${pair#*|}
+    block=$(awk -v h="### $heading" '$0 == h { on = 1; next } on && /^```/ { if (inb) exit; inb = 1; next } on && inb { print }' "$f")
+    [ "$block" = "$(cat "$kitfile")" ] || fail guide "§2 '$heading' block differs from kit/${pair#*|}"
+  done
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
   [ $FAILS -eq $before ] && ok guide
@@ -283,7 +296,7 @@ check_skill() {
   grep -q '^description: ' "$f" || fail skill "no 'description:' line"
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
-  for phrase in 'GUIDE.md' 'decisions.md' "grep -n '^## " 'propose' 'CLAUDE.md'; do
+  for phrase in 'GUIDE.md' 'decisions.md' "grep -n '^## " 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

@@ -34,6 +34,23 @@ Before writing anything:
    never a Liquibase changeset. Unwritten habits in nearby code are not rules: follow the guide
    in the code you write and mention the difference.
 
+## Stack guard
+
+The guide is written for reactive Spring (WebFlux, R2DBC). Check the stack before writing code
+(decided: D19). If the build has `spring-boot-starter-web`, `spring-webmvc`, a servlet container
+or JPA (`spring-boot-starter-data-jpa`, `jakarta.persistence`), the repo is a servlet / JPA repo:
+
+- apply only the sections that do not depend on the stack: §0, the naming and layout of §4 and
+  §5, §7 logging, §8 errors, §10 migrations, §11 tests, §12 build;
+- write blocking code in the repo's own style, **in the repo's own packages and classes**: add
+  the endpoint to the existing controller (or a new class beside it), read through the existing
+  JPA repository. Do not move, rename or restructure existing files into the guide's hexagonal
+  layout, and do not add app-wide pieces (an exception handler, filters, the kit's `core/`) that
+  change how existing endpoints behave;
+- never add `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit to it;
+- report what the guide would change beyond the task (layout, envelope, security) as findings;
+- say in the reply that the stack guard applied, and which sections you followed.
+
 ## Reading one section
 
 Never load the whole guide for a small task. Find the section, then read only its range:
@@ -63,7 +80,8 @@ e.getMessage()`), the file and line, and the fix. Change nothing unless asked.
 From GUIDE §13; each step starts from its template:
 
 1. Package tree (§4), leaving out folders the slice does not need.
-2. Domain class first, framework-free, rules as methods (`templates/main/domain/`).
+2. Domain class first, framework-free and always valid: `create(…)` applies the rule,
+   `restore(…)`, getters only (`templates/main/domain/`), and its test at the boundaries.
 3. `*UseCase` in `application/port/in` with request/response DTOs.
 4. Failing service tests: both directions of every rule (`templates/test/...ServiceTest.java`). Run them; watch them fail.
 5. `*Service` until they pass: logs per §7, errors per §8.
@@ -82,7 +100,8 @@ place that decides or catches logs above DEBUG. INFO for outcomes (`Vital sign r
 id={}, patientId={}`), WARN where a request is rejected, ERROR with the exception last where a
 failure is caught (once), DEBUG for entries and for lines that pass an outcome along. A
 passing line logs `ErrorCodes.of(e)`, never `e.getMessage()`. Never log PHI, personal data in
-clear, tokens, header values or whole objects: log ids, mask with `PiiMasker` when you must.
+clear, tokens, header values or whole objects: log ids (`userId` and the trace ids are already on
+every line); `piiMasker.mask(…)` when a value must appear.
 Every reactive chain keeps `doOnSuccess`/`doOnError`.
 
 ## Proposals: where the line is
@@ -114,18 +133,25 @@ only if asked.
 Proposals may come from any repo; they only ever change `decisions.md`. When Tanvir accepts
 one, the named guide section changes in the same commit and the rule gets `(accepted: P<n>)`.
 
+**D20: a confirmed defect is not a proposal.** Code the skill provides (kit, templates, guide
+samples) that breaks the guide's own rule, or cannot do what the guide says, is fixed at once:
+a test that fails on the defect first, then the fix, then a line under "Fixed defects" in
+`decisions.md`. A change to what a rule *is* stays a proposal.
+
 ## Kit
 
 An existing repo with no `core/` gets only the kit pieces the new code needs, copied in and
 listed in your reply; one that has a `core/` keeps its own. Copy all of `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
 `{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`. Never copy it over an existing
-repo's build or `core/`. The kit and templates are **unverified until `elioo-java-template`
-exists**: say so when you use them, and run `./gradlew build` before calling anything done.
+repo's build or `core/`. The kit and templates are proven by `scripts/build-sample.sh` in the
+skill's repo (Spring Boot 4.1.3, Gradle 9.9.2); still run `./gradlew build` before calling
+anything done.
 
 ## Never
 
 - Never write the name of an employer platform into new code; new code is elioo
   (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
-- Never `.block()` outside tests, `findById`/`findAll` on a repository, `BaseService` /
-  `BaseController` / `updateByFilter`, a `*Mapper` class, or a second exception handler.
+- Never a blocking call outside tests, `findById`/`findAll` on a repository, `BaseService` /
+  `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a
+  domain class, or a second exception handler.
 - Never claim a build passed without running it.

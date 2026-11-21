@@ -22,9 +22,11 @@ import reactor.core.publisher.Mono;
 /**
  * R2DBC persistence adapter for {{Feature}}.
  *
- * <p>Maps domain &lt;-&gt; entity by hand so the FK and audit columns are set explicitly.
- * Every database failure becomes {@code AppException(DATABASE_ERROR)} with the cause attached,
- * logged here, once, with the stack trace. Reads and writes log ids at DEBUG, never objects.
+ * <p>Maps through {{Feature}}EntityMapper (MapStruct, D9); audit columns come from Spring Data auditing (D11).
+ * A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name without
+ * the driver's exception (P17); every other database failure becomes
+ * {@code AppException(DATABASE_ERROR)} with the cause attached, logged here, once, with the stack
+ * trace. Reads and writes log ids at DEBUG, never objects.
  */
 @Component
 @RequiredArgsConstructor

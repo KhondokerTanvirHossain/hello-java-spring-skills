@@ -39,6 +39,7 @@ Same as `templates/README.md`, plus:
 |---|---|---|
 | `{{platform}}` | Root project name of a multi-module repo | `elioo-platform` |
 | `{{Application}}` | The `@SpringBootApplication` class | `MedsApplication` |
+| `{{date}}` | The day the project starts, in the schema changeset's id | `2026-11-21` |
 
 `{{root}}` also appears inside `checkstyle.xml` (the inline fully-qualified type rule, with
 dots escaped as `\.`) and `ArchitectureTest.java`.
@@ -54,5 +55,10 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   code and path, never the message or stack (P2, P9); only the last-resort handler for an
   exception nothing caught logs the stack trace.
 - No base service, base use case, base controller, base adapter or base port.
-- Checkstyle and Spotless keep the source rules; no new checks. A new check is a proposal in
-  `decisions.md` (see P14).
+- Checkstyle and Spotless keep the source rules, plus the team's decisions of 2026-11-21: a
+  wider blocking-call rule, `checkstyleDomain` (no `@Data`/`@Setter`/`@NoArgsConstructor` in
+  `domain/` and `dto/`), and the ArchUnit rules for D2, D5, D7, D16 and P14. Every one has a
+  violation fixture in `tests/sample/violations/` that must fail the build.
+- New since the team review: `core/security` (D4), `core/logging` (D17, D18), `Ids` (D10),
+  `AuditingConfig` (D11), `ClockConfig` (D2), `docker-compose.yml` (D4, D13); `HooksConfig` is
+  gone (D18).

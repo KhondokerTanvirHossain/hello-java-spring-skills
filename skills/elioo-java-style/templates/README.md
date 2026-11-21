@@ -4,9 +4,10 @@ One file per kind of file the skill writes, in the elioo style of `GUIDE.md`. Co
 the path its own folder shows (relative to `src/main/java/<root>/<feature>/`, or the
 resources/test folders named below), then replace every placeholder.
 
-**Status: not compiled.** These are text until `elioo-java-template` exists; that project's
-first job is to fill and compile them. Where a repo's own code differs (package root,
-routing style, migration tool, header names), the repo wins.
+**Status: proven by `scripts/build-sample.sh`**, which fills them with the values in
+`tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3, in controller style and
+(`--functional`) router style. Where a repo's own code differs (package root, routing style,
+migration tool), the repo wins.
 
 ## Placeholders
 
@@ -47,7 +48,13 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 - The owning slice's use case has `Mono<{{Owner}}RefDto> findByIdentity(String identity)`, with
   `record {{Owner}}RefDto(UUID id)` in its `application/port/in/dto/response/`: a slice never
   hands out its domain (GUIDE §4, decided: D16).
-- Functional repos only: the repo's `RouteNames` holds the slice's path constant.
+- Functional repos only: the repo's `RouteNames` holds the slice's path constant. There is no
+  handler unit-test template yet; the integration test covers a functional slice.
+- The remote adapter (`{{Remote}}ClientAdapter`) needs what the slice's outbound side provides:
+  a `{{Remote}}Client` (the `WebClient` calls) in `adapter/out/api/client/`, a wire DTO
+  `{{Remote}}{{Feature}}Dto` record with `toDomain()` in `adapter/out/api/dto/`, a
+  `{{Remote}}ClientPort` in `application/port/out/`, and a `CircuitBreakerRegistry` bean.
+  `tests/sample/fixtures/` shows each.
 
 ## Files
 

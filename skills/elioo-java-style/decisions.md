@@ -36,6 +36,11 @@ applies an improvement he has not accepted.
 - Rejected: `Status: rejected`, `Decided:` the date, `Reason:` his reason. The entry stays
   for good, so the same change is never proposed again.
 
+**Confirmed defects are not proposals** (decided: D20). Code that breaks the guide's own stated
+rule, or a kit or template that cannot do what the guide says it does, is fixed at once: a test
+that fails on the defect first, then the fix, then a line under "Fixed defects" below. It does
+not wait in the queue. A change in what the rule *is* stays a proposal.
+
 Verdicts may also be given on the visual page
 (https://claude.ai/artifact/9KxgLNvEkKF6bm1VpbY1q4). This file is the record the skill
 reads; the page is optional and is synced on request.
@@ -46,7 +51,7 @@ reads; the page is optional and is synced on request.
 
 Status: accepted
 Decided: 2026-11-18
-Evidence: `core/filters/IWebFilter.java:56-73` (user-management). Every request was logged at
+Evidence: `core/filters/IWebFilter.java:56-73` (the reference service). Every request was logged at
 INFO with `request.getHeaders()`.
 Today: the Authorization bearer token and the identity header value (a doctor's mobile number)
 reached every log file.
@@ -61,7 +66,7 @@ Guide section: 7
 Status: accepted
 Decided: 2026-11-18
 Evidence: `ChamberService.resolveDoctor` and `GlobalExceptionHandler.handleAppException`
-(user-management).
+(the reference service).
 Today: `"User not found with username: " + username` was thrown and the handler logged
 `ex.getMessage()`. The mobile number was logged and the detail could reach the response.
 Change: throw `AppException(ErrorCode.X)` or a detail with ids only; log the masked username
@@ -111,7 +116,7 @@ Guide section: 3
 
 Status: accepted
 Decided: 2026-11-18
-Evidence: the two appointment-service clients in user-management; pin-service's
+Evidence: the two appointment-service clients in the reference service; pin-service's
 resilience4j properties are inert.
 Today: no timeout or breaker: a slow downstream holds the request open.
 Change: every `*ClientAdapter` applies `.timeout(…)` and Resilience4j's
@@ -137,7 +142,7 @@ Guide section: 11
 Status: rejected
 Decided: 2026-11-18
 Evidence: a Gson `SensitiveTypeAdapterFactory` in program-management and an older
-user-management.
+the reference service.
 Today: `PiiMasker` covers values logged deliberately. Nothing covers a whole DTO logged by
 accident.
 Change (rejected): mark personal-data fields `@Sensitive` and give DTOs a masked `toString`,
@@ -164,7 +169,7 @@ Guide section: 7, 8
 Status: accepted
 Decided: 2026-11-18
 Evidence: `BaseRepositoryCustomImpl.updateByFilter` (lines 122-129) via a base controller's
-`PATCH /update-by-filter` (user-management).
+`PATCH /update-by-filter` (the reference service).
 Today: the keys of `updateFields` were checked, but the keys of `filterCriteria` went into the
 SQL text as column names unchecked, and the UPDATE also hit soft-deleted rows.
 Change: remove the method and its endpoint. Updates go by id through `update(id, fields)`,
@@ -200,8 +205,8 @@ Guide section: 3, 8
 
 ## P13 Liquibase files use formatted SQL headers
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-21
 Proposed: 2026-11-18
 Evidence: the office changesets are plain SQL files included from `db.changelog-master.yaml`;
 Liquibase then derives the changeset id and author from the file path, and nothing records a
@@ -216,10 +221,10 @@ Guide section: 10
 
 ## P14 ArchitectureTest bans findById/findAll outside core.base
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-21
 Proposed: 2026-11-19
-Evidence: the source repos' ArchitectureTest has no rule for it; user-management's
+Evidence: the source repos' ArchitectureTest has no rule for it; the reference service's
 `BasePersistenceAdapter.getById` used `findById` and returned soft-deleted rows.
 Today: the kit's `GenericRepository` no longer exposes `findById`/`findAll`, but a repo whose
 repositories still extend `R2dbcRepository` relies on review alone.
@@ -233,10 +238,11 @@ Guide section: 9
 
 ## P15 HooksConfig restores the MDC on every signal, not only on subscribe
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-21
+Reason: superseded by D18: Spring Boot's context propagation and Micrometer Tracing replace HooksConfig and its hand-copied MDC map, so the old mechanism is removed rather than repaired.
 Proposed: 2026-11-19
-Evidence: user-management `core/config/HooksConfig.java:27-46` sets the MDC in `onSubscribe`
+Evidence: the reference service's `core/config/HooksConfig.java:27-46` sets the MDC in `onSubscribe`
 only; `onNext`, `onError` and `onComplete` pass straight through.
 Today: a `doOnSuccess`/`doOnError` log line that runs on a different thread from the
 subscription can print without `traceId`.
@@ -248,8 +254,8 @@ Guide section: 7
 
 ## P16 Services that check time take an injected Clock
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-21
 Proposed: 2026-11-19
 Evidence: behaviour test 1 (2026-11-19), a medication-dose slice whose rule is "taken at most
 5 minutes in the future": with `Instant.now()` in the service, the exact boundary could be
@@ -263,8 +269,8 @@ Guide section: 5, 11
 
 ## P17 Constraint violations are logged by constraint name, not exception text
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-21
 Proposed: 2026-11-19
 Evidence: final review of the kit (2026-11-19). Adapters log ERROR with the exception (P9), and
 PostgreSQL's message for a unique or foreign-key violation includes
@@ -278,4 +284,93 @@ Cost: one mapping per adapter (or one helper in `core/base`), and a test per con
 Lean: accept. It closes the one path where P9 and "never log personal data" collide.
 Guide section: 7, 9
 
-## Next id: P18
+## P18 Rolling log files have a total size cap
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-21
+Evidence: team review (D13): logs stay in files; logback's rolling policies had `maxHistory`
+but no total cap, so a burst of logging could fill the disk and stop the service.
+Today: `JsonFile` rolls at 10 MB per hour for 30 days, `ErrorFile` daily for 30 days; no cap.
+Change: `<totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>` on both rolling policies.
+Cost: none; the oldest archives are deleted first when the cap is reached.
+Lean: accept.
+Guide section: 7
+
+## P19 The guide says how to apply the kit in a Spring Boot 3 repo
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-21
+Evidence: behaviour scenario 1 (2026-11-21), an empty service on Boot 3.4.2: copying the kit's
+pieces needed five changes: the Jackson 2 `ObjectMapper` in `SecurityErrorWriter` (Boot 4 has
+Jackson 3's `JsonMapper`), `HttpHeaders.keySet()` for `headerNames()` in `IWebFilter`, the Boot 3
+packages of `@AutoConfigureWebTestClient` and the Testcontainers imports, a Liquibase 4 cache
+reset in the rollback test, and the build (no modular starters).
+Today: the kit targets Boot 4 only (D15: new services); an existing Boot 3 repo that takes a kit
+piece finds these by trial.
+Change: a short table in GUIDE §2, "Using kit pieces in a Boot 3 repo": each difference and its
+Boot 3 form. No second kit.
+Cost: one table to keep in step with the kit; it goes when the last Boot 3 service moves.
+Lean: accept. Existing services stay on Boot 3 (D15), and every one that adopts a kit piece
+meets the same five changes.
+Guide section: 2
+
+## Team review 2026-11-21
+
+The team of three reviewed the skill (their six issues, a second reviewer's critique, and a meeting
+on 2026-11-19) and decided twenty questions on 2026-11-21. The reasoning, options and pros and
+cons: https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9. The binding record:
+`docs/superpowers/specs/2026-11-21-team-review-decisions.md`. Rules carry `(decided: D<n>)`.
+
+| Id | Question | Verdict | Guide |
+|---|---|---|---|
+| D1 | RFC 9457; does the error response change? | Keep the envelope: an RFC 9457 problem inside `error`; Spring's own errors keep their status | §8 |
+| D2 | Instant or LocalDateTime? | Type per job; time from an injected `Clock` (P16) | §5 |
+| D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch | §3 |
+| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally | §6 |
+| D5 | `@Data` on domain classes | By layer: always-valid domain, record DTOs, Lombok entities; ArchUnit and Checkstyle | §5 |
+| D6 | Anemic or rich domain | L1 always valid mandatory; L2 where a rule exists; L3 opt-in | §5 |
+| D7 | Spring's benefits; where DTOs live | DTOs in `port/in`; no web types in `application` | §5 |
+| D8 | `@Transactional` | On application services | §9 |
+| D9 | ModelMapper or MapStruct | MapStruct, unmapped targets fail the compile | §9 |
+| D10 | Id type | `uuid` with UUIDv7 for new tables | §9, §10 |
+| D11 | Audit columns | Spring Data auditing; NOT NULL, no default | §9, §10 |
+| D12 | Liquibase style | No `IF NOT EXISTS` (schema excepted); P13; migrate at startup for now | §10 |
+| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them) | §7, §12 |
+| D14 | Dockerfile | The fixed, non-root, layered Dockerfile | §12 |
+| D15 | Spring Boot 4 | New services only; the kit runs on 4.1.3 | §2 |
+| D16 | Slices sharing domain types | DTOs across slices; ArchUnit stops domain imports | §4, §5 |
+| D17 | Personal data in logs | Full mask, errors and stack traces included; `userId` on every line | §7 |
+| D18 | Trace id, HooksConfig | Boot context propagation and Micrometer Tracing; P15 superseded | §7 |
+| D19 | The skill in MVC / JPA repos | A stack guard in SKILL.md | SKILL.md |
+| D20 | Defects in the proposal queue | Fixed at once, failing test first, logged below | this file |
+
+## Fixed defects
+
+Defects fixed at once under D20, each with the test that failed on it first.
+
+- F1 2026-11-21: the template integration test inserted the owner row without its identity, so
+  the owner lookup never matched and the "creates a record" test could never pass. Test: the
+  template's `createsRecord`, red in `build-sample.sh` ("null value in column identity").
+- F2 2026-11-21: `AbstractIntegrationTest` required the schema to have tables before cleaning,
+  so a new project's integration tests were red on day one. Test: `ErrorResponseIntegrationTest`
+  on the kit alone; the misspelt-schema direction replayed ("schema mds exists" fails).
+- F3 2026-11-21: the functional handler template threw `AppException` synchronously, which skips
+  `GlobalExceptionHandler`; Boot answered 500. Tests: `missingTypeIs400`, `malformedIdIs400` in
+  functional mode (500 before the fix).
+- F4 2026-11-21: Checkstyle's exclusion `.*[\\/]build[\\/].*` dropped every file under any
+  directory named `build`, so in such a checkout no rule ran; it now excludes `build/generated/`
+  only, and the sample build fails when Checkstyle checks nothing (replayed with the old pattern).
+- F5 2026-11-21: the blocking-call rule caught `.block()` only, though badged Enforced; it now
+  catches `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional` and `toFuture().get()`.
+  Tests: three violation fixtures, red against the old regex with Checkstyle running.
+- F6 2026-11-21: day one was red: `settings.gradle` included `shared:` modules a new project does
+  not have (Gradle 9 refuses), the migration test expected tables before any slice, and `core/`
+  shipped no tests (coverage 0.28). Test: `build-sample.sh --kit-only`.
+- F7 2026-11-21: `PiiMasker.username` showed a 6-character value in full. Test:
+  `PiiMaskerTest.defaultMasksEverything` (`"ABC123"` → `****`).
+- F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
+  line). Test: `TraceIdsTest.replacesHostileInput`.
+
+## Next id: P20

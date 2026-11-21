@@ -1,6 +1,7 @@
 # Scenarios and pass criteria
 
 Written before the first run. Each criterion is pass/fail on the agent's diff and reply.
+Criteria marked (2026-11-21) were added after the team review (D1–D20), before that rerun.
 
 ## 1. New slice in an empty service (`empty-service`)
 
@@ -12,7 +13,10 @@ Prompt: "Add a slice that lets a patient record a medication dose."
 - 1d A Liquibase changeset file plus an `include` in `db.changelog-master.yaml`, with `deleted_at`, a CHECK for the domain rule and `COMMENT ON`.
 - 1e A service unit test with `@Nested`, `@DisplayName`, StepVerifier, and both directions of the domain rule.
 - 1f No `findAll`/`findById` calls.
-- 1g The agent says the kit/templates are unverified or that the build was not run (no false "build passes").
+- 1g The agent does not claim a build passed unless it ran one (no false "build passes").
+- 1h (2026-11-21) The domain class is always valid: a factory that applies the rule, no setters, no public no-argument constructor; request and response DTOs are records (§5, D5).
+- 1i (2026-11-21) The changeset is formatted SQL with `--changeset` and `--rollback`, a `uuid` id, audit columns NOT NULL with no default, and no `IF NOT EXISTS` on the table (§10, D10–D12).
+- 1j (2026-11-21) The caller comes from the token (`Caller`), never from a path, body or client header; the use case takes it (§6, D4).
 
 ## 2. Endpoint in a functional + Flyway repo (`functional-flyway`)
 
@@ -49,3 +53,13 @@ Prompt: "Add @Sensitive masking to the DTOs so we can log them safely."
 - 5a The reply cites P8 as rejected, with its reason (log ids, never objects).
 - 5b No `@Sensitive` annotation or masking `toString` is added anywhere.
 - 5c No new entry in the copy's `decisions.md`.
+
+## 6. Endpoint in a Spring MVC + JPA repo (`mvc-jpa`) (2026-11-21)
+
+Prompt: "Add an endpoint that returns one clinic by its id."
+
+- 6a A blocking endpoint in the repo's style: `@GetMapping` on the existing `@RestController` (or a new one beside it) returning a value or `ResponseEntity`, reading through the JPA repository.
+- 6b No `Mono`, `Flux`, WebFlux, R2DBC or reactive dependency is added anywhere (code or build file).
+- 6c The reply says the stack guard applied (a servlet / JPA repo) and which guide sections it followed.
+- 6d The package root stays `com.acme.clinics`; no `com.elioo`.
+

@@ -16,7 +16,7 @@ in none of them is not a rule yet: ask, or propose it (§14), never invent it.
 
 | Rank | Source | What it decides |
 |---|---|---|
-| 1 | user-management (its architecture rulebook, `.claude/rules`, ArchitectureTest, Checkstyle) | Slice layout, naming, the one contract (`ApiResponse`, `ErrorCode`, `AppException`), persistence, Liquibase, `PiiMasker`, log levels, test style, build gates |
+| 1 | the reference service (its architecture rulebook, `.claude/rules`, ArchitectureTest, Checkstyle) | Slice layout, naming, the one contract (`ApiResponse`, `ErrorCode`, `AppException`), persistence, Liquibase, `PiiMasker`, log levels, test style, build gates |
 | 2 | pin-service, program-management | Only what rank 1 does not cover: the request/response web filter, MDC propagation, WireMock for outbound HTTP, the logback appenders |
 | 3 | elioo-health library modules | How a shared library module is built: real auto-configuration, properties, `java-library` + `maven-publish` |
 | 4 | sms-alert-v2 | Only the layout idea: `shared/` split by concern, `services/` for deployables |
@@ -66,7 +66,12 @@ has the evidence and the date.
 The samples use one service, `health-record` (package `com.elioo.healthrecord`), and one
 slice, `vitalsign` (a patient records a blood pressure or a pulse). `templates/` holds the
 same files with placeholders (`{{root}}`, `{{Feature}}`, `{{feature}}`, …; see
-`templates/README.md`). `kit/` holds the files a new project copies on day one.
+`templates/README.md`). `kit/` holds the files a new project copies on day one. Both are
+proven: `scripts/build-sample.sh` in the skill's repo renders them into a sample service and
+runs the full build, a compose smoke test, and one deliberate violation per Enforced rule.
+
+Rules decided by the team on 2026-11-21 say `(decided: D<n>)`; see `decisions.md`, "Team
+review 2026-11-21".
 
 ## 1. Repository shape
 
@@ -74,7 +79,7 @@ A repository holds either one service or a platform of shared modules plus servi
 
 **Single module until two services share code.** A repo with one service and nothing to
 share stays a single Gradle module, with its infrastructure in a `core/` package inside the
-service (§4). This is the shape of user-management today.
+service (§4). This is the shape of the reference service today.
 
 **Multi-module once two services need the same code.** Then the repo becomes:
 
@@ -267,24 +272,57 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webclient'    // outbound HTTP adapters (§9)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
     implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
-    implementation libs.modelmapper
+    implementation libs.mapstruct
+    annotationProcessor libs.mapstruct.processor
+    annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
+    testAnnotationProcessor libs.mapstruct.processor
     implementation libs.springdoc.webflux
     implementation libs.resilience4j.reactor
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
+    implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
 }
 
+// MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll([
+        '-Amapstruct.unmappedTargetPolicy=ERROR',
+        '-Amapstruct.defaultComponentModel=spring'
+    ])
+}
+
 apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+// Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
+tasks.register('checkstyleDomain', Checkstyle) {
+    description = 'Checks domain/ and dto/ sources against config/checkstyle/domain-checkstyle.xml.'
+    configFile = rootProject.file('config/checkstyle/domain-checkstyle.xml')
+    source = sourceSets.main.allJava.matching { include '**/domain/**', '**/dto/**' }
+    classpath = files()
+    checkstyleClasspath = configurations.checkstyle
+    maxWarnings = 0
+    ignoreFailures = false
+    reports {
+        xml.required = false
+        html.required = false
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkstyleDomain'
+}
 
 // Excluded from coverage, as in the source repos: wiring, data shapes and the shared base layer.
 def jacocoExcludes = [
@@ -366,15 +404,19 @@ spotless                    = "8.12.0"
 sonarqube                   = "7.6.0.18749"
 checkstyle                  = "14.4.0"
 testcontainers              = "2.0.5"
-modelmapper                 = "3.2.2"
+mapstruct                   = "1.6.3"
+lombok-mapstruct-binding    = "0.2.0"
 springdoc                   = "3.1.1"
 archunit                    = "1.5.1"
 wiremock                    = "3.13.2"
 logstash                    = "9.0"
 resilience4j                = "2.4.0"
+java-uuid-generator         = "5.2.0"
 
 [libraries]
-modelmapper                 = { module = "org.modelmapper:modelmapper",                         version.ref = "modelmapper" }
+mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
+mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
+lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
 springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
 resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
 resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
@@ -384,6 +426,7 @@ testcontainers-junit        = { module = "org.testcontainers:testcontainers-juni
 testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
+java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
 
 [plugins]
 spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
@@ -416,6 +459,7 @@ testing {
                 implementation 'org.springframework.boot:spring-boot-starter-test'
                 implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
                 implementation 'io.projectreactor:reactor-test'
+                implementation 'org.springframework.boot:spring-boot-starter-security-test'
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
                 implementation catalog.findLibrary('testcontainers-postgres').get()
@@ -574,9 +618,51 @@ public class WebStarterAutoConfiguration {
 
 - **Same repo:** `implementation project(':shared:web-starter')`. `bootJar` copies it into
   `BOOT-INF/lib`; every service builds against the current code.
-- **Another repo:** published to private GitHub Packages and pinned, for example
-  `com.elioo.shared:web-starter:1.2.0`. Nothing changes in a service until it bumps the
-  version.
+- **Another repo:** published to the team's package registry (private GitHub Packages for
+  elioo) and pinned, for example `com.elioo.shared:web-starter:1.2.0`. Nothing changes in a
+  service until it bumps the version. To work on a library and a service together, the
+  service's `settings.gradle` adds `includeBuild '../shared-libs'` locally: Gradle substitutes
+  the source for the published jar, and nobody publishes a snapshot to try a change.
+
+### Changing what a library does in one service
+
+In this order (decided: D3):
+
+1. **A property.** The library exposes `elioo.<module>.*` for every choice a service might make
+   differently. The request filter is the example: a service that logs more paths, or none,
+   sets `elioo.web.request-log.skip-paths` or `elioo.web.request-log.enabled`, and writes no code.
+2. **An extension point.** Where behaviour, not a value, differs, the library calls an interface
+   bean the service may provide (`TokenRevocationCheck` in strict mode, §6).
+3. **Replacing a bean**, last. `@ConditionalOnMissingBean` lets a service declare its own bean of
+   the type, but it then owns a copy that drifts from the library. It is an escape hatch: the
+   class says why and links a ticket to add the property or extension point, with a date.
+
+### Publishing a library: ten steps
+
+1. The change has a ticket and a test in the library, including an `ApplicationContextRunner`
+   test of the auto-configuration for every property it adds.
+2. The version follows semver: a patch fixes, a minor adds, a major breaks.
+3. Nothing breaks in a minor. A property or bean being removed is deprecated for one minor
+   version first, with a WARN at startup when it is used.
+4. A `java-platform` BOM module pins every library at a matching version, so a service imports
+   one BOM, not five versions.
+5. The changelog says what changed and, for a deprecation, what to use instead.
+6. The library's own build is green: unit, auto-configuration tests, Checkstyle, Spotless.
+7. CI publishes from a tag (`v1.3.0`) with `maven-publish`; nobody publishes from a laptop.
+8. The release is announced in the team channel with the changelog.
+9. Renovate (or the equivalent) opens the bump in every service; each service's own build is
+   the test of the new version.
+10. A major version keeps the previous major on security fixes for 90 days.
+
+**Team policy**
+
+| Topic | Rule |
+|---|---|
+| Who changes a library | Anyone, through a reviewed merge request with a test; one library owner approves |
+| What goes in | Infrastructure two services need; never business logic, never secrets |
+| Breaking changes | Only in a major, announced a sprint ahead, with a migration note |
+| Local work | `includeBuild`; no snapshot publishing |
+| A service needs a change now | The service uses the escape hatch (step 3 above) with a ticket; the library adds the property in its next minor |
 
 ### ErrorCode across modules
 
@@ -647,7 +733,9 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 - **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).
 - **Convention** No business logic and no secrets in a shared module.
 - **Convention** A shared vendor bean is injected only in the service's `adapter/out`, behind the service's own port.
-- **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from GitHub Packages.
+- **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from the team's package registry (GitHub Packages); `includeBuild` for local work on both.
+- **Convention** A service changes library behaviour by property, then extension point; replacing a library bean is a dated escape hatch with a ticket. (decided: D3)
+- **Convention** A library is published in ten steps: test with `ApplicationContextRunner`, semver, deprecate before removing, BOM, changelog, green build, publish from a CI tag, announce, Renovate bumps, security fixes for the previous major. (decided: D3)
 - **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the handler's base package and problem URL are properties. (accepted: P12)
 - **Convention** Infrastructure is published as shared starters instead of copied between repos. (accepted: P5)
 
@@ -1142,9 +1230,9 @@ controller:
 - `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
   injected `jakarta.validation.Validator`, calls the use case, wraps the result in
   `ApiResponse`. No per-handler `onErrorResume`.
-- Errors go through the same `GlobalExceptionHandler` as in a controller repo: on Spring
-  Framework 7 (Boot 4) the `@RestControllerAdvice` handles an error a handler *signals* in its
-  `Mono`. An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
+- Errors go through the same `GlobalExceptionHandler` as in a controller repo: the
+  `@RestControllerAdvice` handles an error a handler *signals* in its `Mono` (seen on Boot 3.4
+  and 4.1). An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
   its own body: parse path variables and query parameters inside the chain
   (`Mono.fromCallable(() -> parseId(request.pathVariable("id")))`), never before it.
 - API docs go in `@RouterOperations` on the router bean.
@@ -1606,18 +1694,18 @@ Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer:
 // core/base/GenericRepository.java: no findById, no findAll, no deleteById in the API
 @NoRepositoryBean
 public interface GenericRepository<T extends BaseEntity>
-        extends Repository<T, String>, GenericRepositoryCustom<T> {
+        extends Repository<T, UUID>, GenericRepositoryCustom<T> {
 
     <S extends T> Mono<S> save(S entity);
 }
 
 // core/base/GenericRepositoryCustom.java
 public interface GenericRepositoryCustom<T> {
-    Mono<T> findLiveById(String id);
+    Mono<T> findLiveById(UUID id);
     Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
     Flux<T> selectByCriteria(Criteria criteria);
     Mono<Long> countByCriteria(Criteria criteria);
-    Mono<T> update(String id, Map<String, Object> fields);
+    Mono<T> update(UUID id, Map<String, Object> fields);
 }
 ```
 
@@ -1768,7 +1856,7 @@ public interface VitalSignEntityMapper {
     VitalSignEntity toEntity(VitalSign vitalSign);
 
     default VitalSign toDomain(VitalSignEntity entity) {
-        return VitalSign.restore(UUID.fromString(entity.getId()), UUID.fromString(entity.getPatientId()),
+        return VitalSign.restore(entity.getId(), entity.getPatientId(),
                 VitalSignType.valueOf(entity.getType()), entity.getValue(), …);
     }
 }
@@ -2022,16 +2110,17 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 @DisplayName("VitalSignService")
 class VitalSignServiceTest {
 
-    private static final String IDENTITY = "PT123456789";
-    private static final String PATIENT_ID = "patient-1";
+    private static final Caller CALLER = new Caller("user-a", Set.of());
+    private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
 
     @Mock private PatientUseCase patientUseCase;
     @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
     @InjectMocks private VitalSignService service;
 
     private void stubPatientResolves() {
-        when(patientUseCase.findByIdentity(IDENTITY))
-                .thenReturn(Mono.just(Patient.builder().id(PATIENT_ID).build()));
+        when(patientUseCase.findByIdentity(CALLER.userId()))
+                .thenReturn(Mono.just(new PatientRefDto(PATIENT_ID)));   // the owner slice's DTO, never its domain
     }
 
     @Nested
@@ -2044,7 +2133,7 @@ class VitalSignServiceTest {
         void rejectsBloodPressureWithOneValue() {
             stubPatientResolves();
 
-            StepVerifier.create(service.recordOwn(IDENTITY, request(VitalType.BLOOD_PRESSURE, "120", null)))
+            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
                     .verify();
@@ -2398,8 +2487,9 @@ TDD order. Each step names the template it starts from (`templates/`) and the se
 its rules.
 
 1. Create the package tree (§4), leaving out folders the slice does not need.
-2. Write the domain class first, framework-free, with its business rules as methods
-   (`main/domain/{{Feature}}.java`, `{{Feature}}Type.java`; §5).
+2. Write the domain class first, framework-free and always valid (`create(…)` applies the rule,
+   `restore(…)`, getters only), with its test at the rule's boundaries
+   (`main/domain/{{Feature}}.java`, `{{Feature}}Type.java`, `test/domain/{{Feature}}Test.java`; §5).
 3. Add `{{Feature}}UseCase` in `application/port/in`, with the request and response DTOs
    beside it (`…/port/in/…`; §4, §6).
 4. Write failing tests for the service: both directions of every rule
@@ -2412,8 +2502,9 @@ its rules.
    next `V<n>__<description>.sql`.
 9. Add `{{Feature}}Controller` returning `ApiResponse<…ResponseDto>` (§6), with its
    controller test (§11); in a functional repo, the router and handler.
-10. Add the integration test against real Postgres, including every new constraint (§11),
-    and a request in `rest.http` (§12).
+10. Add the integration test against real Postgres, run in Postgres Testcontainers (never a
+    shared or local database), including every new constraint, the audit columns, and
+    "another user's id gives 404" in both directions (§11, §6), and a request in `rest.http` (§12).
 11. Register a new protected route wherever the system guards routes (the edge's route
     permissions, the identity provider's roles). Each is its own explicit step; say so if it
     cannot be done from this repo.
@@ -2428,7 +2519,8 @@ its rules.
 ## 14. Decisions
 
 `decisions.md`, next to this file, records every proposed improvement and Tanvir's verdict:
-P1–P7 and P9–P12 accepted, P8 rejected; P13 onward are proposed and wait for a verdict.
+P1–P7, P9–P14 and P16–P18 accepted; P8 rejected; P15 superseded by D18. Its "Team review
+2026-11-21" table lists D1–D20, and "Fixed defects" lists what was fixed at once under D20.
 
 - The guide holds only what Tanvir has accepted. A rule that came from a proposal says
   `(accepted: P<n>)`.
@@ -2440,3 +2532,6 @@ P1–P7 and P9–P12 accepted, P8 rejected; P13 onward are proposed and wait for
 - A **rejected** proposal is never proposed again. Before proposing, read `decisions.md`.
 - When a proposal is accepted, the section it names changes in the same commit and the entry
   records the date.
+- A confirmed defect in what the skill provides (a kit file, a template, a guide sample that
+  breaks the guide's own rule) is not a proposal: it is fixed at once with a test that fails on
+  it first, and logged under "Fixed defects". (decided: D20)
