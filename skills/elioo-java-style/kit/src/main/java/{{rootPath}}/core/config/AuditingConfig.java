@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.data.domain.ReactiveAuditorAware;
 import org.springframework.data.r2dbc.config.EnableR2dbcAuditing;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
@@ -30,7 +31,8 @@ public class AuditingConfig {
     public ReactiveAuditorAware<String> callerAuditor() {
         return () -> ReactiveSecurityContextHolder.getContext()
             .map(SecurityContext::getAuthentication)
-            .filter(Authentication::isAuthenticated)
+            .filter(authentication -> authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken))
             .map(Authentication::getName)
             .defaultIfEmpty(SYSTEM);
     }

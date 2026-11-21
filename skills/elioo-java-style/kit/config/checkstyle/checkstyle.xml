@@ -13,7 +13,7 @@
 
     <!-- Generated sources and build output are not ours to police. -->
     <module name="BeforeExecutionExclusionFileFilter">
-        <property name="fileNamePattern" value=".*[\\/]build[\\/].*"/>
+        <property name="fileNamePattern" value=".*[\\/]build[\\/]generated[\\/].*"/>
     </module>
 
     <!-- A ceiling, not a target; ratchet downward toward 400. -->
@@ -63,7 +63,7 @@
 
         <!-- The two things a reactive service must never do. -->
         <module name="Regexp">
-            <property name="format" value="\.block\s*\(\s*\)"/>
+            <property name="format" value="\.(block|blockFirst|blockLast|blockOptional)\s*\(|\.toFuture\s*\(\s*\)\s*\.\s*(get|join)\s*\("/>
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Blocking call in a reactive service. Use Mono/Flux composition."/>

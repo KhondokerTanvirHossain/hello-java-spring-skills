@@ -1,52 +1,28 @@
 package {{root}}.core.util;
 
 /**
- * The single place personal data is masked for logging (GUIDE §7).
+ * The one place a personal value is masked for a log line (GUIDE §7, decided: D17). Prefer logging
+ * an id: a database key tells support everything and the reader nothing.
  *
- * <p>These produce values safe to log. They are not for API responses: a response that
- * deliberately shows part of a number is a wire contract, kept in its own method.
- * Prefer logging an id over masking a value.
+ * <p>Masks fully by default. {@code elioo.logging.pii.visible-chars} shows that many characters at
+ * each end, for a project whose applicable law and agreements allow it; a value no longer than
+ * twice that stays fully masked. Not for API responses: a response that shows part of a number is
+ * a wire contract, kept in its own method.
  */
 public final class PiiMasker {
 
-    private static final String FULLY_MASKED = "****";
+    private static final String MASK = "****";
 
-    private PiiMasker() {
+    private final int visibleChars;
+
+    public PiiMasker(int visibleChars) {
+        this.visibleChars = Math.max(visibleChars, 0);
     }
 
-    /** Mobile number as {@code ****} + last 4 digits. */
-    public static String mobile(String value) {
-        if (value == null || value.length() < 4) {
-            return FULLY_MASKED;
+    public String mask(String value) {
+        if (value == null || visibleChars == 0 || value.length() <= 2 * visibleChars) {
+            return MASK;
         }
-        return FULLY_MASKED + value.substring(value.length() - 4);
-    }
-
-    /** Username as first 3 characters + {@code ****} + last 3. */
-    public static String username(String value) {
-        if (value == null || value.length() < 6) {
-            return FULLY_MASKED;
-        }
-        return value.substring(0, 3) + FULLY_MASKED + value.substring(value.length() - 3);
-    }
-
-    /** Email as first character + {@code ****} + the domain. */
-    public static String email(String value) {
-        if (value == null || value.isBlank()) {
-            return FULLY_MASKED;
-        }
-        int at = value.indexOf('@');
-        if (at <= 0) {
-            return FULLY_MASKED;
-        }
-        return value.charAt(0) + FULLY_MASKED + value.substring(at);
-    }
-
-    /** A personal name, reduced to its initial. */
-    public static String name(String value) {
-        if (value == null || value.isBlank()) {
-            return FULLY_MASKED;
-        }
-        return value.charAt(0) + FULLY_MASKED;
+        return value.substring(0, visibleChars) + MASK + value.substring(value.length() - visibleChars);
     }
 }

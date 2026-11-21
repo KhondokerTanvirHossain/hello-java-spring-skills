@@ -192,7 +192,11 @@ case $MODE in
       grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
       fail "build failed ($MODE)"
     }
+    # A green build whose Checkstyle checked nothing is green for the wrong reason (it happened:
+    # an exclusion matched the build/ directory the sample lives in).
+    checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
+    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE)"
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE"
+    echo "ok   sample $MODE (Checkstyle checked $checked files)"
     ;;
 esac

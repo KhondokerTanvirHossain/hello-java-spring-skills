@@ -86,7 +86,7 @@ health-platform/
 ├── config/checkstyle/checkstyle.xml
 ├── shared/                       infrastructure only, never business logic (§3)
 │   ├── core-commons/             ApiResponse, ErrorCode, AppException, PiiMasker
-│   ├── web-starter/              IWebFilter, HooksConfig (MDC), GlobalExceptionHandler
+│   ├── web-starter/              IWebFilter, context propagation, GlobalExceptionHandler, security
 │   ├── observability-starter/    logback-spring.xml, tracing
 │   ├── db-starter/               R2DBC config, BaseRepositoryCustomImpl, criteria
 │   └── llm-client/               a vendor wrapper: thin SDK adapter + properties
@@ -539,14 +539,14 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public IWebFilter iWebFilter(Tracer tracer, WebStarterProperties properties) {
-        return new IWebFilter(tracer, properties);
+    public IWebFilter iWebFilter(Clock clock, RequestLogProperties properties) {
+        return new IWebFilter(clock, properties);
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public HooksConfig hooksConfig() {
-        return new HooksConfig();
+    public ContextPropagationConfig contextPropagationConfig() {
+        return new ContextPropagationConfig();
     }
 
     @Bean
@@ -560,11 +560,11 @@ public class WebStarterAutoConfiguration {
 ### How a service uses one
 
 1. **Automatic.** Add the dependency and write nothing. Spring Boot reads
-   `AutoConfiguration.imports` and registers the filter, the MDC hook and the exception
-   handler. To replace one, declare your own bean of that type; to drop the starter, set
+   `AutoConfiguration.imports` and registers the filter, the context propagation and the
+   exception handler. To replace one, declare your own bean of that type; to drop the starter, set
    `elioo.web.enabled=false`.
 2. **Direct calls.** Plain imports from `core-commons`: `throw new AppException(…)`,
-   `PiiMasker.username(…)`, `ApiResponse.created(…)`. Ordinary Java classes, no Spring.
+   `Ids.newId()`, `ApiResponse.created(…)`. Ordinary Java classes, no Spring.
 3. **Injected beans behind the service's own port.** A vendor wrapper (for example
    `llm-client`) exposes an interface bean. Only the service's `adapter/out` injects it,
    behind a port the service owns. The domain and the service layer never see a shared
@@ -629,7 +629,7 @@ elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 | Module | Holds |
 |---|---|
 | `core-commons` | `ApiResponse`, `ProblemDetail`, `interface ErrorCode`, `AppException`, `ErrorCodes`, `PiiMasker` (plain Java, no auto-configuration) |
-| `web-starter` | `IWebFilter`, `HooksConfig`, `GlobalExceptionHandler` |
+| `web-starter` | `IWebFilter`, `ContextPropagationConfig`, `GlobalExceptionHandler`, `core/security` |
 | `observability-starter` | `logback-spring.xml`, tracing |
 | `db-starter` | R2DBC configuration, `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
 
@@ -671,12 +671,14 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── base/                        BaseDomain, BaseEntity, GenericRepository,
 │   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
 │   │   │                                DynamicCriteriaBuilder
-│   │   ├── config/                      ClockConfig, HooksConfig, WebClientConfig,
+│   │   ├── config/                      ClockConfig, AuditingConfig, LoggingConfig, WebClientConfig,
 │   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
-│   │   ├── filters/                     IWebFilter, MDCKeys, HeaderNames
+│   │   ├── filters/                     IWebFilter, TraceIds, RequestLogProperties, MDCKeys, HeaderNames
+│   │   ├── logging/                     MessageFreeThrowableConverter, ContextPropagationConfig
+│   │   ├── security/                    SecurityConfig, Caller, CallerArgumentResolver, … (§6)
 │   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
 │   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
-│   │   ├── util/                        PiiMasker
+│   │   ├── util/                        PiiMasker, Ids
 │   │   ├── util/exception/              AppException, ErrorCodes
 │   │   ├── event/                       in-process ApplicationEvents
 │   │   └── featureflag/                 a small slice of its own
@@ -730,7 +732,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 |---|---|---|
 | `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
 | `core/base/` | `BaseDomain`, `BaseEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `DynamicCriteriaBuilder` (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
-| `core/config/` | Spring wiring: `HooksConfig` (MDC across threads, §7), `ClockConfig` (the one `Clock`, §5), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
+| `core/config/` | Spring wiring: `ClockConfig` (the one `Clock`, §5), `AuditingConfig` (§9), `LoggingConfig` (§7), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
 | `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
 | `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
 | `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
@@ -1176,7 +1178,7 @@ shows its whole path.
 | Level | Use for | Example |
 |---|---|---|
 | INFO | State changes and outcomes an operator would ask about | `Vital sign recorded: id={}, patientId={}, type={}` |
-| WARN | A rejected or unresolvable request that is not a system fault, logged where the rejection is decided | `Patient not found: identity={}` with `PiiMasker.username(…)` |
+| WARN | A rejected or unresolvable request that is not a system fault, logged where the rejection is decided | `Patient not found for the caller: userId={}` |
 | ERROR | An unexpected failure, logged where the cause is caught, the exception passed last so the stack trace is kept | `log.error("Vital sign insert failed: patientId={}", id, e)` |
 | DEBUG | Anything per request or per row: entries, reads, cache hits, lines that pass an outcome along | `Recording vital sign: type={}` |
 
@@ -1200,31 +1202,33 @@ shows its whole path.
 - No logging inside validators or repository interfaces.
 
 ```java
-public Mono<VitalSignResponseDto> recordOwn(String identity, RecordVitalSignRequestDto request) {
-    log.debug("Recording vital sign: type={}", request.getType());
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+    log.debug("Recording vital sign: type={}", request.type());
 
-    return resolvePatient(identity)
+    return resolvePatient(caller)
             .flatMap(patient -> {
-                VitalSign reading = /* built from the request, see the template */;
-                if (!reading.hasValidValueShape()) {
+                VitalSign reading;
+                try {
+                    reading = VitalSign.create(patient.id(), request.type(), request.value());   // the rule, §5
+                } catch (AppException e) {
                     log.warn("Vital sign rejected: patientId={}, type={}, code={}",
-                            patient.getId(), reading.getType(), ErrorCode.VITAL_VALUE_SHAPE_INVALID);
-                    return Mono.<VitalSign>error(new AppException(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
+                            patient.id(), request.type(), e.getErrorCode());
+                    return Mono.<VitalSign>error(e);
                 }
                 return vitalSignPersistencePort.create(reading);
             })
-            .map(VitalSignResponseDto::from)
+            .map(responseMapper::toDto)
             .doOnSuccess(saved -> log.info("Vital sign recorded: id={}, patientId={}, type={}",
-                    saved.getId(), saved.getPatientId(), saved.getType()))
+                    saved.id(), saved.patientId(), saved.type()))
             .doOnError(e -> log.debug("Recording vital sign failed: type={}, error={}",
-                    request.getType(), ErrorCodes.of(e)));
+                    request.type(), ErrorCodes.of(e)));
 }
 
-/** identity -> patient. A miss is a rejected request (WARN), not a system fault. */
-private Mono<Patient> resolvePatient(String identity) {
-    return patientUseCase.findByIdentity(identity)
+/** caller -> patient. A miss is a rejected request (WARN), not a system fault. */
+private Mono<PatientRefDto> resolvePatient(Caller caller) {
+    return patientUseCase.findByIdentity(caller.userId())
             .switchIfEmpty(Mono.defer(() -> {
-                log.warn("Patient not found: identity={}", PiiMasker.username(identity));
+                log.warn("Patient not found for the caller: userId={}", caller.userId());
                 return Mono.error(new AppException(ErrorCode.PATIENT_NOT_FOUND));
             }));
 }
@@ -1253,7 +1257,7 @@ DEBUG; at INFO each request is two to four lines.
 
 ```
 201 recorded
-  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[x-identity, content-type, trace-id] contentType=application/json
+  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[authorization, content-type, trace-id] contentType=application/json
 · DEBUG VitalSignController          POST /patient/vitals type=BLOOD_PRESSURE
 · DEBUG VitalSignService             Recording vital sign: type=BLOOD_PRESSURE
 · DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
@@ -1262,7 +1266,7 @@ DEBUG; at INFO each request is two to four lines.
   INFO  IWebFilter                   Response sent: 201 CREATED in 44 ms
 
 404 unknown patient
-  WARN  VitalSignService             Patient not found: identity=PT1****789          (decided here)
+  WARN  VitalSignService             Patient not found for the caller: userId=7c1e…   (decided here)
 · DEBUG VitalSignService             Recording vital sign failed: type=PULSE, error=PATIENT_NOT_FOUND
 · DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
@@ -1274,7 +1278,7 @@ DEBUG; at INFO each request is two to four lines.
 
 500 database down
   ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…
-        io.r2dbc.postgresql…PostgresConnectionException: Cannot connect …   (the only stack trace)
+        io.r2dbc.postgresql…PostgresConnectionException                  (the only stack trace; no message, §7 below)
 · DEBUG …                            (passing lines, error=DATABASE_ERROR)
   ERROR GlobalExceptionHandler       Application error at …: 500 DATABASE_ERROR      (no stack trace)
 ```
@@ -1282,85 +1286,85 @@ DEBUG; at INFO each request is two to four lines.
 ### Never in a log line
 
 - Clinical values and free text (PHI): `value=120 secondaryValue=80`, `note="chest pain"`.
-- Personal data in clear: a username, mobile number, email or name. Mask it with
-  `PiiMasker`, or better, log the id.
+- Personal data in clear: a username, mobile number, email, name or national id. Log the
+  database id instead; only where a value must appear, `piiMasker.mask(value)`.
 - Tokens and credentials: `Authorization: Bearer …`, passwords, codes sent to users.
-- Identity-header values in clear, and header maps (`request.getHeaders()`). Where a rejection
-  must say whose request it was, log `PiiMasker.username(identity)` (P2); otherwise the trace id
-  is enough.
+- Identity-header values and header maps (`request.getHeaders()`). Whose request it was is
+  already on the line: `userId` (the token's subject, an opaque key) is in the MDC.
 - Cached values.
 - Whole objects: a domain object, entity or DTO passed to `{}`. Log its id instead
   (`patientId={}`); the field name says which id you mean.
-- `e.getMessage()`, anywhere.
+- `e.getMessage()`, anywhere, and no exception message in a stack trace either: every
+  appender prints stack traces through `MessageFreeThrowableConverter` (below). A driver's
+  message carries the row's values (`Key (mobile)=(…)`). (decided: D17)
 
 Prompt and response bodies, OCR text and similar payloads are DEBUG at most, and only when
 they hold no personal data.
 
 ### PiiMasker
 
-`core/util/PiiMasker` is the one masker for logs. No local mask helpers: ten copies once
-produced three different masks for the same number.
-
-| Call | In | Out |
-|---|---|---|
-| `PiiMasker.mobile(v)` | `+8801711111111` | `****1111` (last 4) |
-| `PiiMasker.username(v)` | `PT123456789` | `PT1****789` (first 3, last 3) |
-| `PiiMasker.email(v)` | `rahim@example.com` | `r****@example.com` |
-| `PiiMasker.name(v)` | `Rahim` | `R****` |
-
-Null, blank or too-short input returns `****`. A partly shown value in an API response is a
-wire contract, kept in its own method and never routed through `PiiMasker`.
+`core/util/PiiMasker` is the one masker for logs, a bean (decided: D17). It masks **fully** by
+default: `piiMasker.mask("01700000001")` is `****`. A project whose applicable law and hospital or
+partner agreements allow it sets `elioo.logging.pii.visible-chars` (for example 2: `01****01`);
+a value no longer than twice that stays fully masked. Prefer the id: a database key tells support
+everything and a reader nothing. No local mask helpers; a partly shown value in an API response is
+a wire contract, kept in its own method and never routed through `PiiMasker`.
 Kit: `kit/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
 
 ### The request filter
 
-`core/filters/IWebFilter` (a `WebFilter`) does four things per request:
+`core/filters/IWebFilter` (a `WebFilter`, first in the chain) does three things per request:
 
-1. Sets timing and trace headers (`HeaderNames.TRACE_ID`, the received time).
-2. Puts `traceId`, `spanId`, `Method`, `Uri` and `Trace-Id` in the MDC.
+1. Takes the client's `trace-id` header only if it is letters, digits and dashes, 64 at most
+   (`TraceIds.acceptOrNew`); anything else (a newline that forges a log line) is replaced by a
+   new id. Returns it in the response header.
+2. Writes `Trace-Id`, `Method` and `Uri` into the Reactor context (see the next section).
 3. Logs **one** request line at INFO with method, path, header names and content type, and
-   **one** response line with status and duration. Header names only, never values; health
-   and docs paths are skipped as noise.
-4. Writes the MDC map into the Reactor context: `.contextWrite(ctx -> ctx.put("mdcContextMap", mdcContextMap))`.
+   **one** response line with status and duration. Header names only, never values.
 
-```java
-private void logRequest(ServerHttpRequest request) {
-    if (isNoise(request.getURI().getPath())) {
-        return;
-    }
-    log.info("Request received: {} {} headers={} contentType={}",
-        request.getMethod(),
-        request.getPath().value(),
-        request.getHeaders().headerNames(),
-        request.getHeaders().getContentType());
-}
+Its behaviour changes through properties, not by replacing the filter (§3):
 
-private void logResponse(ServerWebExchange exchange, long startedAtMs) {
-    exchange.getResponse().beforeCommit(() -> {
-        log.info("Response sent: {} in {} ms",
-            exchange.getResponse().getStatusCode(),
-            System.currentTimeMillis() - startedAtMs);
-        return Mono.empty();
-    });
-}
+```properties
+elioo.web.request-log.enabled=true
+elioo.web.request-log.skip-paths=/actuator,/swagger-ui,/v3/api-docs,/webjars
 ```
 
-### MDC across threads
+### Context on every line, on every thread
 
-`core/config/HooksConfig` registers `Hooks.onEachOperator` so every Reactor operator copies
-`mdcContextMap` from the subscriber context back into the MDC of whatever thread runs it.
-Without it the trace id disappears after the first thread hop. The filter writes the map;
-`HooksConfig` reads it. Kit: `kit/src/main/java/{{rootPath}}/core/config/HooksConfig.java`.
+Each log line carries, without anyone writing it (decided: D17, D18):
+
+| MDC key | Set by |
+|---|---|
+| `traceId`, `spanId` | Micrometer Tracing (Brave); the W3C `traceparent` header is read automatically |
+| `Trace-Id`, `Method`, `Uri` | `IWebFilter`, into the Reactor context |
+| `userId` | `CallerContextFilter`, right after authentication: the token's subject |
+
+`spring.reactor.context-propagation=auto` makes Reactor restore these around every signal on
+whichever thread runs it, and put the previous values back afterwards, so nothing leaks to the
+next request on that thread. `core/logging/ContextPropagationConfig` registers one Micrometer
+`ThreadLocalAccessor` per key. This replaces `HooksConfig` and its hand-copied MDC map, which set
+the MDC once per operator subscription and never cleared it: a line could carry another
+request's trace id. Proved by `LogContextIntegrationTest`, which reads the log files: a line
+logged on another thread has `userId` and both trace ids; 20 concurrent callers never see each
+other's; work on a worker after a request finds no `userId`.
 
 ### logback-spring.xml
 
 Three appenders, all on the root logger:
 
-- `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri` and
-  `Trace-Id`. Keep this format; log collectors parse it.
+- `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri`,
+  `Trace-Id` and `userId`. Keep this format; log collectors parse it.
 - `JsonFile`: `LogstashEncoder` to `${LOG_DIR}/app-json.log` with the MDC keys, rolling by
   hour and size (10 MB, 30 days).
 - `ErrorFile`: ERROR only, to `${LOG_DIR}/error.log`, rolling daily.
+
+Logs go to these files **and** the console (decided: D13). A container's files vanish when it
+restarts, so `LOG_DIR` is a mounted volume (the kit's `docker-compose.yml`, §12); each rolling set
+is capped at `LOG_TOTAL_SIZE_CAP` (default `1GB`, `totalSizeCap`) so logs cannot fill the disk
+(accepted: P18). Every stack trace, in all three appenders, goes through
+`core/logging/MessageFreeThrowableConverter` (`%mfEx` in the patterns, `throwableConverter` in
+the JSON encoder): class names and frames for the exception, its causes and suppressed ones,
+never a message (decided: D17). The class, the line and the trace id find the cause.
 
 `LOG_DIR` defaults to `/var/log/elioo/<app>`; tests set it under `build/` (§2). Levels per
 package switch by environment without a deploy:
@@ -1377,12 +1381,14 @@ Kit: `kit/src/main/resources/logback-spring.xml`.
 - **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
 - **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
 - **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
+- **Enforced (kit)** Stack traces carry no exception message, in every appender (`MessageFreeThrowableConverter`; `LogContextIntegrationTest` reads the files). (decided: D17)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
-- **Convention** `PiiMasker` is the only masker for logs; response masking is separate.
+- **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
-- **Convention** The MDC travels through the filter's `contextWrite` and `HooksConfig`.
-- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders; package levels come from the environment.
+- **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
+- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
 - **Convention** No logging in validators or repository interfaces.
 - **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
 

@@ -24,6 +24,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 import {{root}}.core.adapter.in.web.GlobalExceptionHandler;
 import {{root}}.core.config.ClockConfig;
+import {{root}}.core.config.LoggingConfig;
 import {{root}}.core.security.Caller;
 import {{root}}.core.security.CallerWebConfig;
 import {{root}}.core.security.SecurityConfig;
@@ -43,7 +44,7 @@ import reactor.core.publisher.Mono;
  */
 @WebFluxTest(controllers = {{Feature}}Controller.class)
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class})
+        ClockConfig.class, LoggingConfig.class})
 @DisplayName("{{Feature}}Controller")
 class {{Feature}}ControllerTest {
 

@@ -85,6 +85,7 @@ public class SecurityConfig {
             }
             http.addFilterAfter(revocationFilter(check, entryPoint), SecurityWebFiltersOrder.AUTHENTICATION);
         }
+        http.addFilterAfter(new CallerContextFilter(), SecurityWebFiltersOrder.AUTHENTICATION);
         log.info("Security mode: {}", mode);
         return http.build();
     }
