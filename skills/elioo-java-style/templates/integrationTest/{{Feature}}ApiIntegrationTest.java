@@ -9,8 +9,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 
-import {{root}}.core.filters.HeaderNames;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.security.TestJwts;
 
 import reactor.test.StepVerifier;
 
@@ -41,7 +41,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         String ownerId = given{{Owner}}(IDENTITY);
 
         webTestClient.post().uri(URI)
-                .header(HeaderNames.IDENTITY, IDENTITY)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -67,7 +67,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("answers 404 with code {{OWNER}}_NOT_FOUND for an unknown identity")
     void unknownIdentity() {
         webTestClient.post().uri(URI)
-                .header(HeaderNames.IDENTITY, "user-unknown")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-unknown")))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -97,7 +97,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     private String createRecordAs(String identity) {
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
-                .header(HeaderNames.IDENTITY, identity)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -116,7 +116,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         String id = createRecordAs(IDENTITY);
 
         webTestClient.get().uri(URI + "/" + id)
-                .header(HeaderNames.IDENTITY, IDENTITY)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -131,7 +131,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         String id = createRecordAs(IDENTITY);
 
         webTestClient.get().uri(URI + "/" + id)
-                .header(HeaderNames.IDENTITY, OTHER_IDENTITY)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(OTHER_IDENTITY)))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody()
@@ -144,11 +144,19 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         given{{Owner}}(IDENTITY);
 
         webTestClient.get().uri(URI + "/not-a-uuid")
-                .header(HeaderNames.IDENTITY, IDENTITY)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
                 .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a request without a token is 401, before any handler runs")
+    void noTokenIs401() {
+        webTestClient.get().uri(URI + "?type=EXAMPLE")
+                .exchange()
+                .expectStatus().isUnauthorized();
     }
 
     @Test
@@ -157,7 +165,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         given{{Owner}}(IDENTITY);
 
         webTestClient.get().uri(URI)
-                .header(HeaderNames.IDENTITY, IDENTITY)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()

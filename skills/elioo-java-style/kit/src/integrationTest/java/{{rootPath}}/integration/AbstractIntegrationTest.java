@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
+import org.springframework.context.annotation.Import;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -15,16 +16,20 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import {{root}}.integration.security.TestSecurityConfig;
+
 /**
  * Base for integration tests (GUIDE §11): one Postgres container for the whole run, WebTestClient
  * on a random port, outside services replaced by test configs.
  *
- * <p>Add {@code @Import} of the test configurations that replace outside services (identity
- * provider, notification sender) on this class.
+ * <p>Tokens are real and signed ({@code TestJwts}); {@link TestSecurityConfig} verifies them with
+ * the test key. Add {@code @Import} of the test configurations that replace other outside
+ * services (notification sender) on this class.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient(timeout = "30000")
 @ActiveProfiles({"test", "integration"})
+@Import(TestSecurityConfig.class)
 public abstract class AbstractIntegrationTest {
 
     /** The service's schema; cleanup sweeps every base table in it. */

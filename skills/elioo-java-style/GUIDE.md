@@ -1005,16 +1005,16 @@ timestamp is not a rule).
 - Path: `/api/v<n>/<service>/<role>/<resource>`, for example
   `/api/v2/health-record/patient/vitals`. `<role>` is who calls it (`patient`, `doctor`,
   `admin`), so access can be guarded by path wherever the system guards routes.
-- Identity comes from the header the edge injects after verifying the token
-  (`HeaderNames.IDENTITY`). It is resolved here and passed to the use case; the token is
-  never re-validated in the service.
+- The caller is a `Caller` parameter (`@Parameter(hidden = true) Caller caller`): the verified
+  token's subject and roles, resolved by the kit (see "Security" below). It is passed to the
+  use case. Identity never comes from a path, a body or a header the client sets.
 - `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
   strings).
 - The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
   lists) and returned as `Mono<ResponseEntity<ApiResponse<T>>>` (§8).
 - `@Tag` on the class, `@Operation` on every method, `@Parameter` on headers, `@Schema` on
-  DTO fields.
-- Class Javadoc lists the endpoints and says where identity comes from.
+  DTO record components.
+- Class Javadoc lists the endpoints and says the caller is the verified token's subject.
 - Log: entry at DEBUG, outcome at DEBUG, failure at DEBUG with `ErrorCodes.of(e)`. The
   request filter already logs every request at INFO (§7).
 - No business rule, no repository, no entity.
@@ -1036,13 +1036,12 @@ public class VitalSignController {
     )
     @PostMapping
     public Mono<ResponseEntity<ApiResponse<VitalSignResponseDto>>> recordOwn(
-            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
-            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Parameter(hidden = true) Caller caller,
             @Valid @RequestBody RecordVitalSignRequestDto request) {
 
-        log.debug("POST /patient/vitals type={}", request.getType());
+        log.debug("POST /patient/vitals type={}", request.type());
 
-        return useCase.recordOwn(identity, request)
+        return useCase.recordOwn(caller, request)
             .map(created -> ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.created(created, "Vital sign recorded successfully")))
@@ -1054,13 +1053,12 @@ public class VitalSignController {
         description = "Live readings of one type, newest first. Always enveloped with meta.pagination.")
     @GetMapping
     public Mono<ResponseEntity<ApiResponse<List<VitalSignResponseDto>>>> listOwn(
-            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
-            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Parameter(hidden = true) Caller caller,
             @RequestParam("type") VitalType type) {
 
         log.debug("GET /patient/vitals type={}", type);
 
-        return useCase.listOwn(identity, type)
+        return useCase.listOwn(caller, type)
             .collectList()
             .map(readings -> ResponseEntity.ok(
                 ApiResponse.ok(readings, "Vital signs retrieved successfully", PaginationMeta.single(readings.size()))));
@@ -1069,6 +1067,66 @@ public class VitalSignController {
 ```
 
 Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
+
+### Security
+
+Two different questions, both answered in every service (decided: D4):
+
+1. **Who are you?** The service verifies the JWT itself: Spring's resource server checks the
+   signature against the issuer's public keys (fetched once and cached), the expiry, the issuer
+   and the audiences. No call to the auth server per request: that is the point of a JWT.
+2. **May you touch this record?** Verifying the token says nothing here. Broken object level
+   authorization (another user's id in the path) is number one in the OWASP API Top 10, and the
+   most important check for health data. It is the service's job, on every read and write:
+   - identity comes from the token, never from the path or body for one's own data
+     (`/patients/me/profile`, not `/patients/{userId}/profile`);
+   - every query that serves a caller includes the owner (`findLiveByIdAndPatientId(id,
+     patientId)`), instead of fetching first and checking after;
+   - someone else's record answers **404, not 403**, so its existence is not revealed;
+   - every endpoint that takes an id has a test "another user's id gives 404", in both
+     directions (the template's `otherCallerGets404ForTheSameId` and `ownerReadsOwnRecord`).
+   Product rules (who may edit a patient's name) are product decisions, applied in one policy
+   method per aggregate.
+
+`core/security/SecurityConfig` builds the one chain from `elioo.security.mode`:
+
+| `elioo.security.mode` | For | What runs |
+|---|---|---|
+| `standard` (default) | production | JWT verified locally; record-level checks; access tokens short (5 minutes) |
+| `strict` | payments, admin actions, health record exports | `standard` plus a `TokenRevocationCheck` bean on every request; the app refuses to start without one |
+| `trust-gateway` | demos and PoCs on a network nobody else can reach | the gateway's identity header (`elioo.security.identity-header`, default `x-identity`); a WARN at startup |
+
+- Health, info and the API docs are open; everything else needs a caller.
+- The issuer is Spring Boot's own property, from the environment:
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` (and `.audiences`). Roles come from the
+  `roles` claim (`elioo.security.roles-claim`).
+- Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired,
+  revoked), 403 `AUTH_FORBIDDEN`, and 503 `DOWNSTREAM_UNAVAILABLE` when the issuer cannot be
+  reached (the token may be fine; a 401 would send a client into a re-login loop).
+- Origin or CORS checks are not security for an API: browsers enforce them, Postman and scripts
+  do not. mTLS proves the caller is one of our services, not who the user is; it is
+  infrastructure (a service mesh), not application code.
+
+**Your day as a developer**
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of())` | no |
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")))` (`spring-boot-starter-security-test`) | no |
+| Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
+| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
+| Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
+
+```bash
+curl -s -X POST localhost:8090/default/token \
+  -d grant_type=client_credentials -d client_id=user-a -d client_secret=any | jq -r .access_token
+```
+
+Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
+`CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
+`TrustGatewayAuthenticationConverter`); tests `SecurityIntegrationTest`,
+`StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
+`StrictModeStartupTest`.
 
 ### In a functional repo
 
@@ -1098,7 +1156,10 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
 - **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`.
-- **Convention** Identity comes from the header the edge injects (`HeaderNames.IDENTITY`), resolved in the controller; the token is never re-validated in the service.
+- **Enforced (kit)** Every request except health, info and API docs needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
+- **Enforced** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions. (decided: D4)
+- **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
+- **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
@@ -2132,14 +2193,21 @@ Kit: `kit/src/main/resources/application.properties`.
 
 ### rest.http
 
-Every endpoint gets one hand-run request in `rest.http` at the service root, with the
-identity header set by hand for local runs:
+Every endpoint gets one hand-run request in `rest.http` at the service root. Locally the token
+comes from the mock issuer that `docker compose up` starts (§6):
 
 ```http
-### Record a blood pressure reading (local: set the identity header yourself)
+### Get a token for a local caller (mock-oauth2-server)
+# @name token
+POST http://localhost:8090/default/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=user-a&client_secret=any
+
+### Record a blood pressure reading
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
-x-identity: PT123456789
+Authorization: Bearer {{token.response.body.access_token}}
 Trace-Id: local-{{$uuid}}
 
 { "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }

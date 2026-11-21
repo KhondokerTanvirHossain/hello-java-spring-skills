@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
@@ -26,7 +27,7 @@ import reactor.core.publisher.Mono;
  * Implements {@link {{Feature}}UseCase}. It orchestrates: resolve the {{owner}}, build through the
  * domain factory, save, map. The rule itself is the domain's ({{Feature}}.create; decided: D6).
  *
- * <p>Identity resolves to the {{owner}} through {@link {{Owner}}UseCase}, which returns a DTO:
+ * <p>The verified caller resolves to the {{owner}} through {@link {{Owner}}UseCase}, which returns a DTO:
  * another slice is reached only through its use case, never its domain (decided: D16). Every
  * read is scoped to the caller's {{owner}}: another owner's record is "not found", never 403.
  *
@@ -43,9 +44,9 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
     private final {{Feature}}ResponseMapper responseMapper;
 
     @Override
-    public Mono<{{Feature}}ResponseDto> create(String identity, Create{{Feature}}RequestDto request) {
+    public Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request) {
         log.debug("Creating {{featureCamel}}: type={}", request.type());
-        return resolve{{Owner}}(identity)
+        return resolve{{Owner}}(caller)
                 .flatMap({{ownerCamel}} -> {
                     {{Feature}} candidate;
                     try {
@@ -65,9 +66,9 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
     }
 
     @Override
-    public Flux<{{Feature}}ResponseDto> listOwn(String identity, {{Feature}}Type type) {
+    public Flux<{{Feature}}ResponseDto> listOwn(Caller caller, {{Feature}}Type type) {
         log.debug("Listing {{featureCamel}}: type={}", type);
-        return resolve{{Owner}}(identity)
+        return resolve{{Owner}}(caller)
                 .flatMapMany({{ownerCamel}} -> {{featureCamel}}PersistencePort.findLiveBy{{Owner}}IdAndType({{ownerCamel}}.id(), type))
                 .map(responseMapper::toDto)
                 .doOnComplete(() -> log.debug("Listed {{featureCamel}}: type={}", type))
@@ -75,9 +76,9 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
     }
 
     @Override
-    public Mono<{{Feature}}ResponseDto> getOwn(String identity, UUID id) {
+    public Mono<{{Feature}}ResponseDto> getOwn(Caller caller, UUID id) {
         log.debug("Reading {{featureCamel}}: id={}", id);
-        return resolve{{Owner}}(identity)
+        return resolve{{Owner}}(caller)
                 .flatMap({{ownerCamel}} -> {{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(id, {{ownerCamel}}.id())
                         .switchIfEmpty(Mono.defer(() -> {
                             log.warn("{{Feature}} not found for the caller: id={}, {{ownerCamel}}Id={}", id, {{ownerCamel}}.id());
@@ -87,10 +88,10 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                 .doOnError(e -> log.debug("Reading {{featureCamel}} failed: id={}, error={}", id, ErrorCodes.of(e)));
     }
 
-    private Mono<{{Owner}}RefDto> resolve{{Owner}}(String identity) {
-        return {{ownerCamel}}UseCase.findByIdentity(identity)
+    private Mono<{{Owner}}RefDto> resolve{{Owner}}(Caller caller) {
+        return {{ownerCamel}}UseCase.findByIdentity(caller.userId())
                 .switchIfEmpty(Mono.defer(() -> {
-                    log.warn("{{Owner}} not found for the caller");
+                    log.warn("{{Owner}} not found for the caller: userId={}", caller.userId());
                     return Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND));
                 }));
     }

@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
@@ -20,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{owner}}.application.port.in.{{Owner}}UseCase;
@@ -37,7 +39,7 @@ import reactor.test.StepVerifier;
 @DisplayName("{{Feature}}Service")
 class {{Feature}}ServiceTest {
 
-    private static final String IDENTITY = "user-a";
+    private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID OWNER_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
     private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
@@ -52,7 +54,7 @@ class {{Feature}}ServiceTest {
     private {{Feature}}Service service;
 
     private void stub{{Owner}}Resolves() {
-        when({{ownerCamel}}UseCase.findByIdentity(IDENTITY)).thenReturn(Mono.just(new {{Owner}}RefDto(OWNER_ID)));
+        when({{ownerCamel}}UseCase.findByIdentity(CALLER.userId())).thenReturn(Mono.just(new {{Owner}}RefDto(OWNER_ID)));
     }
 
     private static Create{{Feature}}RequestDto request(String value) {
@@ -77,7 +79,7 @@ class {{Feature}}ServiceTest {
             stub{{Owner}}Resolves();
             when({{featureCamel}}PersistencePort.create(any({{Feature}}.class))).thenReturn(Mono.just(stored(OWNER_ID)));
 
-            StepVerifier.create(service.create(IDENTITY, request("120")))
+            StepVerifier.create(service.create(CALLER, request("120")))
                     .assertNext(response -> {
                         assertThat(response.id()).isEqualTo(RECORD_ID);
                         assertThat(response.{{ownerCamel}}Id()).isEqualTo(OWNER_ID);
@@ -95,7 +97,7 @@ class {{Feature}}ServiceTest {
         void refusesInvalidValue() {
             stub{{Owner}}Resolves();
 
-            StepVerifier.create(service.create(IDENTITY, request("0")))
+            StepVerifier.create(service.create(CALLER, request("0")))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.{{FEATURE}}_VALUE_INVALID))
                     .verify();
@@ -106,9 +108,9 @@ class {{Feature}}ServiceTest {
         @Test
         @DisplayName("errors {{OWNER}}_NOT_FOUND and never touches the port when the {{owner}} is unknown")
         void unknown{{Owner}}() {
-            when({{ownerCamel}}UseCase.findByIdentity(IDENTITY)).thenReturn(Mono.empty());
+            when({{ownerCamel}}UseCase.findByIdentity(CALLER.userId())).thenReturn(Mono.empty());
 
-            StepVerifier.create(service.create(IDENTITY, request("120")))
+            StepVerifier.create(service.create(CALLER, request("120")))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.{{OWNER}}_NOT_FOUND))
                     .verify();
@@ -128,7 +130,7 @@ class {{Feature}}ServiceTest {
             when({{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(RECORD_ID, OWNER_ID))
                     .thenReturn(Mono.just(stored(OWNER_ID)));
 
-            StepVerifier.create(service.getOwn(IDENTITY, RECORD_ID))
+            StepVerifier.create(service.getOwn(CALLER, RECORD_ID))
                     .assertNext(response -> assertThat(response.id()).isEqualTo(RECORD_ID))
                     .verifyComplete();
         }
@@ -139,7 +141,7 @@ class {{Feature}}ServiceTest {
             stub{{Owner}}Resolves();
             when({{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(RECORD_ID, OWNER_ID)).thenReturn(Mono.empty());
 
-            StepVerifier.create(service.getOwn(IDENTITY, RECORD_ID))
+            StepVerifier.create(service.getOwn(CALLER, RECORD_ID))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.{{FEATURE}}_NOT_FOUND))
                     .verify();

@@ -8,13 +8,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.reactive.function.server.RouterFunction;
-import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
 import {{root}}.core.constant.RouteNames;
-import {{root}}.core.filters.HeaderNames;
-import {{root}}.core.util.exception.AppException;
-import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{feature}}.adapter.in.handler.{{Feature}}Handler;
 
 /**
@@ -23,8 +19,9 @@ import {{root}}.{{feature}}.adapter.in.handler.{{Feature}}Handler;
  *
  * <p>Paths come from the repo's own {@code RouteNames} (FILL: add
  * {@code {{FEATURE}} = "/api/v1/{{service}}/{{role}}/{{resource}}"} there). Literal paths are
- * registered before {@code {variable}} paths. Group checks run in {@code .before(...)}.
- * Errors reach the repo's one {@code WebExceptionHandler}; nothing here handles them.
+ * registered before {@code {variable}} paths. Who may call is the security chain's job (GUIDE §6);
+ * a role check for a group of routes goes in {@code .before(...)}. Errors reach
+ * GlobalExceptionHandler; nothing here handles them.
  */
 @Configuration
 public class {{Feature}}Router {
@@ -45,15 +42,6 @@ public class {{Feature}}Router {
                 // literal paths first, then {variable} paths, e.g.:
                 // .GET(RouteNames.{{FEATURE}} + "/latest", handler::latest)
                 .GET(RouteNames.{{FEATURE}} + "/{id}", handler::getOwn)
-                .before({{Feature}}Router::requireIdentity)
                 .build();
-    }
-
-    /** The group check: every route here needs the identity the edge injects. */
-    private static ServerRequest requireIdentity(ServerRequest request) {
-        if (request.headers().firstHeader(HeaderNames.IDENTITY) == null) {
-            throw new AppException(ErrorCode.AUTH_FORBIDDEN);
-        }
-        return request;
     }
 }

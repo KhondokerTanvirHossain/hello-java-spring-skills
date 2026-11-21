@@ -6,9 +6,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 
+import {{root}}.integration.security.TestJwts;
+
 /**
  * Spring's own errors keep their status and arrive in the envelope (GUIDE §8, decided: D1). Runs
- * on the kit alone: it needs no slice, only routes that do not exist.
+ * on the kit alone: it needs no slice, only routes that do not exist. An authenticated caller:
+ * without a token, security answers 401 before routing.
  */
 @DisplayName("Error responses")
 class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
@@ -17,6 +20,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("an unknown route is 404 in the envelope, with an Instant timestamp")
     void unknownRouteIs404InTheEnvelope() {
         webTestClient.get().uri("/api/v1/nope")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
@@ -45,6 +49,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("nothing the client sent is echoed back in the error body")
     void nothingInTheBodyEchoesTheRequest() {
         String body = webTestClient.get().uri("/api/v1/nope?mobile=01700000001")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody(String.class)

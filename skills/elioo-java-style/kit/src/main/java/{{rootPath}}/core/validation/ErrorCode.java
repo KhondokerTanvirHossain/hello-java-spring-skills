@@ -19,6 +19,7 @@ public enum ErrorCode {
     REQUEST_INVALID(400, "Request could not be read"),
 
     // Access
+    AUTH_REQUIRED(401, "Authentication required"),
     AUTH_FORBIDDEN(403, "Access denied"),
 
     // Generic lookups; prefer a domain-prefixed code such as PATIENT_NOT_FOUND

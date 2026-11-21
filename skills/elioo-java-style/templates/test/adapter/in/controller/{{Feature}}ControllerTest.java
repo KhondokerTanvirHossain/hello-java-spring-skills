@@ -1,22 +1,33 @@
 package {{root}}.{{feature}}.adapter.in.controller;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
 import java.math.BigDecimal;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.reactive.server.WebTestClient;
 
+import {{root}}.core.adapter.in.web.GlobalExceptionHandler;
+import {{root}}.core.config.ClockConfig;
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerWebConfig;
+import {{root}}.core.security.SecurityConfig;
+import {{root}}.core.security.SecurityErrorWriter;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{feature}}.application.port.in.{{Feature}}UseCase;
@@ -25,76 +36,118 @@ import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}Response
 import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
 import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
 
-@ExtendWith(MockitoExtension.class)
+/**
+ * HTTP binding with the real security chain and error handler (GUIDE §6, §11): the caller comes
+ * from a mock JWT ({@code mockJwt()}), the use case is mocked. No server, no database.
+ */
+@WebFluxTest(controllers = {{Feature}}Controller.class)
+@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
+        ClockConfig.class})
 @DisplayName("{{Feature}}Controller")
 class {{Feature}}ControllerTest {
 
-    private static final String IDENTITY = "user-a";
+    private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
+    private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
-    @Mock
+    @Autowired
+    private WebTestClient webTestClient;
+
+    @MockitoBean
     private {{Feature}}UseCase useCase;
 
-    @InjectMocks
-    private {{Feature}}Controller controller;
+    @MockitoBean
+    private ReactiveJwtDecoder jwtDecoder;
+
+    private WebTestClient asCaller() {
+        return webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(CALLER.userId())));
+    }
+
+    private static {{Feature}}ResponseDto response() {
+        return new {{Feature}}ResponseDto(RECORD_ID, null, {{Feature}}Type.EXAMPLE, new BigDecimal("120"), "unit", null);
+    }
 
     @Nested
-    @DisplayName("create()")
+    @DisplayName("POST")
     class Create {
 
         @Test
-        @DisplayName("wraps the created record in a 201 envelope")
+        @DisplayName("wraps the created record in a 201 envelope, for the token's subject")
         void returnsCreatedEnvelope() {
-            // Given
-            {{Feature}}ResponseDto created = new {{Feature}}ResponseDto(RECORD_ID, null, {{Feature}}Type.EXAMPLE,
-                    new BigDecimal("120"), "unit", null);
-            when(useCase.create(eq(IDENTITY), any(Create{{Feature}}RequestDto.class)))
-                    .thenReturn(Mono.just(created));
+            when(useCase.create(eq(CALLER), any(Create{{Feature}}RequestDto.class))).thenReturn(Mono.just(response()));
 
-            // When & Then
-            StepVerifier.create(controller.create(IDENTITY,
-                            new Create{{Feature}}RequestDto({{Feature}}Type.EXAMPLE, new BigDecimal("120"))))
-                    .assertNext(response -> {
-                        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-                        assertThat(response.getBody()).isNotNull();
-                        assertThat(response.getBody().isSuccess()).isTrue();
-                        assertThat(response.getBody().getData().id()).isEqualTo(RECORD_ID);
-                    })
-                    .verifyComplete();
+            asCaller().post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            { "type": "EXAMPLE", "value": 120 }
+                            """)
+                    .exchange()
+                    .expectStatus().isCreated()
+                    .expectBody()
+                    .jsonPath("$.success").isEqualTo(true)
+                    .jsonPath("$.data.id").isEqualTo(RECORD_ID.toString());
         }
 
         @Test
-        @DisplayName("propagates the use case's AppException untouched")
-        void propagatesError() {
-            when(useCase.create(eq(IDENTITY), any()))
-                    .thenReturn(Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND)));
+        @DisplayName("a body that breaks its shape is 400 FIELD_INVALID and never reaches the use case")
+        void invalidBodyIs400() {
+            asCaller().post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            { "type": "EXAMPLE", "value": -1 }
+                            """)
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("FIELD_INVALID");
 
-            StepVerifier.create(controller.create(IDENTITY, new Create{{Feature}}RequestDto({{Feature}}Type.EXAMPLE, BigDecimal.ONE)))
-                    .expectErrorMatches(e -> e instanceof AppException ae
-                            && ae.getErrorCode() == ErrorCode.{{OWNER}}_NOT_FOUND)
-                    .verify();
+            verify(useCase, never()).create(any(), any());
+        }
+
+        @Test
+        @DisplayName("the use case's AppException keeps its code")
+        void propagatesError() {
+            when(useCase.create(eq(CALLER), any())).thenReturn(Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND)));
+
+            asCaller().post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            { "type": "EXAMPLE", "value": 120 }
+                            """)
+                    .exchange()
+                    .expectStatus().isNotFound()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("{{OWNER}}_NOT_FOUND");
+        }
+
+        @Test
+        @DisplayName("without a token it is 401 and the use case is never called")
+        void noTokenIs401() {
+            webTestClient.post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("{}")
+                    .exchange()
+                    .expectStatus().isUnauthorized();
+
+            verify(useCase, never()).create(any(), any());
         }
     }
 
     @Nested
-    @DisplayName("getOwn()")
+    @DisplayName("GET /{id}")
     class GetOwn {
 
         @Test
         @DisplayName("wraps the caller's record in a 200 envelope")
         void returnsOwnRecord() {
-            when(useCase.getOwn(IDENTITY, RECORD_ID)).thenReturn(Mono.just(new {{Feature}}ResponseDto(
-                    RECORD_ID, null, {{Feature}}Type.EXAMPLE, new BigDecimal("120"), "unit", null)));
+            when(useCase.getOwn(CALLER, RECORD_ID)).thenReturn(Mono.just(response()));
 
-            StepVerifier.create(controller.getOwn(IDENTITY, RECORD_ID))
-                    .assertNext(response -> {
-                        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-                        assertThat(response.getBody()).isNotNull();
-                        assertThat(response.getBody().getData().id()).isEqualTo(RECORD_ID);
-                    })
-                    .verifyComplete();
+            asCaller().get().uri(URI + "/" + RECORD_ID)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.data.id").isEqualTo(RECORD_ID.toString());
         }
     }
 }

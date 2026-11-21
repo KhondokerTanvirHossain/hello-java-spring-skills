@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
-import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.PaginationMeta;
+import {{root}}.core.security.CallerArgumentResolver;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
@@ -39,13 +39,12 @@ public class {{Feature}}Handler {
     private final Validator validator;
 
     public Mono<ServerResponse> create(ServerRequest request) {
-        String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
         log.debug("POST {{resource}}");
 
         return request.bodyToMono(Create{{Feature}}RequestDto.class)
                 .switchIfEmpty(Mono.error(new AppException(ErrorCode.FIELD_REQUIRED, "request body")))
                 .flatMap(this::validate)
-                .flatMap(body -> useCase.create(identity, body))
+                .flatMap(body -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.create(caller, body)))
                 .flatMap(created -> ServerResponse.status(HttpStatus.CREATED)
                         .bodyValue(ApiResponse.created(created, "{{Feature}} created successfully")))
                 .doOnSuccess(response -> log.debug("POST {{resource}} done: status={}", response.statusCode()))
@@ -53,24 +52,22 @@ public class {{Feature}}Handler {
     }
 
     public Mono<ServerResponse> listOwn(ServerRequest request) {
-        String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
         // Parsing happens inside the chain: an exception thrown before the Mono exists skips
         // GlobalExceptionHandler and Boot answers 500 (GUIDE §6).
         return Mono.fromCallable(() -> request.queryParam("type")
                         .map({{Feature}}Handler::parseType)
                         .orElseThrow(() -> new AppException(ErrorCode.FIELD_REQUIRED, "type")))
                 .doOnNext(type -> log.debug("GET {{resource}} type={}", type))
-                .flatMap(type -> useCase.listOwn(identity, type).collectList())
+                .flatMap(type -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.listOwn(caller, type).collectList()))
                 .flatMap(records -> ServerResponse.ok().bodyValue(
                         ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
                 .doOnError(e -> log.debug("GET {{resource}} failed: error={}", ErrorCodes.of(e)));
     }
 
     public Mono<ServerResponse> getOwn(ServerRequest request) {
-        String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
         return Mono.fromCallable(() -> parseId(request.pathVariable("id")))
                 .doOnNext(id -> log.debug("GET {{resource}}/{id} id={}", id))
-                .flatMap(id -> useCase.getOwn(identity, id))
+                .flatMap(id -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.getOwn(caller, id)))
                 .flatMap(found -> ServerResponse.ok().bodyValue(ApiResponse.ok(found, "{{Feature}} retrieved successfully")))
                 .doOnError(e -> log.debug("GET {{resource}}/{id} failed: error={}", ErrorCodes.of(e)));
     }

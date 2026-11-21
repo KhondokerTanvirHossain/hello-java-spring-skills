@@ -11,14 +11,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.PaginationMeta;
+import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.{{feature}}.application.port.in.{{Feature}}UseCase;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
@@ -38,10 +37,11 @@ import reactor.core.publisher.Mono;
  * <ul>
  *   <li>POST /api/v1/{{service}}/{{role}}/{{resource}} - create one</li>
  *   <li>GET  /api/v1/{{service}}/{{role}}/{{resource}}?type= - list the caller's records of one type</li>
+ *   <li>GET  /api/v1/{{service}}/{{role}}/{{resource}}/{id} - one of the caller's records</li>
  * </ul>
  *
- * <p>Identity is the header the edge injects after verifying the token; it is never
- * re-validated here. HTTP binding only: no business rule lives in this class.
+ * <p>The {@link Caller} is the verified token's subject and roles (GUIDE §6, decided: D4), never
+ * an id from the path or body. HTTP binding only: no business rule lives in this class.
  */
 @RestController
 @RequestMapping("/api/v1/{{service}}/{{role}}/{{resource}}")
@@ -58,13 +58,12 @@ public class {{Feature}}Controller {
     )
     @PostMapping
     public Mono<ResponseEntity<ApiResponse<{{Feature}}ResponseDto>>> create(
-            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
-            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Parameter(hidden = true) Caller caller,
             @Valid @RequestBody Create{{Feature}}RequestDto request) {
 
         log.debug("POST /{{role}}/{{resource}} type={}", request.type());
 
-        return useCase.create(identity, request)
+        return useCase.create(caller, request)
             .map(created -> ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.created(created, "{{Feature}} created successfully")))
@@ -78,13 +77,12 @@ public class {{Feature}}Controller {
     )
     @GetMapping
     public Mono<ResponseEntity<ApiResponse<List<{{Feature}}ResponseDto>>>> listOwn(
-            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
-            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Parameter(hidden = true) Caller caller,
             @RequestParam("type") {{Feature}}Type type) {
 
         log.debug("GET /{{role}}/{{resource}} type={}", type);
 
-        return useCase.listOwn(identity, type)
+        return useCase.listOwn(caller, type)
             .collectList()
             .map(records -> ResponseEntity.ok(
                 ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
@@ -98,11 +96,10 @@ public class {{Feature}}Controller {
     )
     @GetMapping("/{id}")
     public Mono<ResponseEntity<ApiResponse<{{Feature}}ResponseDto>>> getOwn(
-            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
-            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @Parameter(hidden = true) Caller caller,
             @PathVariable("id") UUID id) {
         log.debug("GET /{{role}}/{{resource}}/{id} id={}", id);
-        return useCase.getOwn(identity, id)
+        return useCase.getOwn(caller, id)
             .map(found -> ResponseEntity.ok(ApiResponse.ok(found, "{{Feature}} retrieved successfully")))
             .doOnSuccess(response -> log.debug("GET /{{role}}/{{resource}}/{id} done: status={}", response.getStatusCode()))
             .doOnError(e -> log.debug("GET /{{role}}/{{resource}}/{id} failed: error={}", ErrorCodes.of(e)));

@@ -1,0 +1,131 @@
+package {{root}}.core.security;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.authentication.ReactiveAuthenticationManager;
+import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
+import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
+import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
+import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authentication.AuthenticationWebFilter;
+import org.springframework.security.web.server.authentication.ServerAuthenticationEntryPointFailureHandler;
+import org.springframework.security.web.server.authentication.ServerAuthenticationFailureHandler;
+import org.springframework.web.server.WebFilter;
+
+import {{root}}.core.validation.ErrorCode;
+
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Mono;
+
+/**
+ * One security chain, configured by {@code elioo.security.mode} (GUIDE §6, decided: D4).
+ *
+ * <ul>
+ *   <li>standard (default): Spring's resource server verifies the JWT locally (signature with the
+ *       issuer's cached keys, expiry, issuer, audiences); no call per request.</li>
+ *   <li>strict: standard plus {@link TokenRevocationCheck} on every request.</li>
+ *   <li>trust-gateway: the gateway's identity header, for demos and PoCs only.</li>
+ * </ul>
+ *
+ * <p>Health, info and the API docs are open; everything else needs a caller. Refusals answer in
+ * the envelope (401 AUTH_REQUIRED, 403 AUTH_FORBIDDEN). Record-level checks (whose record is
+ * this?) are the services' job: every read takes the caller's owner in its query.
+ */
+@Configuration
+@EnableWebFluxSecurity
+@EnableConfigurationProperties(SecurityProperties.class)
+@Slf4j
+public class SecurityConfig {
+
+    private static final String[] OPEN_PATHS = {
+        "/actuator/health", "/actuator/health/**", "/actuator/info",
+        "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**"
+    };
+
+    @Bean
+    public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, SecurityProperties properties,
+                                                         SecurityErrorWriter errorWriter,
+                                                         ObjectProvider<TokenRevocationCheck> revocationCheck) {
+        ServerAuthenticationEntryPoint entryPoint = (exchange, ex) -> errorWriter.write(exchange, ErrorCode.AUTH_REQUIRED);
+        http.csrf(ServerHttpSecurity.CsrfSpec::disable)
+            .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
+            .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
+            .logout(ServerHttpSecurity.LogoutSpec::disable)
+            .authorizeExchange(exchanges -> exchanges
+                .pathMatchers(OPEN_PATHS).permitAll()
+                .anyExchange().authenticated())
+            .exceptionHandling(handling -> handling
+                .authenticationEntryPoint(entryPoint)
+                .accessDeniedHandler((exchange, denied) -> errorWriter.write(exchange, ErrorCode.AUTH_FORBIDDEN)));
+
+        SecurityMode mode = properties.mode();
+        if (mode == SecurityMode.TRUST_GATEWAY) {
+            log.warn("elioo.security.mode=trust-gateway: identity is read from the {} header; never for production",
+                properties.identityHeader());
+            http.addFilterAt(trustGatewayFilter(properties, entryPoint), SecurityWebFiltersOrder.AUTHENTICATION);
+        } else {
+            verifyJwt(http, properties, entryPoint, errorWriter);
+        }
+        if (mode == SecurityMode.STRICT) {
+            TokenRevocationCheck check = revocationCheck.getIfAvailable();
+            if (check == null) {
+                throw new IllegalStateException(
+                    "elioo.security.mode=strict needs a TokenRevocationCheck bean: provide one, or use mode standard");
+            }
+            http.addFilterAfter(revocationFilter(check, entryPoint), SecurityWebFiltersOrder.AUTHENTICATION);
+        }
+        log.info("Security mode: {}", mode);
+        return http.build();
+    }
+
+    private static void verifyJwt(ServerHttpSecurity http, SecurityProperties properties,
+                                  ServerAuthenticationEntryPoint entryPoint, SecurityErrorWriter errorWriter) {
+        JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
+        authorities.setAuthoritiesClaimName(properties.rolesClaim());
+        authorities.setAuthorityPrefix("ROLE_");
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(authorities);
+        // A token that fails verification is the caller's problem: 401. The issuer being
+        // unreachable is ours: 503, so a client does not loop through re-login.
+        ServerAuthenticationFailureHandler failureHandler = (filterExchange, exception) ->
+            exception instanceof AuthenticationServiceException
+                ? errorWriter.write(filterExchange.getExchange(), ErrorCode.DOWNSTREAM_UNAVAILABLE)
+                : entryPoint.commence(filterExchange.getExchange(), exception);
+        http.oauth2ResourceServer(resourceServer -> resourceServer
+            .authenticationEntryPoint(entryPoint)
+            .authenticationFailureHandler(failureHandler)
+            .jwt(jwt -> jwt.jwtAuthenticationConverter(new ReactiveJwtAuthenticationConverterAdapter(converter))));
+    }
+
+    private static AuthenticationWebFilter trustGatewayFilter(SecurityProperties properties,
+                                                              ServerAuthenticationEntryPoint entryPoint) {
+        ReactiveAuthenticationManager acceptAsIs = Mono::just;
+        AuthenticationWebFilter filter = new AuthenticationWebFilter(acceptAsIs);
+        filter.setServerAuthenticationConverter(new TrustGatewayAuthenticationConverter(properties.identityHeader()));
+        filter.setAuthenticationFailureHandler(new ServerAuthenticationEntryPointFailureHandler(entryPoint));
+        return filter;
+    }
+
+    private static WebFilter revocationFilter(TokenRevocationCheck check, ServerAuthenticationEntryPoint entryPoint) {
+        return (exchange, chain) -> ReactiveSecurityContextHolder.getContext()
+            .map(SecurityContext::getAuthentication)
+            .filter(JwtAuthenticationToken.class::isInstance)
+            .cast(JwtAuthenticationToken.class)
+            .flatMap(authentication -> check.isRevoked(authentication.getToken()))
+            .defaultIfEmpty(false)
+            .flatMap(revoked -> revoked
+                ? entryPoint.commence(exchange, new InvalidBearerTokenException("Token revoked"))
+                : chain.filter(exchange));
+    }
+}
