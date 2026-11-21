@@ -24,6 +24,8 @@ public enum ErrorCode {
 
     // Generic lookups; prefer a domain-prefixed code such as PATIENT_NOT_FOUND
     NOT_FOUND(404, "Resource not found"),
+    // A write the database refused by a constraint (unique, foreign key, check)
+    CONFLICT(409, "Conflicts with existing data"),
 
     // Domain codes go here, one block per slice
 

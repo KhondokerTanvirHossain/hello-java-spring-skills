@@ -29,6 +29,7 @@ dependencies {
     implementation libs.resilience4j.reactor
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
+    implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 

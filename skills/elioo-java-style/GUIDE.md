@@ -757,7 +757,7 @@ One package per feature, hexagonal inside. Each file's template is under
 | `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, builds through the domain factory, calls the ports, logs every stage (§7) | Orchestrates; the rule's `if` lives in the domain (decided: D6). Never imports an adapter or a web type (decided: D7) |
 | `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
 | `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `findLiveByIdAndPatientId(id, patientId)` |
-| `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `Persistable<String>`, audit columns, `deleted_at` (§9) | |
+| `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `BaseEntity` (`Persistable<UUID>`), audited columns, `deleted_at` (§9) | `isNew()` without side effects |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `GenericRepository` plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` |
 | `adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `application/mapper/{{Feature}}ResponseMapper.java` | MapStruct mappers (§9) | → domain only through `restore(…)`/`create(…)` |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends BaseRepositoryCustomImpl`; the exact `{Name}Impl` name is required or the context does not start | |
@@ -818,7 +818,7 @@ The suffix of a class decides its package; the package says what it is.
 | `*PersistencePort` / `*ClientPort` | `application/port/out` | What the service needs from outside, in domain types only |
 | `*PersistenceAdapter` | `adapter/out/persistence` | Implements the port; maps entity ↔ domain; wraps database errors in `AppException(DATABASE_ERROR)` |
 | `*ClientAdapter` | `adapter/out/api` | Outbound HTTP; `WebClient` in `client/`, wire DTOs in `dto/` |
-| `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<String>`, UUID minted in `isNew()` |
+| `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<UUID>`, `isNew()` = `createdAt == null` |
 | `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `GenericRepository` plus a fragment named exactly `{Name}Impl` |
 | `*Router` / `*Handler` | `adapter/in/router` / `adapter/in/handler` | Functional repos only (§6) |
 | `*EntityMapper` | `adapter/out/persistence/mapper` | MapStruct interface: domain → entity, and entity → domain through `restore(…)` (§9) |
@@ -1620,17 +1620,29 @@ the unsafe inherited reads are not callable at all. In a repo whose `GenericRepo
 extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
 Deleting is soft: `update(id, Map.of("deletedAt", now, "updatedBy", actor))`.
 
+### Ids
+
+New tables use a Postgres `uuid` primary key holding a **UUIDv7** (decided: D10):
+`core/util/Ids.newId()`. Version 7 is time-ordered, so inserts append to the end of the index
+and ids sort by creation; the database checks the format; it takes 16 bytes. The domain's
+`create(…)` assigns it, so an object has its id from birth. Existing tables keep the id type
+they have. An id is not a secret (it reveals its creation time); a `bigint` sequence is not
+used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
+
 ### Entity
 
 `adapter/out/persistence/entity/{{Feature}}Entity.java`:
 
 - `@Table(schema = "health_record", name = "vital_sign")`: snake_case, singular, schema
   always named.
-- `implements BaseEntity, Persistable<String>`; the String UUID is minted in `isNew()`,
-  which decides INSERT vs UPDATE.
+- `implements BaseEntity` (which is `Persistable<UUID>`); `isNew()` is `createdAt == null`,
+  with **no side effect**: auditing asks it before the insert, so an `isNew()` that minted the
+  id would turn the insert into an update.
 - `@Column("snake_case")` on every field.
-- Audit columns `created_by`, `created_at`, `updated_by`, `updated_at`, and `deleted_at`
-  (NULL = live).
+- Audit columns filled by Spring Data auditing (decided: D11): `@CreatedBy` `created_by`,
+  `@CreatedDate` `created_at`, `@LastModifiedBy` `updated_by`, `@LastModifiedDate`
+  `updated_at`; and `deleted_at` (NULL = live). `core/config/AuditingConfig` takes the caller
+  from the security context (`system` when there is none) and the time from the `Clock`.
 - `@Data @NoArgsConstructor @AllArgsConstructor`; no logic beyond `isNew()`.
 
 ```java
@@ -1638,39 +1650,42 @@ Deleting is soft: `update(id, Map.of("deletedAt", now, "updatedBy", actor))`.
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class VitalSignEntity implements BaseEntity, Persistable<String> {
+public class VitalSignEntity implements BaseEntity {
 
     @Id
-    private String id;
+    private UUID id;
 
     @Column("patient_id")
-    private String patientId;
+    private UUID patientId;
 
     // … one field per column …
 
-    @Column("created_by")  private String createdBy;
-    @Column("created_at")  private Instant createdAt;
-    @Column("updated_by")  private String updatedBy;
-    @Column("updated_at")  private Instant updatedAt;
-    @Column("deleted_at")  private Instant deletedAt;
+    @CreatedBy        @Column("created_by")  private String createdBy;
+    @CreatedDate      @Column("created_at")  private Instant createdAt;
+    @LastModifiedBy   @Column("updated_by")  private String updatedBy;
+    @LastModifiedDate @Column("updated_at")  private Instant updatedAt;
+    @Column("deleted_at")                     private Instant deletedAt;
 
     @Override
     public boolean isNew() {
-        // Null id => INSERT: generate the UUID primary key.
-        boolean isNull = this.id == null;
-        if (isNull) {
-            this.id = UUID.randomUUID().toString();
-        }
-        return isNull;
+        return createdAt == null;
     }
 }
 ```
 
+Auditing covers writes through a repository. A bulk SQL statement bypasses it, and because the
+columns are NOT NULL with no default, that statement fails instead of storing a guess.
+
 ### Repository
 
 `{{Feature}}R2dbcRepository extends GenericRepository<{{Feature}}Entity>` plus the queries
-criteria cannot express. Every hand-written query filters `deleted_at IS NULL` and names
-the schema. No logging in a repository interface.
+criteria cannot express. Every hand-written query filters `deleted_at IS NULL`, names the
+schema, and takes the owner when it serves a caller. No logging in a repository interface.
+
+Spring Data's `findById`, `findAll` and `deleteById` skip the soft-delete filter, so
+`GenericRepository` does not expose them and `ArchitectureTest.no_unfiltered_repository_reads`
+fails the build on a call to them outside `core.base` (a repository that still extends
+`R2dbcRepository` is caught too). Use `findLiveById` and `selectByCriteria`. (accepted: P14)
 
 ```java
 public interface VitalSignR2dbcRepository extends GenericRepository<VitalSignEntity> {
@@ -1682,7 +1697,7 @@ public interface VitalSignR2dbcRepository extends GenericRepository<VitalSignEnt
               AND deleted_at IS NULL
             ORDER BY measured_at DESC
             """)
-    Flux<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") String patientId,
+    Flux<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") UUID patientId,
                                                      @Param("type") String type);
 }
 ```
@@ -1769,15 +1784,45 @@ public interface VitalSignResponseMapper {
 
 ### Transactions
 
-`TransactionalOperator`, never `@Transactional`:
+`@Transactional` on the application service method whose steps must commit together
+(decided: D8). On a method returning `Mono`/`Flux`, Spring runs it as a reactive transaction
+through the `R2dbcTransactionManager` Boot configures:
 
 ```java
-return persistencePort.create(reading)
-        .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
-        .as(transactionalOperator::transactional);
+@Override
+@Transactional
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+    return resolvePatient(caller)
+            .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
+            .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
+            .map(responseMapper::toDto);
+}
 ```
 
-The operator is applied in the service around the steps that must commit together.
+- On the service, never on a controller or an adapter: the use case decides what is one unit.
+- `TransactionalOperator` (`.as(transactionalOperator::transactional)`) only where the boundary
+  is part of a larger chain and cannot be a method.
+- An outside side effect (an HTTP call, a message) is not undone by a rollback: use
+  `Mono.usingWhen` compensation (§8).
+
+### Constraint violations
+
+A write the database refuses by a constraint is a conflict, not a fault (accepted: P17): the
+adapter maps `DataIntegrityViolationException` to `AppException(ErrorCode.CONFLICT)` (409) and
+logs WARN with the constraint's name and ids only:
+
+```java
+.onErrorMap(DataIntegrityViolationException.class, e -> refused(vitalSign, e))
+
+private AppException refused(VitalSign vitalSign, DataIntegrityViolationException e) {
+    log.warn("Vital sign insert refused: constraint={}, id={}, patientId={}",
+            ErrorCodes.constraintName(e), vitalSign.getId(), vitalSign.getPatientId());
+    return new AppException(ErrorCode.CONFLICT);
+}
+```
+
+The driver's exception is dropped, not wrapped: PostgreSQL's message carries the row's values
+(`Key (mobile)=(01700000001)`). `ErrorCodes.constraintName` reads only the name.
 
 ### N+1
 
@@ -1808,15 +1853,18 @@ Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
 
 - **Convention** Every repository is `GenericRepository<E>` plus a fragment named exactly `{Name}Impl` extending `BaseRepositoryCustomImpl<E>`.
 - **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
 - **Convention** Updates go by id through `update(id, fields)`, which resolves keys through the entity mapping and skips deleted rows; there is no `updateByFilter`. (accepted: P10)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
-- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest); each is `Persistable<String>` with the UUID minted in `isNew()`, `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest); each is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
+- **Enforced (kit)** Audit columns are filled by Spring Data auditing from the caller and the `Clock`; the template's auditing test checks the stored values and that a row without them is refused. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile; → domain goes only through `restore(…)` or `create(…)`. (decided: D9)
-- **Convention** Adapters wrap every database error in `AppException(DATABASE_ERROR, detail, cause)` and log it once at ERROR with the exception.
+- **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
-- **Convention** Transactions use `TransactionalOperator`, never `@Transactional`.
+- **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call inside a per-row `flatMap`; batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.
@@ -1848,42 +1896,46 @@ databaseChangeLog:
   `db.changelog-master.yaml` as an `include`.
 - **Never edit an applied file.** The checksum covers the whole file; an edit fails startup
   everywhere it was applied. A fix is a new file.
-- Liquibase runs over JDBC at startup (`spring.liquibase.*`); the app uses R2DBC.
+- The app runs the migrations over JDBC at startup (`spring.liquibase.*`); it uses R2DBC
+  otherwise. Liquibase's lock table keeps two replicas from migrating at once. When a service
+  runs as several replicas on Kubernetes, migrations move to a job before the deploy and the
+  app's database user loses DDL rights. (decided: D12)
 
 ### The model changeset
 
-- A header comment: what the table holds, its parent, and the column conventions.
-- `CREATE TABLE IF NOT EXISTS <schema>.<table>`, snake_case, singular.
-- `id character varying(128)` primary key (application UUID).
-- Foreign keys named `<table>_<column>_fkey`.
-- Audit columns and `deleted_at`.
-- A partial index on live rows: `WHERE deleted_at IS NULL`.
+Formatted SQL (accepted: P13): every file starts with `--liquibase formatted sql`, has one
+`--changeset elioo:<yyyy-mm-dd>-<slug>` and ends with the `--rollback` that undoes it.
+
+- `CREATE TABLE <schema>.<table>`, snake_case, singular. **No `IF NOT EXISTS`** (decided: D12):
+  a table that already exists in another shape must fail the changeset, not be recorded as
+  applied with the drift hidden. Adopting an existing database is a precondition in one
+  changeset, not a habit. The one exception is `CREATE SCHEMA IF NOT EXISTS`: a schema has no
+  shape to drift, and whoever provisions the database may create it first.
+- `id uuid` primary key: a UUIDv7 the application assigns (§9, decided: D10).
+- Foreign keys named `<table>_<column>_fkey`, `uuid` too.
+- Audit columns NOT NULL with **no default**: auditing fills them (decided: D11).
+- `deleted_at` (NULL = live) and a partial index on live rows: `WHERE deleted_at IS NULL`.
 - A `CHECK` constraint for every rule the domain enforces: a rule enforced in code is
   enforced in the database too.
 - `COMMENT ON` the table and every column; PHI columns say `PHI.`
 
 ```sql
--- Vital sign table.
---
--- One row per reading a patient records (blood pressure, pulse, glucose ...).
--- Child of health_record.patient (1:N).
---   id          application-generated UUID stored as VARCHAR(128) (Persistable<String>).
---   patient_id  FK -> health_record.patient(id).
---   audit       created_at/created_by, updated_at/updated_by.
---   deleted_at  soft delete; NULL = live row.
+--liquibase formatted sql
 
-CREATE TABLE IF NOT EXISTS health_record.vital_sign (
-    id               character varying(128) NOT NULL,
-    patient_id       character varying(128) NOT NULL,
+--changeset elioo:2026-11-18-create-vital-sign-table
+--comment: Vital sign table. One row per reading a patient records. Child of health_record.patient (1:N).
+CREATE TABLE health_record.vital_sign (
+    id               uuid                   NOT NULL,
+    patient_id       uuid                   NOT NULL,
     type             character varying(32)  NOT NULL,
     value            numeric(8, 2)          NOT NULL,
     secondary_value  numeric(8, 2),
     unit             character varying(16)  NOT NULL,
     measured_at      timestamp with time zone NOT NULL,
-    created_by       character varying(128) DEFAULT 'System'::character varying,
-    created_at       timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_by       character varying(128),
-    updated_at       timestamp with time zone,
+    created_by       character varying(128) NOT NULL,
+    created_at       timestamp with time zone NOT NULL,
+    updated_by       character varying(128) NOT NULL,
+    updated_at       timestamp with time zone NOT NULL,
     deleted_at       timestamp with time zone,
     CONSTRAINT vital_sign_pkey PRIMARY KEY (id),
     CONSTRAINT vital_sign_patient_id_fkey FOREIGN KEY (patient_id)
@@ -1893,27 +1945,25 @@ CREATE TABLE IF NOT EXISTS health_record.vital_sign (
     )
 );
 
-CREATE INDEX IF NOT EXISTS idx_vital_sign_patient_type_measured
+CREATE INDEX idx_vital_sign_patient_type_measured
     ON health_record.vital_sign (patient_id, type, measured_at DESC)
     WHERE deleted_at IS NULL;
 
 COMMENT ON TABLE  health_record.vital_sign                 IS 'Vital-sign readings recorded by a patient.';
-COMMENT ON COLUMN health_record.vital_sign.id              IS 'Primary key - application-generated UUID.';
+COMMENT ON COLUMN health_record.vital_sign.id              IS 'Primary key - UUIDv7 assigned by the application.';
 COMMENT ON COLUMN health_record.vital_sign.value           IS 'Primary value; systolic for BLOOD_PRESSURE. PHI.';
 -- … one COMMENT ON per column …
+
+--rollback DROP TABLE health_record.vital_sign;
 ```
 
 ### The migration test
 
-`LiquibaseMigrationTest` (in `src/integrationTest`) applies every changeset to an empty
-Postgres container, then applies them again and asserts nothing ran: the second run is a
-no-op. Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java`.
-
-### Pending: P13
-
-Proposal P13 (status `proposed` in `decisions.md`) would start every new file with
-`--liquibase formatted sql` and `--changeset elioo:<yyyymmdd>-<slug>`, and add a `--rollback`
-line. Until Tanvir accepts it, files stay plain SQL as above.
+`LiquibaseMigrationTest` (in `src/integrationTest`) runs the real changelog against an empty
+Postgres container, in three ways: it applies cleanly and creates the schema; a second run is a
+no-op; and a full rollback (every changeset's `--rollback`, newest first) leaves no schema, after
+which the changelog applies again. Kit:
+`kit/src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java`.
 
 Templates: `templates/resources/db/changelog/create-{{table-kebab}}-table.sql`,
 `templates/resources/db/changelog/master-include.yaml`.
@@ -1922,8 +1972,11 @@ Templates: `templates/resources/db/changelog/create-{{table-kebab}}-table.sql`,
 
 - **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include`.
 - **Convention** Never edit an applied changeset file; a fix is a new file.
-- **Enforced** `LiquibaseMigrationTest` applies every changeset to an empty Postgres and again as a no-op.
-- **Convention** Tables are snake_case singular with a named schema, a `varchar(128)` UUID primary key, named foreign keys, audit columns and `deleted_at`.
+- **Enforced** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
+- **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
+- **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
+- **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy. (decided: D12)
+- **Convention** Tables are snake_case singular with a named schema, a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at`. (decided: D10, D11)
 - **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
 - **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
 - **Convention** `COMMENT ON` the table and every column; PHI columns are marked.

@@ -1,5 +1,7 @@
 package {{root}}.core.base;
 
+import java.util.UUID;
+
 import org.springframework.data.repository.NoRepositoryBean;
 import org.springframework.data.repository.Repository;
 
@@ -15,7 +17,7 @@ import reactor.core.publisher.Mono;
  * Spring Data routes the declared {@code save} to its base implementation.
  */
 @NoRepositoryBean
-public interface GenericRepository<T extends BaseEntity> extends Repository<T, String>, GenericRepositoryCustom<T> {
+public interface GenericRepository<T extends BaseEntity> extends Repository<T, UUID>, GenericRepositoryCustom<T> {
 
     /** INSERT when {@code isNew()} is true (it mints the UUID), UPDATE otherwise. */
     <S extends T> Mono<S> save(S entity);

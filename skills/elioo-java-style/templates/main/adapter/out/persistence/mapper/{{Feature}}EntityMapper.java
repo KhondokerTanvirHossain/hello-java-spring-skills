@@ -1,7 +1,5 @@
 package {{root}}.{{feature}}.adapter.out.persistence.mapper;
 
-import java.util.UUID;
-
 import org.mapstruct.Mapper;
 
 import {{root}}.{{feature}}.adapter.out.persistence.entity.{{Feature}}Entity;
@@ -20,8 +18,8 @@ public interface {{Feature}}EntityMapper {
 
     default {{Feature}} toDomain({{Feature}}Entity entity) {
         return {{Feature}}.restore(
-                UUID.fromString(entity.getId()),
-                UUID.fromString(entity.get{{Owner}}Id()),
+                entity.getId(),
+                entity.get{{Owner}}Id(),
                 {{Feature}}Type.valueOf(entity.getType()),
                 entity.getValue(),                                  // one line per column
                 entity.getCreatedBy(),

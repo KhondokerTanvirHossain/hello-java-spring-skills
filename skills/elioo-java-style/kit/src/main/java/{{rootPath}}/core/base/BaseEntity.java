@@ -1,12 +1,18 @@
 package {{root}}.core.base;
 
+import java.util.UUID;
+
+import org.springframework.data.domain.Persistable;
+
 /**
- * Marker for persistence entities: every one has a String UUID id, minted in
- * {@code Persistable.isNew()}.
+ * A persistence entity (GUIDE §9): a {@code uuid} id (decided: D10) the domain assigns when it
+ * creates the object, and {@code isNew()} that the entity answers without side effects:
+ * auditing asks it too, before the insert.
  */
-public interface BaseEntity {
+public interface BaseEntity extends Persistable<UUID> {
 
-    String getId();
+    @Override
+    UUID getId();
 
-    void setId(String id);
+    void setId(UUID id);
 }

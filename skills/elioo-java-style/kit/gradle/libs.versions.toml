@@ -16,6 +16,7 @@ archunit                    = "1.5.1"
 wiremock                    = "3.13.2"
 logstash                    = "9.0"
 resilience4j                = "2.4.0"
+java-uuid-generator         = "5.2.0"
 
 [libraries]
 mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
@@ -30,6 +31,7 @@ testcontainers-junit        = { module = "org.testcontainers:testcontainers-juni
 testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
+java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
 
 [plugins]
 spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }

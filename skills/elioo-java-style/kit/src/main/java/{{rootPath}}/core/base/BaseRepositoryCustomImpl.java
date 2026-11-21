@@ -1,6 +1,7 @@
 package {{root}}.core.base;
 
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
@@ -43,7 +44,7 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     }
 
     @Override
-    public Mono<T> findLiveById(String id) {
+    public Mono<T> findLiveById(UUID id) {
         return entityTemplate.selectOne(Query.query(liveOnly(Criteria.where(ID).is(id))), entityClass);
     }
 
@@ -67,7 +68,7 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     }
 
     @Override
-    public Mono<T> update(String id, Map<String, Object> fields) {
+    public Mono<T> update(UUID id, Map<String, Object> fields) {
         if (fields.isEmpty()) {
             return findLiveById(id)
                 .switchIfEmpty(Mono.error(new AppException(ErrorCode.NOT_FOUND, "id=" + id)));

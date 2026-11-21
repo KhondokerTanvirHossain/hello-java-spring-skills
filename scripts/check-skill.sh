@@ -90,8 +90,8 @@ guide_phrases() {
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|HooksConfig|header names|once|JsonFile' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;
-    9)  echo 'Persistable<String>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9' ;;
-    10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13' ;;
+    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
+    10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http' ;;
     13) echo 'TDD' ;;
@@ -160,7 +160,9 @@ test/domain/{{Feature}}Test.java
 test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java
 test/application/service/{{Feature}}ServiceTest.java
 test/adapter/in/controller/{{Feature}}ControllerTest.java
-integrationTest/{{Feature}}ApiIntegrationTest.java'
+integrationTest/{{Feature}}ApiIntegrationTest.java
+integrationTest/{{Feature}}AuditingIntegrationTest.java
+integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
@@ -173,6 +175,14 @@ check_templates() {
   while IFS= read -r j; do
     grep -qF '{{root}}' "$j" || fail templates "no {{root}} placeholder in $j"
   done < <(find "$d" -name '*.java')
+  # Changesets (GUIDE §10, accepted: P13, decided: D12): formatted SQL, an id, a rollback, and no
+  # IF NOT EXISTS (drift would hide) except on CREATE SCHEMA, which has no shape to drift.
+  while IFS= read -r q; do
+    head -n 1 "$q" | grep -qx -- '--liquibase formatted sql' || fail templates "$q: first line is not '--liquibase formatted sql'"
+    grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
+    grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
+    grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
+  done < <(find "$d" "$S/kit/src/main/resources/db" -name '*.sql')
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -204,6 +214,8 @@ src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/config/HooksConfig.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/util/Ids.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
@@ -282,7 +294,9 @@ check_hygiene() {
   local before=$FAILS dirs=() hits
   for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
-  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | sed -E 's/[Ee]rrorCode\.getMessage\(\)//g' | grep -F 'getMessage()')
+  # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
+  # driver message and never logs or returns the message (P17).
+  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | grep -v '/core/util/exception/ErrorCodes\.java:' | sed -E 's/[Ee]rrorCode\.getMessage\(\)//g' | grep -F 'getMessage()')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "getMessage(): $h"; done <<< "$hits"
   hits=$(grep -rnE --include='*.java' 'getHeaders\(\)[,)]' "${dirs[@]}")
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "header values passed whole: $h"; done <<< "$hits"

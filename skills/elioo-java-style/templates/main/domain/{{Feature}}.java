@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import {{root}}.core.base.BaseDomain;
+import {{root}}.core.util.Ids;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 
@@ -47,14 +48,14 @@ public final class {{Feature}} implements BaseDomain {
         this.deletedAt = deletedAt;
     }
 
-    /** A new record for its {{owner}}; refuses a value the rule does not allow. */
+    /** A new record for its {{owner}}, with its UUIDv7 id; refuses a value the rule does not allow. */
     public static {{Feature}} create(UUID {{ownerCamel}}Id, {{Feature}}Type type, BigDecimal value) {
         Objects.requireNonNull({{ownerCamel}}Id, "{{ownerCamel}}Id");
         Objects.requireNonNull(type, "type");
         if (!isAllowed(type, value)) {
             throw new AppException(ErrorCode.{{FEATURE}}_VALUE_INVALID);
         }
-        return new {{Feature}}(null, {{ownerCamel}}Id, type, value, null, null, null, null, null);
+        return new {{Feature}}(Ids.newId(), {{ownerCamel}}Id, type, value, null, null, null, null, null);
     }
 
     /** A stored row, rebuilt by the persistence adapter. */

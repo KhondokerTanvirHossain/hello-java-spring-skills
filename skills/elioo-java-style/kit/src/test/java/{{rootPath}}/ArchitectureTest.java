@@ -11,9 +11,14 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
+import java.util.Set;
 
+import org.springframework.data.repository.Repository;
+
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -160,6 +165,25 @@ class ArchitectureTest {
                         }
                     })
                     .because("slices share use cases and DTOs, not domain types (decided: D16)");
+
+    /**
+     * Spring Data's findById, findAll and deleteById ignore the soft-delete filter (GUIDE §9,
+     * accepted: P14). Reads go through GenericRepository's findLiveById and selectByCriteria.
+     */
+    @ArchTest
+    static final ArchRule no_unfiltered_repository_reads =
+            noClasses().that().resideOutsideOfPackage("{{root}}.core.base..")
+                    .should().callMethodWhere(new DescribedPredicate<JavaMethodCall>(
+                            "findById, findAll or deleteById on a Spring Data repository") {
+                        private final Set<String> unfiltered = Set.of("findById", "findAll", "deleteById");
+
+                        @Override
+                        public boolean test(JavaMethodCall call) {
+                            return unfiltered.contains(call.getTarget().getName())
+                                    && call.getTarget().getOwner().isAssignableTo(Repository.class);
+                        }
+                    })
+                    .because("they skip the live-rows filter; use findLiveById or selectByCriteria (accepted: P14)");
 
     /** The slice a package belongs to: the first segment under the root, or null outside it. */
     private static String sliceOf(String packageName) {

@@ -3,6 +3,7 @@ package {{root}}.{{feature}}.application.service;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.AppException;
@@ -44,6 +45,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
     private final {{Feature}}ResponseMapper responseMapper;
 
     @Override
+    @Transactional
     public Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request) {
         log.debug("Creating {{featureCamel}}: type={}", request.type());
         return resolve{{Owner}}(caller)

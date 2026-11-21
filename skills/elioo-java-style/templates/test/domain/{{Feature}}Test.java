@@ -32,7 +32,8 @@ class {{Feature}}Test {
 
             assertThat(created.getValue()).isEqualByComparingTo("0.01");
             assertThat(created.get{{Owner}}Id()).isEqualTo(OWNER_ID);
-            assertThat(created.getId()).as("assigned when stored").isNull();
+            assertThat(created.getId()).as("a UUIDv7, from birth").isNotNull();
+            assertThat(created.getId().version()).isEqualTo(7);
         }
 
         @Test

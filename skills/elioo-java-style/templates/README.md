@@ -27,6 +27,7 @@ routing style, migration tool, header names), the repo wins.
 | `{{schema}}` | Database schema | `meds` |
 | `{{table}}` | Table name, snake_case, singular | `medication_dose` |
 | `{{table-kebab}}` | Table name for file names | `medication-dose` |
+| `{{date}}` | The day the changeset is written, in its id | `2026-11-21` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -65,4 +66,5 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 | `test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java` | `src/test/java/<root>/<feature>/adapter/out/persistence/mapper/` (every field survives a round trip) | §9, §11 |
 | `test/domain/{{Feature}}Test.java` | `src/test/java/<root>/<feature>/domain/` (the rule at its boundaries, both directions) | §5, §11 |
 | `test/…` | `src/test/java/<root>/<feature>/…` | §11 |
+| `integrationTest/{{Feature}}AuditingIntegrationTest.java`, `{{Feature}}PersistenceIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` (audit columns both ways; a constraint is CONFLICT without values) | §9, §11 |
 | `integrationTest/{{Feature}}ApiIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` | §11 |

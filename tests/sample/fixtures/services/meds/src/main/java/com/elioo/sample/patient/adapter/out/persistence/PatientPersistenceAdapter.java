@@ -22,7 +22,7 @@ public class PatientPersistenceAdapter implements PatientPersistencePort {
     public Mono<Patient> findLiveByIdentity(String identity) {
         return databaseClient.sql("SELECT id, identity FROM meds.patient WHERE identity = :identity AND deleted_at IS NULL")
                 .bind("identity", identity)
-                .map(row -> new Patient(UUID.fromString(row.get("id", String.class)), row.get("identity", String.class)))
+                .map(row -> new Patient(row.get("id", UUID.class), row.get("identity", String.class)))
                 .one();
     }
 }

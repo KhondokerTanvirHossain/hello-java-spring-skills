@@ -39,14 +39,23 @@ class LiquibaseMigrationTest {
 
     /** Runs the changelog on its own connection: closing Liquibase closes it. */
     private void migrate() throws Exception {
-        try (Connection connection = connect()) {
-            Database database = DatabaseFactory.getInstance()
-                    .findCorrectDatabaseImplementation(new JdbcConnection(connection));
-            try (Liquibase liquibase =
-                         new Liquibase(MASTER_CHANGELOG, new ClassLoaderResourceAccessor(), database)) {
-                liquibase.update(new Contexts(), new LabelExpression());
-            }
+        try (Connection connection = connect();
+             Liquibase liquibase = liquibase(connection)) {
+            liquibase.update(new Contexts(), new LabelExpression());
         }
+    }
+
+    /** Rolls back the given number of changesets, newest first, with each one's --rollback. */
+    private void rollBack(int changeSets) throws Exception {
+        try (Connection connection = connect();
+             Liquibase liquibase = liquibase(connection)) {
+            liquibase.rollback(changeSets, new Contexts(), new LabelExpression());
+        }
+    }
+
+    private static Liquibase liquibase(Connection connection) throws Exception {
+        Database database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+        return new Liquibase(MASTER_CHANGELOG, new ClassLoaderResourceAccessor(), database);
     }
 
     private Connection connect() throws Exception {
@@ -109,6 +118,29 @@ class LiquibaseMigrationTest {
         try (Connection connection = connect()) {
             assertThat(before).as("changesets applied by the first run").isPositive();
             assertThat(appliedChangeSets(connection)).isEqualTo(before);
+        }
+    }
+
+    @Test
+    @DisplayName("every changeset rolls back (P13): after a full rollback the schema is gone, and the changelog applies again")
+    void everyChangesetRollsBack() throws Exception {
+        migrate();
+        long applied;
+        try (Connection connection = connect()) {
+            applied = appliedChangeSets(connection);
+        }
+
+        rollBack((int) applied);
+
+        try (Connection connection = connect()) {
+            assertThat(schemaExists(connection)).as("schema " + SCHEMA + " after a full rollback").isFalse();
+            assertThat(appliedChangeSets(connection)).isZero();
+        }
+
+        migrate();
+
+        try (Connection connection = connect()) {
+            assertThat(appliedChangeSets(connection)).isEqualTo(applied);
         }
     }
 }

@@ -4,8 +4,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.data.annotation.CreatedBy;
+import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.Id;
-import org.springframework.data.domain.Persistable;
+import org.springframework.data.annotation.LastModifiedBy;
+import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
@@ -16,21 +19,25 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * {{Feature}} R2DBC entity (maps {@code {{schema}}.{{table}}}).
+ * The {{schema}}.{{table}} row (GUIDE §9). Lives only in the persistence adapter.
  *
- * <p>{@link Persistable} with the UUID minted in {@link #isNew()}; audit and soft-delete columns.
+ * <ul>
+ *   <li>The id is the domain's UUIDv7 (decided: D10); the row is new while it has no
+ *       {@code createdAt}. {@code isNew()} has no side effect: auditing asks it before the insert.</li>
+ *   <li>Audit columns are filled by Spring Data auditing (decided: D11), never by hand.</li>
+ * </ul>
  */
 @Table(schema = "{{schema}}", name = "{{table}}")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class {{Feature}}Entity implements BaseEntity, Persistable<String> {
+public class {{Feature}}Entity implements BaseEntity {
 
     @Id
-    private String id;
+    private UUID id;
 
     @Column("{{owner_table}}_id")
-    private String {{ownerCamel}}Id;
+    private UUID {{ownerCamel}}Id;
 
     @Column("type")
     private String type;
@@ -38,15 +45,19 @@ public class {{Feature}}Entity implements BaseEntity, Persistable<String> {
     @Column("value")
     private BigDecimal value;          // one field per column
 
+    @CreatedBy
     @Column("created_by")
     private String createdBy;
 
+    @CreatedDate
     @Column("created_at")
     private Instant createdAt;
 
+    @LastModifiedBy
     @Column("updated_by")
     private String updatedBy;
 
+    @LastModifiedDate
     @Column("updated_at")
     private Instant updatedAt;
 
@@ -55,11 +66,6 @@ public class {{Feature}}Entity implements BaseEntity, Persistable<String> {
 
     @Override
     public boolean isNew() {
-        // Null id => INSERT: generate the UUID primary key.
-        boolean isNull = this.id == null;
-        if (isNull) {
-            this.id = UUID.randomUUID().toString();
-        }
-        return isNull;
+        return createdAt == null;
     }
 }

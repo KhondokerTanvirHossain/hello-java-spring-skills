@@ -1,5 +1,7 @@
 package {{root}}.{{feature}}.adapter.out.persistence.repository;
 
+import java.util.UUID;
+
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -26,7 +28,7 @@ public interface {{Feature}}R2dbcRepository extends GenericRepository<{{Feature}
             ORDER BY created_at DESC
             """)
     Flux<{{Feature}}Entity> findLiveBy{{Owner}}IdAndType(
-            @Param("{{ownerCamel}}Id") String {{ownerCamel}}Id,
+            @Param("{{ownerCamel}}Id") UUID {{ownerCamel}}Id,
             @Param("type") String type
     );
 
@@ -38,7 +40,7 @@ public interface {{Feature}}R2dbcRepository extends GenericRepository<{{Feature}
               AND deleted_at IS NULL
             """)
     Mono<{{Feature}}Entity> findLiveByIdAnd{{Owner}}Id(
-            @Param("id") String id,
-            @Param("{{ownerCamel}}Id") String {{ownerCamel}}Id
+            @Param("id") UUID id,
+            @Param("{{ownerCamel}}Id") UUID {{ownerCamel}}Id
     );
 }

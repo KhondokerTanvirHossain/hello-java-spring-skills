@@ -25,8 +25,8 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
      * FILL: insert the owning {{owner}} row the way the {{owner}} slice stores it, with the identity
      * the request carries (the lookup finds the owner by it); return its id.
      */
-    private String given{{Owner}}(String identity) {
-        String id = UUID.randomUUID().toString();
+    private UUID given{{Owner}}(String identity) {
+        UUID id = UUID.randomUUID();
         databaseClient.sql("INSERT INTO {{schema}}.{{owner_table}} (id, identity) VALUES (:id, :identity)")
                 .bind("id", id)
                 .bind("identity", identity)
@@ -38,7 +38,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("stores the record and answers 201 with the envelope")
     void createsRecord() {
-        String ownerId = given{{Owner}}(IDENTITY);
+        UUID ownerId = given{{Owner}}(IDENTITY);
 
         webTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
@@ -50,7 +50,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .expectStatus().isCreated()
                 .expectBody()
                 .jsonPath("$.success").isEqualTo(true)
-                .jsonPath("$.data.{{ownerCamel}}Id").isEqualTo(ownerId);
+                .jsonPath("$.data.{{ownerCamel}}Id").isEqualTo(ownerId.toString());
 
         StepVerifier.create(databaseClient.sql("""
                         SELECT count(*) AS n FROM {{schema}}.{{table}}
@@ -81,12 +81,14 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("the CHECK constraint refuses a non-positive value, even past the service")
     void databaseRefusesInvalidValue() {
-        String ownerId = given{{Owner}}(IDENTITY);
+        UUID ownerId = given{{Owner}}(IDENTITY);
 
         StepVerifier.create(databaseClient.sql("""
-                        INSERT INTO {{schema}}.{{table}} (id, {{owner_table}}_id, type, value)
-                        VALUES ('x', :o, 'EXAMPLE', 0)
+                        INSERT INTO {{schema}}.{{table}}
+                            (id, {{owner_table}}_id, type, value, created_by, created_at, updated_by, updated_at)
+                        VALUES (:id, :o, 'EXAMPLE', 0, 'test', now(), 'test', now())
                         """)
+                        .bind("id", UUID.randomUUID())
                         .bind("o", ownerId)
                         .then())
                 .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("{{table}}_value_chk"))
