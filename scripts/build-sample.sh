@@ -98,6 +98,7 @@ if [ "$MODE" != kit-only ]; then
       main/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
       main/*)       put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
       functional/*) [ "$MODE" = functional ] || continue; put "$src" "$JAVA_SLICE/${out_rel#functional/}" ;;
+      test/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
       test/*)       put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
       integrationTest/*) put "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" ;;
       resources/db/changelog/master-include.yaml) : ;;   # appended below, after the fixtures' tables

@@ -14,12 +14,12 @@ dependencies {
     // implementation project(':shared:db-starter')
 
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'org.springframework.boot:spring-boot-starter-webclient'    // outbound HTTP adapters (§9)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
-    implementation 'io.micrometer:micrometer-tracing-bridge-brave'
-    implementation 'org.liquibase:liquibase-core'
-    implementation 'org.springframework:spring-jdbc'   // Liquibase needs a JDBC DataSource beside R2DBC
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
+    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
     implementation libs.modelmapper
     implementation libs.springdoc.webflux
     implementation libs.resilience4j.reactor
@@ -28,6 +28,7 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
@@ -46,8 +47,14 @@ def jacocoExcludes = [
     '**/core/util/**'
 ]
 
+// Coverage counts every suite the build runs: persistence adapters are proved by the
+// integrationTest suite, so a unit-only count reads them as 0% however well they are tested.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
 jacocoTestReport {
     dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
     reports {
         xml.required = true
         html.required = true
@@ -58,7 +65,8 @@ jacocoTestReport {
 }
 
 jacocoTestCoverageVerification {
-    dependsOn jacocoTestReport
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
     violationRules {
         rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
         rule { limit { counter = 'BRANCH'; minimum = 0.50 } }

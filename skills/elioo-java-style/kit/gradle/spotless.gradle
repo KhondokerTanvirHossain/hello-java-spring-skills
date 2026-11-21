@@ -7,7 +7,7 @@ spotless {
         importOrder('java', 'javax', 'jakarta', 'org', 'com', '')
         trimTrailingWhitespace()
         endWithNewline()
-        indentWithSpaces(4)
+        leadingTabsToSpaces(4)
     }
     format 'misc', {
         target '*.gradle', '*.md', '.gitignore', 'src/**/*.properties', 'src/**/*.yml', 'src/**/*.yaml'

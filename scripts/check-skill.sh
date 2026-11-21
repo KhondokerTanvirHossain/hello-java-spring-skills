@@ -83,7 +83,7 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|spring-jdbc|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()' ;;
@@ -175,6 +175,8 @@ check_templates() {
 # --- kit ---------------------------------------------------------------------
 KIT_FILES='README.md
 gradle/settings.gradle
+gradle/wrapper/gradle-wrapper.properties
+src/main/java/{{rootPath}}/{{Application}}.java
 gradle/build.gradle
 gradle/service.build.gradle
 gradle/libs.versions.toml
@@ -238,6 +240,8 @@ check_kit() {
     || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
   hits=$(grep -rn 'getDeclaredField' "$d/src/main/java" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
+  ! grep -qE "^include 'shared:" "$d/gradle/settings.gradle" 2>/dev/null \
+    || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
   [ $FAILS -eq $before ] && ok kit
 }
 

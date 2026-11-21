@@ -101,7 +101,8 @@ health-platform/
 // settings.gradle
 rootProject.name = 'health-platform'
 
-// shared: real Spring Boot starters, published to the package registry
+// shared: real Spring Boot starters, published to the package registry.
+// Include a module only once its directory exists: Gradle 9 refuses a missing project directory.
 include 'shared:core-commons'
 include 'shared:web-starter'
 include 'shared:observability-starter'
@@ -119,7 +120,9 @@ include 'services:health-record'
   as it is (§3), and the service keeps its slices.
 - Each service has its own `Dockerfile` next to its `build.gradle` (§12).
 
-Kit: `kit/gradle/settings.gradle`.
+Kit: `kit/gradle/settings.gradle`. It ships with the `shared:` lines commented out: a new
+project has no `shared/` modules yet, and Gradle 9 fails the build for an included project whose
+directory does not exist. Uncomment a line when its module is created.
 
 ### Rules
 
@@ -261,12 +264,12 @@ dependencies {
     // implementation project(':shared:db-starter')
 
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'org.springframework.boot:spring-boot-starter-webclient'    // outbound HTTP adapters (§9)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
-    implementation 'io.micrometer:micrometer-tracing-bridge-brave'
-    implementation 'org.liquibase:liquibase-core'
-    implementation 'org.springframework:spring-jdbc'   // Liquibase needs a JDBC DataSource beside R2DBC
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
+    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
     implementation libs.modelmapper
     implementation libs.springdoc.webflux
     implementation libs.resilience4j.reactor
@@ -275,6 +278,7 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
@@ -293,8 +297,14 @@ def jacocoExcludes = [
     '**/core/util/**'
 ]
 
+// Coverage counts every suite the build runs: persistence adapters are proved by the
+// integrationTest suite, so a unit-only count reads them as 0% however well they are tested.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
 jacocoTestReport {
     dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
     reports {
         xml.required = true
         html.required = true
@@ -305,7 +315,8 @@ jacocoTestReport {
 }
 
 jacocoTestCoverageVerification {
-    dependsOn jacocoTestReport
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
     violationRules {
         rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
         rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
@@ -320,8 +331,20 @@ tasks.named('check') {
 }
 ```
 
-`spring-jdbc` is there because Liquibase runs over a JDBC `DataSource` beside R2DBC. JaCoCo
-excludes wiring, data shapes and the shared base layer, as the source repos do.
+New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 21 (decided: D15); existing
+services stay on the version they run until they are migrated on purpose. Boot 4 splits its
+auto-configuration into modules, so each technology has its own starter:
+`spring-boot-starter-liquibase` (Liquibase runs over its own JDBC connection beside R2DBC),
+`spring-boot-starter-webclient` (outbound HTTP, §9), `spring-boot-starter-zipkin` (Micrometer
+Tracing with Brave), and `spring-boot-starter-webflux-test` for `@WebFluxTest` and
+`@AutoConfigureWebTestClient`.
+
+JaCoCo excludes wiring, data shapes and the shared base layer, as the source repos do, and
+counts **both** suites: persistence adapters are proved by the integration suite, so a
+unit-only count reads them as 0% however well they are tested.
+
+The Gradle version is pinned by the wrapper (`gradle/wrapper/gradle-wrapper.properties`,
+`distributionUrl` …`gradle-9.9.2-bin.zip`); nobody builds with a locally installed Gradle.
 
 In a single-module repo the root `build.gradle` holds both halves: the `subprojects {}`
 content at top level plus the service's dependencies.
@@ -333,20 +356,22 @@ files never type a version; they say `libs.testcontainers.postgres`.
 
 ```toml
 # gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
-# Versions are the ones the source repos use today; bump them here only.
+# New services start on these (decided: D15); bump them here only. Each version was the latest
+# release on Maven Central / the Gradle plugin portal on 2026-11-21, except Spring Boot, held at
+# the newest 4.1 patch, and springdoc, held at the 3.1 line that targets Boot 4.1.
 [versions]
-spring-boot                 = "3.4.2"
+spring-boot                 = "4.1.3"
 spring-dependency-management = "1.1.7"
-spotless                    = "6.25.0"
-sonarqube                   = "5.1.0.4882"
-checkstyle                  = "10.12.4"
-testcontainers              = "2.0.3"
+spotless                    = "8.12.0"
+sonarqube                   = "7.6.0.18749"
+checkstyle                  = "14.4.0"
+testcontainers              = "2.0.5"
 modelmapper                 = "3.2.2"
-springdoc                   = "2.8.4"
-archunit                    = "1.3.0"
-wiremock                    = "3.3.1"
-logstash                    = "7.4"
-resilience4j                = "2.2.0"
+springdoc                   = "3.1.1"
+archunit                    = "1.5.1"
+wiremock                    = "3.13.2"
+logstash                    = "9.0"
+resilience4j                = "2.4.0"
 
 [libraries]
 modelmapper                 = { module = "org.modelmapper:modelmapper",                         version.ref = "modelmapper" }
@@ -380,13 +405,6 @@ Docker; `./gradlew check` (and so `./gradlew build`) runs both.
 // A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
 // is looked up by name.
 def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
-// The suite compiles against the service itself (project()) and must also see the service's own
-// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
-configurations {
-    integrationTestImplementation.extendsFrom implementation
-    integrationTestRuntimeOnly.extendsFrom runtimeOnly
-}
-
 testing {
     suites {
         test {
@@ -396,6 +414,7 @@ testing {
             dependencies {
                 implementation project()
                 implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
                 implementation 'io.projectreactor:reactor-test'
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
@@ -418,12 +437,22 @@ testing {
     }
 }
 
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
+// Declared after the suite: the suite creates these configurations (Gradle 9 refuses them earlier).
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+
 tasks.named('check') {
     dependsOn testing.suites.integrationTest   // never removed from check
 }
 ```
 
-`integrationTestImplementation.extendsFrom implementation` lets the suite see the service's own
+`integrationTestImplementation.extendsFrom implementation` comes after the `testing {}` block:
+the suite creates those configurations, and Gradle 9 refuses to declare them earlier. It lets the suite see the service's own
 dependencies (WebFlux, R2DBC); `implementation project()` alone does not pass them on, and
 `spring-boot-starter-test` is declared again because suites do not inherit test dependencies.
 Sources live in `src/integrationTest/java` and `src/integrationTest/resources` (§4, §11).
@@ -441,7 +470,8 @@ Kit: `kit/gradle/build.gradle`, `kit/gradle/service.build.gradle`,
 - **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
-- **Enforced** JaCoCo verification (line 70%, branch 50%) is part of `check` (§12).
+- **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).
+- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 21. (decided: D15)
 
 ## 3. Shared modules
 
@@ -1117,7 +1147,7 @@ private void logRequest(ServerHttpRequest request) {
     log.info("Request received: {} {} headers={} contentType={}",
         request.getMethod(),
         request.getPath().value(),
-        request.getHeaders().keySet(),
+        request.getHeaders().headerNames(),
         request.getHeaders().getContentType());
 }
 

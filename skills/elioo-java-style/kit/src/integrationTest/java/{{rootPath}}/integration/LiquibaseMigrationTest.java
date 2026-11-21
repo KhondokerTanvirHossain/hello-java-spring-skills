@@ -65,6 +65,15 @@ class LiquibaseMigrationTest {
         return names;
     }
 
+    private boolean schemaExists(Connection connection) throws Exception {
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT count(*) FROM information_schema.schemata WHERE schema_name = '" + SCHEMA + "'")) {
+            rs.next();
+            return rs.getLong(1) == 1;
+        }
+    }
+
     private long appliedChangeSets(Connection connection) throws Exception {
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT count(*) FROM databasechangelog")) {
@@ -74,13 +83,14 @@ class LiquibaseMigrationTest {
     }
 
     @Test
-    @DisplayName("applies cleanly to an empty database and creates the schema's tables")
+    @DisplayName("applies cleanly to an empty database and creates the schema")
     void appliesToAnEmptyDatabase() throws Exception {
         migrate();
 
         try (Connection connection = connect()) {
-            assertThat(tablesInSchema(connection)).as("tables in " + SCHEMA).isNotEmpty();
-            // FILL: assert the tables and columns each changeset adds, e.g.
+            // On day one the changelog only creates the schema; a table appears with the first slice.
+            assertThat(schemaExists(connection)).as("schema " + SCHEMA + " exists").isTrue();
+            // FILL: assert the tables each changeset adds, e.g.
             // assertThat(tablesInSchema(connection)).contains("{{table}}");
         }
     }

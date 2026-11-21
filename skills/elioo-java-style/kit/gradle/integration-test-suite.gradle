@@ -3,13 +3,6 @@
 // A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
 // is looked up by name.
 def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
-// The suite compiles against the service itself (project()) and must also see the service's own
-// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
-configurations {
-    integrationTestImplementation.extendsFrom implementation
-    integrationTestRuntimeOnly.extendsFrom runtimeOnly
-}
-
 testing {
     suites {
         test {
@@ -19,6 +12,7 @@ testing {
             dependencies {
                 implementation project()
                 implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
                 implementation 'io.projectreactor:reactor-test'
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
@@ -40,6 +34,15 @@ testing {
         }
     }
 }
+
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
+// Declared after the suite: the suite creates these configurations (Gradle 9 refuses them earlier).
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 
 tasks.named('check') {
     dependsOn testing.suites.integrationTest   // never removed from check

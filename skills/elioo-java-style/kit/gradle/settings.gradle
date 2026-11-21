@@ -1,11 +1,12 @@
 // settings.gradle (multi-module). A single-service repo has just: rootProject.name = '{{service}}'
 rootProject.name = '{{platform}}'
 
-// shared: real Spring Boot starters (GUIDE §3); add one only when two services need it
-include 'shared:core-commons'
-include 'shared:web-starter'
-include 'shared:observability-starter'
-include 'shared:db-starter'
+// shared: real Spring Boot starters (GUIDE §3); add one only when two services need it.
+// Include a module only once its directory exists: Gradle 9 refuses a missing project directory.
+// include 'shared:core-commons'
+// include 'shared:web-starter'
+// include 'shared:observability-starter'
+// include 'shared:db-starter'
 
 // services: deployables (GUIDE §1)
 include 'services:{{service}}'

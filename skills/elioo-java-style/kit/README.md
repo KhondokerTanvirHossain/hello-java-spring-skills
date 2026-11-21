@@ -4,9 +4,10 @@ Files a **new** project copies on day one, so the rules GUIDE.md marks **Enforce
 true from the first commit. An existing repo does not get the kit: its own build and `core/`
 stay as they are, and the guide applies to the code written in it.
 
-**Status: unverified until `elioo-java-template` exists.** Nothing here has been compiled or
-run. That project's first job is to apply this kit, fill the templates, build, and show each
-check failing on a deliberate violation. Until then, treat a failure as a kit bug to fix here.
+**Status: proven by `scripts/build-sample.sh`.** The script renders this kit (and the
+templates) into a sample service and runs `./gradlew build` on it: unit, architecture and
+integration tests (Postgres in Testcontainers), coverage, Checkstyle and Spotless. `--kit-only`
+builds the kit alone, as a new project on day one. A failure there is a kit bug to fix here.
 
 ## What goes where
 
@@ -18,8 +19,10 @@ check failing on a deliberate violation. Until then, treat a failure as a kit bu
 | `gradle/libs.versions.toml` | `gradle/libs.versions.toml` | §2 |
 | `gradle/integration-test-suite.gradle` | `gradle/integration-test-suite.gradle` (applied by the service build) | §2, §11 |
 | `gradle/spotless.gradle` | `gradle/spotless.gradle` (applied by the root build) | §12 |
+| `gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
 | `config/checkstyle/checkstyle.xml` | `config/checkstyle/checkstyle.xml` | §12 |
 | `src/main/resources/*` | the service's `src/main/resources/` | §7, §12 |
+| `src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
 | `src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §7, §8, §9 |
 | `src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `src/integrationTest/java/{{rootPath}}/integration/*` | `src/integrationTest/java/<root path>/integration/` | §10, §11 |

@@ -19,11 +19,15 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
     private static final String IDENTITY = "AB123456789";
 
-    /** FILL: insert the owning {{owner}} row the way the {{owner}} slice stores it; return its id. */
+    /**
+     * FILL: insert the owning {{owner}} row the way the {{owner}} slice stores it, with the identity
+     * the request carries (the lookup finds the owner by it); return its id.
+     */
     private String given{{Owner}}(String identity) {
         String id = UUID.randomUUID().toString();
-        databaseClient.sql("INSERT INTO {{schema}}.{{owner_table}} (id) VALUES (:id)")
+        databaseClient.sql("INSERT INTO {{schema}}.{{owner_table}} (id, identity) VALUES (:id, :identity)")
                 .bind("id", id)
+                .bind("identity", identity)
                 .then()
                 .block();
         return id;

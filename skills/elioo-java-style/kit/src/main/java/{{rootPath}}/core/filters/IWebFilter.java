@@ -82,7 +82,7 @@ public class IWebFilter implements WebFilter {
         log.info("Request received: {} {} headers={} contentType={}",
             request.getMethod(),
             request.getPath().value(),
-            request.getHeaders().keySet(),
+            request.getHeaders().headerNames(),
             request.getHeaders().getContentType());
     }
 

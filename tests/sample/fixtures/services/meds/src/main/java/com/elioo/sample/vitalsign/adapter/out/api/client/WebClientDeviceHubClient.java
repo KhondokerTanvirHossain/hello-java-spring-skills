@@ -1,4 +1,4 @@
-package com.elioo.sample.medicationdose.adapter.out.api.client;
+package com.elioo.sample.vitalsign.adapter.out.api.client;
 
 import java.time.Instant;
 
@@ -6,7 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 
-import com.elioo.sample.medicationdose.adapter.out.api.dto.DeviceHubMedicationDoseDto;
+import com.elioo.sample.vitalsign.adapter.out.api.dto.DeviceHubVitalSignDto;
 
 import reactor.core.publisher.Flux;
 
@@ -22,10 +22,10 @@ public class WebClientDeviceHubClient implements DeviceHubClient {
     }
 
     @Override
-    public Flux<DeviceHubMedicationDoseDto> fetchSince(String patientId, Instant since) {
+    public Flux<DeviceHubVitalSignDto> fetchSince(String patientId, Instant since) {
         return webClient.get()
-                .uri(uri -> uri.path("/doses").queryParam("patientId", patientId).queryParam("since", since).build())
+                .uri(uri -> uri.path("/readings").queryParam("patientId", patientId).queryParam("since", since).build())
                 .retrieve()
-                .bodyToFlux(DeviceHubMedicationDoseDto.class);
+                .bodyToFlux(DeviceHubVitalSignDto.class);
     }
 }
