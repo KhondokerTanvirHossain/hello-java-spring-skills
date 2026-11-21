@@ -1,2 +1,3 @@
     {{OWNER}}_NOT_FOUND(404, "{{Owner}} not found"),
+    {{FEATURE}}_NOT_FOUND(404, "{{Feature}} not found"),
     {{FEATURE}}_VALUE_INVALID(400, "Value must be positive and at most the type's maximum"),

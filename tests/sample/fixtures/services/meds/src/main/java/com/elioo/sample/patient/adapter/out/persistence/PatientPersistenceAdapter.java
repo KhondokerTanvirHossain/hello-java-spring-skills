@@ -1,5 +1,7 @@
 package com.elioo.sample.patient.adapter.out.persistence;
 
+import java.util.UUID;
+
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 
@@ -20,10 +22,7 @@ public class PatientPersistenceAdapter implements PatientPersistencePort {
     public Mono<Patient> findLiveByIdentity(String identity) {
         return databaseClient.sql("SELECT id, identity FROM meds.patient WHERE identity = :identity AND deleted_at IS NULL")
                 .bind("identity", identity)
-                .map(row -> Patient.builder()
-                        .id(row.get("id", String.class))
-                        .identity(row.get("identity", String.class))
-                        .build())
+                .map(row -> new Patient(UUID.fromString(row.get("id", String.class)), row.get("identity", String.class)))
                 .one();
     }
 }

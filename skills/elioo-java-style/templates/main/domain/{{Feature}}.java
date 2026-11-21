@@ -2,42 +2,77 @@ package {{root}}.{{feature}}.domain;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
 
 import {{root}}.core.base.BaseDomain;
+import {{root}}.core.util.exception.AppException;
+import {{root}}.core.validation.ErrorCode;
 
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
+import lombok.Getter;
 
 /**
- * FILL: one sentence on what one {{Feature}} is.
+ * One {{featureCamel}} record (GUIDE §5). Always valid (decided: D5, D6):
  *
- * <p>Framework-free: no Spring, Jakarta, R2DBC or ModelMapper type (ArchitectureTest).
- * Business rules live here as methods.
+ * <ul>
+ *   <li>{@link #create} applies the rule and refuses what it does not allow; {@link #restore}
+ *       rebuilds a stored row, which passed the same rule (and the table's CHECK) when written.</li>
+ *   <li>No setters and no public constructor: once built, nothing can make it invalid.</li>
+ *   <li>{@code toString()} prints the id only: the values may be personal health data.</li>
+ * </ul>
  */
-@Data
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class {{Feature}} implements BaseDomain {
+@Getter
+public final class {{Feature}} implements BaseDomain {
 
-    private String id;
-    private String {{ownerCamel}}Id;
-    private {{Feature}}Type type;
-    private BigDecimal value;          // one field per column: replace with the slice's fields
-    private String createdBy;
-    private Instant createdAt;
-    private String updatedBy;
-    private Instant updatedAt;
-    private Instant deletedAt;
+    private final UUID id;
+    private final UUID {{ownerCamel}}Id;
+    private final {{Feature}}Type type;
+    private final BigDecimal value;          // one field per column: replace with the slice's fields
+    private final String createdBy;
+    private final Instant createdAt;
+    private final String updatedBy;
+    private final Instant updatedAt;
+    private final Instant deletedAt;
 
-    /**
-     * FILL: the business rule, stated in one line. Mirrored by a CHECK constraint in the changeset.
-     */
-    public boolean hasValidValue() {
+    private {{Feature}}(UUID id, UUID {{ownerCamel}}Id, {{Feature}}Type type, BigDecimal value,
+                        String createdBy, Instant createdAt, String updatedBy, Instant updatedAt, Instant deletedAt) {
+        this.id = id;
+        this.{{ownerCamel}}Id = {{ownerCamel}}Id;
+        this.type = type;
+        this.value = value;
+        this.createdBy = createdBy;
+        this.createdAt = createdAt;
+        this.updatedBy = updatedBy;
+        this.updatedAt = updatedAt;
+        this.deletedAt = deletedAt;
+    }
+
+    /** A new record for its {{owner}}; refuses a value the rule does not allow. */
+    public static {{Feature}} create(UUID {{ownerCamel}}Id, {{Feature}}Type type, BigDecimal value) {
+        Objects.requireNonNull({{ownerCamel}}Id, "{{ownerCamel}}Id");
+        Objects.requireNonNull(type, "type");
+        if (!isAllowed(type, value)) {
+            throw new AppException(ErrorCode.{{FEATURE}}_VALUE_INVALID);
+        }
+        return new {{Feature}}(null, {{ownerCamel}}Id, type, value, null, null, null, null, null);
+    }
+
+    /** A stored row, rebuilt by the persistence adapter. */
+    public static {{Feature}} restore(UUID id, UUID {{ownerCamel}}Id, {{Feature}}Type type, BigDecimal value,
+                                      String createdBy, Instant createdAt, String updatedBy, Instant updatedAt,
+                                      Instant deletedAt) {
+        return new {{Feature}}(id, {{ownerCamel}}Id, type, value, createdBy, createdAt, updatedBy, updatedAt, deletedAt);
+    }
+
+    /** The rule (FILL: the slice's own): positive and at most the type's maximum. The table's CHECK mirrors it. */
+    private static boolean isAllowed({{Feature}}Type type, BigDecimal value) {
         return value != null
                 && value.signum() > 0
                 && value.compareTo(type.maxValue()) <= 0;
+    }
+
+    @Override
+    public String toString() {
+        return "{{Feature}}[id=" + id + "]";
     }
 }

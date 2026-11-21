@@ -7,23 +7,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
+import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{owner}}.application.port.in.{{Owner}}UseCase;
-import {{root}}.{{owner}}.domain.{{Owner}};
+import {{root}}.{{owner}}.application.port.in.dto.response.{{Owner}}RefDto;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
 import {{root}}.{{feature}}.application.port.out.{{Feature}}PersistencePort;
 import {{root}}.{{feature}}.domain.{{Feature}};
@@ -36,80 +34,63 @@ import reactor.test.StepVerifier;
 @DisplayName("{{Feature}}Service")
 class {{Feature}}ServiceTest {
 
-    private static final String IDENTITY = "AB123456789";
-    private static final String OWNER_ID = "{{ownerCamel}}-1";
-    private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
+    private static final String IDENTITY = "user-a";
+    private static final UUID OWNER_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
+    private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
     @Mock
     private {{Owner}}UseCase {{ownerCamel}}UseCase;
     @Mock
     private {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
 
+    @InjectMocks
     private {{Feature}}Service service;
 
-    @BeforeEach
-    void setUp() {
-        // A fixed clock: a time rule is testable at its exact boundary (GUIDE §5).
-        service = new {{Feature}}Service({{ownerCamel}}UseCase, {{featureCamel}}PersistencePort,
-                Clock.fixed(NOW, ZoneOffset.UTC));
-    }
-
     private void stub{{Owner}}Resolves() {
-        when({{ownerCamel}}UseCase.findByIdentity(IDENTITY))
-                .thenReturn(Mono.just({{Owner}}.builder().id(OWNER_ID).build()));
+        when({{ownerCamel}}UseCase.findByIdentity(IDENTITY)).thenReturn(Mono.just(new {{Owner}}RefDto(OWNER_ID)));
     }
 
-    private Create{{Feature}}RequestDto request(String value) {
-        return Create{{Feature}}RequestDto.builder()
-                .type({{Feature}}Type.EXAMPLE)
-                .value(new BigDecimal(value))
-                .build();
+    private static Create{{Feature}}RequestDto request(String value) {
+        return new Create{{Feature}}RequestDto({{Feature}}Type.EXAMPLE, new BigDecimal(value));
+    }
+
+    private static {{Feature}} stored(UUID ownerId) {
+        return {{Feature}}.restore(RECORD_ID, ownerId, {{Feature}}Type.EXAMPLE, new BigDecimal("120"),
+                null, null, null, null, null);
     }
 
     @Nested
     @DisplayName("create()")
     class Create {
 
-        // The rule in both directions, written before the code.
+        // The rule lives in the domain ({{Feature}}Test covers its boundaries); here: the service
+        // builds through the factory, saves only what the factory accepted, and maps the result.
 
         @Test
-        @DisplayName("persists a valid value with the {{owner}} FK and the creator")
+        @DisplayName("persists a valid value for the caller's {{owner}}")
         void persistsValidValue() {
             stub{{Owner}}Resolves();
-            when({{featureCamel}}PersistencePort.create(any({{Feature}}.class)))
-                    .thenAnswer(inv -> {
-                        // A new object with the id assigned; the argument is never mutated,
-                        // so the captor below still sees what the service built.
-                        {{Feature}} arg = inv.getArgument(0, {{Feature}}.class);
-                        return Mono.just({{Feature}}.builder()
-                                .id("generated-id")
-                                .{{ownerCamel}}Id(arg.get{{Owner}}Id())
-                                .type(arg.getType())
-                                .value(arg.getValue())
-                                .createdBy(arg.getCreatedBy())
-                                .createdAt(arg.getCreatedAt())
-                                .build());
-                    });
+            when({{featureCamel}}PersistencePort.create(any({{Feature}}.class))).thenReturn(Mono.just(stored(OWNER_ID)));
 
             StepVerifier.create(service.create(IDENTITY, request("120")))
                     .assertNext(response -> {
-                        assertThat(response.getId()).isEqualTo("generated-id");
-                        assertThat(response.get{{Owner}}Id()).isEqualTo(OWNER_ID);
+                        assertThat(response.id()).isEqualTo(RECORD_ID);
+                        assertThat(response.{{ownerCamel}}Id()).isEqualTo(OWNER_ID);
                     })
                     .verifyComplete();
 
             ArgumentCaptor<{{Feature}}> captor = ArgumentCaptor.forClass({{Feature}}.class);
             verify({{featureCamel}}PersistencePort).create(captor.capture());
-            assertThat(captor.getValue().getCreatedBy()).isEqualTo(OWNER_ID);
-            assertThat(captor.getValue().getCreatedAt()).isEqualTo(NOW);
+            assertThat(captor.getValue().get{{Owner}}Id()).isEqualTo(OWNER_ID);
+            assertThat(captor.getValue().getValue()).isEqualByComparingTo("120");
         }
 
         @Test
-        @DisplayName("rejects a value above the type's maximum and never touches the port")
-        void rejectsValueAboveMaximum() {
+        @DisplayName("refuses an invalid value and never touches the port")
+        void refusesInvalidValue() {
             stub{{Owner}}Resolves();
 
-            StepVerifier.create(service.create(IDENTITY, request("1000.01")))
+            StepVerifier.create(service.create(IDENTITY, request("0")))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.{{FEATURE}}_VALUE_INVALID))
                     .verify();
@@ -128,6 +109,35 @@ class {{Feature}}ServiceTest {
                     .verify();
 
             verify({{featureCamel}}PersistencePort, never()).create(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("getOwn()")
+    class GetOwn {
+
+        @Test
+        @DisplayName("returns the record when it belongs to the caller's {{owner}}")
+        void returnsOwnRecord() {
+            stub{{Owner}}Resolves();
+            when({{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(RECORD_ID, OWNER_ID))
+                    .thenReturn(Mono.just(stored(OWNER_ID)));
+
+            StepVerifier.create(service.getOwn(IDENTITY, RECORD_ID))
+                    .assertNext(response -> assertThat(response.id()).isEqualTo(RECORD_ID))
+                    .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("is {{FEATURE}}_NOT_FOUND when the id belongs to someone else (the query includes the owner)")
+        void anotherOwnersRecordIsNotFound() {
+            stub{{Owner}}Resolves();
+            when({{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(RECORD_ID, OWNER_ID)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.getOwn(IDENTITY, RECORD_ID))
+                    .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.{{FEATURE}}_NOT_FOUND))
+                    .verify();
         }
     }
 }

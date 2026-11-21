@@ -168,7 +168,7 @@ cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 cd "$OUT" || exit 2
 case $MODE in
   violation)
-    if ./gradlew check -x integrationTest --console=plain >>"$LOG" 2>&1; then
+    if ./gradlew check -x integrationTest --continue --console=plain >>"$LOG" 2>&1; then
       fail "violation $RULE: build passed (the rule did not fire)"
     fi
     # Every line of EXPECT must appear in the build output or a test report: the rule's name,

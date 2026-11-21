@@ -3,6 +3,7 @@ package {{root}}.integration.{{feature}};
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,8 @@ import reactor.test.StepVerifier;
 class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
-    private static final String IDENTITY = "AB123456789";
+    private static final String IDENTITY = "user-a";
+    private static final String OTHER_IDENTITY = "user-b";
 
     /**
      * FILL: insert the owning {{owner}} row the way the {{owner}} slice stores it, with the identity
@@ -65,7 +67,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("answers 404 with code {{OWNER}}_NOT_FOUND for an unknown identity")
     void unknownIdentity() {
         webTestClient.post().uri(URI)
-                .header(HeaderNames.IDENTITY, "ZZ000000000")
+                .header(HeaderNames.IDENTITY, "user-unknown")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -89,5 +91,76 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                         .then())
                 .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("{{table}}_value_chk"))
                 .verify();
+    }
+
+    /** Creates a record as the given caller through the API; returns its id. */
+    private String createRecordAs(String identity) {
+        AtomicReference<String> id = new AtomicReference<>();
+        webTestClient.post().uri(URI)
+                .header(HeaderNames.IDENTITY, identity)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        { "type": "EXAMPLE", "value": 120 }
+                        """)
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody()
+                .jsonPath("$.data.id").value(value -> id.set(value.toString()));
+        return id.get();
+    }
+
+    @Test
+    @DisplayName("the owner reads their own record by id")
+    void ownerReadsOwnRecord() {
+        given{{Owner}}(IDENTITY);
+        String id = createRecordAs(IDENTITY);
+
+        webTestClient.get().uri(URI + "/" + id)
+                .header(HeaderNames.IDENTITY, IDENTITY)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.data.id").isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("another caller gets 404, not 403, for the same id: the record's existence is not revealed")
+    void otherCallerGets404ForTheSameId() {
+        given{{Owner}}(IDENTITY);
+        given{{Owner}}(OTHER_IDENTITY);
+        String id = createRecordAs(IDENTITY);
+
+        webTestClient.get().uri(URI + "/" + id)
+                .header(HeaderNames.IDENTITY, OTHER_IDENTITY)
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("{{FEATURE}}_NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("a malformed id is 400 REQUEST_INVALID, not 500")
+    void malformedIdIs400() {
+        given{{Owner}}(IDENTITY);
+
+        webTestClient.get().uri(URI + "/not-a-uuid")
+                .header(HeaderNames.IDENTITY, IDENTITY)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a list request without its required type is 400, not 500")
+    void missingTypeIs400() {
+        given{{Owner}}(IDENTITY);
+
+        webTestClient.get().uri(URI)
+                .header(HeaderNames.IDENTITY, IDENTITY)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false);
     }
 }

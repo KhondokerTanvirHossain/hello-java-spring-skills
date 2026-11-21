@@ -7,6 +7,7 @@ import {{root}}.core.base.GenericRepository;
 import {{root}}.{{feature}}.adapter.out.persistence.entity.{{Feature}}Entity;
 
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * {{Feature}} R2DBC repository.
@@ -27,5 +28,17 @@ public interface {{Feature}}R2dbcRepository extends GenericRepository<{{Feature}
     Flux<{{Feature}}Entity> findLiveBy{{Owner}}IdAndType(
             @Param("{{ownerCamel}}Id") String {{ownerCamel}}Id,
             @Param("type") String type
+    );
+
+    /** The owner is part of the query: another owner's id reads as empty (GUIDE §9). */
+    @Query("""
+            SELECT * FROM {{schema}}.{{table}}
+            WHERE id = :id
+              AND {{owner_table}}_id = :{{ownerCamel}}Id
+              AND deleted_at IS NULL
+            """)
+    Mono<{{Feature}}Entity> findLiveByIdAnd{{Owner}}Id(
+            @Param("id") String id,
+            @Param("{{ownerCamel}}Id") String {{ownerCamel}}Id
     );
 }

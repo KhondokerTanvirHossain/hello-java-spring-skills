@@ -747,16 +747,16 @@ One package per feature, hexagonal inside. Each file's template is under
 
 | Path in the slice | Holds | Rules |
 |---|---|---|
-| `domain/{{Feature}}.java` | The framework-free model and its rules as methods (`hasValidValueShape()`). No suffix. | Lombok allowed; no Spring, Jakarta, R2DBC, ModelMapper or adapter type |
-| `domain/{{Feature}}Type.java` | Enums that carry their data (a unit per type) | No switch statements spread around the slice |
-| `application/port/in/{{Feature}}UseCase.java` | The slice's public surface; Javadoc on every method says who calls it and what it guarantees | The only type another slice may call |
-| `application/port/in/dto/request/*RequestDto.java` | Request bodies with Bean Validation and `@Schema` on every field | Rules needing two fields together go in the domain |
-| `application/port/in/dto/response/*ResponseDto.java` | What the API returns, built with `static from(domain)`; leaves out audit actors and `deleted_at` | |
+| `domain/{{Feature}}.java` | The framework-free model, always valid: `create(…)` applies the rule, `restore(…)` rebuilds a stored row, getters only, `toString()` prints the id (§5). No suffix. | `@Getter` only from Lombok; no setter, no public constructor; no Spring, Jakarta, R2DBC or adapter type |
+| `domain/{{Feature}}Type.java` | The slice's value enums, carrying their data (a unit per type) | No switch statements spread around the slice; a technical enum used everywhere (`ErrorCode`, `SecurityMode`) lives in `core/` instead |
+| `application/port/in/{{Feature}}UseCase.java` | The slice's public surface; Javadoc on every method says who calls it and what it guarantees; takes and returns DTOs | The only type another slice may call; never returns a domain object (decided: D16) |
+| `application/port/in/dto/request/*RequestDto.java` | Request bodies as records, Bean Validation and `@Schema` on every component: shape only | Rules, including any needing two fields together, go in the domain |
+| `application/port/in/dto/response/*ResponseDto.java` | What the API and other slices get, as records; leaves out audit actors and `deleted_at` | A slice another slice resolves by identity also offers a small `*RefDto` record (`PatientRefDto(UUID id)`) |
 | `application/port/out/{{Feature}}PersistencePort.java` | Only the operations this slice needs, in domain types | Never an entity in a signature |
 | `application/port/out/*ClientPort.java` | What the slice needs from another service, in domain types | |
-| `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, applies the rules, calls the ports, logs every stage (§7) | Throws `AppException(ErrorCode)` only; never imports an adapter |
+| `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, builds through the domain factory, calls the ports, logs every stage (§7) | Orchestrates; the rule's `if` lives in the domain (decided: D6). Never imports an adapter or a web type (decided: D7) |
 | `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
-| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps entity ↔ domain by hand or with ModelMapper for flat shapes; wraps database errors (§9) | No `*Mapper` class |
+| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `findLiveByIdAndPatientId(id, patientId)` |
 | `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `Persistable<String>`, audit columns, `deleted_at` (§9) | |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `GenericRepository` plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends BaseRepositoryCustomImpl`; the exact `{Name}Impl` name is required or the context does not start | |
@@ -764,6 +764,14 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
 
 A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
+
+**Enums.** A value enum of one slice (`VitalSignType`) lives in that slice's `domain/`. A
+technical enum every slice uses (`ErrorCode`, `SecurityMode`) lives in `core/`, and moves to the
+platform library with it (§3). (decided by the team, 2026-11-19)
+
+**Domain types stay `public`.** Java has no "visible inside this slice only" short of JPMS
+modules: the persistence adapter sits in another package of the same slice and must reach the
+domain. `ArchitectureTest.slices_share_dtos_not_domain` stops *other* slices from using it.
 
 ### src/main/resources
 
@@ -844,12 +852,72 @@ adapter/in ──▶ application/port/in ◀── application/service ──▶
 
 ### Lombok and types
 
-- Domain, DTO, entity: `@Data @Builder @NoArgsConstructor @AllArgsConstructor`.
-- Beans: `@RequiredArgsConstructor` with `private final` fields; never field injection.
-- Every class with logic: `@Slf4j`.
-- Time types by job (see "Time" below).
-- Ids are `String` UUIDs.
-- Reactive end to end: `Mono`/`Flux` from controller to repository.
+Data classes follow their layer (decided: D5):
+
+| Layer | Shape | Lombok | Why |
+|---|---|---|---|
+| `domain/` | `final` class, private constructor, `create(…)` that applies the rule and `restore(…)` for stored rows, getters only, `toString()` prints the id | `@Getter` only | Always valid: nothing can change it after its rule ran; no half-built object; `log.info("{}", obj)` cannot print health data |
+| `dto/` (request, response, wire) | `record` | none | Immutable in a reactive chain; Jackson, Bean Validation and springdoc read records |
+| `entity/` | mutable class with setters | `@Data @NoArgsConstructor @AllArgsConstructor` | Spring Data needs it; it never leaves the adapter |
+| beans | `@RequiredArgsConstructor` with `private final` fields | `@RequiredArgsConstructor`, `@Slf4j` | Constructor injection; never field injection |
+
+```java
+@Getter
+public final class VitalSign implements BaseDomain {
+
+    private final UUID id;
+    private final UUID patientId;
+    private final VitalSignType type;
+    private final BigDecimal value;
+    // audit fields …
+
+    private VitalSign(…) { … }
+
+    public static VitalSign create(UUID patientId, VitalSignType type, BigDecimal value) {
+        Objects.requireNonNull(patientId, "patientId");
+        Objects.requireNonNull(type, "type");
+        if (!isAllowed(type, value)) {
+            throw new AppException(ErrorCode.VITAL_SIGN_VALUE_INVALID);
+        }
+        return new VitalSign(null, patientId, type, value, …);
+    }
+
+    public static VitalSign restore(UUID id, UUID patientId, VitalSignType type, BigDecimal value, …) { … }
+
+    @Override
+    public String toString() {
+        return "VitalSign[id=" + id + "]";
+    }
+}
+```
+
+Lombok annotations leave no trace in bytecode, so the build checks their **effect** and their
+**import**, separately:
+
+| Check | Tool | Catches |
+|---|---|---|
+| `domain_has_no_public_setters` | ArchUnit | a setter from any source: Lombok, hand-written, generated |
+| `domain_has_no_public_no_arg_constructor` | ArchUnit | a half-built object |
+| `dtos_are_records` | ArchUnit | a DTO in `port/in/dto` that is not a record |
+| `checkstyleDomain` (`config/checkstyle/domain-checkstyle.xml`) | Checkstyle on `domain/` and `dto/` | the `@Data`, `@Setter` or `@NoArgsConstructor` import itself |
+
+A record also prints every component in `toString()`. A record that holds personal data is
+logged by its id, never whole.
+
+**How rich is the domain?** (decided: D6)
+
+| Level | Means | Required |
+|---|---|---|
+| L1 always valid | factory applies the rule; no setters; no half-built object | always; the build checks it |
+| L2 behaviour | a rule about the data is a method on the domain (`create`, `discontinue()`, `canBeEditedBy(caller)`), not an `if` in the service | wherever such a rule exists; checked in review, not by the build |
+| L3 full DDD | aggregates, domain events, value objects for every field | opt-in, when a slice's rules call for it |
+
+The service orchestrates: resolve, build through the factory, save, map. Validation is split:
+shape (required, format, range) on the request record with Bean Validation; the rule in the
+domain.
+
+Ids are `UUID` in Java from the domain outward. Reactive end to end: `Mono`/`Flux` from
+controller to repository.
 
 `ArchitectureTest` (kit: `kit/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
 layer and suffix rules on every build.
@@ -901,15 +969,21 @@ timestamp is not a rule).
 - **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
 - **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, ModelMapper or `adapter` type (ArchitectureTest).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
+- **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
+- **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
+- **Enforced** DTOs in `port/in/dto` are records (`dtos_are_records`). (decided: D5)
+- **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
+- **Convention** A domain object's `toString()` prints its id only. (decided: D5)
+- **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
 - **Enforced** No `.block()` outside tests (Checkstyle).
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
 - **Convention** No `*Mapper` classes; mapping lives in the persistence adapter.
 - **Convention** Another slice is called only through its `*UseCase`.
-- **Convention** Controllers return DTOs, never domain objects.
-- **Convention** Lombok: `@Data @Builder @NoArgsConstructor @AllArgsConstructor` on data classes, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection.
+- **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
+- **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
 - **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
 - **Enforced** No no-argument `now()` and no `System.currentTimeMillis()` outside `core.response`; time comes from the injected `Clock` (`ArchitectureTest.no_clock_free_now`). (decided: D2, accepted: P16)
-- **Convention** String UUID ids.
+- **Convention** Ids are `UUID` in Java.
 
 ## 6. Inbound: controllers and functional repos
 
@@ -1005,8 +1079,11 @@ controller:
 - `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
   injected `jakarta.validation.Validator`, calls the use case, wraps the result in
   `ApiResponse`. No per-handler `onErrorResume`.
-- Errors go through one `WebExceptionHandler` (`@RestControllerAdvice` does not apply to
-  functional endpoints). It maps exactly as §8's handler does.
+- Errors go through the same `GlobalExceptionHandler` as in a controller repo: on Spring
+  Framework 7 (Boot 4) the `@RestControllerAdvice` handles an error a handler *signals* in its
+  `Mono`. An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
+  its own body: parse path variables and query parameters inside the chain
+  (`Mono.fromCallable(() -> parseId(request.pathVariable("id")))`), never before it.
 - API docs go in `@RouterOperations` on the router bean.
 - Identity, logging and envelope rules are the same as for a controller.
 
@@ -1571,8 +1648,11 @@ return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by(
 - The port (`application/port/out/{{Feature}}PersistencePort`) has only the operations
   the slice needs, named for what they do (`create`, `findLiveByPatientIdAndType`), in
   domain types.
-- The adapter implements it, maps entity ↔ domain by hand (private `toEntity`/`toDomain`)
-  or with ModelMapper for flat shapes, and turns every database error into
+- Every read that serves a caller takes the owner and puts it in the query
+  (`findLiveByIdAndPatientId(id, patientId)`): another owner's id reads as empty, and the
+  service answers `*_NOT_FOUND`, never 403, so a record's existence is not revealed.
+- The adapter implements it, maps domain → entity by getters and entity → domain through the
+  domain's `restore(…)` (never field by field into a domain object), and turns every database error into
   `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
   once, here.
 - Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never

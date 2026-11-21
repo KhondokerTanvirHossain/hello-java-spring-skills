@@ -1,6 +1,7 @@
 package {{root}}.{{feature}}.adapter.in.handler;
 
 import java.util.Set;
+import java.util.UUID;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -53,19 +54,36 @@ public class {{Feature}}Handler {
 
     public Mono<ServerResponse> listOwn(ServerRequest request) {
         String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
-        {{Feature}}Type type = request.queryParam("type")
-                .map({{Feature}}Handler::parseType)
-                .orElseThrow(() -> new AppException(ErrorCode.FIELD_REQUIRED, "type"));
-        log.debug("GET {{resource}} type={}", type);
-
-        return useCase.listOwn(identity, type)
-                .collectList()
+        // Parsing happens inside the chain: an exception thrown before the Mono exists skips
+        // GlobalExceptionHandler and Boot answers 500 (GUIDE §6).
+        return Mono.fromCallable(() -> request.queryParam("type")
+                        .map({{Feature}}Handler::parseType)
+                        .orElseThrow(() -> new AppException(ErrorCode.FIELD_REQUIRED, "type")))
+                .doOnNext(type -> log.debug("GET {{resource}} type={}", type))
+                .flatMap(type -> useCase.listOwn(identity, type).collectList())
                 .flatMap(records -> ServerResponse.ok().bodyValue(
                         ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
                 .doOnError(e -> log.debug("GET {{resource}} failed: error={}", ErrorCodes.of(e)));
     }
 
-    /** An unknown value is a client error (400 FIELD_INVALID), never a 500. */
+    public Mono<ServerResponse> getOwn(ServerRequest request) {
+        String identity = request.headers().firstHeader(HeaderNames.IDENTITY);
+        return Mono.fromCallable(() -> parseId(request.pathVariable("id")))
+                .doOnNext(id -> log.debug("GET {{resource}}/{id} id={}", id))
+                .flatMap(id -> useCase.getOwn(identity, id))
+                .flatMap(found -> ServerResponse.ok().bodyValue(ApiResponse.ok(found, "{{Feature}} retrieved successfully")))
+                .doOnError(e -> log.debug("GET {{resource}}/{id} failed: error={}", ErrorCodes.of(e)));
+    }
+
+    /** A malformed id is the client's mistake: 400 REQUEST_INVALID, never 500. */
+    private static UUID parseId(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            throw new AppException(ErrorCode.REQUEST_INVALID, "id", e);
+        }
+    }
+
     private static {{Feature}}Type parseType(String value) {
         try {
             return {{Feature}}Type.valueOf(value);

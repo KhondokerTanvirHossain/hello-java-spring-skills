@@ -1,5 +1,7 @@
 package {{root}}.{{feature}}.adapter.out.persistence;
 
+import java.util.UUID;
+
 import org.springframework.stereotype.Component;
 
 import {{root}}.core.util.exception.AppException;
@@ -39,18 +41,27 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
     }
 
     @Override
-    public Flux<{{Feature}}> findLiveBy{{Owner}}IdAndType(String {{ownerCamel}}Id, {{Feature}}Type type) {
-        return repository.findLiveBy{{Owner}}IdAndType({{ownerCamel}}Id, type.name())
+    public Flux<{{Feature}}> findLiveBy{{Owner}}IdAndType(UUID {{ownerCamel}}Id, {{Feature}}Type type) {
+        return repository.findLiveBy{{Owner}}IdAndType({{ownerCamel}}Id.toString(), type.name())
                 .map(this::toDomain)
                 .doOnComplete(() -> log.debug("{{Feature}} read: {{ownerCamel}}Id={}, type={}", {{ownerCamel}}Id, type))
                 .doOnError(e -> log.error("{{Feature}} read failed: {{ownerCamel}}Id={}, type={}", {{ownerCamel}}Id, type, e))
                 .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list {{featureCamel}}", e));
     }
 
+    @Override
+    public Mono<{{Feature}}> findLiveByIdAnd{{Owner}}Id(UUID id, UUID {{ownerCamel}}Id) {
+        return repository.findLiveByIdAnd{{Owner}}Id(id.toString(), {{ownerCamel}}Id.toString())
+                .map(this::toDomain)
+                .doOnSuccess(found -> log.debug("{{Feature}} read: id={}, found={}", id, found != null))
+                .doOnError(e -> log.error("{{Feature}} read failed: id={}", id, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read {{featureCamel}}", e));
+    }
+
     private {{Feature}}Entity toEntity({{Feature}} {{featureCamel}}) {
         {{Feature}}Entity entity = new {{Feature}}Entity();
-        entity.setId({{featureCamel}}.getId());
-        entity.set{{Owner}}Id({{featureCamel}}.get{{Owner}}Id());
+        entity.setId({{featureCamel}}.getId() == null ? null : {{featureCamel}}.getId().toString());
+        entity.set{{Owner}}Id({{featureCamel}}.get{{Owner}}Id().toString());
         entity.setType({{featureCamel}}.getType().name());
         entity.setValue({{featureCamel}}.getValue());              // one line per column
         entity.setCreatedBy({{featureCamel}}.getCreatedBy());
@@ -61,17 +72,17 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
         return entity;
     }
 
+    /** Back to the domain through its factory: a stored row is restored, never set field by field. */
     private {{Feature}} toDomain({{Feature}}Entity entity) {
-        return {{Feature}}.builder()
-                .id(entity.getId())
-                .{{ownerCamel}}Id(entity.get{{Owner}}Id())
-                .type({{Feature}}Type.valueOf(entity.getType()))
-                .value(entity.getValue())                             // one line per column
-                .createdBy(entity.getCreatedBy())
-                .createdAt(entity.getCreatedAt())
-                .updatedBy(entity.getUpdatedBy())
-                .updatedAt(entity.getUpdatedAt())
-                .deletedAt(entity.getDeletedAt())
-                .build();
+        return {{Feature}}.restore(
+                UUID.fromString(entity.getId()),
+                UUID.fromString(entity.get{{Owner}}Id()),
+                {{Feature}}Type.valueOf(entity.getType()),
+                entity.getValue(),                                  // one line per column
+                entity.getCreatedBy(),
+                entity.getCreatedAt(),
+                entity.getUpdatedBy(),
+                entity.getUpdatedAt(),
+                entity.getDeletedAt());
     }
 }

@@ -28,6 +28,9 @@ routing style, migration tool, header names), the repo wins.
 | `{{table}}` | Table name, snake_case, singular | `medication_dose` |
 | `{{table-kebab}}` | Table name for file names | `medication-dose` |
 
+After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
+is the sorted order only when the owner's package sorts before the feature's.
+
 Domain fields are reduced to one example field, `value`, and one type enum. Replace them with
 the slice's real fields: one field per column, carried through domain, entity, DTOs,
 adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's own content.
@@ -37,9 +40,12 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 - `core/` from `kit/` (or the repo's own): `ApiResponse`, `PaginationMeta.single(n)`,
   `HeaderNames.IDENTITY`, `AppException`, `ErrorCodes`, `PiiMasker`, `BaseDomain`,
   `BaseEntity`, `GenericRepository`, `BaseRepositoryCustomImpl`.
-- Two codes added to `ErrorCode`: `{{OWNER}}_NOT_FOUND(404, "{{Owner}} not found")` and
+- Three codes added to `ErrorCode`: `{{OWNER}}_NOT_FOUND(404, "{{Owner}} not found")`,
+  `{{FEATURE}}_NOT_FOUND(404, "{{Feature}} not found")` and
   `{{FEATURE}}_VALUE_INVALID(400, "FILL: the rule in words")`.
-- The owning slice's use case has `Mono<{{Owner}}> findByIdentity(String identity)`.
+- The owning slice's use case has `Mono<{{Owner}}RefDto> findByIdentity(String identity)`, with
+  `record {{Owner}}RefDto(UUID id)` in its `application/port/in/dto/response/`: a slice never
+  hands out its domain (GUIDE §4, decided: D16).
 - Functional repos only: the repo's `RouteNames` holds the slice's path constant.
 
 ## Files
@@ -55,5 +61,6 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 | `main/adapter/out/api/{{Remote}}ClientAdapter.java` | `<feature>/adapter/out/api/` | §9 |
 | `functional/adapter/in/router/…`, `functional/adapter/in/handler/…` | Only in a functional repo, instead of the controller | §6 |
 | `resources/db/changelog/create-{{table-kebab}}-table.sql`, `master-include.yaml` | `src/main/resources/db/changelog/` | §10 |
+| `test/domain/{{Feature}}Test.java` | `src/test/java/<root>/<feature>/domain/` (the rule at its boundaries, both directions) | §5, §11 |
 | `test/…` | `src/test/java/<root>/<feature>/…` | §11 |
 | `integrationTest/{{Feature}}ApiIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` | §11 |

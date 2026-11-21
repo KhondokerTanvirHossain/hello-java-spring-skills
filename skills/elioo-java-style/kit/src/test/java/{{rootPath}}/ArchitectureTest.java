@@ -2,6 +2,8 @@ package {{root}};
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noConstructors;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -10,10 +12,15 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 
 /**
  * Layer and placement rules (GUIDE §4, §5). The rules are the ones the source repos enforce
@@ -21,6 +28,8 @@ import com.tngtech.archunit.lang.ArchRule;
  */
 @AnalyzeClasses(packages = "{{root}}", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
+
+    private static final String ROOT = "{{root}}";
 
     @ArchTest
     static final ArchRule domain_is_free_of_framework_types =
@@ -97,4 +106,68 @@ class ArchitectureTest {
                     .orShould().callMethod(ZonedDateTime.class, "now")
                     .orShould().callMethod(System.class, "currentTimeMillis")
                     .because("time comes from the injected Clock (decided: D2, accepted: P16)");
+
+    /** Always valid (decided: D5, D6): nothing can change a domain object after its rules ran. */
+    @ArchTest
+    static final ArchRule domain_has_no_public_setters =
+            noMethods().that().areDeclaredInClassesThat().resideInAPackage("..domain..")
+                    .and().arePublic()
+                    .should().haveNameMatching("set[A-Z].*")
+                    .because("a domain object is valid when built and stays valid (decided: D5)");
+
+    /** Always valid (decided: D5, D6): no half-built domain object. */
+    @ArchTest
+    static final ArchRule domain_has_no_public_no_arg_constructor =
+            noConstructors().that().areDeclaredInClassesThat().resideInAPackage("..domain..")
+                    .and().arePublic()
+                    .should().haveRawParameterTypes(new Class<?>[0])
+                    .because("a domain object is built through a validating factory (decided: D5)");
+
+    @ArchTest
+    static final ArchRule dtos_are_records =
+            classes().that().resideInAPackage("..port.in.dto..")
+                    .and().areTopLevelClasses()
+                    .should().beAssignableTo(Record.class)
+                    .because("DTOs are immutable records (decided: D5)");
+
+    @ArchTest
+    static final ArchRule application_is_free_of_web_types =
+            noClasses().that().resideInAPackage("..application..")
+                    .should().dependOnClassesThat().resideInAnyPackage("org.springframework.web..", "org.springframework.http..")
+                    .because("use cases take and return DTOs; HTTP stays in the inbound adapter (decided: D7)");
+
+    /**
+     * A slice reaches another slice through its use case and DTOs, never its domain (decided:
+     * D16): a change inside one slice's domain cannot ripple into another.
+     */
+    @ArchTest
+    static final ArchRule slices_share_dtos_not_domain =
+            classes().that().resideInAPackage(ROOT + "..")
+                    .should(new ArchCondition<JavaClass>("depend on no other slice's domain") {
+                        @Override
+                        public void check(JavaClass item, ConditionEvents events) {
+                            String ownSlice = sliceOf(item.getPackageName());
+                            for (Dependency dependency : item.getDirectDependenciesFromSelf()) {
+                                String target = dependency.getTargetClass().getPackageName();
+                                String targetSlice = sliceOf(target);
+                                boolean otherDomain = targetSlice != null && !targetSlice.equals(ownSlice)
+                                        && (target.equals(ROOT + "." + targetSlice + ".domain")
+                                            || target.startsWith(ROOT + "." + targetSlice + ".domain."));
+                                if (otherDomain) {
+                                    events.add(SimpleConditionEvent.violated(dependency, dependency.getDescription()));
+                                }
+                            }
+                        }
+                    })
+                    .because("slices share use cases and DTOs, not domain types (decided: D16)");
+
+    /** The slice a package belongs to: the first segment under the root, or null outside it. */
+    private static String sliceOf(String packageName) {
+        if (!packageName.startsWith(ROOT + ".")) {
+            return null;
+        }
+        String rest = packageName.substring(ROOT.length() + 1);
+        int dot = rest.indexOf('.');
+        return dot < 0 ? rest : rest.substring(0, dot);
+    }
 }

@@ -36,6 +36,25 @@ dependencies {
 
 apply from: rootProject.file('gradle/integration-test-suite.gradle')
 
+// Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
+tasks.register('checkstyleDomain', Checkstyle) {
+    description = 'Checks domain/ and dto/ sources against config/checkstyle/domain-checkstyle.xml.'
+    configFile = rootProject.file('config/checkstyle/domain-checkstyle.xml')
+    source = sourceSets.main.allJava.matching { include '**/domain/**', '**/dto/**' }
+    classpath = files()
+    checkstyleClasspath = configurations.checkstyle
+    maxWarnings = 0
+    ignoreFailures = false
+    reports {
+        xml.required = false
+        html.required = false
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkstyleDomain'
+}
+
 // Excluded from coverage, as in the source repos: wiring, data shapes and the shared base layer.
 def jacocoExcludes = [
     '**/config/**',

@@ -34,7 +34,9 @@ public class {{Feature}}Router {
         @RouterOperation(path = RouteNames.{{FEATURE}}, method = RequestMethod.POST,
             beanClass = {{Feature}}Handler.class, beanMethod = "create"),
         @RouterOperation(path = RouteNames.{{FEATURE}}, method = RequestMethod.GET,
-            beanClass = {{Feature}}Handler.class, beanMethod = "listOwn")
+            beanClass = {{Feature}}Handler.class, beanMethod = "listOwn"),
+        @RouterOperation(path = RouteNames.{{FEATURE}} + "/{id}", method = RequestMethod.GET,
+            beanClass = {{Feature}}Handler.class, beanMethod = "getOwn")
     })
     public RouterFunction<ServerResponse> {{featureCamel}}Routes({{Feature}}Handler handler) {
         return route()
@@ -42,7 +44,7 @@ public class {{Feature}}Router {
                 .GET(RouteNames.{{FEATURE}}, handler::listOwn)
                 // literal paths first, then {variable} paths, e.g.:
                 // .GET(RouteNames.{{FEATURE}} + "/latest", handler::latest)
-                // .GET(RouteNames.{{FEATURE}} + "/{id}", handler::getOne)
+                .GET(RouteNames.{{FEATURE}} + "/{id}", handler::getOwn)
                 .before({{Feature}}Router::requireIdentity)
                 .build();
     }

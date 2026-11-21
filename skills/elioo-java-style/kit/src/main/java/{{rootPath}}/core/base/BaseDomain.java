@@ -1,11 +1,12 @@
 package {{root}}.core.base;
 
+import java.util.UUID;
+
 /**
- * Marker for domain objects: every one has a String UUID id.
+ * What every domain object has (GUIDE §5, §9): an id, null until the object is stored. Read only:
+ * a domain object is built valid by its factory and never changed through setters (decided: D5).
  */
 public interface BaseDomain {
 
-    String getId();
-
-    void setId(String id);
+    UUID getId();
 }

@@ -1,12 +1,14 @@
 package {{root}}.{{feature}}.adapter.in.controller;
 
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -60,7 +62,7 @@ public class {{Feature}}Controller {
             @RequestHeader(HeaderNames.IDENTITY) String identity,
             @Valid @RequestBody Create{{Feature}}RequestDto request) {
 
-        log.debug("POST /{{role}}/{{resource}} type={}", request.getType());
+        log.debug("POST /{{role}}/{{resource}} type={}", request.type());
 
         return useCase.create(identity, request)
             .map(created -> ResponseEntity
@@ -88,5 +90,21 @@ public class {{Feature}}Controller {
                 ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
             .doOnSuccess(response -> log.debug("GET /{{role}}/{{resource}} done: status={}", response.getStatusCode()))
             .doOnError(e -> log.debug("GET /{{role}}/{{resource}} failed: error={}", ErrorCodes.of(e)));
+    }
+
+    @Operation(
+        summary = "Read one of the caller's {{Feature}} records",
+        description = "404 {{FEATURE}}_NOT_FOUND for an id that is not the caller's, never 403."
+    )
+    @GetMapping("/{id}")
+    public Mono<ResponseEntity<ApiResponse<{{Feature}}ResponseDto>>> getOwn(
+            @Parameter(description = "Identity injected by the edge from the verified token", required = true)
+            @RequestHeader(HeaderNames.IDENTITY) String identity,
+            @PathVariable("id") UUID id) {
+        log.debug("GET /{{role}}/{{resource}}/{id} id={}", id);
+        return useCase.getOwn(identity, id)
+            .map(found -> ResponseEntity.ok(ApiResponse.ok(found, "{{Feature}} retrieved successfully")))
+            .doOnSuccess(response -> log.debug("GET /{{role}}/{{resource}}/{id} done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("GET /{{role}}/{{resource}}/{id} failed: error={}", ErrorCodes.of(e)));
     }
 }

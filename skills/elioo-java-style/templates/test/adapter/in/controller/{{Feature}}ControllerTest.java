@@ -5,6 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
+import java.util.UUID;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -28,7 +31,8 @@ import reactor.test.StepVerifier;
 @DisplayName("{{Feature}}Controller")
 class {{Feature}}ControllerTest {
 
-    private static final String IDENTITY = "AB123456789";
+    private static final String IDENTITY = "user-a";
+    private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
     @Mock
     private {{Feature}}UseCase useCase;
@@ -44,19 +48,19 @@ class {{Feature}}ControllerTest {
         @DisplayName("wraps the created record in a 201 envelope")
         void returnsCreatedEnvelope() {
             // Given
-            {{Feature}}ResponseDto created = {{Feature}}ResponseDto.builder()
-                    .id("id-1").type({{Feature}}Type.EXAMPLE).build();
+            {{Feature}}ResponseDto created = new {{Feature}}ResponseDto(RECORD_ID, null, {{Feature}}Type.EXAMPLE,
+                    new BigDecimal("120"), "unit", null);
             when(useCase.create(eq(IDENTITY), any(Create{{Feature}}RequestDto.class)))
                     .thenReturn(Mono.just(created));
 
             // When & Then
-            StepVerifier.create(controller.create(IDENTITY, Create{{Feature}}RequestDto.builder()
-                            .type({{Feature}}Type.EXAMPLE).build()))
+            StepVerifier.create(controller.create(IDENTITY,
+                            new Create{{Feature}}RequestDto({{Feature}}Type.EXAMPLE, new BigDecimal("120"))))
                     .assertNext(response -> {
                         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
                         assertThat(response.getBody()).isNotNull();
                         assertThat(response.getBody().isSuccess()).isTrue();
-                        assertThat(response.getBody().getData().getId()).isEqualTo("id-1");
+                        assertThat(response.getBody().getData().id()).isEqualTo(RECORD_ID);
                     })
                     .verifyComplete();
         }
@@ -67,10 +71,30 @@ class {{Feature}}ControllerTest {
             when(useCase.create(eq(IDENTITY), any()))
                     .thenReturn(Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND)));
 
-            StepVerifier.create(controller.create(IDENTITY, new Create{{Feature}}RequestDto()))
+            StepVerifier.create(controller.create(IDENTITY, new Create{{Feature}}RequestDto({{Feature}}Type.EXAMPLE, BigDecimal.ONE)))
                     .expectErrorMatches(e -> e instanceof AppException ae
                             && ae.getErrorCode() == ErrorCode.{{OWNER}}_NOT_FOUND)
                     .verify();
+        }
+    }
+
+    @Nested
+    @DisplayName("getOwn()")
+    class GetOwn {
+
+        @Test
+        @DisplayName("wraps the caller's record in a 200 envelope")
+        void returnsOwnRecord() {
+            when(useCase.getOwn(IDENTITY, RECORD_ID)).thenReturn(Mono.just(new {{Feature}}ResponseDto(
+                    RECORD_ID, null, {{Feature}}Type.EXAMPLE, new BigDecimal("120"), "unit", null)));
+
+            StepVerifier.create(controller.getOwn(IDENTITY, RECORD_ID))
+                    .assertNext(response -> {
+                        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                        assertThat(response.getBody()).isNotNull();
+                        assertThat(response.getBody().getData().id()).isEqualTo(RECORD_ID);
+                    })
+                    .verifyComplete();
         }
     }
 }
