@@ -6,8 +6,9 @@ package {{root}}.core.filters;
 public final class HeaderNames {
 
     /**
-     * The identity the edge injects after verifying the token. Set this to the name your edge
-     * uses; the service never re-validates the token.
+     * The identity header the gateway sets. Read only in {@code elioo.security.mode=trust-gateway}
+     * (demos and PoCs); in standard and strict modes the service verifies the JWT itself and this
+     * header means nothing (GUIDE §6, decided: D4).
      */
     public static final String IDENTITY = "x-identity";
 

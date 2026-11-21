@@ -19,6 +19,6 @@ import reactor.core.publisher.Mono;
 @NoRepositoryBean
 public interface GenericRepository<T extends BaseEntity> extends Repository<T, UUID>, GenericRepositoryCustom<T> {
 
-    /** INSERT when {@code isNew()} is true (it mints the UUID), UPDATE otherwise. */
+    /** INSERT when {@code isNew()} is true (no {@code createdAt} yet), UPDATE otherwise; auditing fills the audit columns. */
     <S extends T> Mono<S> save(S entity);
 }

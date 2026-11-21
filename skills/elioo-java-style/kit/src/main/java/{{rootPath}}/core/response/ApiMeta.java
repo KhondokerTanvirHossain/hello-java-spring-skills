@@ -25,7 +25,7 @@ import lombok.NoArgsConstructor;
 public class ApiMeta {
 
     private static final String API_VERSION = "v1";
-    /** Timestamps are formatted for people in the service's zone; stored times stay Instant. */
+    /** When the response was made, as an Instant ({@code …Z}); a client formats it for people (decided: D1, D2). */
 
     private Instant timestamp;
     private String requestId;

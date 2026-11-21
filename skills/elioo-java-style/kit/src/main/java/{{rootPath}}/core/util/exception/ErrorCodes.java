@@ -1,5 +1,8 @@
 package {{root}}.core.util.exception;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,7 +31,8 @@ public final class ErrorCodes {
      * row's values ({@code Key (mobile)=(...)}), is never logged or returned.
      */
     public static String constraintName(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable t = e; t != null && seen.add(t); t = t.getCause()) {
             String text = t.getMessage();
             if (text != null) {
                 Matcher matcher = CONSTRAINT.matcher(text);

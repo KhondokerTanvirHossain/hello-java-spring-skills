@@ -28,7 +28,7 @@ import reactor.core.publisher.Mono;
 /**
  * Binds {{Feature}} requests, validates them through the injected {@link Validator}, calls the
  * use case and wraps the result in {@link ApiResponse}. No business rule and no
- * {@code onErrorResume}: errors reach the repo's one WebExceptionHandler.
+ * {@code onErrorResume}: errors reach GlobalExceptionHandler, signalled in the Mono, never thrown.
  */
 @Component
 @RequiredArgsConstructor

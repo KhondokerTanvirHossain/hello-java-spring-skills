@@ -16,6 +16,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import {{root}}.integration.security.TestJwts;
 import {{root}}.integration.security.TestSecurityConfig;
 
 /**
@@ -61,6 +62,7 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.liquibase.user", POSTGRES::getUsername);
         registry.add("spring.liquibase.password", POSTGRES::getPassword);
         registry.add("management.tracing.enabled", () -> "false");
+        registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestJwts.AUDIENCE);
     }
 
     /**

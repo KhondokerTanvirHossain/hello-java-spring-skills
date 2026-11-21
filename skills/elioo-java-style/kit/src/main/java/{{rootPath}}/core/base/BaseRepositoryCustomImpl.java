@@ -1,9 +1,17 @@
 package {{root}}.core.base;
 
+import java.time.Instant;
+import java.time.temporal.TemporalAccessor;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.data.annotation.CreatedBy;
+import org.springframework.data.annotation.CreatedDate;
+import org.springframework.data.annotation.LastModifiedBy;
+import org.springframework.data.annotation.LastModifiedDate;
+import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.ReactiveAuditorAware;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 import org.springframework.data.relational.core.mapping.RelationalPersistentProperty;
@@ -23,7 +31,10 @@ import reactor.core.publisher.Mono;
  *
  * <p>Every read is scoped to live rows when the entity has a {@code deletedAt} field. Updates
  * resolve each key through the entity mapping, so no caller-supplied text reaches the SQL, and
- * only a live row is updated. Queries go through {@link R2dbcEntityTemplate} with bound values.
+ * only a live row is updated. An update goes around Spring Data's auditing, so it stamps the
+ * {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same providers,
+ * and refuses an audit column as a key (decided: D11). Queries go through
+ * {@link R2dbcEntityTemplate} with bound values.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
@@ -32,12 +43,17 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
 
     private final R2dbcEntityTemplate entityTemplate;
     private final Class<T> entityClass;
+    private final DateTimeProvider dateTimeProvider;
+    private final ReactiveAuditorAware<String> auditor;
     private final RelationalPersistentEntity<?> mapping;
     private final boolean softDeletable;
 
-    protected BaseRepositoryCustomImpl(R2dbcEntityTemplate entityTemplate, Class<T> entityClass) {
+    protected BaseRepositoryCustomImpl(R2dbcEntityTemplate entityTemplate, Class<T> entityClass,
+                                       DateTimeProvider dateTimeProvider, ReactiveAuditorAware<String> auditor) {
         this.entityTemplate = entityTemplate;
         this.entityClass = entityClass;
+        this.dateTimeProvider = dateTimeProvider;
+        this.auditor = auditor;
         this.mapping = entityTemplate.getConverter().getMappingContext().getRequiredPersistentEntity(entityClass);
         // Through the mapping, so a deletedAt inherited from a base class counts too.
         this.softDeletable = mapping.getPersistentProperty(SOFT_DELETE_FIELD) != null;
@@ -73,7 +89,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             return findLiveById(id)
                 .switchIfEmpty(Mono.error(new AppException(ErrorCode.NOT_FOUND, "id=" + id)));
         }
-        return Mono.fromCallable(() -> toUpdate(fields))
+        return auditor.getCurrentAuditor()
+            .defaultIfEmpty("system")
+            .map(actor -> stamped(toUpdate(fields), actor))
             .flatMap(update -> entityTemplate.update(entityClass)
                 .matching(Query.query(liveOnly(Criteria.where(ID).is(id))))
                 .apply(update))
@@ -83,12 +101,12 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
                 : entityTemplate.selectOne(Query.query(Criteria.where(ID).is(id)), entityClass));
     }
 
-    /** Every key must be a mapped property of the entity, and never the id. */
+    /** Every key must be a mapped property of the entity, never the id and never an audit column. */
     private Update toUpdate(Map<String, Object> fields) {
         Update update = null;
         for (Map.Entry<String, Object> entry : fields.entrySet()) {
             RelationalPersistentProperty property = mapping.getPersistentProperty(entry.getKey());
-            if (property == null || property.isIdProperty()) {
+            if (property == null || property.isIdProperty() || isAuditColumn(property)) {
                 throw new AppException(ErrorCode.FIELD_INVALID, entry.getKey());
             }
             update = update == null
@@ -96,6 +114,30 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
                 : update.set(property.getName(), entry.getValue());
         }
         return update;
+    }
+
+    /** Sets the {@code @LastModifiedDate} and {@code @LastModifiedBy} columns the entity has. */
+    private Update stamped(Update update, String actor) {
+        Update result = update;
+        for (RelationalPersistentProperty property : mapping) {
+            if (property.isAnnotationPresent(LastModifiedDate.class)) {
+                result = result.set(property.getName(), now());
+            } else if (property.isAnnotationPresent(LastModifiedBy.class)) {
+                result = result.set(property.getName(), actor);
+            }
+        }
+        return result;
+    }
+
+    private Instant now() {
+        TemporalAccessor now = dateTimeProvider.getNow()
+            .orElseThrow(() -> new IllegalStateException("DateTimeProvider gave no time"));
+        return Instant.from(now);
+    }
+
+    private static boolean isAuditColumn(RelationalPersistentProperty property) {
+        return property.isAnnotationPresent(CreatedBy.class) || property.isAnnotationPresent(CreatedDate.class)
+            || property.isAnnotationPresent(LastModifiedBy.class) || property.isAnnotationPresent(LastModifiedDate.class);
     }
 
     private Criteria liveOnly(Criteria criteria) {

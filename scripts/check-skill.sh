@@ -284,6 +284,30 @@ check_kit() {
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
   ! grep -qE "^include 'shared:" "$d/gradle/settings.gradle" 2>/dev/null \
     || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
+  # Every kit file is named by a row of kit/README.md "What goes where": a file the table misses
+  # is never copied, and a new project is red on day one (archunit.properties, the core/ tests).
+  uncovered=$(python3 - "$d" <<'PYEOF'
+import os, re, sys
+d = sys.argv[1]
+text = open(os.path.join(d, "README.md")).read()
+table = text.split("## What goes where", 1)[1].split("\n## ", 1)[0]
+pats = []
+for line in table.splitlines():
+    if not line.startswith("| `"):
+        continue
+    first = line.split("|")[1]
+    for glob in re.findall(r"`([^`]+)`", first):
+        rx = re.escape(glob).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+        pats.append(re.compile(rx + "$"))
+for root, dirs, files in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in ("build", ".gradle", "bin")]
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), d)
+        if rel != "README.md" and not any(p.match(rel) for p in pats):
+            print(rel)
+PYEOF
+)
+  [ -z "$uncovered" ] || while IFS= read -r u; do fail kit "kit/README.md 'What goes where' has no row for $u"; done <<< "$uncovered"
   [ $FAILS -eq $before ] && ok kit
 }
 

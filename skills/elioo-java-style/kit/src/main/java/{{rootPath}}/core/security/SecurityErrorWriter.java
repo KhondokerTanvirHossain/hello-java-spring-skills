@@ -37,9 +37,16 @@ public class SecurityErrorWriter {
         this.problemBaseUri = problemBaseUri;
     }
 
+    /** Logs WARN with path, status and code (never the query), then writes the envelope. */
     public Mono<Void> write(ServerWebExchange exchange, ErrorCode errorCode) {
+        log.warn("Request refused at {}: {} {}", exchange.getRequest().getPath().value(), errorCode.getHttpStatus(),
+            errorCode.name());
+        return respond(exchange, errorCode);
+    }
+
+    /** Writes the envelope only: for a caller that has logged the error itself. */
+    public Mono<Void> respond(ServerWebExchange exchange, ErrorCode errorCode) {
         String path = exchange.getRequest().getPath().value();
-        log.warn("Request refused at {}: {} {}", path, errorCode.getHttpStatus(), errorCode.name());
         ProblemDetail problem = ProblemDetail.of(errorCode, null, path, problemBaseUri, Instant.now(clock));
         byte[] body = jsonMapper.writeValueAsBytes(ApiResponse.error(problem));
         ServerHttpResponse response = exchange.getResponse();

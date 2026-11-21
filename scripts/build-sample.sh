@@ -171,15 +171,32 @@ case $MODE in
     if ./gradlew check -x integrationTest --continue --console=plain >>"$LOG" 2>&1; then
       fail "violation $RULE: build passed (the rule did not fire)"
     fi
-    # Every line of EXPECT must appear in the build output or a test report: the rule's name,
-    # and (where it differs) the violating class, so a failure caused by something else in the
-    # sample cannot pass for this violation.
-    while IFS= read -r expect; do
-      [ -n "$expect" ] || continue
-      if ! grep -qF -- "$expect" "$LOG" && ! grep -rqF -- "$expect" services/*/build/test-results 2>/dev/null; then
-        fail "violation $RULE: build failed, but not with '$expect' (read the log: it failed for another reason)"
-      fi
-    done < "$SAMPLE_SRC/violations/$RULE/EXPECT"
+    # EXPECT: line 1 the rule, the other lines what its failure must name (the violating class).
+    # For a rule that is a test (ArchUnit), those lines must appear inside THAT test's <failure>:
+    # every @ArchTest field is a <testcase> in the report, passing ones included, so finding the
+    # rule's name anywhere proves nothing. Other rules (Checkstyle, the compiler) must print every
+    # line in the build output.
+    python3 - "$SAMPLE_SRC/violations/$RULE/EXPECT" "$LOG" services/*/build/test-results <<'PYEOF' || fail "violation $RULE: the build failed, but not on this rule with this class (read the log)"
+import glob, os, re, sys
+expect = [l.strip() for l in open(sys.argv[1]) if l.strip()]
+rule, names = expect[0], expect[1:]
+log = open(sys.argv[2], errors="replace").read()
+reports = [f for d in sys.argv[3:] for f in glob.glob(os.path.join(d, "**", "*.xml"), recursive=True)]
+cases = []
+for f in reports:
+    text = open(f, errors="replace").read()
+    for m in re.finditer(r'<testcase name="([^"]*)"[^>]*?(?:/>|>(.*?)</testcase>)', text, re.S):
+        if m.group(1) == rule:
+            cases.append(m.group(2) or "")
+if cases:
+    failures = [c for c in cases if "<failure" in c]
+    ok = any(all(n.replace("<", "&lt;").replace(">", "&gt;") in c or n in c for n in names) for c in failures)
+    print(("rule test failed naming " + ", ".join(names)) if ok else "rule test did not fail on " + ", ".join(names))
+    sys.exit(0 if ok else 1)
+ok = rule in log and all(n in log for n in names)
+print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
+sys.exit(0 if ok else 1)
+PYEOF
     echo "ok   sample --violation $RULE (failed with: $(tr '\n' ' ' < "$SAMPLE_SRC/violations/$RULE/EXPECT"))"
     ;;
   up)

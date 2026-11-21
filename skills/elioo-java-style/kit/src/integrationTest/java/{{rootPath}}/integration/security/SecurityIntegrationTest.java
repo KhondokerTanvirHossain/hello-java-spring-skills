@@ -71,4 +71,15 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
     }
+
+    @Test
+    @DisplayName("a signed token without a subject is 401, not 500")
+    void tokenWithoutSubjectIs401() {
+        webTestClient.get().uri(WhoAmIRoute.PATH)
+                .headers(headers -> headers.setBearerAuth(TestJwts.withoutSubject()))
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("AUTH_REQUIRED");
+    }
 }

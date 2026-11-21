@@ -10,6 +10,9 @@ import java.util.Set;
 public record Caller(String userId, Set<String> roles) {
 
     public Caller {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("A caller has a userId");
+        }
         roles = roles == null ? Set.of() : Set.copyOf(roles);
     }
 

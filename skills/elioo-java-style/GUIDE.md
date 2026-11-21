@@ -1187,12 +1187,19 @@ Two different questions, both answered in every service (decided: D4):
 | `trust-gateway` | demos and PoCs on a network nobody else can reach | the gateway's identity header (`elioo.security.identity-header`, default `x-identity`); a WARN at startup |
 
 - Health, info and the API docs are open; everything else needs a caller.
-- The issuer is Spring Boot's own property, from the environment:
-  `spring.security.oauth2.resourceserver.jwt.issuer-uri` (and `.audiences`). Roles come from the
-  `roles` claim (`elioo.security.roles-claim`).
-- Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired,
-  revoked), 403 `AUTH_FORBIDDEN`, and 503 `DOWNSTREAM_UNAVAILABLE` when the issuer cannot be
-  reached (the token may be fine; a 401 would send a client into a re-login loop).
+- The issuer and the audience are Spring Boot's own properties, from the environment:
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). In
+  `standard` and `strict` the app **refuses to start without an audience**: without it, a token the
+  same issuer minted for any other service would pass. Locally the mock issuer puts `default` in
+  `aud`, and `application-local.properties` expects it. Roles come from the `roles` claim
+  (`elioo.security.roles-claim`).
+- A token must name its caller: one without a `sub` is 401. The subject is the `userId` on every
+  log line and the auditor of every write.
+- Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired, wrong
+  issuer or audience, no subject, revoked), 403 `AUTH_FORBIDDEN`, and 503 `DOWNSTREAM_UNAVAILABLE`
+  when the issuer or the revocation store cannot be reached (the token may be fine; a 401 would
+  send a client into a re-login loop). Nothing in the security chain answers with Boot's own error
+  body or logs the request's query string.
 - Origin or CORS checks are not security for an API: browsers enforce them, Postman and scripts
   do not. mTLS proves the caller is one of our services, not who the user is; it is
   infrastructure (a service mesh), not application code.
@@ -1216,7 +1223,8 @@ Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
 `TrustGatewayAuthenticationConverter`); tests `SecurityIntegrationTest`,
 `StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
-`StrictModeStartupTest`.
+`JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
+audience and wrong issuer are 401), `StrictModeStartupTest`.
 
 ### In a functional repo
 
@@ -1253,7 +1261,7 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
-- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, one `WebExceptionHandler`, docs in `@RouterOperations`.
+- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 
 ## 7. Logging
 
@@ -1443,7 +1451,7 @@ Three appenders, all on the root logger:
 - `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri`,
   `Trace-Id` and `userId`. Keep this format; log collectors parse it.
 - `JsonFile`: `LogstashEncoder` to `${LOG_DIR}/app-json.log` with the MDC keys, rolling by
-  hour and size (10 MB, 30 days).
+  hour and size (10 MB per file, 720 hourly archives: 30 days).
 - `ErrorFile`: ERROR only, to `${LOG_DIR}/error.log`, rolling daily.
 
 Logs go to these files **and** the console (decided: D13). A container's files vanish when it
@@ -1570,7 +1578,7 @@ public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException e
 }
 ```
 
-A functional repo has the same mapping in one `WebExceptionHandler` (§6).
+A functional repo uses the same `GlobalExceptionHandler`, as long as its handlers signal errors in the `Mono` (§6). An error raised in a filter, outside every handler, reaches the kit's `LastResortErrorHandler` (a `WebExceptionHandler` ahead of Boot's): the envelope, and a log line with the path only, never the query.
 Kit: `kit/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
 
 ### The envelope
@@ -1712,7 +1720,7 @@ public interface GenericRepositoryCustom<T> {
 `GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
 the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
 extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
-Deleting is soft: `update(id, Map.of("deletedAt", now, "updatedBy", actor))`.
+Deleting is soft: `update(id, Map.of("deletedAt", Instant.now(clock)))`; `update` stamps `updated_at` and `updated_by` itself.
 
 ### Ids
 
@@ -1767,8 +1775,11 @@ public class VitalSignEntity implements BaseEntity {
 }
 ```
 
-Auditing covers writes through a repository. A bulk SQL statement bypasses it, and because the
-columns are NOT NULL with no default, that statement fails instead of storing a guess.
+Auditing covers `save` through a repository. `GenericRepository.update(id, fields)` goes around
+Spring Data's auditing, so it stamps the `@LastModifiedDate` and `@LastModifiedBy` columns itself
+from the same `Clock` and caller, and refuses an audit column as a field. A hand-written SQL
+insert that skips the columns fails, because they are NOT NULL with no default; a hand-written
+SQL update must set `updated_at` and `updated_by` itself. (decided: D11)
 
 ### Repository
 
@@ -1803,8 +1814,9 @@ one fails context startup:
 @Repository
 public class VitalSignR2dbcRepositoryImpl extends BaseRepositoryCustomImpl<VitalSignEntity> {
 
-    public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate) {
-        super(entityTemplate, VitalSignEntity.class);
+    public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate, DateTimeProvider dateTimeProvider,
+                                        ReactiveAuditorAware<String> auditor) {
+        super(entityTemplate, VitalSignEntity.class, dateTimeProvider, auditor);
     }
 }
 ```

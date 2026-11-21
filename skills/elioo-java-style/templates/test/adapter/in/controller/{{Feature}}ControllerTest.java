@@ -42,7 +42,8 @@ import reactor.core.publisher.Mono;
  * HTTP binding with the real security chain and error handler (GUIDE §6, §11): the caller comes
  * from a mock JWT ({@code mockJwt()}), the use case is mocked. No server, no database.
  */
-@WebFluxTest(controllers = {{Feature}}Controller.class)
+@WebFluxTest(controllers = {{Feature}}Controller.class,
+        properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
         ClockConfig.class, LoggingConfig.class})
 @DisplayName("{{Feature}}Controller")

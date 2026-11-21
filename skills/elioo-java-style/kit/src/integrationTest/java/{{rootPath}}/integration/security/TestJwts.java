@@ -23,6 +23,8 @@ import com.nimbusds.jwt.SignedJWT;
 public final class TestJwts {
 
     public static final String ISSUER = "http://test-issuer";
+    /** The audience every test token carries; tests configure the service to expect it. */
+    public static final String AUDIENCE = "elioo-test";
 
     private static final RSAKey KEY = newKey();
     private static final RSAKey OTHER_KEY = newKey();
@@ -32,15 +34,35 @@ public final class TestJwts {
 
     /** A valid five-minute token for the subject, with the given roles in the "roles" claim. */
     public static String token(String subject, String... roles) {
-        return sign(KEY, subject, Instant.now().plusSeconds(300), List.of(roles));
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of(roles));
+    }
+
+    /** Valid in every way but the audience: a token the issuer minted for another service. */
+    public static String forAudience(String subject, String audience) {
+        return sign(KEY, ISSUER, audience, subject, Instant.now().plusSeconds(300), List.of());
+    }
+
+    /** Valid in every way but the issuer. */
+    public static String fromIssuer(String subject, String issuer) {
+        return sign(KEY, issuer, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of());
+    }
+
+    /** The public key as a JWK Set document, as an issuer serves it. */
+    public static String jwkSet() {
+        return new com.nimbusds.jose.jwk.JWKSet(KEY.toPublicJWK()).toString();
     }
 
     public static String expired(String subject) {
-        return sign(KEY, subject, Instant.now().minusSeconds(120), List.of());
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().minusSeconds(120), List.of());
     }
 
     public static String signedByOtherKey(String subject) {
-        return sign(OTHER_KEY, subject, Instant.now().plusSeconds(300), List.of());
+        return sign(OTHER_KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of());
+    }
+
+    /** A valid signature and expiry, but no subject: nobody to call the caller. */
+    public static String withoutSubject() {
+        return sign(KEY, ISSUER, AUDIENCE, null, Instant.now().plusSeconds(300), List.of());
     }
 
     public static RSAPublicKey publicKey() {
@@ -51,10 +73,12 @@ public final class TestJwts {
         }
     }
 
-    private static String sign(RSAKey key, String subject, Instant expiresAt, List<String> roles) {
+    private static String sign(RSAKey key, String issuer, String audience, String subject, Instant expiresAt,
+                               List<String> roles) {
         try {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                    .issuer(ISSUER)
+                    .issuer(issuer)
+                    .audience(audience)
                     .subject(subject)
                     .issueTime(Date.from(Instant.now().minusSeconds(600)))
                     .expirationTime(Date.from(expiresAt))

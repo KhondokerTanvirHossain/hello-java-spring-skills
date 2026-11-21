@@ -40,8 +40,9 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 ## What the templates expect to exist
 
 - `core/` from `kit/` (or the repo's own): `ApiResponse`, `PaginationMeta.single(n)`,
-  `HeaderNames.IDENTITY`, `AppException`, `ErrorCodes`, `PiiMasker`, `BaseDomain`,
-  `BaseEntity`, `GenericRepository`, `BaseRepositoryCustomImpl`.
+  `Caller` and the security chain, `AppException`, `ErrorCodes`, `BaseDomain`, `BaseEntity`,
+  `GenericRepository`, `BaseRepositoryCustomImpl` (its fragment takes the auditing beans),
+  `Ids`, `ClockConfig`, `AuditingConfig`.
 - Three codes added to `ErrorCode`: `{{OWNER}}_NOT_FOUND(404, "{{Owner}} not found")`,
   `{{FEATURE}}_NOT_FOUND(404, "{{Feature}} not found")` and
   `{{FEATURE}}_VALUE_INVALID(400, "FILL: the rule in words")`.
