@@ -171,9 +171,16 @@ case $MODE in
     if ./gradlew check -x integrationTest --console=plain >>"$LOG" 2>&1; then
       fail "violation $RULE: build passed (the rule did not fire)"
     fi
-    expect=$(head -n 1 "$SAMPLE_SRC/violations/$RULE/EXPECT")
-    grep -qF -- "$expect" "$LOG" || fail "violation $RULE: build failed, but not with '$expect' (read the log: it failed for another reason)"
-    echo "ok   sample --violation $RULE (failed with '$expect')"
+    # Every line of EXPECT must appear in the build output or a test report: the rule's name,
+    # and (where it differs) the violating class, so a failure caused by something else in the
+    # sample cannot pass for this violation.
+    while IFS= read -r expect; do
+      [ -n "$expect" ] || continue
+      if ! grep -qF -- "$expect" "$LOG" && ! grep -rqF -- "$expect" services/*/build/test-results 2>/dev/null; then
+        fail "violation $RULE: build failed, but not with '$expect' (read the log: it failed for another reason)"
+      fi
+    done < "$SAMPLE_SRC/violations/$RULE/EXPECT"
+    echo "ok   sample --violation $RULE (failed with: $(tr '\n' ' ' < "$SAMPLE_SRC/violations/$RULE/EXPECT"))"
     ;;
   up)
     [ -f "$SAMPLE_SRC/up.sh" ] || fail "--up not implemented"

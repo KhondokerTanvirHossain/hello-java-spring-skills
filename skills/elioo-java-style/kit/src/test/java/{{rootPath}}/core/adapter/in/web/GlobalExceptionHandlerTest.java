@@ -2,7 +2,9 @@ package {{root}}.core.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -26,7 +28,10 @@ class GlobalExceptionHandlerTest {
 
     private static final String BASE_URI = "https://api.eliooo.org/errors/";
 
-    private final GlobalExceptionHandler handler = new GlobalExceptionHandler(BASE_URI);
+    private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
+
+    private final GlobalExceptionHandler handler =
+            new GlobalExceptionHandler(Clock.fixed(NOW, ZoneOffset.UTC), BASE_URI);
     private final MockServerHttpRequest request = MockServerHttpRequest.get("/api/v1/things/1").build();
 
     private static ProblemDetail problemOf(ResponseEntity<ApiResponse<Void>> response) {
@@ -48,7 +53,7 @@ class GlobalExceptionHandlerTest {
                         assertThat(problem.getCode()).isEqualTo("NOT_FOUND");
                         assertThat(problem.getType()).isEqualTo(BASE_URI + "not-found");
                         assertThat(problem.getInstance()).isEqualTo("/api/v1/things/1");
-                        assertThat(problem.getTimestamp()).isBeforeOrEqualTo(Instant.now());
+                        assertThat(problem.getTimestamp()).isEqualTo(NOW);
                     })
                     .verifyComplete();
         }
@@ -76,7 +81,7 @@ class GlobalExceptionHandlerTest {
                     .assertNext(response -> {
                         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
                         assertThat(problemOf(response).getCode()).isEqualTo("HTTP_405");
-                        assertThat(problemOf(response).getTimestamp()).isNotNull();
+                        assertThat(problemOf(response).getTimestamp()).isEqualTo(NOW);
                     })
                     .verifyComplete();
         }

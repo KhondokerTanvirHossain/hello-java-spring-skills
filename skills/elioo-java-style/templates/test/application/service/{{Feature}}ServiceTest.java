@@ -7,13 +7,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -35,14 +38,21 @@ class {{Feature}}ServiceTest {
 
     private static final String IDENTITY = "AB123456789";
     private static final String OWNER_ID = "{{ownerCamel}}-1";
+    private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
 
     @Mock
     private {{Owner}}UseCase {{ownerCamel}}UseCase;
     @Mock
     private {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
 
-    @InjectMocks
     private {{Feature}}Service service;
+
+    @BeforeEach
+    void setUp() {
+        // A fixed clock: a time rule is testable at its exact boundary (GUIDE §5).
+        service = new {{Feature}}Service({{ownerCamel}}UseCase, {{featureCamel}}PersistencePort,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
 
     private void stub{{Owner}}Resolves() {
         when({{ownerCamel}}UseCase.findByIdentity(IDENTITY))
@@ -91,6 +101,7 @@ class {{Feature}}ServiceTest {
             ArgumentCaptor<{{Feature}}> captor = ArgumentCaptor.forClass({{Feature}}.class);
             verify({{featureCamel}}PersistencePort).create(captor.capture());
             assertThat(captor.getValue().getCreatedBy()).isEqualTo(OWNER_ID);
+            assertThat(captor.getValue().getCreatedAt()).isEqualTo(NOW);
         }
 
         @Test

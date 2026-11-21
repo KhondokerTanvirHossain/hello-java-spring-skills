@@ -1,5 +1,6 @@
 package {{root}}.{{feature}}.application.service;
 
+import java.time.Clock;
 import java.time.Instant;
 
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
 
     private final {{Owner}}UseCase {{ownerCamel}}UseCase;
     private final {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
+    private final Clock clock;
 
     @Override
     public Mono<{{Feature}}ResponseDto> create(String identity, Create{{Feature}}RequestDto request) {
@@ -49,7 +51,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                             .type(request.getType())
                             .value(request.getValue())
                             .createdBy({{ownerCamel}}.getId())
-                            .createdAt(Instant.now())
+                            .createdAt(Instant.now(clock))
                             .build();
 
                     if (!candidate.hasValidValue()) {

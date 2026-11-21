@@ -1,5 +1,6 @@
 package {{root}}.core.filters;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -39,10 +40,11 @@ import reactor.core.publisher.Mono;
 public class IWebFilter implements WebFilter {
 
     private final ObjectProvider<Tracer> tracer;
+    private final Clock clock;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        long startedAtMs = System.currentTimeMillis();
+        long startedAtNanos = System.nanoTime();
         String traceId = Optional.ofNullable(exchange.getRequest().getHeaders().getFirst(HeaderNames.TRACE_ID))
             .filter(value -> !value.isBlank())
             .orElseGet(IWebFilter::newTraceId);
@@ -50,7 +52,7 @@ public class IWebFilter implements WebFilter {
         ServerWebExchange traced = exchange.mutate()
             .request(builder -> builder.headers(headers -> {
                 headers.set(HeaderNames.TRACE_ID, traceId);
-                headers.set(HeaderNames.REQUEST_RECEIVED_AT, Instant.now().toString());
+                headers.set(HeaderNames.REQUEST_RECEIVED_AT, Instant.now(clock).toString());
             }))
             .build();
         traced.getResponse().getHeaders().set(HeaderNames.TRACE_ID, traceId);
@@ -59,7 +61,7 @@ public class IWebFilter implements WebFilter {
         Map<String, String> mdcContextMap = MDC.getCopyOfContextMap();
 
         logRequest(traced.getRequest());
-        logResponse(traced, startedAtMs);
+        logResponse(traced, startedAtNanos);
 
         return chain.filter(traced)
             .contextWrite(ctx -> mdcContextMap == null ? ctx : ctx.put(MDCKeys.CONTEXT_MAP, mdcContextMap))
@@ -86,14 +88,14 @@ public class IWebFilter implements WebFilter {
             request.getHeaders().getContentType());
     }
 
-    private void logResponse(ServerWebExchange exchange, long startedAtMs) {
+    private void logResponse(ServerWebExchange exchange, long startedAtNanos) {
         if (isNoise(exchange.getRequest().getPath().value())) {
             return;
         }
         exchange.getResponse().beforeCommit(() -> {
             log.info("Response sent: {} in {} ms",
                 exchange.getResponse().getStatusCode(),
-                System.currentTimeMillis() - startedAtMs);
+                (System.nanoTime() - startedAtNanos) / 1_000_000);
             return Mono.empty();
         });
     }

@@ -86,7 +86,7 @@ guide_phrases() {
     2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
-    5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()' ;;
+    5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|WebExceptionHandler|@RouterOperations|One style per service' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|HooksConfig|header names|once|JsonFile' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;

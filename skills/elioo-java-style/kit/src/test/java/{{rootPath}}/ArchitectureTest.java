@@ -3,6 +3,13 @@ package {{root}};
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -73,4 +80,21 @@ class ArchitectureTest {
     static final ArchRule only_one_error_catalogue =
             classes().that().haveSimpleName("ErrorCode")
                     .should().resideInAPackage("{{root}}.core.validation");
+
+    /**
+     * Time comes from the injected {@code Clock} (GUIDE §5): a service that reads the wall clock
+     * itself cannot be tested at a time boundary. {@code core.response} is exempt: the envelope's
+     * display timestamp is not a rule.
+     */
+    @ArchTest
+    static final ArchRule no_clock_free_now =
+            noClasses().that().resideOutsideOfPackage("{{root}}.core.response..")
+                    .should().callMethod(Instant.class, "now")
+                    .orShould().callMethod(LocalDateTime.class, "now")
+                    .orShould().callMethod(LocalDate.class, "now")
+                    .orShould().callMethod(LocalTime.class, "now")
+                    .orShould().callMethod(OffsetDateTime.class, "now")
+                    .orShould().callMethod(ZonedDateTime.class, "now")
+                    .orShould().callMethod(System.class, "currentTimeMillis")
+                    .because("time comes from the injected Clock (decided: D2, accepted: P16)");
 }

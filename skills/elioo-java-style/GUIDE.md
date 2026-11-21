@@ -847,13 +847,54 @@ adapter/in ──▶ application/port/in ◀── application/service ──▶
 - Domain, DTO, entity: `@Data @Builder @NoArgsConstructor @AllArgsConstructor`.
 - Beans: `@RequiredArgsConstructor` with `private final` fields; never field injection.
 - Every class with logic: `@Slf4j`.
-- `Instant` for time; a local zone (for example `Asia/Dhaka`) only when formatting for
-  people.
+- Time types by job (see "Time" below).
 - Ids are `String` UUIDs.
 - Reactive end to end: `Mono`/`Flux` from controller to repository.
 
 `ArchitectureTest` (kit: `kit/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
 layer and suffix rules on every build.
+
+### Time
+
+Java does not rank the time types; each answers a different question. Pick by what the value
+means (decided: D2):
+
+| You are storing | Java type | Postgres | Example |
+|---|---|---|---|
+| A moment: created, measured, taken, expires | `Instant` | `timestamptz` | `2026-11-21T08:20:00Z` |
+| A calendar date: date of birth, a due date | `LocalDate` | `date` | `1990-04-12` |
+| A time of day: a clinic opens, a dose is due | `LocalTime` | `time` | `08:00` |
+| A wall-clock appointment in a named place | `LocalDateTime` **plus** a `ZoneId` column | `timestamp` + `text` | `2026-12-01T10:30` + `Asia/Dhaka` |
+
+- A date of birth is never an `Instant`: converted across zones it moves by a day.
+- A `LocalDateTime` alone is a reading with no zone: a laptop on Dhaka time and a container on
+  UTC write values six hours apart for the same moment. It is stored only with its `ZoneId`.
+- JSON carries ISO-8601; an `Instant` is written as `…Z`. A local zone is used only to format
+  for people, at the very edge.
+- "Now" comes from the `Clock` bean (`core/config/ClockConfig`, `Clock.systemUTC()`): code
+  calls `Instant.now(clock)`, and a unit test passes `Clock.fixed(...)` to hit a rule's exact
+  boundary in both directions. Durations use `System.nanoTime()`.
+
+```java
+@Service
+@RequiredArgsConstructor
+public class VitalSignService implements VitalSignUseCase {
+
+    private final VitalSignPersistencePort vitalSignPersistencePort;
+    private final Clock clock;
+
+    // … .createdAt(Instant.now(clock)) …
+}
+
+// The test
+service = new VitalSignService(patientUseCase, vitalSignPersistencePort,
+        Clock.fixed(Instant.parse("2026-11-21T08:00:00Z"), ZoneOffset.UTC));
+```
+
+`ArchitectureTest.no_clock_free_now` fails the build on the no-argument `now()` of `Instant`,
+`LocalDateTime`, `LocalDate`, `LocalTime`, `OffsetDateTime` or `ZonedDateTime`, and on
+`System.currentTimeMillis()`, anywhere outside `core.response` (the envelope's display
+timestamp is not a rule).
 
 ### Rules
 
@@ -866,7 +907,9 @@ layer and suffix rules on every build.
 - **Convention** Another slice is called only through its `*UseCase`.
 - **Convention** Controllers return DTOs, never domain objects.
 - **Convention** Lombok: `@Data @Builder @NoArgsConstructor @AllArgsConstructor` on data classes, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection.
-- **Convention** `Instant` for time; String UUID ids.
+- **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
+- **Enforced** No no-argument `now()` and no `System.currentTimeMillis()` outside `core.response`; time comes from the injected `Clock` (`ArchitectureTest.no_clock_free_now`). (decided: D2, accepted: P16)
+- **Convention** String UUID ids.
 
 ## 6. Inbound: controllers and functional repos
 
