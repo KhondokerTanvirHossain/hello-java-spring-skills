@@ -13,15 +13,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{owner}}.application.port.in.{{Owner}}UseCase;
 import {{root}}.{{owner}}.application.port.in.dto.response.{{Owner}}RefDto;
+import {{root}}.{{feature}}.application.mapper.{{Feature}}ResponseMapper;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
 import {{root}}.{{feature}}.application.port.out.{{Feature}}PersistencePort;
 import {{root}}.{{feature}}.domain.{{Feature}};
@@ -42,6 +45,8 @@ class {{Feature}}ServiceTest {
     private {{Owner}}UseCase {{ownerCamel}}UseCase;
     @Mock
     private {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
+    @Spy
+    private {{Feature}}ResponseMapper responseMapper = Mappers.getMapper({{Feature}}ResponseMapper.class);
 
     @InjectMocks
     private {{Feature}}Service service;

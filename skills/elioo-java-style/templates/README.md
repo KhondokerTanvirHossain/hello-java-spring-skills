@@ -58,9 +58,11 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 | `main/application/service/{{Feature}}Service.java` | `<feature>/application/service/` | §7, §8 |
 | `main/adapter/in/controller/{{Feature}}Controller.java` | `<feature>/adapter/in/controller/` | §6 |
 | `main/adapter/out/persistence/…` | `<feature>/adapter/out/persistence/` | §9 |
+| `main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `main/application/mapper/{{Feature}}ResponseMapper.java` | `<feature>/adapter/out/persistence/mapper/`, `<feature>/application/mapper/` (MapStruct) | §9 |
 | `main/adapter/out/api/{{Remote}}ClientAdapter.java` | `<feature>/adapter/out/api/` | §9 |
 | `functional/adapter/in/router/…`, `functional/adapter/in/handler/…` | Only in a functional repo, instead of the controller | §6 |
 | `resources/db/changelog/create-{{table-kebab}}-table.sql`, `master-include.yaml` | `src/main/resources/db/changelog/` | §10 |
+| `test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java` | `src/test/java/<root>/<feature>/adapter/out/persistence/mapper/` (every field survives a round trip) | §9, §11 |
 | `test/domain/{{Feature}}Test.java` | `src/test/java/<root>/<feature>/domain/` (the rule at its boundaries, both directions) | §5, §11 |
 | `test/…` | `src/test/java/<root>/<feature>/…` | §11 |
 | `integrationTest/{{Feature}}ApiIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` | §11 |

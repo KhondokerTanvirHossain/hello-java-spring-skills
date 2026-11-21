@@ -86,11 +86,11 @@ guide_phrases() {
     2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
-    5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
+    5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|WebExceptionHandler|@RouterOperations|One style per service' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|HooksConfig|header names|once|JsonFile' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;
-    9)  echo 'Persistable<String>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker' ;;
+    9)  echo 'Persistable<String>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http' ;;
@@ -149,12 +149,15 @@ main/adapter/out/persistence/{{Feature}}PersistenceAdapter.java
 main/adapter/out/persistence/entity/{{Feature}}Entity.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java
+main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java
+main/application/mapper/{{Feature}}ResponseMapper.java
 main/adapter/out/api/{{Remote}}ClientAdapter.java
 functional/adapter/in/router/{{Feature}}Router.java
 functional/adapter/in/handler/{{Feature}}Handler.java
 resources/db/changelog/create-{{table-kebab}}-table.sql
 resources/db/changelog/master-include.yaml
 test/domain/{{Feature}}Test.java
+test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java
 test/application/service/{{Feature}}ServiceTest.java
 test/adapter/in/controller/{{Feature}}ControllerTest.java
 integrationTest/{{Feature}}ApiIntegrationTest.java'

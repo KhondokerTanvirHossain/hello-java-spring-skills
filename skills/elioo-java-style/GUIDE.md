@@ -671,7 +671,7 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── base/                        BaseDomain, BaseEntity, GenericRepository,
 │   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
 │   │   │                                DynamicCriteriaBuilder
-│   │   ├── config/                      HooksConfig, WebClientConfig, ModelMapperConfig,
+│   │   ├── config/                      ClockConfig, HooksConfig, WebClientConfig,
 │   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
 │   │   ├── filters/                     IWebFilter, MDCKeys, HeaderNames
 │   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
@@ -730,7 +730,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 |---|---|---|
 | `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
 | `core/base/` | `BaseDomain`, `BaseEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `DynamicCriteriaBuilder` (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
-| `core/config/` | Spring wiring: `HooksConfig` (MDC across threads, §7), `WebClientConfig`, `ModelMapperConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
+| `core/config/` | Spring wiring: `HooksConfig` (MDC across threads, §7), `ClockConfig` (the one `Clock`, §5), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
 | `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
 | `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
 | `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
@@ -759,6 +759,7 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `findLiveByIdAndPatientId(id, patientId)` |
 | `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `Persistable<String>`, audit columns, `deleted_at` (§9) | |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `GenericRepository` plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` |
+| `adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `application/mapper/{{Feature}}ResponseMapper.java` | MapStruct mappers (§9) | → domain only through `restore(…)`/`create(…)` |
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends BaseRepositoryCustomImpl`; the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
@@ -820,6 +821,8 @@ The suffix of a class decides its package; the package says what it is.
 | `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<String>`, UUID minted in `isNew()` |
 | `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `GenericRepository` plus a fragment named exactly `{Name}Impl` |
 | `*Router` / `*Handler` | `adapter/in/router` / `adapter/in/handler` | Functional repos only (§6) |
+| `*EntityMapper` | `adapter/out/persistence/mapper` | MapStruct interface: domain → entity, and entity → domain through `restore(…)` (§9) |
+| `*ResponseMapper` | `application/mapper` | MapStruct interface: domain → response DTO (§9) |
 | no suffix | `domain` | The framework-free model: `VitalSign`, not `VitalSignDomain` |
 | `*Config` / `*Util` | `core/config` / `core/util` | Spring configuration / static helpers |
 
@@ -829,8 +832,8 @@ Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_
 ### Never
 
 - A version suffix on a class (`…V2`). The package or the path says the version.
-- A `*Mapper` class. Mapping happens in the persistence adapter: ModelMapper for flat
-  objects, a private method when nesting is involved.
+- A mapper outside the two places above, or a hand-written mapping MapStruct could write.
+  ModelMapper is not used: it maps by reflection at run time, so a dropped field is silent.
 - `.block()` (or `.blockFirst()`, `.blockLast()`) outside tests.
 - Package names with `_` or capitals.
 
@@ -843,7 +846,7 @@ adapter/in ──▶ application/port/in ◀── application/service ──▶
                                            domain
 ```
 
-- `domain` imports no Spring, Jakarta, R2DBC, ModelMapper or adapter type.
+- `domain` imports no Spring, Jakarta, R2DBC, MapStruct or adapter type.
 - `application` imports no `adapter`.
 - Another slice is reached through its `*UseCase` only, never its service, adapter, entity
   or repository.
@@ -967,7 +970,7 @@ timestamp is not a rule).
 ### Rules
 
 - **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
-- **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, ModelMapper or `adapter` type (ArchitectureTest).
+- **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, MapStruct or `adapter` type (ArchitectureTest).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
 - **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
 - **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
@@ -977,7 +980,7 @@ timestamp is not a rule).
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
 - **Enforced** No `.block()` outside tests (Checkstyle).
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
-- **Convention** No `*Mapper` classes; mapping lives in the persistence adapter.
+- **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
 - **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
@@ -1651,8 +1654,9 @@ return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by(
 - Every read that serves a caller takes the owner and puts it in the query
   (`findLiveByIdAndPatientId(id, patientId)`): another owner's id reads as empty, and the
   service answers `*_NOT_FOUND`, never 403, so a record's existence is not revealed.
-- The adapter implements it, maps domain → entity by getters and entity → domain through the
-  domain's `restore(…)` (never field by field into a domain object), and turns every database error into
+- The adapter implements it, maps through its `*EntityMapper` (MapStruct writes domain →
+  entity; entity → domain is a `default` method calling the domain's `restore(…)`), and turns
+  every database error into
   `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
   once, here.
 - Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never
@@ -1668,6 +1672,39 @@ public Mono<VitalSign> create(VitalSign vitalSign) {
             .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e));
 }
 ```
+
+### Mapping (MapStruct)
+
+MapStruct generates the mapping code at compile time (decided: D9). The kit passes
+`-Amapstruct.unmappedTargetPolicy=ERROR` and `-Amapstruct.defaultComponentModel=spring`: a
+target field nobody maps is a compile error, and each mapper is a bean.
+
+```java
+@Mapper
+public interface VitalSignEntityMapper {
+
+    VitalSignEntity toEntity(VitalSign vitalSign);
+
+    default VitalSign toDomain(VitalSignEntity entity) {
+        return VitalSign.restore(UUID.fromString(entity.getId()), UUID.fromString(entity.getPatientId()),
+                VitalSignType.valueOf(entity.getType()), entity.getValue(), …);
+    }
+}
+
+@Mapper
+public interface VitalSignResponseMapper {
+
+    @Mapping(target = "unit", expression = "java(vitalSign.getType().unit())")
+    VitalSignResponseDto toDto(VitalSign vitalSign);
+}
+```
+
+- Into the domain: only `create(…)` (new, rule applied) or `restore(…)` (stored). MapStruct
+  never fills a domain object.
+- `lombok-mapstruct-binding` lets MapStruct see Lombok's getters on entities.
+- A mapper test round-trips every field and asserts each one; `equals` would hide a field both
+  directions dropped. Kit sample: `build-sample.sh --violation mapstruct_unmapped_target` adds an
+  entity column and the build fails with `Unmapped target property`.
 
 ### Transactions
 
@@ -1714,7 +1751,8 @@ Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
 - **Convention** Updates go by id through `update(id, fields)`, which resolves keys through the entity mapping and skips deleted rows; there is no `updateByFilter`. (accepted: P10)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
 - **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest); each is `Persistable<String>` with the UUID minted in `isNew()`, `@Table(schema, name)`, audit columns and `deleted_at`.
-- **Convention** Ports are narrow and slice-specific, in domain types; adapters map by hand or with ModelMapper, never with a `*Mapper` class.
+- **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
+- **Enforced** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile; → domain goes only through `restore(…)` or `create(…)`. (decided: D9)
 - **Convention** Adapters wrap every database error in `AppException(DATABASE_ERROR, detail, cause)` and log it once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** Transactions use `TransactionalOperator`, never `@Transactional`.

@@ -20,7 +20,10 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
     implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
-    implementation libs.modelmapper
+    implementation libs.mapstruct
+    annotationProcessor libs.mapstruct.processor
+    annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
+    testAnnotationProcessor libs.mapstruct.processor
     implementation libs.springdoc.webflux
     implementation libs.resilience4j.reactor
     implementation libs.resilience4j.circuitbreaker
@@ -32,6 +35,14 @@ dependencies {
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
+}
+
+// MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll([
+        '-Amapstruct.unmappedTargetPolicy=ERROR',
+        '-Amapstruct.defaultComponentModel=spring'
+    ])
 }
 
 apply from: rootProject.file('gradle/integration-test-suite.gradle')

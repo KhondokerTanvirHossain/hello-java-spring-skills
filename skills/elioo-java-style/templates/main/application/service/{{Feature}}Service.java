@@ -9,6 +9,7 @@ import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
 import {{root}}.{{owner}}.application.port.in.{{Owner}}UseCase;
 import {{root}}.{{owner}}.application.port.in.dto.response.{{Owner}}RefDto;
+import {{root}}.{{feature}}.application.mapper.{{Feature}}ResponseMapper;
 import {{root}}.{{feature}}.application.port.in.{{Feature}}UseCase;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
 import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}ResponseDto;
@@ -39,6 +40,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
 
     private final {{Owner}}UseCase {{ownerCamel}}UseCase;
     private final {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
+    private final {{Feature}}ResponseMapper responseMapper;
 
     @Override
     public Mono<{{Feature}}ResponseDto> create(String identity, Create{{Feature}}RequestDto request) {
@@ -55,7 +57,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                     }
                     return {{featureCamel}}PersistencePort.create(candidate);
                 })
-                .map({{Feature}}ResponseDto::from)
+                .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("{{Feature}} created: id={}, {{ownerCamel}}Id={}, type={}",
                         saved.id(), saved.{{ownerCamel}}Id(), saved.type()))
                 .doOnError(e -> log.debug("Creating {{featureCamel}} failed: type={}, error={}",
@@ -67,7 +69,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
         log.debug("Listing {{featureCamel}}: type={}", type);
         return resolve{{Owner}}(identity)
                 .flatMapMany({{ownerCamel}} -> {{featureCamel}}PersistencePort.findLiveBy{{Owner}}IdAndType({{ownerCamel}}.id(), type))
-                .map({{Feature}}ResponseDto::from)
+                .map(responseMapper::toDto)
                 .doOnComplete(() -> log.debug("Listed {{featureCamel}}: type={}", type))
                 .doOnError(e -> log.debug("Listing {{featureCamel}} failed: type={}, error={}", type, ErrorCodes.of(e)));
     }
@@ -81,7 +83,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                             log.warn("{{Feature}} not found for the caller: id={}, {{ownerCamel}}Id={}", id, {{ownerCamel}}.id());
                             return Mono.error(new AppException(ErrorCode.{{FEATURE}}_NOT_FOUND));
                         })))
-                .map({{Feature}}ResponseDto::from)
+                .map(responseMapper::toDto)
                 .doOnError(e -> log.debug("Reading {{featureCamel}} failed: id={}, error={}", id, ErrorCodes.of(e)));
     }
 

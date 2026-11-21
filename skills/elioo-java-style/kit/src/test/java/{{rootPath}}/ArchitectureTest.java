@@ -35,7 +35,7 @@ class ArchitectureTest {
     static final ArchRule domain_is_free_of_framework_types =
             noClasses().that().resideInAPackage("..domain..")
                     .should().dependOnClassesThat().resideInAnyPackage(
-                            "org.springframework..", "jakarta..", "io.r2dbc..", "org.modelmapper..")
+                            "org.springframework..", "jakarta..", "io.r2dbc..", "org.mapstruct..")
                     .because("the domain is plain Java; frameworks stay in adapters and config");
 
     @ArchTest

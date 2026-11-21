@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-import {{root}}.{{feature}}.domain.{{Feature}};
 import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -18,14 +17,4 @@ public record {{Feature}}ResponseDto(
         BigDecimal value,          // one component per field
         String unit,
         Instant createdAt) {
-
-    public static {{Feature}}ResponseDto from({{Feature}} {{featureCamel}}) {
-        return new {{Feature}}ResponseDto(
-                {{featureCamel}}.getId(),
-                {{featureCamel}}.get{{Owner}}Id(),
-                {{featureCamel}}.getType(),
-                {{featureCamel}}.getValue(),
-                {{featureCamel}}.getType().unit(),
-                {{featureCamel}}.getCreatedAt());
-    }
 }
