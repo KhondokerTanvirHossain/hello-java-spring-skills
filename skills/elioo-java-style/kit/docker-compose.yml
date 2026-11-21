@@ -1,0 +1,50 @@
+# GUIDE §6, §12. Local only.
+#   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
+#   docker compose --profile app up -d   the same, plus the service's image
+# A token for any caller (the subject is the client_id):
+#   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any
+# The mock names itself after the host the token request used, so a token for the app running
+# in compose is fetched with -H "Host: mock-auth:8080".
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: {{schema}}
+      POSTGRES_USER: elioo
+      POSTGRES_PASSWORD: elioo            # local only
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U elioo -d {{schema}}"]
+      interval: 2s
+      retries: 30
+
+  mock-auth:
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.1
+    ports:
+      - "${AUTH_PORT:-8090}:8080"
+
+  {{service}}:
+    profiles: ["app"]
+    build: .
+    image: ${IMAGE:-{{service}}:local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-auth:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/{{schema}}
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/{{schema}}
+      DB_USERNAME: elioo
+      DB_PASSWORD: elioo
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - {{service}}-logs:/var/log/elioo   # logs survive a restart (decided: D13)
+
+volumes:
+  {{service}}-logs:

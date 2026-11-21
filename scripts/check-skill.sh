@@ -93,7 +93,7 @@ guide_phrases() {
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
-    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http' ;;
+    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
     13) echo 'TDD' ;;
   esac
 }
@@ -239,7 +239,8 @@ src/test/resources/archunit.properties
 src/main/resources/db/changelog/db.changelog-master.yaml
 src/main/resources/db/changelog/create-schema.sql
 .github/workflows/ci-cd.yml
-Dockerfile'
+Dockerfile
+docker-compose.yml'
 
 check_kit() {
   local before=$FAILS d=$S/kit rel base hits

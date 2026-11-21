@@ -26,7 +26,7 @@ builds the kit alone, as a new project on day one. A failure there is a kit bug 
 | `src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §7, §8, §9 |
 | `src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `src/integrationTest/java/{{rootPath}}/integration/*` | `src/integrationTest/java/<root path>/integration/` | §10, §11 |
-| `.github/workflows/ci-cd.yml`, `Dockerfile` | repo root (Dockerfile: next to the service's build file) | §12 |
+| `.github/workflows/ci-cd.yml`, `Dockerfile`, `docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
 second service needs it, the package moves into `shared/` as it is.
