@@ -89,7 +89,7 @@ guide_phrases() {
     5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|WebExceptionHandler|@RouterOperations|One style per service' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|HooksConfig|header names|once|JsonFile' ;;
-    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen' ;;
+    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;
     9)  echo 'Persistable<String>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;

@@ -1,5 +1,6 @@
 package {{root}}.core.adapter.in.web;
 
+import java.time.Instant;
 import java.util.stream.Collectors;
 
 import jakarta.validation.ConstraintViolationException;
@@ -91,6 +92,7 @@ public class GlobalExceptionHandler {
             .status(status)
             .instance(path)
             .code("HTTP_" + status)
+            .timestamp(Instant.now())
             .build();
         return Mono.just(ResponseEntity.status(status).body(ApiResponse.error(problem)));
     }
@@ -102,7 +104,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public Mono<ResponseEntity<ApiResponse<Void>>> handleUnexpected(Exception ex, ServerHttpRequest request) {
         log.error("Unhandled error at {}: {}", request.getPath().value(), ex.getClass().getSimpleName(), ex);
-        ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri,
+            Instant.now());
         return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
     }
 
@@ -115,7 +118,7 @@ public class GlobalExceptionHandler {
         } else {
             log.warn("Application error at {}: {} {}", path, status, errorCode.name());
         }
-        ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri);
+        ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now());
         return Mono.just(ResponseEntity.status(status).body(ApiResponse.error(problem)));
     }
 }

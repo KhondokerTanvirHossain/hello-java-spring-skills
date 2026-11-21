@@ -732,7 +732,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 | `core/base/` | `BaseDomain`, `BaseEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `DynamicCriteriaBuilder` (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
 | `core/config/` | Spring wiring: `HooksConfig` (MDC across threads, §7), `WebClientConfig`, `ModelMapperConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
 | `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
-| `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 7807), `PaginationMeta` (§8) | A second envelope |
+| `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
 | `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
 | `core/util/PiiMasker.java` | The single place personal data is masked for logs (§7) | Local mask helpers |
 | `core/util/exception/AppException.java` | The one exception type the code throws (§8) | Other exception types for business errors |
@@ -1320,8 +1320,20 @@ public class ApiResponse<T> {
 - `ApiMeta`: `timestamp`, `requestId` (the trace id), `version`, and `pagination` for lists.
 - `PaginationMeta`: `offset`, `limit`, `totalElements`, `totalPages`; `PaginationMeta.single(n)`
   for an unpaged list.
-- `ProblemDetail` (RFC 7807): `type` (problem base URI + slug), `title`, `status`, `detail`,
-  `instance` (the path), `code` (the `ErrorCode` name), `timestamp`.
+- `ProblemDetail` (RFC 9457, which replaced RFC 7807 with the same members): `type` (problem
+  base URI + slug), `title`, `status`, `detail`, `instance` (the path), and two extension
+  members, `code` (the `ErrorCode` name, or `HTTP_<status>` for Spring's own errors) and
+  `timestamp` (an `Instant`, `…Z`).
+
+The problem stays **inside** the envelope, with `Content-Type: application/json` (decided: D1).
+Clients parse one shape and branch on `success` or the HTTP status. Spring's own errors (no
+route 404, wrong method 405, unsupported media type 415, unreadable input 400) keep their status
+and come back in the same envelope: `GlobalExceptionHandler` answers them, and
+`spring.webflux.problemdetails.enabled=false` keeps Spring's plain problem+json bodies off.
+Neither `detail` nor any other member ever echoes a value the client sent.
+
+Kit: `ErrorResponseIntegrationTest` (404 and 405 in the envelope, nothing echoed) and
+`GlobalExceptionHandlerTest`.
 
 ```json
 {
@@ -1330,7 +1342,7 @@ public class ApiResponse<T> {
   "message": "Vital sign recorded successfully",
   "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "BLOOD_PRESSURE", "unit": "mmHg",
             "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
-  "meta": { "timestamp": "2026-11-18T16:42:07.156+06:00", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
 }
 ```
 
@@ -1345,9 +1357,9 @@ public class ApiResponse<T> {
     "detail": "Patient not found",
     "instance": "/api/v2/health-record/patient/vitals",
     "code": "PATIENT_NOT_FOUND",
-    "timestamp": "2026-11-18T16:42:07.156+06:00"
+    "timestamp": "2026-11-18T10:42:07.156Z"
   },
-  "meta": { "timestamp": "2026-11-18T16:42:07.156+06:00", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
 }
 ```
 
@@ -1375,7 +1387,8 @@ return Mono.usingWhen(
 - **Convention** One `GlobalExceptionHandler` per root package; never a second `@RestControllerAdvice`.
 - **Convention** The handler logs WARN (4xx) or ERROR (5xx) with status, code and path; no message, no stack trace; only the last-resort handler logs the stack of an exception nothing caught. (accepted: P9)
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
-- **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are RFC 7807 `ProblemDetail` inside it.
+- **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
+- **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
 - **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 
 ## 9. Persistence

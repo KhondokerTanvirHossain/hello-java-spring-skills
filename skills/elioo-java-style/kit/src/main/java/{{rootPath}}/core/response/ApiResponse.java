@@ -8,8 +8,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * The one response envelope (GUIDE §8). Success carries {@code data}; failure carries an
- * RFC 7807 {@link ProblemDetail} in {@code error}. Both carry {@link ApiMeta}.
+ * The one response envelope (GUIDE §8, decided: D1). Success carries {@code data}; failure
+ * carries an RFC 9457 {@link ProblemDetail} in {@code error}. Both carry {@link ApiMeta}.
  */
 @Data
 @Builder

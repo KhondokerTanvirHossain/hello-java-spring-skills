@@ -60,11 +60,17 @@ public abstract class AbstractIntegrationTest {
 
     /**
      * Empties every base table in the schema, read from information_schema, so a table added by
-     * a later changeset is never missed (P7). Fails when it finds none: an empty sweep would
-     * pass for the wrong reason.
+     * a later changeset is never missed (P7). The schema itself must exist: a misspelt SCHEMA
+     * would otherwise sweep nothing and pass for the wrong reason. An existing schema with no
+     * tables (a new project before its first slice) has nothing to clean.
      */
     @BeforeEach
     void cleanDatabase() {
+        Long schemas = databaseClient.sql("SELECT count(*) AS n FROM information_schema.schemata WHERE schema_name = :schema")
+                .bind("schema", SCHEMA)
+                .map(row -> row.get("n", Long.class))
+                .one().block();
+        assertThat(schemas).as("schema " + SCHEMA + " exists").isEqualTo(1L);
         List<String> tables = databaseClient.sql("""
                 SELECT table_name FROM information_schema.tables
                 WHERE table_schema = :schema AND table_type = 'BASE TABLE'
@@ -73,7 +79,9 @@ public abstract class AbstractIntegrationTest {
                 .bind("schema", SCHEMA)
                 .map(row -> row.get("table_name", String.class))
                 .all().collectList().block();
-        assertThat(tables).as("tables to clean in schema " + SCHEMA).isNotEmpty();
+        if (tables == null || tables.isEmpty()) {
+            return;
+        }
         databaseClient.sql("TRUNCATE " + String.join(", ",
                 tables.stream().map(table -> SCHEMA + "." + table).toList()) + " CASCADE").then().block();
     }

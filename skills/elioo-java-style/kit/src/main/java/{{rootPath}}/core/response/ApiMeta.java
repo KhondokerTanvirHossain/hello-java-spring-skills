@@ -1,8 +1,6 @@
 package {{root}}.core.response;
 
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
 import org.slf4j.MDC;
@@ -28,16 +26,15 @@ public class ApiMeta {
 
     private static final String API_VERSION = "v1";
     /** Timestamps are formatted for people in the service's zone; stored times stay Instant. */
-    private static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Dhaka");
 
-    private String timestamp;
+    private Instant timestamp;
     private String requestId;
     private String version;
     private PaginationMeta pagination;
 
     public static ApiMeta now() {
         return ApiMeta.builder()
-            .timestamp(Instant.now().atZone(DISPLAY_ZONE).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+            .timestamp(Instant.now())
             .requestId(requestId())
             .version(API_VERSION)
             .build();
