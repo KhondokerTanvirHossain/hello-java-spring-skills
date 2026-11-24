@@ -3,6 +3,10 @@
 The record of every improvement proposed to the guide and Tanvir's verdict on it.
 `GUIDE.md` holds what has been accepted; this file holds why, and what was turned down.
 
+**This file is the one binding record of decisions** (accepted: P27): the P entries, the team
+review's D1–D20 below, their amendments and the fixed defects. The spec of 2026-11-21, the team
+review page and the house-style page are views of it; where one differs, this file wins.
+
 ## How proposals work
 
 The guide is what Tanvir has accepted. The skill writes code as the guide says and never
@@ -476,8 +480,9 @@ Guide section: 5, 9
 
 The team of three reviewed the skill (their six issues, a second reviewer's critique, and a meeting
 on 2026-11-19) and decided twenty questions on 2026-11-21. The reasoning, options and pros and
-cons: https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9. The binding record:
-`docs/superpowers/specs/2026-11-21-team-review-decisions.md`. Rules carry `(decided: D<n>)`.
+cons: https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9 (a view). The spec
+`docs/superpowers/specs/2026-11-21-team-review-decisions.md` is the dated snapshot the rebuild
+argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 
 | Id | Question | Verdict | Guide |
 |---|---|---|---|

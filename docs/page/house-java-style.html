@@ -347,6 +347,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlDataIntegrityViolationException</pre>
       </div>
       <div class="callout"><h4>Where the guide lives</h4>
         <p class="muted">This page shows the guide; the source of truth is <code>hello-java-spring-skills/skills/elioo-java-style/GUIDE.md</code>, with verdicts in <code>decisions.md</code> beside it. The skill reads those files, never this page.</p>
+        <p class="muted"><b>Snapshot.</b> This page shows the guide as of 2026-11-21. The verdicts of 2026-11-24 on P19–P31 (role checks, owner-scoped repositories, final domain fields, stack traces that keep their messages) are in <code>decisions.md</code>, which binds (accepted: P27).</p>
       </div>
       <div class="callout"><h4>What changed from your older code</h4>
         <p class="muted">The guide is written for elioo: packages <code>com.elioo.*</code>, properties <code>elioo.*</code>, GitHub Actions and GitHub Packages. Gen 1 (pin-service, program-management) is no longer the default. These are retired: <code>BaseRouter</code>/<code>BaseHandler</code> (deleted as dead code), <code>ExceptionHandlerUtil(HttpStatus, msg)</code>, Gson <code>toString</code> with <code>@Sensitive</code>, logging whole objects at INFO, and <code>onErrorResume</code> for compensation. Their replacements are <code>@RestController</code>, <code>AppException(ErrorCode)</code>, <code>PiiMasker</code>, the levels table, and <code>Mono.usingWhen</code>.</p>

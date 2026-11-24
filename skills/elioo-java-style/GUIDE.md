@@ -1524,6 +1524,7 @@ Kit: `kit/src/main/resources/logback-spring.xml`.
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
 - **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
+- **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
 - **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
@@ -1844,7 +1845,7 @@ public class VitalSignEntity implements BaseEntity {
 ```
 
 Auditing covers `save` through a repository. `updateOwned(…)` and `update(id, fields)` go around
-Spring Data's auditing, so they stamp the `@LastModifiedDate` and `@LastModifiedBy` columns itself
+Spring Data's auditing, so they stamp the `@LastModifiedDate` and `@LastModifiedBy` columns themselves
 from the same `Clock` and caller, and refuses an audit column as a field. A hand-written SQL
 insert that skips the columns fails, because they are NOT NULL with no default; a hand-written
 SQL update must set `updated_at` and `updated_by` itself. (decided: D11)

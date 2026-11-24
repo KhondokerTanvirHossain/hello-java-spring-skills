@@ -3,8 +3,12 @@
 The team of three developers reviewed the skill. The inputs were their six issues, a second
 reviewer's critique and a meeting held on 2026-11-19. They decided twenty questions, D1–D20,
 on 2026-11-21. The full reasoning, with options, pros and cons, is on the decision page
-https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9. This file is the binding record the
-rebuild plan argues from. Where it and the page differ, this file wins.
+https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9. This file is the snapshot the rebuild plan
+argued from.
+
+> **Snapshot, 2026-11-21.** Since P27 (accepted 2026-11-24) the binding record is
+> `skills/elioo-java-style/decisions.md`; where this file differs, that one wins. D17 was
+> amended there on 2026-11-24 (stack traces keep their exception messages).
 
 Design this amends: [2026-11-18-elioo-java-style-design.md](2026-11-18-elioo-java-style-design.md).
 
