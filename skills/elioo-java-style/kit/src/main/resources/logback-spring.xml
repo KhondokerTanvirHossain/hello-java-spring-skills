@@ -1,17 +1,16 @@
 <!-- GUIDE §7. Console for people, JSON files with the MDC for search, errors on their own (decided: D13).
      Files live under LOG_DIR: mount it as a volume, or they vanish with the container.
-     Every stack trace is printed by MessageFreeThrowableConverter: class names and frames, never an
-     exception message (decided: D17). Each rolling file set is capped by LOG_TOTAL_SIZE_CAP (accepted: P18). -->
+     Stack traces keep their exception messages (D17 amended 2026-11-24); the code's own lines log ids,
+     never values. Each rolling file set is capped by LOG_TOTAL_SIZE_CAP (accepted: P18). -->
 <configuration>
     <springProperty scope="context" name="appName" source="spring.application.name"/>
     <property name="LOG_DIR" value="${LOG_DIR:-/var/log/elioo}/${appName}"/>
     <property name="LOG_TOTAL_SIZE_CAP" value="${LOG_TOTAL_SIZE_CAP:-1GB}"/>
-    <conversionRule conversionWord="mfEx" class="{{root}}.core.logging.MessageFreeThrowableConverter"/>
 
     <!-- stdout: readable, coloured. Keep this form: log collectors parse it. -->
     <appender name="Console" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [Request-Trace-Id: %X{Trace-Id}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%mfEx</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [Request-Trace-Id: %X{Trace-Id}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
         </encoder>
     </appender>
 
@@ -26,7 +25,6 @@
             <includeMdcKeyName>Uri</includeMdcKeyName>
             <includeMdcKeyName>Trace-Id</includeMdcKeyName>
             <includeMdcKeyName>userId</includeMdcKeyName>
-            <throwableConverter class="{{root}}.core.logging.MessageFreeThrowableConverter"/>
         </encoder>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/archived/app-json-%d{yyyy-MM-dd_HH}.%i.log.gz</fileNamePattern>
@@ -44,7 +42,7 @@
             <level>ERROR</level>
         </filter>
         <encoder>
-            <pattern>%d [%X{traceId:-}] [%X{Trace-Id:-}] [user: %X{userId:-}] %-5level %class{0} - %msg%n%mfEx</pattern>
+            <pattern>%d [%X{traceId:-}] [%X{Trace-Id:-}] [user: %X{userId:-}] %-5level %class{0} - %msg%n%ex</pattern>
         </encoder>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/archived/error-%d{yyyy-MM-dd}.log.gz</fileNamePattern>

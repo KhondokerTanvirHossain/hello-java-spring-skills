@@ -24,6 +24,7 @@ import {{root}}.core.validation.ErrorCode;
 import {{root}}.integration.security.TestJwts;
 
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Spring's own errors keep their status and arrive in the envelope (GUIDE §8, decided: D1). Runs
@@ -87,7 +88,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         @Bean
         WebFilter failsOnPurpose() {
             return (exchange, chain) -> switch (exchange.getRequest().getPath().value()) {
-                case "/api/v1/test/filter-boom" -> Mono.error(new IllegalStateException("Key (mobile)=(01799999999)"));
+                case "/api/v1/test/filter-boom" -> Mono.error(new IllegalStateException("filter-boom-detail"));
                 case "/api/v1/test/filter-too-large" -> Mono.error(new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE));
                 case "/api/v1/test/filter-db-down" -> Mono.error(new AppException(ErrorCode.DATABASE_ERROR));
                 default -> chain.filter(exchange);
@@ -96,8 +97,8 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope, and its query and message stay out of the logs")
-    void filterErrorIsEnvelopedAndQuiet() throws Exception {
+    @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope; its query stays out of the logs, its message is kept")
+    void filterErrorIsEnvelopedAndKeepsItsMessage() throws Exception {
         String traceId = "t-filter-boom-" + UUID.randomUUID().toString().substring(0, 8);
         webTestClient.get().uri("/api/v1/test/filter-boom?mobile=01799999999")
                 .headers(headers -> {
@@ -112,7 +113,15 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
         List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
         assertThat(lines).as("log lines of this request").anyMatch(line -> line.contains(traceId));
-        assertThat(lines).noneMatch(line -> line.contains("01799999999"));
+        // The code's own lines (the "message" field) carry the path, never the query. A library's
+        // exception text may hold it: Reactor's checkpoint names the full URI inside the stack trace,
+        // which D17 as amended on 2026-11-24 keeps.
+        JsonMapper json = new JsonMapper();
+        List<String> messages = lines.stream().map(line -> json.readTree(line).path("message").asString()).toList();
+        assertThat(messages).as("our own log lines").anyMatch(message -> message.contains("/api/v1/test/filter-boom"));
+        assertThat(messages).noneMatch(message -> message.contains("01799999999"));
+        assertThat(lines).as("the stack trace keeps its message (D17 amended 2026-11-24)")
+                .anyMatch(line -> line.contains("/api/v1/test/filter-boom") && line.contains("java.lang.IllegalStateException: filter-boom-detail"));
     }
 
     @Test

@@ -762,7 +762,7 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── config/                      ClockConfig, AuditingConfig, LoggingConfig, WebClientConfig,
 │   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
 │   │   ├── filters/                     IWebFilter, TraceIds, RequestLogProperties, MDCKeys, HeaderNames
-│   │   ├── logging/                     MessageFreeThrowableConverter, ContextPropagationConfig
+│   │   ├── logging/                     ContextPropagationConfig
 │   │   ├── security/                    SecurityConfig, Caller, CallerArgumentResolver, … (§6)
 │   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
 │   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
@@ -1374,7 +1374,7 @@ DEBUG; at INFO each request is two to four lines.
 
 500 database down
   ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…
-        io.r2dbc.postgresql…PostgresConnectionException                  (the only stack trace; no message, §7 below)
+        io.r2dbc.postgresql…PostgresConnectionException: Connection refused  (the only stack trace, message kept, §7 below)
 · DEBUG …                            (passing lines, error=DATABASE_ERROR)
   ERROR GlobalExceptionHandler       Application error at …: 500 DATABASE_ERROR      (no stack trace)
 ```
@@ -1390,9 +1390,10 @@ DEBUG; at INFO each request is two to four lines.
 - Cached values.
 - Whole objects: a domain object, entity or DTO passed to `{}`. Log its id instead
   (`patientId={}`); the field name says which id you mean.
-- `e.getMessage()`, anywhere, and no exception message in a stack trace either: every
-  appender prints stack traces through `MessageFreeThrowableConverter` (below). A driver's
-  message carries the row's values (`Key (mobile)=(…)`). (decided: D17)
+- `e.getMessage()` copied into the line's text. Pass the exception itself as the last argument:
+  its stack trace prints in full, message included, so the developer sees the whole error
+  (D17 amended 2026-11-24). Where the code knows a message carries values, log what identifies
+  the failure instead: a constraint violation is logged by constraint name and ids (P17).
 
 Prompt and response bodies, OCR text and similar payloads are DEBUG at most, and only when
 they hold no personal data.
@@ -1457,10 +1458,14 @@ Three appenders, all on the root logger:
 Logs go to these files **and** the console (decided: D13). A container's files vanish when it
 restarts, so `LOG_DIR` is a mounted volume (the kit's `docker-compose.yml`, §12); each rolling set
 is capped at `LOG_TOTAL_SIZE_CAP` (default `1GB`, `totalSizeCap`) so logs cannot fill the disk
-(accepted: P18). The cap is per appender: `JsonFile` and `ErrorFile` together hold up to twice it. Every stack trace, in all three appenders, goes through
-`core/logging/MessageFreeThrowableConverter` (`%mfEx` in the patterns, `throwableConverter` in
-the JSON encoder): class names and frames for the exception, its causes and suppressed ones,
-never a message (decided: D17). The class, the line and the trace id find the cause.
+(accepted: P18). The cap is per appender: `JsonFile` and `ErrorFile` together hold up to twice it.
+
+Stack traces keep their exception messages, in all three appenders (`%ex` in the patterns, the
+encoder's default in JSON). Tanvir amended D17 on 2026-11-24: "Developers must see everything
+except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't
+lose important error info." So the code's own lines log ids, never values, and a known
+value-carrying failure (a constraint violation) is logged by what identifies it (P17); a
+message from a driver or library is printed as it is.
 
 `LOG_DIR` defaults to `/var/log/elioo/<app>`; tests set it under `build/` (§2). Levels per
 package switch by environment without a deploy:
@@ -1477,7 +1482,7 @@ Kit: `kit/src/main/resources/logback-spring.xml`.
 - **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
 - **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
 - **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
-- **Enforced (kit)** Stack traces carry no exception message, in every appender (`MessageFreeThrowableConverter`; `LogContextIntegrationTest` reads the files). (decided: D17)
+- **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
 - **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)

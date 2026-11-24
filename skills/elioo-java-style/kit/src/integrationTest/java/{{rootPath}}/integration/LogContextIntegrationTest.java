@@ -39,7 +39,6 @@ import tools.jackson.databind.json.JsonMapper;
 class LogContextIntegrationTest extends AbstractIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(LogContextIntegrationTest.class);
-    private static final String MOBILE = "01700000001";
     private static final JsonMapper JSON = new JsonMapper();
     /** The log files outlive a run (a second run without a clean appends): markers are per run. */
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
@@ -58,7 +57,7 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
                             .publishOn(Schedulers.boundedElastic())
                             .doOnNext(marker -> log.info("hop marker={}", marker))
                             .flatMap(marker -> ServerResponse.ok().bodyValue(marker)))
-                    .GET("/api/v1/test/boom", request -> Mono.error(new IllegalStateException("Key (mobile)=(" + MOBILE + ")")))
+                    .GET("/api/v1/test/boom", request -> Mono.error(new IllegalStateException("boom-detail-" + RUN)))
                     .build();
         }
     }
@@ -142,8 +141,8 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("an unhandled error's stack trace names the class and never the message, in both files")
-    void stackTracesCarryNoMessages() throws Exception {
+    @DisplayName("an unhandled error's stack trace keeps its class and its message, in both files (D17 amended 2026-11-24)")
+    void stackTracesKeepTheirMessages() throws Exception {
         webTestClient.get().uri("/api/v1/test/boom")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a"));
@@ -152,14 +151,15 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isEqualTo(500);
 
+        String expected = "java.lang.IllegalStateException: boom-detail-" + RUN;
         List<JsonNode> boomLines = jsonLines().stream()
                 .filter(line -> ("t-boom-" + RUN).equals(line.path("Trace-Id").asString()))
                 .toList();
+        assertThat(boomLines).as("this request's lines (an empty list would fail for the wrong reason)").isNotEmpty();
         assertThat(boomLines).anySatisfy(line ->
-                assertThat(line.path("stack_trace").asString()).contains("java.lang.IllegalStateException"));
-        assertThat(boomLines).allSatisfy(line -> assertThat(line.toString()).doesNotContain(MOBILE));
+                assertThat(line.path("stack_trace").asString()).contains(expected));
 
         String errorLog = Files.readString(logFile("error.log"));
-        assertThat(errorLog).contains("java.lang.IllegalStateException").doesNotContain(MOBILE);
+        assertThat(errorLog).contains(expected);
     }
 }

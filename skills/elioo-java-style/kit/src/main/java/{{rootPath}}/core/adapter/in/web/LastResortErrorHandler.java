@@ -17,8 +17,8 @@ import reactor.core.publisher.Mono;
 /**
  * The last stop for an error raised outside every handler, in a filter (GUIDE §8, decided: D1, D17).
  * Ahead of Boot's default handler, which answers with its own body and logs the full request URI,
- * query string included. Here: the envelope, and a log line with the path only; the stack trace
- * is printed without its message (MessageFreeThrowableConverter).
+ * query string included. Here: the envelope, and a log line with the path only, never the query;
+ * the stack trace keeps its message (D17 amended 2026-11-24).
  */
 @Component
 @Order(-2)

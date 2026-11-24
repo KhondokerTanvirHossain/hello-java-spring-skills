@@ -299,8 +299,9 @@ Guide section: 7
 
 ## P19 The guide says how to apply the kit in a Spring Boot 3 repo
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-24
+Reason: not needed. The kit is for new services (D15), and since the second review SKILL.md does not copy kit code into a Boot 3 repo; a port by hand finds the five differences in the build.
 Proposed: 2026-11-21
 Evidence: behaviour scenario 1 (2026-11-21), an empty service on Boot 3.4.2: copying the kit's
 pieces needed five changes: the Jackson 2 `ObjectMapper` in `SecurityErrorWriter` (Boot 4 has
@@ -318,8 +319,9 @@ Guide section: 2
 
 ## P20 Routes are denied by default; each role path segment has a role matcher
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
+Note: the check runs in the service, in the Spring Security filter chain, before any controller; the gateway may check as well. Open endpoints such as registration use the `public` role segment (`/api/v1/<service>/public/<resource>`), which is permitAll.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `SecurityConfig` only says `.anyExchange().authenticated()`; `Caller.hasRole` is never called; `AUTH_FORBIDDEN` cannot occur; a patient token reaches `/doctor/` and `/admin/` routes.
 Today: any authenticated caller reaches every route; the `<role>` path segment is decoration.
@@ -330,8 +332,9 @@ Guide section: 6
 
 ## P21 Owned records are read and written only through owner-scoped repository methods
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
+Note: accepted with the refinement: owned entities implement `OwnedEntity`, and the bare-id methods are banned on their repositories wherever they are called (the persistence adapter is the caller, not the service); tables with no owner keep them.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `GenericRepositoryCustom.findLiveById(UUID)` and `update(UUID, fields)` take no owner; ArchUnit points developers from `findById` to `findLiveById`, which has the same hole; `DynamicCriteriaBuilder` filters on any mapped column, the owner column included.
 Today: "someone else's record is 404" depends on each developer writing an owner-scoped query and its test.
@@ -342,8 +345,8 @@ Guide section: 9
 
 ## P22 `restore(…)` is called only by the persistence adapter, and domain fields are final
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `{{Feature}}.restore(…)` is public and skips the rule; any service can call it; ArchUnit checks setter names and no-argument constructors, not `final` fields.
 Today: a service can build an invalid domain object through `restore`.
@@ -354,8 +357,9 @@ Guide section: 5
 
 ## P23 `trust-gateway` refuses to start under a staging or production profile
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-24
+Reason: not wanted; `trust-gateway` keeps its startup WARN, and which mode production runs in is a deploy decision.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: in `trust-gateway` mode the app only logs a WARN; D4 meant it for demos and PoCs.
 Today: a production deploy with `SECURITY_MODE=trust-gateway` trusts a header anyone can send.
@@ -366,8 +370,9 @@ Guide section: 6
 
 ## P24 An allow-list of exception types whose messages may be logged
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-24
+Reason: superseded by the D17 amendment of 2026-11-24. "Developers must see everything except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't lose important error info." Stack traces keep their messages; an allow-list is not needed.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `MessageFreeThrowableConverter` also strips SQL grammar errors, detailed NullPointerException text, Liquibase validation failures and "connection refused host:port"; third-party code that puts a message into the log text itself is not covered either.
 Today: every stack trace is message-free (D17), which costs on-call time.
@@ -378,8 +383,8 @@ Guide section: 7
 
 ## P25 The guide is split into one file per section, with a one-page rules index
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: GUIDE.md grew from 100 KB to 137 KB (about 34k tokens); a new slice still reads 10 of 15 sections.
 Today: one large file, read in ranges.
@@ -390,8 +395,8 @@ Guide section: 0
 
 ## P26 Behaviour tests use held-out scenarios, several runs each, graded by a separate agent
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: one run per scenario, graded by the author; scenario 6 failed, SKILL.md changed, the same scenario was rerun until it passed.
 Today: a scenario can be passed by tuning the skill to it.
@@ -402,8 +407,8 @@ Guide section: 11
 
 ## P27 `decisions.md` is the one binding record of decisions
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: the decisions live in four places (the decision page, the spec's D-list, decisions.md, GUIDE.md) with two id series.
 Today: the spec of 2026-11-21 says it binds; decisions.md holds P entries and a D table.
@@ -414,8 +419,9 @@ Guide section: 14
 
 ## P28 Domain errors carry no HTTP status
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-24
+Reason: the status is a number on a catalogue entry, not a web type; a second hierarchy costs more than it protects.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: the domain throws `AppException(ErrorCode)`, and `ErrorCode` carries an HTTP status, so the domain knows about HTTP.
 Today: one catalogue with statuses; the domain uses it.
@@ -426,8 +432,9 @@ Guide section: 8
 
 ## P29 The clock ban also covers `Clock.system…()` and `new Date()`
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
+Note: accepted for the ban only; `Ids.newId()` stays on the wall clock.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `no_clock_free_now` catches no-argument `now()` and `currentTimeMillis()`, not `Clock.systemUTC()` or `new Date()`; `Ids.newId()` reads the wall clock.
 Today: two ways round the ban remain.
@@ -438,8 +445,9 @@ Guide section: 5
 
 ## P30 The token subject logged as `userId` must be an opaque id
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-24
+Note: accepted as a Convention only. "Everything has an opaque id; we make sure of it. No hashing." Hashing the subject is not to be proposed again.
 Proposed: 2026-11-24
 Evidence: second review 2026-11-24: `userId` (every log line, `created_by`) is the token's subject; many issuers put an email or username there; in trust-gateway mode it is the header value; a pseudonymous id is still personal data under GDPR.
 Today: nothing checks what the subject looks like.
@@ -450,8 +458,9 @@ Guide section: 7
 
 ## P31 `restore(…)` takes the audit columns as one `AuditStamp`
 
-Status: proposed
-Decided: -
+Status: rejected
+Decided: 2026-11-24
+Reason: "Don't need over-engineering. Audit columns can be there. It is okay." `restore(…)` keeps the five audit parameters; a wide table that hits the parameter cap is reported, never fixed by dropping a column.
 Proposed: 2026-11-24
 Evidence: behaviour scenario 7 run 2 (2026-11-24): a lab-result domain with "one field per column"
 through `restore(…)` hit Checkstyle's 13-parameter cap, and the run dropped two real columns to fit.
@@ -488,7 +497,7 @@ cons: https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9. The binding record:
 | D14 | Dockerfile | The fixed, non-root, layered Dockerfile | §12 |
 | D15 | Spring Boot 4 | New services only; the kit runs on 4.1.3 | §2 |
 | D16 | Slices sharing domain types | DTOs across slices; ArchUnit stops domain imports | §4, §5 |
-| D17 | Personal data in logs | Full mask, errors and stack traces included; `userId` on every line | §7 |
+| D17 | Personal data in logs | Full mask in our own log lines and in API errors; `userId` on every line. Amended 2026-11-24: stack traces keep their exception messages (P24 note) | §7 |
 | D18 | Trace id, HooksConfig | Boot context propagation and Micrometer Tracing; P15 superseded | §7 |
 | D19 | The skill in MVC / JPA repos | A stack guard in SKILL.md | SKILL.md |
 | D20 | Defects in the proposal queue | Fixed at once, failing test first, logged below | this file |
@@ -519,5 +528,14 @@ Defects fixed at once under D20, each with the test that failed on it first.
   `PiiMaskerTest.defaultMasksEverything` (`"ABC123"` → `****`).
 - F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
   line). Test: `TraceIdsTest.replacesHostileInput`.
+
+## Amendments
+
+- D17, 2026-11-24 (Tanvir, on P24): "Developers must see everything except PII. No exception can
+  be cut. If that means an error prints PII, then be it, but I can't lose important error info."
+  Stack traces in every appender keep their exception messages; `MessageFreeThrowableConverter`
+  is removed. Unchanged: the code's own log lines carry ids, never values (`PiiMasker` where a
+  value must appear); a constraint violation is still logged by constraint name and ids (P17),
+  which shows everything but the value; API errors still carry no exception message.
 
 ## Next id: P32
