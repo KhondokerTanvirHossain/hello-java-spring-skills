@@ -1111,7 +1111,9 @@ order, never its value.
 
 - Path: `/api/v<n>/<service>/<role>/<resource>`, for example
   `/api/v2/health-record/patient/vitals`. `<role>` is who calls it (`patient`, `doctor`,
-  `admin`), so access can be guarded by path wherever the system guards routes.
+  `admin`), and the service checks it: a route under `doctor` needs the `DOCTOR` role (see
+  "Security" below). An endpoint anyone may call without a token, such as registration, goes under
+  `public`: `/api/v1/user/public/register`. A resource two roles use gets a path under each.
 - The caller is a `Caller` parameter (`@Parameter(hidden = true) Caller caller`): the verified
   token's subject and roles, resolved by the kit (see "Security" below). It is passed to the
   use case. Identity never comes from a path, a body or a header the client sets.
@@ -1177,7 +1179,7 @@ Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
 
 ### Security
 
-Two different questions, both answered in every service (decided: D4):
+Three questions, all answered in every service (decided: D4, accepted: P20):
 
 1. **Who are you?** The service verifies the JWT itself: Spring's resource server checks the
    signature against the issuer's public keys (fetched once and cached), the expiry, the issuer
@@ -1194,6 +1196,14 @@ Two different questions, both answered in every service (decided: D4):
      directions (the template's `otherCallerGets404ForTheSameId` and `ownerReadsOwnRecord`).
    Product rules (who may edit a patient's name) are product decisions, applied in one policy
    method per aggregate.
+3. **May your role call this route?** The service checks it, in its own security chain, before
+   any controller runs; a gateway may check as well, as a second layer. `elioo.security.roles`
+   lists the role segments the service's routes use (`patient,doctor`). Each becomes a matcher:
+   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the token's `roles` claim holding `DOCTOR`.
+   `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
+   role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
+   service with such a route, naming it, so it never gets that far. A public route takes no
+   `Caller`: there is none.
 
 `core/security/SecurityConfig` builds the one chain from `elioo.security.mode`:
 
@@ -1201,9 +1211,14 @@ Two different questions, both answered in every service (decided: D4):
 |---|---|---|
 | `standard` (default) | production | JWT verified locally; record-level checks; access tokens short (5 minutes) |
 | `strict` | payments, admin actions, health record exports | `standard` plus a `TokenRevocationCheck` bean on every request; the app refuses to start without one |
-| `trust-gateway` | demos and PoCs on a network nobody else can reach | the gateway's identity header (`elioo.security.identity-header`, default `x-identity`); a WARN at startup |
+| `trust-gateway` | demos and PoCs on a network nobody else can reach | the gateway's identity header (`elioo.security.identity-header`, default `x-identity`) and roles header (`elioo.security.roles-header`, default `x-roles`, comma-separated); a WARN at startup |
 
-- Health, info and the API docs are open; everything else needs a caller.
+```properties
+elioo.security.roles=patient,doctor      # every role segment the routes use; "public" is implied
+```
+
+- Health, info, the API docs and `public` routes are open; a role route needs its role; every
+  other request is denied.
 - The issuer and the audience are Spring Boot's own properties, from the environment:
   `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). In
   `standard` and `strict` the app **refuses to start without an audience**: without it, a token the
@@ -1225,8 +1240,8 @@ Two different questions, both answered in every service (decided: D4):
 
 | Activity | How | Needs a server? |
 |---|---|---|
-| Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of())` | no |
-| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")))` (`spring-boot-starter-security-test`) | no |
+| Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
 | Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
 | Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
 | Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
@@ -1238,7 +1253,8 @@ curl -s -X POST localhost:8090/default/token \
 
 Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
-`TrustGatewayAuthenticationConverter`); tests `SecurityIntegrationTest`,
+`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
+`RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
 `StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
 `JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
 audience and wrong issuer are 401), `StrictModeStartupTest`.
@@ -1270,8 +1286,10 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
-- **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`.
-- **Enforced (kit)** Every request except health, info and API docs needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
+- **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
+- **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
+- **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
+- **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
 - **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). No build check fails when the test is missing. (decided: D4)
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).

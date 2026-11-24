@@ -41,8 +41,8 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an unknown route is 404 in the envelope, with an Instant timestamp")
     void unknownRouteIs404InTheEnvelope() {
-        webTestClient.get().uri("/api/v1/nope")
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+        webTestClient.get().uri("/api/v1/test/patient/nope")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
@@ -51,7 +51,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.status").isEqualTo(404)
                 .jsonPath("$.error.status").isEqualTo(404)
                 .jsonPath("$.error.code").isEqualTo("HTTP_404")
-                .jsonPath("$.error.instance").isEqualTo("/api/v1/nope")
+                .jsonPath("$.error.instance").isEqualTo("/api/v1/test/patient/nope")
                 .jsonPath("$.error.timestamp").value(timestamp ->
                         assertThat(timestamp.toString()).matches(".*Z$"));
     }
@@ -70,8 +70,8 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("nothing the client sent is echoed back in the error body")
     void nothingInTheBodyEchoesTheRequest() {
-        String body = webTestClient.get().uri("/api/v1/nope?mobile=01700000001")
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+        String body = webTestClient.get().uri("/api/v1/test/patient/nope?mobile=01700000001")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody(String.class)
@@ -88,9 +88,9 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         @Bean
         WebFilter failsOnPurpose() {
             return (exchange, chain) -> switch (exchange.getRequest().getPath().value()) {
-                case "/api/v1/test/filter-boom" -> Mono.error(new IllegalStateException("filter-boom-detail"));
-                case "/api/v1/test/filter-too-large" -> Mono.error(new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE));
-                case "/api/v1/test/filter-db-down" -> Mono.error(new AppException(ErrorCode.DATABASE_ERROR));
+                case "/api/v1/test/patient/filter-boom" -> Mono.error(new IllegalStateException("filter-boom-detail"));
+                case "/api/v1/test/patient/filter-too-large" -> Mono.error(new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE));
+                case "/api/v1/test/patient/filter-db-down" -> Mono.error(new AppException(ErrorCode.DATABASE_ERROR));
                 default -> chain.filter(exchange);
             };
         }
@@ -100,9 +100,9 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope; its query stays out of the logs, its message is kept")
     void filterErrorIsEnvelopedAndKeepsItsMessage() throws Exception {
         String traceId = "t-filter-boom-" + UUID.randomUUID().toString().substring(0, 8);
-        webTestClient.get().uri("/api/v1/test/filter-boom?mobile=01799999999")
+        webTestClient.get().uri("/api/v1/test/patient/filter-boom?mobile=01799999999")
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token("user-a"));
+                    headers.setBearerAuth(TestJwts.token("user-a", "PATIENT"));
                     headers.set(HeaderNames.TRACE_ID, traceId);
                 })
                 .exchange()
@@ -118,17 +118,17 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         // which D17 as amended on 2026-11-24 keeps.
         JsonMapper json = new JsonMapper();
         List<String> messages = lines.stream().map(line -> json.readTree(line).path("message").asString()).toList();
-        assertThat(messages).as("our own log lines").anyMatch(message -> message.contains("/api/v1/test/filter-boom"));
+        assertThat(messages).as("our own log lines").anyMatch(message -> message.contains("/api/v1/test/patient/filter-boom"));
         assertThat(messages).noneMatch(message -> message.contains("01799999999"));
         assertThat(lines).as("the stack trace keeps its message (D17 amended 2026-11-24)")
-                .anyMatch(line -> line.contains("/api/v1/test/filter-boom") && line.contains("java.lang.IllegalStateException: filter-boom-detail"));
+                .anyMatch(line -> line.contains("/api/v1/test/patient/filter-boom") && line.contains("java.lang.IllegalStateException: filter-boom-detail"));
     }
 
     @Test
     @DisplayName("a status error raised in a filter keeps its status, as HTTP_<status>, in the envelope")
     void filterStatusErrorKeepsItsStatus() {
-        webTestClient.get().uri("/api/v1/test/filter-too-large")
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+        webTestClient.get().uri("/api/v1/test/patient/filter-too-large")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
                 .exchange()
                 .expectStatus().isEqualTo(413)
                 .expectBody()
@@ -139,9 +139,9 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a 5xx AppException raised in a filter is logged at ERROR, a 4xx one at WARN")
     void filterServerErrorIsLoggedAtError() throws Exception {
         String traceId = "t-filter-db-" + UUID.randomUUID().toString().substring(0, 8);
-        webTestClient.get().uri("/api/v1/test/filter-db-down")
+        webTestClient.get().uri("/api/v1/test/patient/filter-db-down")
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token("user-a"));
+                    headers.setBearerAuth(TestJwts.token("user-a", "PATIENT"));
                     headers.set(HeaderNames.TRACE_ID, traceId);
                 })
                 .exchange()
@@ -152,7 +152,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
         // The handler runs after the filter chain has unwound, so its line has no Trace-Id: it is
         // found by its path, which the build's fresh log files hold once.
-        assertThat(lines).filteredOn(line -> line.contains("/api/v1/test/filter-db-down") && line.contains("DATABASE_ERROR"))
+        assertThat(lines).filteredOn(line -> line.contains("/api/v1/test/patient/filter-db-down") && line.contains("DATABASE_ERROR"))
                 .as("the handler's line for this request")
                 .isNotEmpty()
                 .allSatisfy(line -> assertThat(line).contains("\"level\":\"ERROR\""));

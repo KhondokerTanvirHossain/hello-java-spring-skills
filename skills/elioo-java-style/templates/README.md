@@ -23,7 +23,7 @@ migration tool), the repo wins.
 | `{{owner_table}}` | The owner's table | `patient` |
 | `{{Remote}}` | The remote service an outbound adapter calls | `DeviceHub` |
 | `{{service}}` | The service's URL segment | `meds` |
-| `{{role}}` | Who calls the endpoint | `patient` |
+| `{{role}}` / `{{ROLE}}` | Who calls the endpoint: the path segment, and the token role it needs (GUIDE §6, accepted: P20) | `patient` / `PATIENT` |
 | `{{resource}}` | The resource's URL segment, plural kebab-case | `doses` |
 | `{{schema}}` | Database schema | `meds` |
 | `{{table}}` | Table name, snake_case, singular | `medication_dose` |

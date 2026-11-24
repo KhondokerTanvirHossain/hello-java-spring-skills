@@ -11,3 +11,5 @@ under `build/sample/` and builds it.
 - `violations/<rule>/`: one deliberate violation per Enforced rule. `files/` is copied over the
   sample, `apply.sh` (optional) runs in it, and `EXPECT` holds the text the failing build must
   print. `build-sample.sh --violation <rule>` succeeds only when the build fails with it.
+  `TASKS` (optional) replaces the Gradle arguments (default `check -x integrationTest`), for a rule
+  that fires only when the app starts, such as `route_role_not_configured`.

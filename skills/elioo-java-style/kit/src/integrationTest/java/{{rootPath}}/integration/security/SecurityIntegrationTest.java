@@ -55,7 +55,7 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a valid token reaches the endpoint as its subject, with its roles")
     void validTokenReachesTheEndpoint() {
-        webTestClient.get().uri(WhoAmIRoute.PATH)
+        webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR")))
                 .exchange()
                 .expectStatus().isOk()
@@ -81,5 +81,44 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
                 .expectStatus().isUnauthorized()
                 .expectBody()
                 .jsonPath("$.error.code").isEqualTo("AUTH_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("a patient token on a doctor route is 403 AUTH_FORBIDDEN in the envelope (accepted: P20)")
+    void anotherRolesRouteIs403() {
+        webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
+    }
+
+    @Test
+    @DisplayName("a token with no role is 403 on a role route")
+    void noRoleIs403() {
+        webTestClient.get().uri(WhoAmIRoute.PATH)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    @DisplayName("a path whose role segment is no configured role is 403, even with a valid token (deny by default)")
+    void unknownRoleSegmentIs403() {
+        webTestClient.get().uri("/api/v1/test/nurse/whoami")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT", "DOCTOR")))
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    @DisplayName("a public route needs no token")
+    void publicRouteNeedsNoToken() {
+        webTestClient.get().uri(WhoAmIRoute.PUBLIC_PATH)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("pong");
     }
 }

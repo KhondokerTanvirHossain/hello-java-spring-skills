@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -50,7 +51,7 @@ import reactor.core.publisher.Mono;
 class {{Feature}}ControllerTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
-    private static final Caller CALLER = new Caller("user-a", Set.of());
+    private static final Caller CALLER = new Caller("user-a", Set.of("{{ROLE}}"));
     private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
     @Autowired
@@ -63,7 +64,8 @@ class {{Feature}}ControllerTest {
     private ReactiveJwtDecoder jwtDecoder;
 
     private WebTestClient asCaller() {
-        return webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(CALLER.userId())));
+        return webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(CALLER.userId()))
+                .authorities(new SimpleGrantedAuthority("ROLE_{{ROLE}}")));
     }
 
     private static {{Feature}}ResponseDto response() {
@@ -131,6 +133,20 @@ class {{Feature}}ControllerTest {
                     .bodyValue("{}")
                     .exchange()
                     .expectStatus().isUnauthorized();
+
+            verify(useCase, never()).create(any(), any());
+        }
+
+        @Test
+        @DisplayName("with a token for another role it is 403 and the use case is never called (accepted: P20)")
+        void otherRoleIs403() {
+            webTestClient.mutateWith(mockJwt().jwt(jwt -> jwt.subject(CALLER.userId()))
+                            .authorities(new SimpleGrantedAuthority("ROLE_NOT_{{ROLE}}")))
+                    .post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("{}")
+                    .exchange()
+                    .expectStatus().isForbidden();
 
             verify(useCase, never()).create(any(), any());
         }

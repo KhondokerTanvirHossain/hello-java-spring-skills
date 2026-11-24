@@ -43,7 +43,7 @@ class JwtValidationIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a token from the issuer, for this service, passes")
     void validTokenPasses() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
                 .exchange()
                 .expectStatus().isOk();
     }

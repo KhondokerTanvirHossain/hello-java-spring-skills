@@ -63,6 +63,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.liquibase.password", POSTGRES::getPassword);
         registry.add("management.tracing.enabled", () -> "false");
         registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestJwts.AUDIENCE);
+        // The kit's own tests use the patient and doctor roles; the service's own role stays configured.
+        registry.add("elioo.security.roles", () -> "{{role}},patient,doctor");
     }
 
     /**

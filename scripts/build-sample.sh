@@ -168,7 +168,12 @@ cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 cd "$OUT" || exit 2
 case $MODE in
   violation)
-    if ./gradlew check -x integrationTest --continue --console=plain >>"$LOG" 2>&1; then
+    # A rule that fires only when the app starts (P20's RouteRoleCheck) needs the integration
+    # tests: violations/R/TASKS then names the Gradle arguments instead of the default.
+    TASKS="check -x integrationTest"
+    [ -f "$SAMPLE_SRC/violations/$RULE/TASKS" ] && TASKS=$(tr '\n' ' ' < "$SAMPLE_SRC/violations/$RULE/TASKS")
+    # shellcheck disable=SC2086 # TASKS is a list of Gradle arguments
+    if ./gradlew $TASKS --continue --console=plain >>"$LOG" 2>&1; then
       fail "violation $RULE: build passed (the rule did not fire)"
     fi
     # EXPECT: line 1 the rule, the other lines what its failure must name (the violating class).

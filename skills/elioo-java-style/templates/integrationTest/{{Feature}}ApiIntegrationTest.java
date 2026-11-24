@@ -18,6 +18,7 @@ import reactor.test.StepVerifier;
 class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
+    private static final String ROLE = "{{ROLE}}";
     private static final String IDENTITY = "user-a";
     private static final String OTHER_IDENTITY = "user-b";
 
@@ -41,7 +42,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         UUID ownerId = given{{Owner}}(IDENTITY);
 
         webTestClient.post().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -67,7 +68,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("answers 404 with code {{OWNER}}_NOT_FOUND for an unknown identity")
     void unknownIdentity() {
         webTestClient.post().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-unknown")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-unknown", ROLE)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -99,7 +100,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     private String createRecordAs(String identity) {
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -118,7 +119,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         String id = createRecordAs(IDENTITY);
 
         webTestClient.get().uri(URI + "/" + id)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -133,7 +134,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         String id = createRecordAs(IDENTITY);
 
         webTestClient.get().uri(URI + "/" + id)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(OTHER_IDENTITY)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(OTHER_IDENTITY, ROLE)))
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody()
@@ -146,7 +147,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         given{{Owner}}(IDENTITY);
 
         webTestClient.get().uri(URI + "/not-a-uuid")
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
@@ -162,12 +163,25 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("a token for another role is 403, before any handler runs (accepted: P20)")
+    void otherRoleIs403() {
+        given{{Owner}}(IDENTITY);
+
+        webTestClient.get().uri(URI + "?type=EXAMPLE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, "NOT_" + ROLE)))
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
+    }
+
+    @Test
     @DisplayName("a list request without its required type is 400, not 500")
     void missingTypeIs400() {
         given{{Owner}}(IDENTITY);
 
         webTestClient.get().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()

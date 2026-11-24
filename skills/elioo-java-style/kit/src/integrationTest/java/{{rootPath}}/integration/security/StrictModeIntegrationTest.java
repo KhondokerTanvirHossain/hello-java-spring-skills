@@ -45,7 +45,7 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a revoked token is 401")
     void revokedTokenIs401() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-revoked")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-revoked", "PATIENT")))
                 .exchange()
                 .expectStatus().isUnauthorized();
     }
@@ -54,7 +54,7 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a token that is not revoked passes")
     void liveTokenPasses() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
                 .exchange()
                 .expectStatus().isOk();
     }
@@ -65,7 +65,7 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
         String traceId = "t-revocation-down-" + UUID.randomUUID().toString().substring(0, 8);
         webTestClient.get().uri(WhoAmIRoute.PATH + "?mobile=01788888888")
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token("user-check-down"));
+                    headers.setBearerAuth(TestJwts.token("user-check-down", "PATIENT"));
                     headers.set(HeaderNames.TRACE_ID, traceId);
                 })
                 .exchange()

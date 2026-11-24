@@ -42,9 +42,12 @@ import reactor.core.publisher.Mono;
  *   <li>trust-gateway: the gateway's identity header, for demos and PoCs only.</li>
  * </ul>
  *
- * <p>Health, info and the API docs are open; everything else needs a caller. Refusals answer in
- * the envelope (401 AUTH_REQUIRED, 403 AUTH_FORBIDDEN). Record-level checks (whose record is
- * this?) are the services' job: every read takes the caller's owner in its query.
+ * <p>Health, info, the API docs and {@code /api/v<n>/<service>/public/**} are open. A route under a
+ * role segment ({@code /api/v1/meds/doctor/…}) needs that role ({@code DOCTOR}), for every role in
+ * {@code elioo.security.roles}; everything else is denied (accepted: P20). {@link RouteRoleCheck}
+ * refuses to start a service with a route under an unconfigured role. Refusals answer in the
+ * envelope (401 AUTH_REQUIRED, 403 AUTH_FORBIDDEN). Record-level checks (whose record is this?) are
+ * the services' job: every read takes the caller's owner in its query.
  */
 @Configuration
 @EnableWebFluxSecurity
@@ -69,9 +72,15 @@ public class SecurityConfig {
             .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
             .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
             .logout(ServerHttpSecurity.LogoutSpec::disable)
-            .authorizeExchange(exchanges -> exchanges
-                .pathMatchers(OPEN_PATHS).permitAll()
-                .anyExchange().authenticated())
+            .authorizeExchange(exchanges -> {
+                exchanges.pathMatchers(OPEN_PATHS).permitAll();
+                exchanges.pathMatchers(rolePath(SecurityProperties.PUBLIC_SEGMENT)).permitAll();
+                for (String role : properties.roles()) {
+                    exchanges.pathMatchers(rolePath(role)).hasRole(SecurityProperties.authorityOf(role));
+                }
+                // Deny by default: a route whose role segment is no configured role is refused.
+                exchanges.anyExchange().denyAll();
+            })
             .exceptionHandling(handling -> handling
                 .authenticationEntryPoint(entryPoint)
                 .accessDeniedHandler((exchange, denied) -> errorWriter.write(exchange, ErrorCode.AUTH_FORBIDDEN)));
@@ -99,8 +108,13 @@ public class SecurityConfig {
             http.addFilterAfter(revocationFilter(check, entryPoint, errorWriter), SecurityWebFiltersOrder.AUTHENTICATION);
         }
         http.addFilterAfter(new CallerContextFilter(), SecurityWebFiltersOrder.AUTHENTICATION);
-        log.info("Security mode: {}", mode);
+        log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
+    }
+
+    /** {@code /api/v<n>/<service>/<role>/**}: the role is the fourth path segment (GUIDE §6). */
+    static String rolePath(String role) {
+        return "/api/*/*/" + role + "/**";
     }
 
     private static void verifyJwt(ServerHttpSecurity http, SecurityProperties properties,
@@ -129,7 +143,8 @@ public class SecurityConfig {
                                                               ServerAuthenticationEntryPoint entryPoint) {
         ReactiveAuthenticationManager acceptAsIs = Mono::just;
         AuthenticationWebFilter filter = new AuthenticationWebFilter(acceptAsIs);
-        filter.setServerAuthenticationConverter(new TrustGatewayAuthenticationConverter(properties.identityHeader()));
+        filter.setServerAuthenticationConverter(
+            new TrustGatewayAuthenticationConverter(properties.identityHeader(), properties.rolesHeader()));
         filter.setAuthenticationFailureHandler(new ServerAuthenticationEntryPointFailureHandler(entryPoint));
         return filter;
     }

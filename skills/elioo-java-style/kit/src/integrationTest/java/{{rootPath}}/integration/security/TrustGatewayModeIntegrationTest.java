@@ -18,6 +18,7 @@ class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
     void headerIsTheCaller() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
                 .header("x-identity", "user-a")
+                .header("x-roles", "PATIENT")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -30,5 +31,22 @@ class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
         webTestClient.get().uri(WhoAmIRoute.PATH)
                 .exchange()
                 .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    @DisplayName("the roles header carries the caller's roles; another role's route is 403 (accepted: P20)")
+    void rolesHeaderIsChecked() {
+        webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "PATIENT")
+                .exchange()
+                .expectStatus().isForbidden();
+        webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "PATIENT, DOCTOR")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.roles.length()").isEqualTo(2);
     }
 }

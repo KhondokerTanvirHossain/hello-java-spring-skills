@@ -37,6 +37,7 @@ import reactor.test.StepVerifier;
 class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
+    private static final String ROLE = "{{ROLE}}";
     private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
 
     private static final Instant LATER = Instant.parse("2026-11-21T09:30:00Z");
@@ -79,7 +80,7 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
     private UUID createAs(String identity) {
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity)))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -107,7 +108,7 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
         given{{Owner}}("user-a");
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", ROLE)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
