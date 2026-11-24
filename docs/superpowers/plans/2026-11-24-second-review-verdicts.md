@@ -49,3 +49,4 @@ Verdicts recorded by Tanvir on https://claude.ai/artifact/NzJf1nTon11ezecFr2QzbC
 - T6 done: 4c54e43
 - T7 done: 368db3b
 - T8 done: a6f6a51
+- T9 done: ef1f8c3; verify: check-skill 7/7, kit-only, full, 18/18 violations, --up ok; functional 3/4 (JwtValidation flake once)
