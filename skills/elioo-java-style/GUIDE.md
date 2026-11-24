@@ -1248,7 +1248,8 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 
 ```bash
 curl -s -X POST localhost:8090/default/token \
-  -d grant_type=client_credentials -d client_id=user-a -d client_secret=any | jq -r .access_token
+  -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT \
+  | jq -r .access_token      # role= puts "roles": ["PATIENT"] in the token (the compose file's JSON_CONFIG)
 ```
 
 Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,

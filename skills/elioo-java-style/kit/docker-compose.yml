@@ -23,6 +23,13 @@ services:
     image: ghcr.io/navikt/mock-oauth2-server:7.0.1
     ports:
       - "${AUTH_PORT:-8090}:8080"
+    environment:
+      # A token request with role=DOCTOR (or any role) gets "roles": ["DOCTOR"]; the service checks
+      # it against the route's role segment (GUIDE §6, accepted: P20). $$ keeps compose's hands off.
+      JSON_CONFIG: >-
+        {"interactiveLogin": false, "tokenCallbacks": [{"issuerId": "default", "tokenExpiry": 300,
+        "requestMappings": [{"requestParam": "role", "match": "*",
+        "claims": {"sub": "$${clientId}", "aud": ["default"], "roles": ["$${role}"]}}]}]}
 
   {{service}}:
     profiles: ["app"]

@@ -31,7 +31,7 @@ case ${health:-} in *'"UP"'*) echo "health=UP" ;; *) echo "FAIL: health never UP
 
 step "token from the mock issuer (issuer as the service sees it: http://mock-auth:8080/default)"
 token=$(curl -s -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \
-  -d grant_type=client_credentials -d client_id=smoke-user -d client_secret=any \
+  -d grant_type=client_credentials -d client_id=smoke-user -d client_secret=any -d role=PATIENT \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 [ -n "$token" ] || { echo "FAIL: no token"; exit 1; }
 
