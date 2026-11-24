@@ -43,3 +43,9 @@ Verdicts recorded by Tanvir on https://claude.ai/artifact/NzJf1nTon11ezecFr2QzbC
 10. Verify all; push `main` (root commit) and the branch; open the PR.
 
 ## Progress
+- T1+T2 done: 9670949
+- T3+T4 done: 37d4b59
+- T5 done: aa68b70
+- T6 done: 4c54e43
+- T7 done: 368db3b
+- T8 done: a6f6a51
