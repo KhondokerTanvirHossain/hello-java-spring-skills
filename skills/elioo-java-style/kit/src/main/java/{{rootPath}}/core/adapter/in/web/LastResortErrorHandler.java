@@ -2,6 +2,7 @@ package {{root}}.core.adapter.in.web;
 
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebExceptionHandler;
 
@@ -34,8 +35,18 @@ public class LastResortErrorHandler implements WebExceptionHandler {
         }
         String path = exchange.getRequest().getPath().value();
         if (ex instanceof AppException appException) {
-            log.warn("Application error at {}: {} {}", path, appException.getHttpStatus(), appException.getErrorCode().name());
+            int status = appException.getHttpStatus();
+            if (status >= 500) {
+                log.error("Application error at {}: {} {}", path, status, appException.getErrorCode().name());
+            } else {
+                log.warn("Application error at {}: {} {}", path, status, appException.getErrorCode().name());
+            }
             return writer.respond(exchange, appException.getErrorCode());
+        }
+        if (ex instanceof ResponseStatusException statusException) {
+            int status = statusException.getStatusCode().value();
+            log.warn("Request refused at {}: {}", path, status);
+            return writer.respondStatus(exchange, status);
         }
         log.error("Unhandled error outside a handler at {}: {}", path, ex.getClass().getSimpleName(), ex);
         return writer.respond(exchange, ErrorCode.INTERNAL_ERROR);

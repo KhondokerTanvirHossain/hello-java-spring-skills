@@ -316,6 +316,153 @@ Lean: accept. Existing services stay on Boot 3 (D15), and every one that adopts 
 meets the same five changes.
 Guide section: 2
 
+## P20 Routes are denied by default; each role path segment has a role matcher
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `SecurityConfig` only says `.anyExchange().authenticated()`; `Caller.hasRole` is never called; `AUTH_FORBIDDEN` cannot occur; a patient token reaches `/doctor/` and `/admin/` routes.
+Today: any authenticated caller reaches every route; the `<role>` path segment is decoration.
+Change: deny by default; `pathMatchers("/api/*/*/doctor/**").hasRole("DOCTOR")` per role (from `elioo.security.roles`); a kit test that fails when a controller's role segment has no matcher; a violation fixture where a patient token calls a doctor route.
+Cost: one property per service listing its roles; the gateway's checks stay as a second layer.
+Lean: accept. Role checks are the one access decision that can be made centrally, and today none is made.
+Guide section: 6
+
+## P21 Owned records are read and written only through owner-scoped repository methods
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `GenericRepositoryCustom.findLiveById(UUID)` and `update(UUID, fields)` take no owner; ArchUnit points developers from `findById` to `findLiveById`, which has the same hole; `DynamicCriteriaBuilder` filters on any mapped column, the owner column included.
+Today: "someone else's record is 404" depends on each developer writing an owner-scoped query and its test.
+Change: owner-scoped base methods (`findLiveByIdAndOwner`, `updateOwned`); an ArchUnit rule that services and use cases do not call the bare-id methods; an allow-list of filterable fields per endpoint in `DynamicCriteriaBuilder`, the owner filter added by the service only; a violation fixture that reads another owner's record through `findLiveById`.
+Cost: a base-layer change every repository fragment follows; it overlaps `SafeRepository<E>`, so it is the first piece of that work.
+Lean: accept. It turns the most important rule for health data from a Convention into a check.
+Guide section: 9
+
+## P22 `restore(…)` is called only by the persistence adapter, and domain fields are final
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `{{Feature}}.restore(…)` is public and skips the rule; any service can call it; ArchUnit checks setter names and no-argument constructors, not `final` fields.
+Today: a service can build an invalid domain object through `restore`.
+Change: ArchUnit: only `..adapter.out.persistence..` (and its mappers) call a domain `restore`; every non-static field of a `..domain..` class is final.
+Cost: two rules and two violation fixtures.
+Lean: accept. It closes the one public way around "always valid".
+Guide section: 5
+
+## P23 `trust-gateway` refuses to start under a staging or production profile
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: in `trust-gateway` mode the app only logs a WARN; D4 meant it for demos and PoCs.
+Today: a production deploy with `SECURITY_MODE=trust-gateway` trusts a header anyone can send.
+Change: startup fails when the mode is `trust-gateway` and the active profiles include `staging` or `prod`.
+Cost: one check; a demo on a `prod` profile must change profile.
+Lean: accept. It makes D4's "demos only" true by construction.
+Guide section: 6
+
+## P24 An allow-list of exception types whose messages may be logged
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `MessageFreeThrowableConverter` also strips SQL grammar errors, detailed NullPointerException text, Liquibase validation failures and "connection refused host:port"; third-party code that puts a message into the log text itself is not covered either.
+Today: every stack trace is message-free (D17), which costs on-call time.
+Change: `elioo.logging.exception-messages.allowed`, a list of exception classes whose messages are kept; empty by default, so D17 holds unless a team adds types.
+Cost: one property; each type added is a judgement that its message never carries values.
+Lean: accept with the empty default; adding a type is the team's call, because D17 was the team's decision.
+Guide section: 7
+
+## P25 The guide is split into one file per section, with a one-page rules index
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: GUIDE.md grew from 100 KB to 137 KB (about 34k tokens); a new slice still reads 10 of 15 sections.
+Today: one large file, read in ranges.
+Change: `guide/00-…md` to `guide/14-…md` plus `RULES.md` (every rule, one line, with its section); SKILL.md reads the index first and only the sections a job needs.
+Cost: a mechanical split; the content check follows the files.
+Lean: accept. The context cost grows with every round.
+Guide section: 0
+
+## P26 Behaviour tests use held-out scenarios, several runs each, graded by a separate agent
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: one run per scenario, graded by the author; scenario 6 failed, SKILL.md changed, the same scenario was rerun until it passed.
+Today: a scenario can be passed by tuning the skill to it.
+Change: a set of held-out scenarios never used while changing the skill; every scenario run three times; a separate agent grades each run against the written criteria; an access-control scenario (another user's record, a patient token on a doctor route).
+Cost: about three times the agent runs per round.
+Lean: accept.
+Guide section: 11
+
+## P27 `decisions.md` is the one binding record of decisions
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: the decisions live in four places (the decision page, the spec's D-list, decisions.md, GUIDE.md) with two id series.
+Today: the spec of 2026-11-21 says it binds; decisions.md holds P entries and a D table.
+Change: decisions.md binds; the spec and both pages are views of it, regenerated or marked as snapshots.
+Cost: a note on the spec and the pages; no new tooling.
+Lean: accept.
+Guide section: 14
+
+## P28 Domain errors carry no HTTP status
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: the domain throws `AppException(ErrorCode)`, and `ErrorCode` carries an HTTP status, so the domain knows about HTTP.
+Today: one catalogue with statuses; the domain uses it.
+Change: a domain error type without a status, mapped to an `ErrorCode` at the edge.
+Cost: a second hierarchy and a mapping for every rule.
+Lean: reject. The status is a number on a catalogue entry, not a web type; the domain still imports nothing from Spring, and a second hierarchy costs more than it protects.
+Guide section: 8
+
+## P29 The clock ban also covers `Clock.system…()` and `new Date()`
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `no_clock_free_now` catches no-argument `now()` and `currentTimeMillis()`, not `Clock.systemUTC()` or `new Date()`; `Ids.newId()` reads the wall clock.
+Today: two ways round the ban remain.
+Change: ban `Clock.systemUTC()`, `Clock.systemDefaultZone()` and `new Date()` outside `ClockConfig`; keep `Ids.newId()` on the wall clock (a UUIDv7 is random anyway; tests assert its version, not its value).
+Cost: an extended rule and a fixture.
+Lean: accept the ban; reject making ids reproducible.
+Guide section: 5
+
+## P30 The token subject logged as `userId` must be an opaque id
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `userId` (every log line, `created_by`) is the token's subject; many issuers put an email or username there; in trust-gateway mode it is the header value; a pseudonymous id is still personal data under GDPR.
+Today: nothing checks what the subject looks like.
+Change: a Convention that the issuer's subject is an opaque id; optionally, a keyed hash of the subject in logs, if the applicable law or agreements require it.
+Cost: issuer configuration; the hash, if chosen, makes support look-ups need the key.
+Lean: accept the Convention now; decide the hash with the legal question D17 left open.
+Guide section: 7
+
+## P31 `restore(…)` takes the audit columns as one `AuditStamp`
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: behaviour scenario 7 run 2 (2026-11-24): a lab-result domain with "one field per column"
+through `restore(…)` hit Checkstyle's 13-parameter cap, and the run dropped two real columns to fit.
+Today: `restore` takes the five audit fields (`createdBy`, `createdAt`, `updatedBy`, `updatedAt`,
+`deletedAt`) as separate parameters.
+Change: a `record AuditStamp(String createdBy, Instant createdAt, String updatedBy, Instant updatedAt,
+Instant deletedAt)` in `core/base`; `restore(…)` and the domain take it as one parameter.
+Cost: one record and a change to every `restore`; the entity mapper builds the stamp.
+Lean: accept. Dropping real columns to fit a parameter limit is the wrong trade.
+Guide section: 5, 9
+
 ## Team review 2026-11-21
 
 The team of three reviewed the skill (their six issues, a second reviewer's critique, and a meeting
@@ -373,4 +520,4 @@ Defects fixed at once under D20, each with the test that failed on it first.
 - F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
   line). Test: `TraceIdsTest.replacesHostileInput`.
 
-## Next id: P20
+## Next id: P32

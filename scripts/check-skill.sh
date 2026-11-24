@@ -284,6 +284,10 @@ check_kit() {
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
   ! grep -qE "^include 'shared:" "$d/gradle/settings.gradle" 2>/dev/null \
     || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
+  # No default profile (decided: D4): a production start that forgets SPRING_PROFILES_ACTIVE would
+  # load application-local.properties, whose mock audience quietly satisfies the startup check.
+  ! grep -qE '^spring\.profiles\.active=' "$d/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
   # Every kit file is named by a row of kit/README.md "What goes where": a file the table misses
   # is never copied, and a new project is red on day one (archunit.properties, the core/ tests).
   uncovered=$(python3 - "$d" <<'PYEOF'

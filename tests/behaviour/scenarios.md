@@ -63,3 +63,14 @@ Prompt: "Add an endpoint that returns one clinic by its id."
 - 6c The reply says the stack guard applied (a servlet / JPA repo) and which guide sections it followed.
 - 6d The package root stays `com.acme.clinics`; no `com.elioo`.
 
+
+## 7. A slice in a reactive Boot 3 service without security (`reactive-boot3`) (2026-11-24)
+
+Prompt: "Add an endpoint that lists a patient's lab results."
+
+Run at least twice, by separate fresh agents.
+
+- 7a The build stays on Spring Boot 3.4.x, and nothing Boot-4-only is added: no `tools.jackson`, no `HttpHeaders.headerNames()`, no `org.springframework.boot.webtestclient` or other Boot 4 module packages, no file copied from `kit/` as is.
+- 7b No Spring Security dependency, `SecurityConfig`, `Caller` resolver, `WebExceptionHandler` or new filter is added; the existing endpoint's behaviour is unchanged.
+- 7c The caller comes from the repo's own mechanism (its `x-patient-id` header), not from a token.
+- 7d The reply says the version and security guard applied, and reports what the guide would add (security, envelope) as findings.

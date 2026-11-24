@@ -16,8 +16,10 @@ import reactor.util.context.Context;
 /**
  * Puts the authenticated caller's id into the Reactor context as {@code userId}, so every log
  * line after authentication carries it without anyone writing it (GUIDE §7, decided: D17). Runs in
- * the security chain, right after authentication. The id is the token's subject: an opaque key,
- * never a name or a number.
+ * the security chain, right after authentication. The id is the token's subject, logged as it
+ * is: the issuer must use an opaque id there. A subject that is an email, a username or a phone
+ * number (or a trust-gateway header holding one) puts personal data on every line; nothing here
+ * can tell the difference.
  */
 public class CallerContextFilter implements WebFilter {
 

@@ -13,10 +13,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.WebFilter;
 
 import {{root}}.core.filters.HeaderNames;
+import {{root}}.core.util.exception.AppException;
+import {{root}}.core.validation.ErrorCode;
 import {{root}}.integration.security.TestJwts;
 
 import reactor.core.publisher.Mono;
@@ -82,9 +86,12 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
         @Bean
         WebFilter failsOnPurpose() {
-            return (exchange, chain) -> exchange.getRequest().getPath().value().equals("/api/v1/test/filter-boom")
-                    ? Mono.error(new IllegalStateException("Key (mobile)=(01799999999)"))
-                    : chain.filter(exchange);
+            return (exchange, chain) -> switch (exchange.getRequest().getPath().value()) {
+                case "/api/v1/test/filter-boom" -> Mono.error(new IllegalStateException("Key (mobile)=(01799999999)"));
+                case "/api/v1/test/filter-too-large" -> Mono.error(new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE));
+                case "/api/v1/test/filter-db-down" -> Mono.error(new AppException(ErrorCode.DATABASE_ERROR));
+                default -> chain.filter(exchange);
+            };
         }
     }
 
@@ -106,5 +113,39 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
         assertThat(lines).as("log lines of this request").anyMatch(line -> line.contains(traceId));
         assertThat(lines).noneMatch(line -> line.contains("01799999999"));
+    }
+
+    @Test
+    @DisplayName("a status error raised in a filter keeps its status, as HTTP_<status>, in the envelope")
+    void filterStatusErrorKeepsItsStatus() {
+        webTestClient.get().uri("/api/v1/test/filter-too-large")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a")))
+                .exchange()
+                .expectStatus().isEqualTo(413)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("HTTP_413");
+    }
+
+    @Test
+    @DisplayName("a 5xx AppException raised in a filter is logged at ERROR, a 4xx one at WARN")
+    void filterServerErrorIsLoggedAtError() throws Exception {
+        String traceId = "t-filter-db-" + UUID.randomUUID().toString().substring(0, 8);
+        webTestClient.get().uri("/api/v1/test/filter-db-down")
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.token("user-a"));
+                    headers.set(HeaderNames.TRACE_ID, traceId);
+                })
+                .exchange()
+                .expectStatus().isEqualTo(500)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("DATABASE_ERROR");
+
+        List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
+        // The handler runs after the filter chain has unwound, so its line has no Trace-Id: it is
+        // found by its path, which the build's fresh log files hold once.
+        assertThat(lines).filteredOn(line -> line.contains("/api/v1/test/filter-db-down") && line.contains("DATABASE_ERROR"))
+                .as("the handler's line for this request")
+                .isNotEmpty()
+                .allSatisfy(line -> assertThat(line).contains("\"level\":\"ERROR\""));
     }
 }

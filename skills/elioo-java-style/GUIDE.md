@@ -52,11 +52,11 @@ Every rule in a `### Rules` list carries one badge:
 
 - **Enforced**: a build check fails when the rule is broken (Checkstyle, ArchUnit, Spotless,
   JaCoCo, a test) in the source repos today.
-- **Enforced (kit)**: enforced by a file in this skill's `kit/`. The kit is **unverified
-  until `elioo-java-template` exists**: it has not been compiled or run, so treat these as
-  Convention in any project that has not applied the kit and seen the check fail on a
-  deliberate violation.
-- **Convention**: checked in review, not by the build.
+- **Enforced (kit)**: enforced by a check or test that ships in this skill's `kit/`, proven by
+  `scripts/build-sample.sh` (and, for a rule, by a violation fixture that fails the build). In a
+  project that has not copied that kit file it is a Convention.
+- **Convention**: checked in review, not by the build. A rule whose only guard is a test the
+  developer must remember to write is a Convention, however important it is.
 
 A rule that came from an accepted proposal ends with `(accepted: P<n>)`; `decisions.md`
 has the evidence and the date.
@@ -1068,7 +1068,7 @@ timestamp is not a rule).
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
-- **Enforced** No `.block()` outside tests (Checkstyle).
+- **Enforced** No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
@@ -1255,7 +1255,7 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
 - **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`.
 - **Enforced (kit)** Every request except health, info and API docs needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
-- **Enforced** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions. (decided: D4)
+- **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). No build check fails when the test is missing. (decided: D4)
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
@@ -1433,7 +1433,7 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 |---|---|
 | `traceId`, `spanId` | Micrometer Tracing (Brave); the W3C `traceparent` header is read automatically |
 | `Trace-Id`, `Method`, `Uri` | `IWebFilter`, into the Reactor context |
-| `userId` | `CallerContextFilter`, right after authentication: the token's subject |
+| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
 
 `spring.reactor.context-propagation=auto` makes Reactor restore these around every signal on
 whichever thread runs it, and put the previous values back afterwards, so nothing leaks to the
@@ -1457,7 +1457,7 @@ Three appenders, all on the root logger:
 Logs go to these files **and** the console (decided: D13). A container's files vanish when it
 restarts, so `LOG_DIR` is a mounted volume (the kit's `docker-compose.yml`, §12); each rolling set
 is capped at `LOG_TOTAL_SIZE_CAP` (default `1GB`, `totalSizeCap`) so logs cannot fill the disk
-(accepted: P18). Every stack trace, in all three appenders, goes through
+(accepted: P18). The cap is per appender: `JsonFile` and `ErrorFile` together hold up to twice it. Every stack trace, in all three appenders, goes through
 `core/logging/MessageFreeThrowableConverter` (`%mfEx` in the patterns, `throwableConverter` in
 the JSON encoder): class names and frames for the exception, its causes and suppressed ones,
 never a message (decided: D17). The class, the line and the trace id find the cause.
@@ -1963,11 +1963,13 @@ Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
 - **Convention** Updates go by id through `update(id, fields)`, which resolves keys through the entity mapping and skips deleted rows; there is no `updateByFilter`. (accepted: P10)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
-- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest); each is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest).
+- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)`, audit columns and `deleted_at`.
 - **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
-- **Enforced (kit)** Audit columns are filled by Spring Data auditing from the caller and the `Clock`; the template's auditing test checks the stored values and that a row without them is refused. (decided: D11)
+- **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `update(id, fields)` stamps them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
-- **Enforced** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile; → domain goes only through `restore(…)` or `create(…)`. (decided: D9)
+- **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
+- **Convention** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter. (decided: D5, D9)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
@@ -2078,7 +2080,7 @@ Templates: `templates/resources/db/changelog/create-{{table-kebab}}-table.sql`,
 
 - **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include`.
 - **Convention** Never edit an applied changeset file; a fix is a new file.
-- **Enforced** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
+- **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
 - **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy. (decided: D12)
@@ -2438,13 +2440,15 @@ Kit: `kit/.github/workflows/ci-cd.yml`, `kit/Dockerfile`.
 - `application.properties` holds shared defaults; every secret, URL and credential comes
   from an environment variable (`${DB_PASSWORD}`); nothing secret is committed.
 - Profiles: `local`, `dev`, `staging`, `prod` (`application-<profile>.properties`), chosen
-  by `SPRING_PROFILES_ACTIVE`.
+  by `SPRING_PROFILES_ACTIVE` and nothing else: **no default profile**. A production start that
+  forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
+  audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
+  in the IDE run configuration; `docker-compose.yml` sets it for the app.
 - R2DBC for the app and JDBC for Liquibase, both from the environment.
 - Log levels per package from the environment (§7).
 
 ```properties
 spring.application.name=health-record
-spring.profiles.active=${SPRING_PROFILES_ACTIVE:local}
 spring.r2dbc.url=${DB_R2DBC_URL}
 spring.r2dbc.username=${DB_USERNAME}
 spring.r2dbc.password=${DB_PASSWORD}

@@ -51,6 +51,19 @@ or JPA (`spring-boot-starter-data-jpa`, `jakarta.persistence`), the repo is a se
 - report what the guide would change beyond the task (layout, envelope, security) as findings;
 - say in the reply that the stack guard applied, and which sections you followed.
 
+## Version and security guard
+
+The kit is Spring Boot 4 (Jackson 3, Boot 4 module packages) and brings a security chain
+(decided: D15: new services only). Check the Boot version and whether the repo has Spring
+Security before taking anything from `kit/` or a template that needs `Caller`:
+
+- **Boot 3, or no Spring Security:** never copy kit files. Write the guide's rules with the repo's
+  own Boot 3 APIs and its own identity mechanism (the header or principal it already uses).
+- Never add a security chain, a `Caller` resolver, an exception handler or a filter as a side
+  effect of a slice: on a service without security that turns every existing endpoint into a 401.
+- Report what the guide would add (security, the envelope, the kit's checks) as findings, and say
+  in the reply that this guard applied.
+
 ## Reading one section
 
 Never load the whole guide for a small task. Find the section, then read only its range:
@@ -140,8 +153,9 @@ a test that fails on the defect first, then the fix, then a line under "Fixed de
 
 ## Kit
 
-An existing repo with no `core/` gets only the kit pieces the new code needs, copied in and
-listed in your reply; one that has a `core/` keeps its own. Copy all of `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
+An existing repo keeps its own `core/`. One with no `core/` gets only the kit pieces the new code
+needs, copied in and listed in your reply, and only when it is on Spring Boot 4 with Spring
+Security already in place (see the version and security guard); otherwise none. Copy all of `kit/` only when creating a new project, replacing `{{root}}`, `{{rootPath}}`,
 `{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`. Never copy it over an existing
 repo's build or `core/`. The kit and templates are proven by `scripts/build-sample.sh` in the
 skill's repo (Spring Boot 4.1.3, Gradle 9.9.2); still run `./gradlew build` before calling

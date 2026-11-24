@@ -47,10 +47,28 @@ public class SecurityErrorWriter {
     /** Writes the envelope only: for a caller that has logged the error itself. */
     public Mono<Void> respond(ServerWebExchange exchange, ErrorCode errorCode) {
         String path = exchange.getRequest().getPath().value();
-        ProblemDetail problem = ProblemDetail.of(errorCode, null, path, problemBaseUri, Instant.now(clock));
+        return send(exchange, errorCode.getHttpStatus(),
+            ProblemDetail.of(errorCode, null, path, problemBaseUri, Instant.now(clock)));
+    }
+
+    /** Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1). */
+    public Mono<Void> respondStatus(ServerWebExchange exchange, int status) {
+        HttpStatus httpStatus = HttpStatus.valueOf(status);
+        ProblemDetail problem = ProblemDetail.builder()
+            .type(problemBaseUri + "http-" + status)
+            .title(httpStatus.getReasonPhrase())
+            .status(status)
+            .instance(exchange.getRequest().getPath().value())
+            .code("HTTP_" + status)
+            .timestamp(Instant.now(clock))
+            .build();
+        return send(exchange, status, problem);
+    }
+
+    private Mono<Void> send(ServerWebExchange exchange, int status, ProblemDetail problem) {
         byte[] body = jsonMapper.writeValueAsBytes(ApiResponse.error(problem));
         ServerHttpResponse response = exchange.getResponse();
-        response.setStatusCode(HttpStatus.valueOf(errorCode.getHttpStatus()));
+        response.setStatusCode(HttpStatus.valueOf(status));
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
