@@ -1,16 +1,19 @@
 package {{root}};
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noConstructors;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.Set;
 
 import org.springframework.data.repository.Repository;
@@ -98,11 +101,13 @@ class ArchitectureTest {
     /**
      * Time comes from the injected {@code Clock} (GUIDE §5): a service that reads the wall clock
      * itself cannot be tested at a time boundary. {@code core.response} is exempt: the envelope's
-     * display timestamp is not a rule.
+     * display timestamp is not a rule. {@code core.config} builds the one Clock bean. A system Clock
+     * built in place and {@code new Date()} are the same thing by other means (accepted: P29);
+     * {@code Ids.newId()} reads the wall clock for UUIDv7 on purpose (P29: ids stay as they are).
      */
     @ArchTest
     static final ArchRule no_clock_free_now =
-            noClasses().that().resideOutsideOfPackage("{{root}}.core.response..")
+            noClasses().that().resideOutsideOfPackages("{{root}}.core.response..", "{{root}}.core.config..")
                     .should().callMethod(Instant.class, "now")
                     .orShould().callMethod(LocalDateTime.class, "now")
                     .orShould().callMethod(LocalDate.class, "now")
@@ -110,7 +115,10 @@ class ArchitectureTest {
                     .orShould().callMethod(OffsetDateTime.class, "now")
                     .orShould().callMethod(ZonedDateTime.class, "now")
                     .orShould().callMethod(System.class, "currentTimeMillis")
-                    .because("time comes from the injected Clock (decided: D2, accepted: P16)");
+                    .orShould().callMethod(Clock.class, "systemUTC")
+                    .orShould().callMethod(Clock.class, "systemDefaultZone")
+                    .orShould().callConstructor(Date.class)
+                    .because("time comes from the injected Clock (decided: D2, accepted: P16, P29)");
 
     /** Always valid (decided: D5, D6): nothing can change a domain object after its rules ran. */
     @ArchTest
@@ -127,6 +135,30 @@ class ArchitectureTest {
                     .and().arePublic()
                     .should().haveRawParameterTypes(new Class<?>[0])
                     .because("a domain object is built through a validating factory (decided: D5)");
+
+    /**
+     * restore(…) rebuilds a stored row without running the rule (GUIDE §5). Only the persistence
+     * adapter, which reads rows, may call it; anywhere else it is a way around create(…) (accepted: P22).
+     */
+    @ArchTest
+    static final ArchRule domain_restore_only_from_persistence =
+            noClasses().that().resideOutsideOfPackage("..adapter.out.persistence..")
+                    .should().callMethodWhere(new DescribedPredicate<JavaMethodCall>("a domain restore(..)") {
+                        @Override
+                        public boolean test(JavaMethodCall call) {
+                            return "restore".equals(call.getTarget().getName())
+                                    && call.getTargetOwner().getPackageName().contains(".domain");
+                        }
+                    })
+                    .because("restore(..) skips the rule; only the persistence adapter rebuilds stored rows (accepted: P22)");
+
+    /** Always valid (decided: D5, accepted: P22): a domain field cannot change after the rule ran. */
+    @ArchTest
+    static final ArchRule domain_fields_are_final =
+            fields().that().areDeclaredInClassesThat().resideInAPackage("..domain..")
+                    .and().areNotStatic()
+                    .should().beFinal()
+                    .because("a change returns a new object through the rule, never edits this one (accepted: P22)");
 
     @ArchTest
     static final ArchRule dtos_are_records =

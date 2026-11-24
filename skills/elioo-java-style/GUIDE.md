@@ -975,6 +975,7 @@ public final class VitalSign implements BaseDomain {
         return new VitalSign(null, patientId, type, value, …);
     }
 
+    /** A stored row, rebuilt by the persistence adapter: no rule check (the row passed it when written). */
     public static VitalSign restore(UUID id, UUID patientId, VitalSignType type, BigDecimal value, …) { … }
 
     @Override
@@ -991,11 +992,22 @@ Lombok annotations leave no trace in bytecode, so the build checks their **effec
 |---|---|---|
 | `domain_has_no_public_setters` | ArchUnit | a setter from any source: Lombok, hand-written, generated |
 | `domain_has_no_public_no_arg_constructor` | ArchUnit | a half-built object |
+| `domain_fields_are_final` | ArchUnit | a field that could change after the rule ran |
+| `domain_restore_only_from_persistence` | ArchUnit | `restore(…)` called anywhere but the persistence adapter: a way around the rule |
 | `dtos_are_records` | ArchUnit | a DTO in `port/in/dto` that is not a record |
 | `checkstyleDomain` (`config/checkstyle/domain-checkstyle.xml`) | Checkstyle on `domain/` and `dto/` | the `@Data`, `@Setter` or `@NoArgsConstructor` import itself |
 
 A record also prints every component in `toString()`. A record that holds personal data is
 logged by its id, never whole.
+
+**`create` and `restore`.** `create(…)` is for new data: it applies the rule and makes a new id.
+`restore(…)` is for a row read back from the database: it keeps the stored id and audit fields
+and does not re-check the rule, because the row passed it when it was written, and a rule made
+stricter later must not stop old rows from loading. `restore` has to be `public` (the mapper is in
+another package), so ArchUnit allows its callers only in `..adapter.out.persistence..` (accepted:
+P22). A domain method that changes something returns a new object through the rule; fields are
+`final`. `restore` keeps one parameter per column, the five audit fields included (P31 rejected):
+a table too wide for the 13-parameter cap is reported, never fitted by dropping a column.
 
 **How rich is the domain?** (decided: D6)
 
@@ -1054,8 +1066,11 @@ service = new VitalSignService(patientUseCase, vitalSignPersistencePort,
 
 `ArchitectureTest.no_clock_free_now` fails the build on the no-argument `now()` of `Instant`,
 `LocalDateTime`, `LocalDate`, `LocalTime`, `OffsetDateTime` or `ZonedDateTime`, and on
-`System.currentTimeMillis()`, anywhere outside `core.response` (the envelope's display
-timestamp is not a rule).
+`System.currentTimeMillis()`, and on `Clock.systemUTC()`, `Clock.systemDefaultZone()` and
+`new Date()` (accepted: P29), anywhere outside `core.response` (the envelope's display timestamp
+is not a rule) and `core.config` (which builds the one `Clock` bean). `Ids.newId()` reads the wall
+clock for its UUIDv7 on purpose: 74 of its bits are random, so a test asserts its version and
+order, never its value.
 
 ### Rules
 
@@ -1064,6 +1079,8 @@ timestamp is not a rule).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
 - **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
 - **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
+- **Enforced** Every non-static domain field is `final` (`domain_fields_are_final`). (accepted: P22)
+- **Enforced** Only `..adapter.out.persistence..` calls a domain `restore(…)` (`domain_restore_only_from_persistence`). (accepted: P22)
 - **Enforced** DTOs in `port/in/dto` are records (`dtos_are_records`). (decided: D5)
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
@@ -1075,7 +1092,7 @@ timestamp is not a rule).
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
 - **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
 - **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
-- **Enforced** No no-argument `now()` and no `System.currentTimeMillis()` outside `core.response`; time comes from the injected `Clock` (`ArchitectureTest.no_clock_free_now`). (decided: D2, accepted: P16)
+- **Enforced** No no-argument `now()`, `System.currentTimeMillis()`, `Clock.systemUTC()`, `Clock.systemDefaultZone()` or `new Date()` outside `core.response` and `core.config`; time comes from the injected `Clock` (`ArchitectureTest.no_clock_free_now`). (decided: D2, accepted: P16, P29)
 - **Convention** Ids are `UUID` in Java.
 
 ## 6. Inbound: controllers and functional repos
@@ -1974,7 +1991,7 @@ Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
 - **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `update(id, fields)` stamps them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
-- **Convention** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter. (decided: D5, D9)
+- **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
