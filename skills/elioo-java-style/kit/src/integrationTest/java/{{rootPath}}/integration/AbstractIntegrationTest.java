@@ -2,6 +2,9 @@ package {{root}}.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +12,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -52,6 +57,20 @@ public abstract class AbstractIntegrationTest {
     @Autowired
     protected DatabaseClient databaseClient;
 
+    /** Roles only the kit's own security tests use; never a service's real role. */
+    public static final List<String> KIT_TEST_ROLES = List.of("kit-a", "kit-b");
+
+    /** The service's own roles, as {@code application.properties} lists them. */
+    public static List<String> serviceRoles() {
+        try {
+            String roles = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"))
+                    .getProperty("elioo.security.roles", "");
+            return Arrays.stream(roles.split(",")).map(String::strip).filter(role -> !role.isEmpty()).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", () -> String.format("r2dbc:postgresql://%s:%d/%s",
@@ -63,8 +82,9 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.liquibase.password", POSTGRES::getPassword);
         registry.add("management.tracing.enabled", () -> "false");
         registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestJwts.AUDIENCE);
-        // The kit's own tests use the patient and doctor roles; the service's own role stays configured.
-        registry.add("elioo.security.roles", () -> "{{role}},patient,doctor");
+        // The service's own roles, from application.properties, plus two roles only the kit's own
+        // tests use: a slice route under a role the service forgot to list still fails to start here.
+        registry.add("elioo.security.roles", () -> String.join(",", serviceRoles()) + "," + String.join(",", KIT_TEST_ROLES));
     }
 
     /**

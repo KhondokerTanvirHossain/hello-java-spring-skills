@@ -18,7 +18,7 @@ class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
     void headerIsTheCaller() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
                 .header("x-identity", "user-a")
-                .header("x-roles", "PATIENT")
+                .header("x-roles", "KIT-A")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -38,12 +38,12 @@ class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
     void rolesHeaderIsChecked() {
         webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
                 .header("x-identity", "user-a")
-                .header("x-roles", "PATIENT")
+                .header("x-roles", "KIT-A")
                 .exchange()
                 .expectStatus().isForbidden();
         webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
                 .header("x-identity", "user-a")
-                .header("x-roles", "PATIENT, DOCTOR")
+                .header("x-roles", "KIT-A, KIT-B")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()

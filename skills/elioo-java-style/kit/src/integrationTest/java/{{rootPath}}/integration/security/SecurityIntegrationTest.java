@@ -56,12 +56,12 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a valid token reaches the endpoint as its subject, with its roles")
     void validTokenReachesTheEndpoint() {
         webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-B")))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.userId").isEqualTo("user-a")
-                .jsonPath("$.roles[0]").isEqualTo("DOCTOR");
+                .jsonPath("$.roles[0]").isEqualTo("KIT-B");
     }
 
     @Test
@@ -84,10 +84,10 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("a patient token on a doctor route is 403 AUTH_FORBIDDEN in the envelope (accepted: P20)")
+    @DisplayName("a token for one role on another role's route is 403 AUTH_FORBIDDEN in the envelope (accepted: P20)")
     void anotherRolesRouteIs403() {
         webTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
                 .exchange()
                 .expectStatus().isForbidden()
                 .expectBody()
@@ -108,7 +108,7 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a path whose role segment is no configured role is 403, even with a valid token (deny by default)")
     void unknownRoleSegmentIs403() {
         webTestClient.get().uri("/api/v1/test/nurse/whoami")
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT", "DOCTOR")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A", "KIT-B")))
                 .exchange()
                 .expectStatus().isForbidden();
     }

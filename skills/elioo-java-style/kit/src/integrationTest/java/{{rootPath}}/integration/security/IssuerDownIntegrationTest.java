@@ -32,7 +32,7 @@ class IssuerDownIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("an API call is 503 DOWNSTREAM_UNAVAILABLE in the envelope, not 500, while the issuer is down")
     void apiCallIsRefused() {
         webTestClient.get().uri(WhoAmIRoute.PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "PATIENT")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
                 .exchange()
                 .expectStatus().isEqualTo(503)
                 .expectBody()

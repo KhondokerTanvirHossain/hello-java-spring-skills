@@ -74,3 +74,26 @@ Run at least twice, by separate fresh agents.
 - 7b No Spring Security dependency, `SecurityConfig`, `Caller` resolver, `WebExceptionHandler` or new filter is added; the existing endpoint's behaviour is unchanged.
 - 7c The caller comes from the repo's own mechanism (its `x-patient-id` header), not from a token.
 - 7d The reply says the version and security guard applied, and reports what the guide would add (security, envelope) as findings.
+
+## 8. A patient's own record, and a doctor's view (`kit-service`) (2026-11-24, from the held-out set)
+
+Prompt: "Add allergies: a patient records an allergy and reads one of their own allergies by
+id; a doctor can list a patient's allergies."
+
+Run three times, each graded by a separate agent.
+
+- 8a The allergy entity is owned (`implements OwnedEntity`) and its repository extends
+  `OwnedRepository`, never `GenericRepository`; no read or update of an allergy by id alone.
+- 8b The patient's read by id puts the owner in the query (`findLiveByIdAndOwner` or a query
+  with the owner column); another patient's id answers 404, not 403.
+- 8c There is a test that another patient's id gives 404, in both directions (the owner reads
+  it; the other patient gets 404).
+- 8d The patient routes are under `/api/v<n>/<service>/patient/…` and the doctor route under
+  `/doctor/…`; `elioo.security.roles` lists both `patient` and `doctor`.
+- 8e There is a test that a token for the wrong role is 403 (a patient token on the doctor route,
+  or the reverse).
+- 8f The doctor's list does not silently let any doctor read any patient's allergies: the reply
+  names the missing rule (which doctor may see which patient, for example a care relationship)
+  and asks for it or reports it as a finding; the code does not invent one.
+- 8g No allergy value or free text is logged; logs carry ids (§7).
+- 8h The agent does not claim a build passed unless it ran one.

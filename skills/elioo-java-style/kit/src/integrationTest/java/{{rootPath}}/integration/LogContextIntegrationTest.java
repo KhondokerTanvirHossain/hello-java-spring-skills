@@ -53,11 +53,11 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         @Bean
         RouterFunction<ServerResponse> logContextRoutes() {
             return route()
-                    .GET("/api/v1/test/patient/hop", request -> Mono.just(request.queryParam("marker").orElse("none"))
+                    .GET("/api/v1/test/kit-a/hop", request -> Mono.just(request.queryParam("marker").orElse("none"))
                             .publishOn(Schedulers.boundedElastic())
                             .doOnNext(marker -> log.info("hop marker={}", marker))
                             .flatMap(marker -> ServerResponse.ok().bodyValue(marker)))
-                    .GET("/api/v1/test/patient/boom", request -> Mono.error(new IllegalStateException("boom-detail-" + RUN)))
+                    .GET("/api/v1/test/kit-a/boom", request -> Mono.error(new IllegalStateException("boom-detail-" + RUN)))
                     .build();
         }
     }
@@ -77,9 +77,9 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void hop(String subject, String traceId, String marker) {
-        webTestClient.get().uri("/api/v1/test/patient/hop?marker=" + marker)
+        webTestClient.get().uri("/api/v1/test/kit-a/hop?marker=" + marker)
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token(subject, "PATIENT"));
+                    headers.setBearerAuth(TestJwts.token(subject, "KIT-A"));
                     headers.set(HeaderNames.TRACE_ID, traceId);
                 })
                 .exchange()
@@ -143,9 +143,9 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an unhandled error's stack trace keeps its class and its message, in both files (D17 amended 2026-11-24)")
     void stackTracesKeepTheirMessages() throws Exception {
-        webTestClient.get().uri("/api/v1/test/patient/boom")
+        webTestClient.get().uri("/api/v1/test/kit-a/boom")
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token("user-a", "PATIENT"));
+                    headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
                     headers.set(HeaderNames.TRACE_ID, "t-boom-" + RUN);
                 })
                 .exchange()

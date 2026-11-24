@@ -534,6 +534,13 @@ Defects fixed at once under D20, each with the test that failed on it first.
 - F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
   line). Test: `TraceIdsTest.replacesHostileInput`.
 
+- F9 2026-11-24: the kit's integration tests replaced `elioo.security.roles` with
+  `{{role}},patient,doctor`, so a slice route under `doctor` passed its tests even when
+  `application.properties` did not list `doctor` (found by held-out runs 1 and 3 of H1). The tests
+  now keep the service's own roles and add only `kit-a`, `kit-b`. Test:
+  `RouteRoleCheckIntegrationTest.testRolesDoNotMaskTheServiceRoles`, red before the rename
+  ("not to contain [patient] but found [patient]").
+
 ## Amendments
 
 - D17, 2026-11-24 (Tanvir, on P24): "Developers must see everything except PII. No exception can
@@ -543,4 +550,22 @@ Defects fixed at once under D20, each with the test that failed on it first.
   value must appear); a constraint violation is still logged by constraint name and ids (P17),
   which shows everything but the value; API errors still carry no exception message.
 
-## Next id: P32
+## P32 Values that classify a patient's health are not logged, enums included
+
+Status: proposed
+Decided: -
+Proposed: 2026-11-24
+Evidence: held-out scenario H1 (2026-11-24), runs 1 and 2 logged an allergy's `category` and
+`severity` at INFO and WARN beside `patientId` ("patient X has a SEVERE DRUG allergy"); the
+separate graders failed them on "no clinical value in a log line". The agents copied the
+template, whose service logs `type={}` (the vital sign's type) at INFO with the patient id.
+Today: §7 bans "clinical values and free text" but does not say whether an enum that classifies
+a patient's health (severity, category, diagnosis type) is one; the template suggests it is not.
+Change: §7 says any field of a health record other than its ids is a value, enums included; the
+templates log ids and error codes only (the `type=` goes from the service's log lines).
+Cost: less context in INFO lines; support finds the type through the id.
+Lean: accept. "Patient X has a severe drug allergy" next to an id is health data about a person,
+whether the field is free text or an enum.
+Guide section: 7
+
+## Next id: P33

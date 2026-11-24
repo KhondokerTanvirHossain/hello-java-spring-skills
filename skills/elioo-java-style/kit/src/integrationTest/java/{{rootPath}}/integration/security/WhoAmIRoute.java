@@ -18,10 +18,10 @@ import reactor.core.publisher.Mono;
 @TestConfiguration
 public class WhoAmIRoute {
 
-    /** A route for the patient role. */
-    public static final String PATH = "/api/v1/test/patient/whoami";
-    /** A route for the doctor role. */
-    public static final String DOCTOR_PATH = "/api/v1/test/doctor/whoami";
+    /** A route for the kit-test role kit-a (never a real service role). */
+    public static final String PATH = "/api/v1/test/kit-a/whoami";
+    /** A route for the kit-test role kit-b. */
+    public static final String DOCTOR_PATH = "/api/v1/test/kit-b/whoami";
     /** A public route: no token needed (accepted: P20). */
     public static final String PUBLIC_PATH = "/api/v1/test/public/ping";
 
