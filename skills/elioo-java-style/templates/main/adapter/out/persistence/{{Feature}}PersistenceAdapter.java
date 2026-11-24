@@ -59,7 +59,7 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
 
     @Override
     public Mono<{{Feature}}> findLiveByIdAnd{{Owner}}Id(UUID id, UUID {{ownerCamel}}Id) {
-        return repository.findLiveByIdAnd{{Owner}}Id(id, {{ownerCamel}}Id)
+        return repository.findLiveByIdAndOwner(id, {{ownerCamel}}Id)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("{{Feature}} read: id={}, found={}", id, found != null))
                 .doOnError(e -> log.error("{{Feature}} read failed: id={}", id, e))

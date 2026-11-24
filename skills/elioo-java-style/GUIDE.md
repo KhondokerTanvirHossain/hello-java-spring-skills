@@ -758,7 +758,8 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── adapter/in/web/GlobalExceptionHandler.java
 │   │   ├── base/                        BaseDomain, BaseEntity, GenericRepository,
 │   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
-│   │   │                                DynamicCriteriaBuilder
+│   │   │                                OwnedEntity, OwnedRepository, OwnedRepositoryCustom,
+│   │   │                                OwnedRepositoryCustomImpl, DynamicCriteriaBuilder
 │   │   ├── config/                      ClockConfig, AuditingConfig, LoggingConfig, WebClientConfig,
 │   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
 │   │   ├── filters/                     IWebFilter, TraceIds, RequestLogProperties, MDCKeys, HeaderNames
@@ -819,7 +820,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 | Folder / file | What goes there | Never there |
 |---|---|---|
 | `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
-| `core/base/` | `BaseDomain`, `BaseEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `DynamicCriteriaBuilder` (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
+| `core/base/` | `BaseDomain`, `BaseEntity`, `OwnedEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `OwnedRepository`, `OwnedRepositoryCustom`, `OwnedRepositoryCustomImpl` (the same, always with the owner); `DynamicCriteriaBuilder` with an allow-list (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
 | `core/config/` | Spring wiring: `ClockConfig` (the one `Clock`, §5), `AuditingConfig` (§9), `LoggingConfig` (§7), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
 | `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
 | `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
@@ -846,11 +847,11 @@ One package per feature, hexagonal inside. Each file's template is under
 | `application/port/out/*ClientPort.java` | What the slice needs from another service, in domain types | |
 | `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, builds through the domain factory, calls the ports, logs every stage (§7) | Orchestrates; the rule's `if` lives in the domain (decided: D6). Never imports an adapter or a web type (decided: D7) |
 | `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
-| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `findLiveByIdAndPatientId(id, patientId)` |
+| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `repository.findLiveByIdAndOwner(id, patientId)` |
 | `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `BaseEntity` (`Persistable<UUID>`), audited columns, `deleted_at` (§9) | `isNew()` without side effects |
-| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `GenericRepository` plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `OwnedRepository` (an owned entity) or `GenericRepository` (no owner) plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` and the owner |
 | `adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `application/mapper/{{Feature}}ResponseMapper.java` | MapStruct mappers (§9) | → domain only through `restore(…)`/`create(…)` |
-| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends BaseRepositoryCustomImpl`; the exact `{Name}Impl` name is required or the context does not start | |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
 
@@ -909,7 +910,7 @@ The suffix of a class decides its package; the package says what it is.
 | `*PersistenceAdapter` | `adapter/out/persistence` | Implements the port; maps entity ↔ domain; wraps database errors in `AppException(DATABASE_ERROR)` |
 | `*ClientAdapter` | `adapter/out/api` | Outbound HTTP; `WebClient` in `client/`, wire DTOs in `dto/` |
 | `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<UUID>`, `isNew()` = `createdAt == null` |
-| `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `GenericRepository` plus a fragment named exactly `{Name}Impl` |
+| `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `OwnedRepository` or `GenericRepository` plus a fragment named exactly `{Name}Impl` |
 | `*Router` / `*Handler` | `adapter/in/router` / `adapter/in/handler` | Functional repos only (§6) |
 | `*EntityMapper` | `adapter/out/persistence/mapper` | MapStruct interface: domain → entity, and entity → domain through `restore(…)` (§9) |
 | `*ResponseMapper` | `application/mapper` | MapStruct interface: domain → response DTO (§9) |
@@ -1189,8 +1190,9 @@ Three questions, all answered in every service (decided: D4, accepted: P20):
    most important check for health data. It is the service's job, on every read and write:
    - identity comes from the token, never from the path or body for one's own data
      (`/patients/me/profile`, not `/patients/{userId}/profile`);
-   - every query that serves a caller includes the owner (`findLiveByIdAndPatientId(id,
-     patientId)`), instead of fetching first and checking after;
+   - every query that serves a caller includes the owner (`findLiveByIdAndOwner(id,
+     patientId)`), instead of fetching first and checking after; an owned entity's repository
+     has no way to read or update by id alone (§9, accepted: P21);
    - someone else's record answers **404, not 403**, so its existence is not revealed;
    - every endpoint that takes an id has a test "another user's id gives 404", in both
      directions (the template's `otherCallerGets404ForTheSameId` and `ownerReadsOwnRecord`).
@@ -1291,7 +1293,7 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
 - **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
-- **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). No build check fails when the test is missing. (decided: D4)
+- **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). The owner in the query is enforced (§9, P21); answering 404 rather than 403 is not. (decided: D4)
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
@@ -1727,10 +1729,11 @@ only from `adapter/out/persistence`.
 
 | Piece | Rule | Why |
 |---|---|---|
-| `GenericRepository<E>` + `{Name}Impl extends BaseRepositoryCustomImpl<E>` | Always, for every repository | Reads, counts and paging are scoped to live rows in one place |
-| `selectByCriteria` / `countByCriteria` / `findLiveById` | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
-| `update(id, fields)` | Partial updates by id | Every key is resolved through the entity mapping; unknown keys are rejected; deleted rows are not touched |
-| `DynamicCriteriaBuilder` | Filters that come from a request | Rejects field names the entity does not declare |
+| `OwnedRepository<E>` + `{Name}Impl extends OwnedRepositoryCustomImpl<E>` | Every entity whose rows belong to someone (`implements OwnedEntity`) | Every read and write names the owner; there is no `findLiveById(id)` or `update(id, …)` to reach another owner's row (accepted: P21) |
+| `GenericRepository<E>` + `{Name}Impl extends BaseRepositoryCustomImpl<E>` | Entities with no owner (reference data, the owner table itself) | Reads, counts and paging are scoped to live rows in one place |
+| `findLiveByIdAndOwner` / `selectOwnedByCriteria` / `countOwnedByCriteria` (owned); `selectByCriteria` / `countByCriteria` / `findLiveById` (not owned) | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
+| `updateOwned(id, ownerId, fields)` / `update(id, fields)` | Partial updates | Every key is resolved through the entity mapping; unknown keys, audit columns and the owner column are rejected; deleted rows are not touched |
+| `DynamicCriteriaBuilder` | Filters that come from a request | Takes the endpoint's allow-list of keys; rejects any other key, the owner column included (accepted: P21) |
 | A narrow, slice-specific port + hand-written adapter | Always | The port says what the slice does, nothing more |
 | `BasePersistenceAdapter` / `BasePersistencePort` | Not in the kit. In an existing repo that has them: only for plain lookup tables | They expose a dozen operations, and their id lookup returned deleted rows |
 | `BaseService` / `BaseUseCase` / `BaseController` | Never in a new slice | Business rules hidden in inherited hooks; generic endpoints with no authorisation |
@@ -1740,7 +1743,24 @@ only from `adapter/out/persistence`.
 Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer:
 
 ```java
-// core/base/GenericRepository.java: no findById, no findAll, no deleteById in the API
+// core/base/OwnedRepository.java: every read and write with its owner (accepted: P21)
+@NoRepositoryBean
+public interface OwnedRepository<T extends OwnedEntity>
+        extends Repository<T, UUID>, OwnedRepositoryCustom<T> {
+
+    <S extends T> Mono<S> save(S entity);
+}
+
+// core/base/OwnedRepositoryCustom.java
+public interface OwnedRepositoryCustom<T extends OwnedEntity> {
+    Mono<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
+    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
+    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
+}
+
+// core/base/GenericRepository.java (entities with no owner): no findById, no findAll, no deleteById
 @NoRepositoryBean
 public interface GenericRepository<T extends BaseEntity>
         extends Repository<T, UUID>, GenericRepositoryCustom<T> {
@@ -1761,7 +1781,14 @@ public interface GenericRepositoryCustom<T> {
 `GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
 the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
 extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
-Deleting is soft: `update(id, Map.of("deletedAt", Instant.now(clock)))`; `update` stamps `updated_at` and `updated_by` itself.
+Deleting is soft: `updateOwned(id, ownerId, Map.of("deletedAt", Instant.now(clock)))` (or `update(id, …)`
+for an entity with no owner); both stamp `updated_at` and `updated_by` themselves.
+
+An owned entity on `GenericRepository` would bring back `findLiveById(id)` and `update(id, …)`;
+`ArchitectureTest.owned_entities_use_owned_repositories` fails the build when a repository extends
+`GenericRepository` for an `OwnedEntity` (violation fixture `owned_entities_use_owned_repositories`).
+The owner is the slice's owning id (`patientId`); the fragment names that property and a wrong
+name fails at startup.
 
 ### Ids
 
@@ -1816,15 +1843,15 @@ public class VitalSignEntity implements BaseEntity {
 }
 ```
 
-Auditing covers `save` through a repository. `GenericRepository.update(id, fields)` goes around
-Spring Data's auditing, so it stamps the `@LastModifiedDate` and `@LastModifiedBy` columns itself
+Auditing covers `save` through a repository. `updateOwned(…)` and `update(id, fields)` go around
+Spring Data's auditing, so they stamp the `@LastModifiedDate` and `@LastModifiedBy` columns itself
 from the same `Clock` and caller, and refuses an audit column as a field. A hand-written SQL
 insert that skips the columns fails, because they are NOT NULL with no default; a hand-written
 SQL update must set `updated_at` and `updated_by` itself. (decided: D11)
 
 ### Repository
 
-`{{Feature}}R2dbcRepository extends GenericRepository<{{Feature}}Entity>` plus the queries
+`{{Feature}}R2dbcRepository extends OwnedRepository<{{Feature}}Entity>` plus the queries
 criteria cannot express. Every hand-written query filters `deleted_at IS NULL`, names the
 schema, and takes the owner when it serves a caller. No logging in a repository interface.
 
@@ -1834,7 +1861,7 @@ fails the build on a call to them outside `core.base` (a repository that still e
 `R2dbcRepository` is caught too). Use `findLiveById` and `selectByCriteria`. (accepted: P14)
 
 ```java
-public interface VitalSignR2dbcRepository extends GenericRepository<VitalSignEntity> {
+public interface VitalSignR2dbcRepository extends OwnedRepository<VitalSignEntity> {
 
     @Query("""
             SELECT * FROM health_record.vital_sign
@@ -1853,11 +1880,11 @@ one fails context startup:
 
 ```java
 @Repository
-public class VitalSignR2dbcRepositoryImpl extends BaseRepositoryCustomImpl<VitalSignEntity> {
+public class VitalSignR2dbcRepositoryImpl extends OwnedRepositoryCustomImpl<VitalSignEntity> {
 
     public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate, DateTimeProvider dateTimeProvider,
                                         ReactiveAuditorAware<String> auditor) {
-        super(entityTemplate, VitalSignEntity.class, dateTimeProvider, auditor);
+        super(entityTemplate, VitalSignEntity.class, "patientId", dateTimeProvider, auditor);
     }
 }
 ```
@@ -1865,8 +1892,10 @@ public class VitalSignR2dbcRepositoryImpl extends BaseRepositoryCustomImpl<Vital
 A filtered, paged read from request parameters:
 
 ```java
-Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTemplate, VitalSignEntity.class, filters);
-return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by("measuredAt").descending()));
+Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTemplate, VitalSignEntity.class, filters,
+        Set.of("type", "measuredAt"));               // this endpoint's filters; never the owner
+return repository.selectOwnedByCriteria(patient.id(), criteria,
+        PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
 
 ### Port and adapter
@@ -1875,7 +1904,7 @@ return repository.selectByCriteria(criteria, PageRequest.of(page, size, Sort.by(
   the slice needs, named for what they do (`create`, `findLiveByPatientIdAndType`), in
   domain types.
 - Every read that serves a caller takes the owner and puts it in the query
-  (`findLiveByIdAndPatientId(id, patientId)`): another owner's id reads as empty, and the
+  (`findLiveByIdAndOwner(id, patientId)`): another owner's id reads as empty, and the
   service answers `*_NOT_FOUND`, never 403, so a record's existence is not revealed.
 - The adapter implements it, maps through its `*EntityMapper` (MapStruct writes domain →
   entity; entity → domain is a `default` method calling the domain's `restore(…)`), and turns
@@ -1998,16 +2027,19 @@ Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
 
 ### Rules
 
-- **Convention** Every repository is `GenericRepository<E>` plus a fragment named exactly `{Name}Impl` extending `BaseRepositoryCustomImpl<E>`.
+- **Convention** Every repository is `OwnedRepository<E>` (rows that belong to someone) or `GenericRepository<E>` (no owner), plus a fragment named exactly `{Name}Impl` extending `OwnedRepositoryCustomImpl<E>` or `BaseRepositoryCustomImpl<E>`.
+- **Enforced** An `OwnedEntity`'s repository is never a `GenericRepository`, so no owned row is read or updated by id alone (`ArchitectureTest.owned_entities_use_owned_repositories`). (accepted: P21)
+- **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
+- **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
 - **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
-- **Convention** Updates go by id through `update(id, fields)`, which resolves keys through the entity mapping and skips deleted rows; there is no `updateByFilter`. (accepted: P10)
+- **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
 - **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest).
 - **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)`, audit columns and `deleted_at`.
 - **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
-- **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `update(id, fields)` stamps them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
+- **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `updateOwned`/`update` stamp them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)

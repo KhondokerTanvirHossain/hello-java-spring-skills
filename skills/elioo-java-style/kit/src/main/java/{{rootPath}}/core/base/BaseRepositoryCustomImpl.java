@@ -38,7 +38,7 @@ import reactor.core.publisher.Mono;
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
-    private static final String ID = "id";
+    protected static final String ID = "id";
     private static final String SOFT_DELETE_FIELD = "deletedAt";
 
     private final R2dbcEntityTemplate entityTemplate;
@@ -61,7 +61,12 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
 
     @Override
     public Mono<T> findLiveById(UUID id) {
-        return entityTemplate.selectOne(Query.query(liveOnly(Criteria.where(ID).is(id))), entityClass);
+        return selectOneLive(Criteria.where(ID).is(id));
+    }
+
+    /** The one live row matching the criteria, if any. */
+    protected Mono<T> selectOneLive(Criteria criteria) {
+        return entityTemplate.selectOne(Query.query(liveOnly(criteria)), entityClass);
     }
 
     @Override
@@ -85,15 +90,24 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
 
     @Override
     public Mono<T> update(UUID id, Map<String, Object> fields) {
+        return updateMatching(Criteria.where(ID).is(id), id, fields);
+    }
+
+    /**
+     * The update behind {@link #update}: {@code match} picks the live row (the id, and for an owned
+     * row its owner too); no live row matching is {@code NOT_FOUND}.
+     */
+    protected Mono<T> updateMatching(Criteria match, UUID id, Map<String, Object> fields) {
         if (fields.isEmpty()) {
-            return findLiveById(id)
+            return entityTemplate.selectOne(Query.query(liveOnly(match)), entityClass)
                 .switchIfEmpty(Mono.error(new AppException(ErrorCode.NOT_FOUND, "id=" + id)));
         }
-        return auditor.getCurrentAuditor()
-            .defaultIfEmpty("system")
-            .map(actor -> stamped(toUpdate(fields), actor))
+        return Mono.fromCallable(() -> toUpdate(fields))
+            .flatMap(update -> auditor.getCurrentAuditor()
+                .defaultIfEmpty("system")
+                .map(actor -> stamped(update, actor)))
             .flatMap(update -> entityTemplate.update(entityClass)
-                .matching(Query.query(liveOnly(Criteria.where(ID).is(id))))
+                .matching(Query.query(liveOnly(match)))
                 .apply(update))
             .flatMap(rows -> rows == 0
                 ? Mono.<T>error(new AppException(ErrorCode.NOT_FOUND, "id=" + id))
@@ -140,7 +154,13 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             || property.isAnnotationPresent(LastModifiedBy.class) || property.isAnnotationPresent(LastModifiedDate.class);
     }
 
-    private Criteria liveOnly(Criteria criteria) {
+    /** The entity's mapping, for subclasses that resolve a property by name. */
+    protected RelationalPersistentEntity<?> mapping() {
+        return mapping;
+    }
+
+    /** {@code criteria} limited to live rows (when the entity is soft-deletable). */
+    protected Criteria liveOnly(Criteria criteria) {
         if (!softDeletable) {
             return criteria;
         }

@@ -12,7 +12,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
-import {{root}}.core.base.BaseEntity;
+import {{root}}.core.base.OwnedEntity;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -25,13 +25,15 @@ import lombok.NoArgsConstructor;
  *   <li>The id is the domain's UUIDv7 (decided: D10); the row is new while it has no
  *       {@code createdAt}. {@code isNew()} has no side effect: auditing asks it before the insert.</li>
  *   <li>Audit columns are filled by Spring Data auditing (decided: D11), never by hand.</li>
+ *   <li>Every row belongs to a {{owner}}: an {@link OwnedEntity}, read and written only with its
+ *       owner (accepted: P21).</li>
  * </ul>
  */
 @Table(schema = "{{schema}}", name = "{{table}}")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class {{Feature}}Entity implements BaseEntity {
+public class {{Feature}}Entity implements OwnedEntity {
 
     @Id
     private UUID id;

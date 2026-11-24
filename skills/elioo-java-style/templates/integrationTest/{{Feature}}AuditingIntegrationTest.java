@@ -152,13 +152,13 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("update(id, fields) stamps updated_at and updated_by, and keeps created_at")
+    @DisplayName("updateOwned(id, owner, fields) stamps updated_at and updated_by, and keeps created_at")
     void updateStampsTimeAndActor() {
-        given{{Owner}}("user-a");
+        UUID ownerId = given{{Owner}}("user-a");
         UUID id = createAs("user-a");
         CLOCK_NOW.set(LATER);
 
-        StepVerifier.create(repository.update(id, Map.of("value", new BigDecimal("130"))))
+        StepVerifier.create(repository.updateOwned(id, ownerId, Map.of("value", new BigDecimal("130"))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -179,12 +179,12 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("update(id, fields) refuses an audit column as a field")
+    @DisplayName("updateOwned(id, owner, fields) refuses an audit column as a field")
     void updateRefusesAuditColumns() {
-        given{{Owner}}("user-a");
+        UUID ownerId = given{{Owner}}("user-a");
         UUID id = createAs("user-a");
 
-        StepVerifier.create(repository.update(id, Map.of("createdBy", "someone-else")))
+        StepVerifier.create(repository.updateOwned(id, ownerId, Map.of("createdBy", "someone-else")))
                 .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID))
                 .verify();
     }

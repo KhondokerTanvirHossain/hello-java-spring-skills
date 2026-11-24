@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
@@ -19,15 +20,21 @@ import {{root}}.core.validation.ErrorCode;
  * of the entity (inherited ones included, transient ones refused); anything else fails with
  * {@code FIELD_INVALID}, so a filter name never reaches the query unchecked. Values are
  * converted to the property's type and bound.
+ *
+ * <p>Each endpoint passes the keys it allows (accepted: P21); any other key, a mapped one
+ * included, is {@code FIELD_INVALID}. The owner column is never on that list: for an owned entity
+ * the service adds the owner itself ({@code selectOwnedByCriteria(ownerId, criteria)}), so a
+ * client cannot filter by someone else's id.
  */
 public final class DynamicCriteriaBuilder {
 
     private DynamicCriteriaBuilder() {
     }
 
-    /** {@code key = value} for every entry, joined with AND. */
+    /** {@code key = value} for every entry, joined with AND; every key must be in {@code allowed}. */
     public static Criteria buildSingleValueCriteria(R2dbcEntityTemplate template, Class<?> entityClass,
-                                                    Map<String, String> filters) {
+                                                    Map<String, String> filters, Set<String> allowed) {
+        onlyAllowed(filters.keySet(), allowed);
         RelationalPersistentEntity<?> mapping = mappingOf(template, entityClass);
         return filters.entrySet().stream()
             .map(entry -> {
@@ -38,9 +45,10 @@ public final class DynamicCriteriaBuilder {
             .orElse(Criteria.empty());
     }
 
-    /** {@code key IN (values)} for every entry, joined with AND. */
+    /** {@code key IN (values)} for every entry, joined with AND; every key must be in {@code allowed}. */
     public static Criteria buildListValueCriteria(R2dbcEntityTemplate template, Class<?> entityClass,
-                                                  Map<String, List<String>> filters) {
+                                                  Map<String, List<String>> filters, Set<String> allowed) {
+        onlyAllowed(filters.keySet(), allowed);
         RelationalPersistentEntity<?> mapping = mappingOf(template, entityClass);
         return filters.entrySet().stream()
             .map(entry -> {
@@ -50,6 +58,14 @@ public final class DynamicCriteriaBuilder {
             })
             .reduce(Criteria::and)
             .orElse(Criteria.empty());
+    }
+
+    private static void onlyAllowed(Set<String> keys, Set<String> allowed) {
+        for (String key : keys) {
+            if (!allowed.contains(key)) {
+                throw new AppException(ErrorCode.FIELD_INVALID, key);
+            }
+        }
     }
 
     private static RelationalPersistentEntity<?> mappingOf(R2dbcEntityTemplate template, Class<?> entityClass) {

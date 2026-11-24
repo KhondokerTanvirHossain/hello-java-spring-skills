@@ -22,6 +22,8 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -38,6 +40,9 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 class ArchitectureTest {
 
     private static final String ROOT = "{{root}}";
+    // By name, not by import: where {{root}} sorts among the com.* imports depends on the root.
+    private static final String GENERIC_REPOSITORY = ROOT + ".core.base.GenericRepository";
+    private static final String OWNED_ENTITY = ROOT + ".core.base.OwnedEntity";
 
     @ArchTest
     static final ArchRule domain_is_free_of_framework_types =
@@ -216,6 +221,29 @@ class ArchitectureTest {
                         }
                     })
                     .because("they skip the live-rows filter; use findLiveById or selectByCriteria (accepted: P14)");
+
+    /**
+     * An owned entity's rows are read and written only with their owner (GUIDE §9, accepted: P21):
+     * its repository extends OwnedRepository, never GenericRepository, whose findLiveById(id) and
+     * update(id, fields) would reach any owner's row by id.
+     */
+    @ArchTest
+    static final ArchRule owned_entities_use_owned_repositories =
+            classes().that().areInterfaces().and().areAssignableTo(GENERIC_REPOSITORY)
+                    .should(new ArchCondition<JavaClass>("not serve an OwnedEntity") {
+                        @Override
+                        public void check(JavaClass repository, ConditionEvents events) {
+                            for (JavaType type : repository.getInterfaces()) {
+                                if (type instanceof JavaParameterizedType parameterized
+                                        && parameterized.toErasure().getName().equals(GENERIC_REPOSITORY)
+                                        && parameterized.getActualTypeArguments().get(0).toErasure().isAssignableTo(OWNED_ENTITY)) {
+                                    events.add(SimpleConditionEvent.violated(repository, repository.getName()
+                                            + " extends GenericRepository for an OwnedEntity; extend OwnedRepository"));
+                                }
+                            }
+                        }
+                    })
+                    .because("an owned row is read and written only with its owner (accepted: P21)");
 
     /** The slice a package belongs to: the first segment under the root, or null outside it. */
     private static String sliceOf(String packageName) {
