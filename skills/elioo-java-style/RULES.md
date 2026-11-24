@@ -1,0 +1,192 @@
+# Rules index
+
+Every rule in the guide, one line each, under its section and file. Read this first; open a
+section file only for the how and the examples. Generated from `guide/*.md` by
+`scripts/rules-index.py`; `check-skill.sh` fails when it differs. Badges: **Enforced** (a build
+check in the source repos), **Enforced (kit)** (a check the kit ships), **Convention** (review).
+
+## §1 Repository shape (`guide/01-repository-shape.md`)
+
+- **Convention** A repo with one service and nothing to share is a single module with a `core/` package; it becomes multi-module only when a second service needs the same code.
+- **Convention** Multi-module layout is `shared/<module>/` for infrastructure and `services/<service>/` for deployables, with one root `settings.gradle`, `build.gradle`, `gradle/libs.versions.toml` and `config/checkstyle/`.
+- **Enforced** `shared/` never depends on `services/` (Gradle refuses the project cycle).
+- **Convention** Nothing in `shared/` holds business logic; a retry policy for one partner's API is service code.
+- **Convention** A service in a multi-module repo has no copy of `core/`.
+
+## §2 Gradle (`guide/02-gradle.md`)
+
+- **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(21)`.
+- **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
+- **Convention** Every `JavaCompile` task passes `-parameters`.
+- **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
+- **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
+- **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
+- **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).
+- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 21. (decided: D15)
+
+## §3 Shared modules (`guide/03-shared-modules.md`)
+
+- **Convention** A shared module registers through `META-INF/spring/…AutoConfiguration.imports`; services never component-scan a shared package.
+- **Convention** Every bean in a shared module is `@ConditionalOnMissingBean`, and the module can be switched off with `elioo.<module>.enabled=false`.
+- **Convention** A shared module has one `@ConfigurationProperties` class with prefix `elioo.<module>`.
+- **Convention** Package root `com.elioo.shared.<module>`; plugins `java-library` and `maven-publish`.
+- **Convention** Vendor SDKs are `implementation`, never `api`; `api` is for the module's own types and the starter it wraps.
+- **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).
+- **Convention** No business logic and no secrets in a shared module.
+- **Convention** A shared vendor bean is injected only in the service's `adapter/out`, behind the service's own port.
+- **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from the team's package registry (GitHub Packages); `includeBuild` for local work on both.
+- **Convention** A service changes library behaviour by property, then extension point; replacing a library bean is a dated escape hatch with a ticket. (decided: D3)
+- **Convention** A library is published in ten steps: test with `ApplicationContextRunner`, semver, deprecate before removing, BOM, changelog, green build, publish from a CI tag, announce, Renovate bumps, security fixes for the previous major. (decided: D3)
+- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the handler's base package and problem URL are properties. (accepted: P12)
+- **Convention** Infrastructure is published as shared starters instead of copied between repos. (accepted: P5)
+
+## §4 Package layout, file by file (`guide/04-package-layout.md`)
+
+- **Enforced** Package names are lowercase with no separators (`changepassword`, never `change_password` or `changePassword`) (Checkstyle).
+- **Enforced** `*Controller` lives only in `adapter.in.controller`, `*UseCase` only in `application.port.in`, `*PersistencePort` only in `application.port.out`, `*PersistenceAdapter` only in `adapter.out.persistence`, `*Entity` only in `adapter.out.persistence.entity`, `*RequestDto`/`*ResponseDto` only in `application/port/in/dto/request|response` (ArchitectureTest).
+- **Enforced** `ApiResponse` exists once, in `core.response`; `ErrorCode` exists once, in `core.validation` (ArchitectureTest).
+- **Convention** `core/` holds no feature logic; the application class holds nothing but `main`.
+- **Convention** Outbound HTTP lives in `adapter/out/api/` with `client/` and `dto/` beneath it.
+- **Convention** Unit tests mirror the main package tree under `src/test`; integration tests live under `src/integrationTest/java/<root>/integration/`.
+- **Convention** A slice leaves out folders it does not need; sub-slices nest the same layout.
+
+## §5 Naming and dependency direction (`guide/05-naming-and-dependencies.md`)
+
+- **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
+- **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, MapStruct or `adapter` type (ArchitectureTest).
+- **Enforced** `application` depends on no `adapter` (ArchitectureTest).
+- **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
+- **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
+- **Enforced** Every non-static domain field is `final` (`domain_fields_are_final`). (accepted: P22)
+- **Enforced** Only `..adapter.out.persistence..` calls a domain `restore(…)` (`domain_restore_only_from_persistence`). (accepted: P22)
+- **Enforced** DTOs in `port/in/dto` are records (`dtos_are_records`). (decided: D5)
+- **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
+- **Convention** A domain object's `toString()` prints its id only. (decided: D5)
+- **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
+- **Enforced** No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Convention** Domain classes carry no suffix; no class carries a version suffix.
+- **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
+- **Convention** Another slice is called only through its `*UseCase`.
+- **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
+- **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
+- **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
+- **Enforced** No no-argument `now()`, `System.currentTimeMillis()`, `Clock.systemUTC()`, `Clock.systemDefaultZone()` or `new Date()` outside `core.response` and `core.config`; time comes from the injected `Clock` (`ArchitectureTest.no_clock_free_now`). (decided: D2, accepted: P16, P29)
+- **Convention** Ids are `UUID` in Java.
+
+## §6 Inbound: controllers and functional repos (`guide/06-inbound.md`)
+
+- **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
+- **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
+- **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
+- **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
+- **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
+- **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
+- **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). The owner in the query is enforced (§9, P21); answering 404 rather than 403 is not. (decided: D4)
+- **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
+- **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
+- **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
+- **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
+- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+
+## §7 Logging (`guide/07-logging.md`)
+
+- **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
+- **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
+- **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
+- **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
+- **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
+- **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
+- **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
+- **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
+- **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
+- **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
+- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
+- **Convention** No logging in validators or repository interfaces.
+- **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
+
+## §8 Errors and responses (`guide/08-errors-and-responses.md`)
+
+- **Convention** Business errors are thrown as `AppException(ErrorCode[, detail[, cause]])` only.
+- **Enforced** One `ErrorCode` catalogue in `core.validation`, each code with its HTTP status (ArchitectureTest).
+- **Convention** Error codes are UPPER_SNAKE_CASE with a domain prefix; messages hold no personal data.
+- **Convention** One `GlobalExceptionHandler` per root package; never a second `@RestControllerAdvice`.
+- **Convention** The handler logs WARN (4xx) or ERROR (5xx) with status, code and path; no message, no stack trace; only the last-resort handler logs the stack of an exception nothing caught. (accepted: P9)
+- **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
+- **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
+- **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
+- **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+
+## §9 Persistence (`guide/09-persistence.md`)
+
+- **Convention** Every repository is `OwnedRepository<E>` (rows that belong to someone) or `GenericRepository<E>` (no owner), plus a fragment named exactly `{Name}Impl` extending `OwnedRepositoryCustomImpl<E>` or `BaseRepositoryCustomImpl<E>`.
+- **Enforced** An `OwnedEntity`'s repository is never a `GenericRepository`, so no owned row is read or updated by id alone (`ArchitectureTest.owned_entities_use_owned_repositories`). (accepted: P21)
+- **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
+- **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
+- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
+- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
+- **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
+- **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
+- **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest).
+- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
+- **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `updateOwned`/`update` stamp them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
+- **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
+- **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
+- **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
+- **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
+- **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
+- **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
+- **Convention** No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
+- **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.
+
+## §10 Liquibase (`guide/10-liquibase.md`)
+
+- **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include`.
+- **Convention** Never edit an applied changeset file; a fix is a new file.
+- **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
+- **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
+- **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
+- **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy. (decided: D12)
+- **Convention** Tables are snake_case singular with a named schema, a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at`. (decided: D10, D11)
+- **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
+- **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
+- **Convention** `COMMENT ON` the table and every column; PHI columns are marked.
+- **Convention** A Flyway repo keeps Flyway; no Liquibase files are added to it.
+
+## §11 Tests (`guide/11-tests.md`)
+
+- **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
+- **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
+- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
+- **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
+- **Enforced** `ArchitectureTest` runs in every build.
+- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
+- **Convention** Every database constraint is exercised against real Postgres in an integration test.
+- **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
+- **Convention** A regression test is replayed against the old code and its failure names the bug.
+
+## §12 Build and ship (`guide/12-build-and-ship.md`)
+
+- **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
+- **Enforced** Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
+- **Enforced** ArchUnit `ArchitectureTest` runs in every build.
+- **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
+- **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
+- **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, logs on a named volume. (decided: D13, D4)
+- **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
+- **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
+- **Convention** Every endpoint has a request in `rest.http`.
+
+## §13 Adding a slice (`guide/13-adding-a-slice.md`)
+
+- **Convention** A slice is built in this order, tests before the code they test (TDD).
+- **Convention** A step the repo does not need is skipped and said so; a step that cannot be done from the repo (route registration elsewhere) is reported, not dropped silently.
+- **Enforced** Step 12, `./gradlew build`, runs every gate in §12.

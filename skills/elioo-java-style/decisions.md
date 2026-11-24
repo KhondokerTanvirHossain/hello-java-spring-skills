@@ -1,7 +1,7 @@
 # Decisions
 
 The record of every improvement proposed to the guide and Tanvir's verdict on it.
-`GUIDE.md` holds what has been accepted; this file holds why, and what was turned down.
+The guide (`RULES.md`, `guide/`) holds what has been accepted; this file holds why, and what was turned down.
 
 **This file is the one binding record of decisions** (accepted: P27): the P entries, the team
 review's D1–D20 below, their amendments and the fixed defects. The spec of 2026-11-21, the team

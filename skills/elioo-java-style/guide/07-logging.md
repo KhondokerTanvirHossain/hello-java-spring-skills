@@ -1,0 +1,230 @@
+## 7. Logging
+
+Log a lot, at the right level. Every layer logs every outcome; only the place where a thing
+is decided or fails logs above DEBUG. Production at INFO shows one line per event; DEBUG
+shows its whole path.
+
+### Levels
+
+| Level | Use for | Example |
+|---|---|---|
+| INFO | State changes and outcomes an operator would ask about | `Vital sign recorded: id={}, patientId={}, type={}` |
+| WARN | A rejected or unresolvable request that is not a system fault, logged where the rejection is decided | `Patient not found for the caller: userId={}` |
+| ERROR | An unexpected failure, logged where the cause is caught, the exception passed last so the stack trace is kept | `log.error("Vital sign insert failed: patientId={}", id, e)` |
+| DEBUG | Anything per request or per row: entries, reads, cache hits, lines that pass an outcome along | `Recording vital sign: type={}` |
+
+### Layer × outcome
+
+| Layer | Entry | Success | Rejection | Failure |
+|---|---|---|---|---|
+| Controller / handler | DEBUG | DEBUG | DEBUG, passing | DEBUG, passing |
+| Service | DEBUG | INFO, the outcome | WARN, where it decides | DEBUG, passing |
+| Persistence / client adapter | DEBUG | DEBUG | — | ERROR + exception, where it is caught |
+| `GlobalExceptionHandler` | — | — | WARN: status, code, path | ERROR: status, code, path, no stack trace |
+| `IWebFilter` | INFO: one request line | INFO: one response line | INFO: response line | INFO: response line |
+
+- Every reactive chain keeps `doOnSuccess`/`doOnComplete` and `doOnError`.
+- **A passing line logs `ErrorCodes.of(e)`**: the `ErrorCode` name for an `AppException`,
+  the exception's class name otherwise. It never logs `e.getMessage()`: a message can carry
+  personal data.
+- **An error is logged once**, with its exception, where the cause was caught. Every other
+  layer passes it along at DEBUG. The handler logs status, code and path only. An error
+  thrown outside any adapter gets its own ERROR line at the throw site.
+- No logging inside validators or repository interfaces.
+
+```java
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+    log.debug("Recording vital sign: type={}", request.type());
+
+    return resolvePatient(caller)
+            .flatMap(patient -> {
+                VitalSign reading;
+                try {
+                    reading = VitalSign.create(patient.id(), request.type(), request.value());   // the rule, §5
+                } catch (AppException e) {
+                    log.warn("Vital sign rejected: patientId={}, type={}, code={}",
+                            patient.id(), request.type(), e.getErrorCode());
+                    return Mono.<VitalSign>error(e);
+                }
+                return vitalSignPersistencePort.create(reading);
+            })
+            .map(responseMapper::toDto)
+            .doOnSuccess(saved -> log.info("Vital sign recorded: id={}, patientId={}, type={}",
+                    saved.id(), saved.patientId(), saved.type()))
+            .doOnError(e -> log.debug("Recording vital sign failed: type={}, error={}",
+                    request.type(), ErrorCodes.of(e)));
+}
+
+/** caller -> patient. A miss is a rejected request (WARN), not a system fault. */
+private Mono<PatientRefDto> resolvePatient(Caller caller) {
+    return patientUseCase.findByIdentity(caller.userId())
+            .switchIfEmpty(Mono.defer(() -> {
+                log.warn("Patient not found for the caller: userId={}", caller.userId());
+                return Mono.error(new AppException(ErrorCode.PATIENT_NOT_FOUND));
+            }));
+}
+```
+
+```java
+// core/util/exception/ErrorCodes.java
+public final class ErrorCodes {
+
+    private ErrorCodes() {
+    }
+
+    public static String of(Throwable e) {
+        if (e instanceof AppException appException) {
+            return appException.getErrorCode().name();
+        }
+        return e == null ? "null" : e.getClass().getSimpleName();
+    }
+}
+```
+
+### What one request prints
+
+`POST /api/v2/health-record/patient/vitals`, four outcomes. Lines marked `·` appear only at
+DEBUG; at INFO each request is two to four lines.
+
+```
+201 recorded
+  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[authorization, content-type, trace-id] contentType=application/json
+· DEBUG VitalSignController          POST /patient/vitals type=BLOOD_PRESSURE
+· DEBUG VitalSignService             Recording vital sign: type=BLOOD_PRESSURE
+· DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
+  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=8d2c…, type=BLOOD_PRESSURE
+· DEBUG VitalSignController          POST /patient/vitals done: status=201 CREATED
+  INFO  IWebFilter                   Response sent: 201 CREATED in 44 ms
+
+404 unknown patient
+  WARN  VitalSignService             Patient not found for the caller: userId=7c1e…   (decided here)
+· DEBUG VitalSignService             Recording vital sign failed: type=PULSE, error=PATIENT_NOT_FOUND
+· DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
+  WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
+
+400 wrong shape
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
+· DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
+  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
+
+500 database down
+  ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…
+        io.r2dbc.postgresql…PostgresConnectionException: Connection refused  (the only stack trace, message kept, §7 below)
+· DEBUG …                            (passing lines, error=DATABASE_ERROR)
+  ERROR GlobalExceptionHandler       Application error at …: 500 DATABASE_ERROR      (no stack trace)
+```
+
+### Never in a log line
+
+- Clinical values and free text (PHI): `value=120 secondaryValue=80`, `note="chest pain"`.
+- Personal data in clear: a username, mobile number, email, name or national id. Log the
+  database id instead; only where a value must appear, `piiMasker.mask(value)`.
+- Tokens and credentials: `Authorization: Bearer …`, passwords, codes sent to users.
+- Identity-header values and header maps (`request.getHeaders()`). Whose request it was is
+  already on the line: `userId` (the token's subject, an opaque key) is in the MDC.
+- Cached values.
+- Whole objects: a domain object, entity or DTO passed to `{}`. Log its id instead
+  (`patientId={}`); the field name says which id you mean.
+- `e.getMessage()` copied into the line's text. Pass the exception itself as the last argument:
+  its stack trace prints in full, message included, so the developer sees the whole error
+  (D17 amended 2026-11-24). Where the code knows a message carries values, log what identifies
+  the failure instead: a constraint violation is logged by constraint name and ids (P17).
+
+Prompt and response bodies, OCR text and similar payloads are DEBUG at most, and only when
+they hold no personal data.
+
+### PiiMasker
+
+`core/util/PiiMasker` is the one masker for logs, a bean (decided: D17). It masks **fully** by
+default: `piiMasker.mask("01700000001")` is `****`. A project whose applicable law and hospital or
+partner agreements allow it sets `elioo.logging.pii.visible-chars` (for example 2: `01****01`);
+a value no longer than twice that stays fully masked. Prefer the id: a database key tells support
+everything and a reader nothing. No local mask helpers; a partly shown value in an API response is
+a wire contract, kept in its own method and never routed through `PiiMasker`.
+Kit: `kit/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
+
+### The request filter
+
+`core/filters/IWebFilter` (a `WebFilter`, first in the chain) does three things per request:
+
+1. Takes the client's `trace-id` header only if it is letters, digits and dashes, 64 at most
+   (`TraceIds.acceptOrNew`); anything else (a newline that forges a log line) is replaced by a
+   new id. Returns it in the response header.
+2. Writes `Trace-Id`, `Method` and `Uri` into the Reactor context (see the next section).
+3. Logs **one** request line at INFO with method, path, header names and content type, and
+   **one** response line with status and duration. Header names only, never values.
+
+Its behaviour changes through properties, not by replacing the filter (§3):
+
+```properties
+elioo.web.request-log.enabled=true
+elioo.web.request-log.skip-paths=/actuator,/swagger-ui,/v3/api-docs,/webjars
+```
+
+### Context on every line, on every thread
+
+Each log line carries, without anyone writing it (decided: D17, D18):
+
+| MDC key | Set by |
+|---|---|
+| `traceId`, `spanId` | Micrometer Tracing (Brave); the W3C `traceparent` header is read automatically |
+| `Trace-Id`, `Method`, `Uri` | `IWebFilter`, into the Reactor context |
+| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+
+`spring.reactor.context-propagation=auto` makes Reactor restore these around every signal on
+whichever thread runs it, and put the previous values back afterwards, so nothing leaks to the
+next request on that thread. `core/logging/ContextPropagationConfig` registers one Micrometer
+`ThreadLocalAccessor` per key. This replaces `HooksConfig` and its hand-copied MDC map, which set
+the MDC once per operator subscription and never cleared it: a line could carry another
+request's trace id. Proved by `LogContextIntegrationTest`, which reads the log files: a line
+logged on another thread has `userId` and both trace ids; 20 concurrent callers never see each
+other's; work on a worker after a request finds no `userId`.
+
+### logback-spring.xml
+
+Three appenders, all on the root logger:
+
+- `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri`,
+  `Trace-Id` and `userId`. Keep this format; log collectors parse it.
+- `JsonFile`: `LogstashEncoder` to `${LOG_DIR}/app-json.log` with the MDC keys, rolling by
+  hour and size (10 MB per file, 720 hourly archives: 30 days).
+- `ErrorFile`: ERROR only, to `${LOG_DIR}/error.log`, rolling daily.
+
+Logs go to these files **and** the console (decided: D13). A container's files vanish when it
+restarts, so `LOG_DIR` is a mounted volume (the kit's `docker-compose.yml`, §12); each rolling set
+is capped at `LOG_TOTAL_SIZE_CAP` (default `1GB`, `totalSizeCap`) so logs cannot fill the disk
+(accepted: P18). The cap is per appender: `JsonFile` and `ErrorFile` together hold up to twice it.
+
+Stack traces keep their exception messages, in all three appenders (`%ex` in the patterns, the
+encoder's default in JSON). Tanvir amended D17 on 2026-11-24: "Developers must see everything
+except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't
+lose important error info." So the code's own lines log ids, never values, and a known
+value-carrying failure (a constraint violation) is logged by what identifies it (P17); a
+message from a driver or library is printed as it is.
+
+`LOG_DIR` defaults to `/var/log/elioo/<app>`; tests set it under `build/` (§2). Levels per
+package switch by environment without a deploy:
+
+```properties
+logging.level.root=INFO
+logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
+```
+
+Kit: `kit/src/main/resources/logback-spring.xml`.
+
+### Rules
+
+- **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
+- **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
+- **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
+- **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
+- **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
+- **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
+- **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
+- **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
+- **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
+- **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
+- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
+- **Convention** No logging in validators or repository interfaces.
+- **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)

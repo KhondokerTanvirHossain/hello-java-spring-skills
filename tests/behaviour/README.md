@@ -13,4 +13,4 @@ How a run works:
    and the scenario prompt. Nothing else.
 3. Its changes (`diff -ru`) and reply are scored against the pass criteria in
    `scenarios.md`, written before any run. Results go in `results-<date>.md`.
-4. A failed criterion is fixed in SKILL.md or GUIDE.md wording, and only that scenario is rerun.
+4. A failed criterion is fixed in SKILL.md or guide wording, and only that scenario is rerun.

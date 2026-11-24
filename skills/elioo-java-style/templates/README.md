@@ -1,6 +1,6 @@
 # templates
 
-One file per kind of file the skill writes, in the elioo style of `GUIDE.md`. Copy a file to
+One file per kind of file the skill writes, in the elioo style of the guide (`RULES.md`, `guide/`). Copy a file to
 the path its own folder shows (relative to `src/main/java/<root>/<feature>/`, or the
 resources/test folders named below), then replace every placeholder.
 

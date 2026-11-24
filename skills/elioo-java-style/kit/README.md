@@ -1,6 +1,6 @@
 # kit
 
-Files a **new** project copies on day one, so the rules GUIDE.md marks **Enforced (kit)** are
+Files a **new** project copies on day one, so the rules the guide marks **Enforced (kit)** are
 true from the first commit. An existing repo does not get the kit: its own build and `core/`
 stay as they are, and the guide applies to the code written in it.
 

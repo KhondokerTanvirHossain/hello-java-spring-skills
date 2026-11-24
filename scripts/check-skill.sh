@@ -112,8 +112,23 @@ guide_section() {
 }
 
 check_guide() {
-  local before=$FAILS f=$S/GUIDE.md n body rules badges phrase
-  [ -f "$f" ] || { fail guide "$f missing"; return; }
+  local before=$FAILS n body rules badges phrase g heads
+  [ -d "$S/guide" ] || { fail guide "$S/guide missing"; return; }
+  [ ! -e "$S/GUIDE.md" ] || fail guide "GUIDE.md is back: the guide is guide/NN-*.md (accepted: P25)"
+  # One file per section, named by its number, holding exactly that section's heading.
+  for g in "$S"/guide/*.md; do
+    n=$(basename "$g" | sed -nE 's/^([0-9][0-9])-[a-z0-9-]+\.md$/\1/p')
+    [ -n "$n" ] || { fail guide "$(basename "$g"): not named NN-slug.md"; continue; }
+    heads=$(grep -c '^## ' "$g")
+    [ "$heads" -eq 1 ] || fail guide "$(basename "$g"): $heads level-2 headings (want 1)"
+    grep -q "^## $((10#$n))\. " "$g" || fail guide "$(basename "$g"): its heading is not '## $((10#$n)). …'"
+  done
+  # RULES.md is generated from the guide and must match it.
+  if ! diff -q <(python3 scripts/rules-index.py "$S/guide") "$S/RULES.md" >/dev/null 2>&1; then
+    fail guide "RULES.md differs from the guide's rules: python3 scripts/rules-index.py > $S/RULES.md"
+  fi
+  local f; f=$(mktemp)
+  cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
     fail guide "level-2 headings differ from the required 15, in order:"
@@ -145,6 +160,7 @@ check_guide() {
   done
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
+  rm -f "$f"
   [ $FAILS -eq $before ] && ok guide
 }
 
@@ -323,7 +339,7 @@ check_skill() {
   grep -q '^description: ' "$f" || fail skill "no 'description:' line"
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
-  for phrase in 'GUIDE.md' 'decisions.md' "grep -n '^## " 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20'; do
+  for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

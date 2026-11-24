@@ -1,17 +1,18 @@
 ---
 name: elioo-java-style
-description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java (WebFlux, R2DBC, hexagonal slices, heavy leveled logging) from GUIDE.md; anything beyond the guide is proposed, never applied. Not for other languages or front-end code.
+description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java (WebFlux, R2DBC, hexagonal slices, heavy leveled logging) from RULES.md and guide/; anything beyond the guide is proposed, never applied. Not for other languages or front-end code.
 ---
 
 # elioo Java style
 
-Write Java the way Tanvir does. `GUIDE.md` (next to this file) is the complete style: every
-rule there is something he does or has accepted. You apply it; you never improve on it
-silently.
+Write Java the way Tanvir does. `RULES.md` and `guide/` (next to this file) are the complete
+style: every rule there is something he does or has accepted. You apply it; you never improve on
+it silently.
 
 Files next to this one:
 
-- `GUIDE.md`: the guide, sections `## 0.` to `## 14.`
+- `RULES.md`: every rule, one line each, under its section; read it first
+- `guide/`: the guide, one file per section, `00-how-to-use.md` to `14-decisions.md` (`§7` is `guide/07-logging.md`)
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one (see `kit/README.md`)
@@ -64,17 +65,12 @@ Security before taking anything from `kit/` or a template that needs `Caller`:
 - Report what the guide would add (security, the envelope, the kit's checks) as findings, and say
   in the reply that this guard applied.
 
-## Reading one section
+## Reading the guide
 
-Never load the whole guide for a small task. Find the section, then read only its range:
-
-```bash
-grep -n '^## ' GUIDE.md          # numbered headings with line numbers
-```
-
-Then Read `GUIDE.md` with `offset` = the heading's line and `limit` = up to the next heading.
-Each section is complete on its own and ends with `### Rules`, each rule badged
-**Enforced**, **Enforced (kit)** or **Convention**.
+Read `RULES.md` first: every rule of every section, one line each, badged **Enforced**,
+**Enforced (kit)** or **Convention**. Then Read only the section files the job needs (table
+below), for the how and the examples: `guide/06-inbound.md` for §6. Never load every section
+for a small task. Each section file is complete on its own and ends with `### Rules`.
 
 ## The four jobs
 

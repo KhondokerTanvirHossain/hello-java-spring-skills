@@ -18,7 +18,8 @@ hello-java-spring-skills/
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the four jobs, the proposal protocol
-│       ├── GUIDE.md                   the complete guide, §0–§14
+│       ├── RULES.md                   every rule, one line each (generated)
+│       ├── guide/                     the guide, one file per section, §0–§14
 │       ├── decisions.md               every proposal and verdict (P1–P17)
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}})
 │       └── kit/                       files a new project copies on day one
@@ -52,7 +53,7 @@ Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/
 
 ## Read more
 
-- The guide: [skills/elioo-java-style/GUIDE.md](skills/elioo-java-style/GUIDE.md)
+- The guide: [skills/elioo-java-style/RULES.md](skills/elioo-java-style/RULES.md), then [skills/elioo-java-style/guide/](skills/elioo-java-style/guide/)
 - Proposals and verdicts: [skills/elioo-java-style/decisions.md](skills/elioo-java-style/decisions.md)
 - Visual page: https://claude.ai/artifact/9KxgLNvEkKF6bm1VpbY1q4
 - Design: [docs/superpowers/specs/2026-11-18-elioo-java-style-design.md](docs/superpowers/specs/2026-11-18-elioo-java-style-design.md)
