@@ -1,0 +1,33 @@
+package com.elioo.appointment.appointment.adapter.out.persistence.repository;
+
+import java.util.UUID;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.relational.core.query.Criteria;
+
+import com.elioo.appointment.appointment.adapter.out.persistence.entity.AppointmentEntity;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+/**
+ * What the owned repository cannot say: the doctor's side of an appointment, and a status change
+ * that only lands if the status is still the one the caller read. Live rows only.
+ */
+public interface AppointmentRepositoryCustom {
+
+    /** The live row with this id, if it is addressed to this doctor. */
+    Mono<AppointmentEntity> findLiveByIdAndDoctor(UUID id, UUID doctorId);
+
+    /** This doctor's live rows matching the criteria, one page. */
+    Flux<AppointmentEntity> selectForDoctor(UUID doctorId, Criteria criteria, Pageable pageable);
+
+    /** Number of this doctor's live rows matching the criteria. */
+    Mono<Long> countForDoctor(UUID doctorId, Criteria criteria);
+
+    /**
+     * Sets {@code status} to {@code to} on the live row of this patient and doctor whose status is
+     * still {@code from}, stamping the audit columns; {@code NOT_FOUND} when no such row remains.
+     */
+    Mono<AppointmentEntity> changeStatus(UUID id, UUID patientId, UUID doctorId, String from, String to);
+}
