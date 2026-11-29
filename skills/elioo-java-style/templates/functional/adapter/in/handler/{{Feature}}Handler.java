@@ -57,7 +57,7 @@ public class {{Feature}}Handler {
         return Mono.fromCallable(() -> request.queryParam("type")
                         .map({{Feature}}Handler::parseType)
                         .orElseThrow(() -> new AppException(ErrorCode.FIELD_REQUIRED, "type")))
-                .doOnNext(type -> log.debug("GET {{resource}} type={}", type))
+                .doOnNext(type -> log.debug("GET {{resource}}"))
                 .flatMap(type -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.listOwn(caller, type).collectList()))
                 .flatMap(records -> ServerResponse.ok().bodyValue(
                         ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))

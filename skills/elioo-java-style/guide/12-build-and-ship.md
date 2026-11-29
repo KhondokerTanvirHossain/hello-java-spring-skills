@@ -93,7 +93,7 @@ survive a restart (decided: D13).
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
 # A token for any caller (the subject is the client_id):
-#   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any
+#   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
 # in compose is fetched with -H "Host: mock-auth:8080".
 services:
@@ -215,7 +215,7 @@ comes from the mock issuer that `docker compose up` starts (§6):
 POST http://localhost:8090/default/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=client_credentials&client_id=user-a&client_secret=any
+grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 
 ### Record a blood pressure reading
 POST http://localhost:8080/api/v2/health-record/patient/vitals

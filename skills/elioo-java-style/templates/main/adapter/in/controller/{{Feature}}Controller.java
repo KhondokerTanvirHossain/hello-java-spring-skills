@@ -61,7 +61,7 @@ public class {{Feature}}Controller {
             @Parameter(hidden = true) Caller caller,
             @Valid @RequestBody Create{{Feature}}RequestDto request) {
 
-        log.debug("POST /{{role}}/{{resource}} type={}", request.type());
+        log.debug("POST /{{role}}/{{resource}}");
 
         return useCase.create(caller, request)
             .map(created -> ResponseEntity
@@ -80,7 +80,7 @@ public class {{Feature}}Controller {
             @Parameter(hidden = true) Caller caller,
             @RequestParam("type") {{Feature}}Type type) {
 
-        log.debug("GET /{{role}}/{{resource}} type={}", type);
+        log.debug("GET /{{role}}/{{resource}}");
 
         return useCase.listOwn(caller, type)
             .collectList()

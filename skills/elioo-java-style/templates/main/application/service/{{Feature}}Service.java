@@ -33,7 +33,8 @@ import reactor.core.publisher.Mono;
  * read is scoped to the caller's {{owner}}: another owner's record is "not found", never 403.
  *
  * <p>Logs follow GUIDE §7: DEBUG entry, WARN where a request is rejected, INFO outcome, DEBUG
- * pass-through with {@code ErrorCodes.of(e)}. Values are never logged, only ids.
+ * pass-through with {@code ErrorCodes.of(e)}. No field of the record is logged, enums included:
+ * only ids and error codes (accepted: P32).
  */
 @Service
 @RequiredArgsConstructor
@@ -47,34 +48,33 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
     @Override
     @Transactional
     public Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request) {
-        log.debug("Creating {{featureCamel}}: type={}", request.type());
+        log.debug("Creating {{featureCamel}}");
         return resolve{{Owner}}(caller)
                 .flatMap({{ownerCamel}} -> {
                     {{Feature}} candidate;
                     try {
                         candidate = {{Feature}}.create({{ownerCamel}}.id(), request.type(), request.value());
                     } catch (AppException e) {
-                        log.warn("{{Feature}} rejected: {{ownerCamel}}Id={}, type={}, code={}",
-                                {{ownerCamel}}.id(), request.type(), e.getErrorCode());
+                        log.warn("{{Feature}} rejected: {{ownerCamel}}Id={}, code={}",
+                                {{ownerCamel}}.id(), e.getErrorCode());
                         return Mono.<{{Feature}}>error(e);
                     }
                     return {{featureCamel}}PersistencePort.create(candidate);
                 })
                 .map(responseMapper::toDto)
-                .doOnSuccess(saved -> log.info("{{Feature}} created: id={}, {{ownerCamel}}Id={}, type={}",
-                        saved.id(), saved.{{ownerCamel}}Id(), saved.type()))
-                .doOnError(e -> log.debug("Creating {{featureCamel}} failed: type={}, error={}",
-                        request.type(), ErrorCodes.of(e)));
+                .doOnSuccess(saved -> log.info("{{Feature}} created: id={}, {{ownerCamel}}Id={}",
+                        saved.id(), saved.{{ownerCamel}}Id()))
+                .doOnError(e -> log.debug("Creating {{featureCamel}} failed: error={}", ErrorCodes.of(e)));
     }
 
     @Override
     public Flux<{{Feature}}ResponseDto> listOwn(Caller caller, {{Feature}}Type type) {
-        log.debug("Listing {{featureCamel}}: type={}", type);
+        log.debug("Listing {{featureCamel}}");
         return resolve{{Owner}}(caller)
                 .flatMapMany({{ownerCamel}} -> {{featureCamel}}PersistencePort.findLiveBy{{Owner}}IdAndType({{ownerCamel}}.id(), type))
                 .map(responseMapper::toDto)
-                .doOnComplete(() -> log.debug("Listed {{featureCamel}}: type={}", type))
-                .doOnError(e -> log.debug("Listing {{featureCamel}} failed: type={}, error={}", type, ErrorCodes.of(e)));
+                .doOnComplete(() -> log.debug("Listed {{featureCamel}}"))
+                .doOnError(e -> log.debug("Listing {{featureCamel}} failed: error={}", ErrorCodes.of(e)));
     }
 
     @Override

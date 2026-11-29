@@ -51,7 +51,7 @@ public class VitalSignController {
             @Parameter(hidden = true) Caller caller,
             @Valid @RequestBody RecordVitalSignRequestDto request) {
 
-        log.debug("POST /patient/vitals type={}", request.type());
+        log.debug("POST /patient/vitals");
 
         return useCase.recordOwn(caller, request)
             .map(created -> ResponseEntity
@@ -68,7 +68,7 @@ public class VitalSignController {
             @Parameter(hidden = true) Caller caller,
             @RequestParam("type") VitalType type) {
 
-        log.debug("GET /patient/vitals type={}", type);
+        log.debug("GET /patient/vitals");
 
         return useCase.listOwn(caller, type)
             .collectList()
@@ -192,6 +192,7 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
 - **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
+- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
 - **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)

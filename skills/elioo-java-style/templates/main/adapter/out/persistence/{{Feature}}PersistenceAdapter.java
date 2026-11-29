@@ -52,8 +52,8 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
     public Flux<{{Feature}}> findLiveBy{{Owner}}IdAndType(UUID {{ownerCamel}}Id, {{Feature}}Type type) {
         return repository.findLiveBy{{Owner}}IdAndType({{ownerCamel}}Id, type.name())
                 .map(mapper::toDomain)
-                .doOnComplete(() -> log.debug("{{Feature}} read: {{ownerCamel}}Id={}, type={}", {{ownerCamel}}Id, type))
-                .doOnError(e -> log.error("{{Feature}} read failed: {{ownerCamel}}Id={}, type={}", {{ownerCamel}}Id, type, e))
+                .doOnComplete(() -> log.debug("{{Feature}} read: {{ownerCamel}}Id={}", {{ownerCamel}}Id))
+                .doOnError(e -> log.error("{{Feature}} read failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e))
                 .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list {{featureCamel}}", e));
     }
 

@@ -166,6 +166,8 @@ Change: the layer that catches the cause logs ERROR with it; the handler logs st
 path only, without the stack trace.
 Cost: an error thrown outside any adapter needs its own log line at the throw site.
 Lean: accept.
+Note: 2026-11-29, Tanvir keeps both lines where a failure is caught in an adapter and the
+last-resort handler also logs its own ERROR line (status, code, path): "keep both".
 Guide section: 7, 8
 
 ## P10 updateByFilter is removed
@@ -488,7 +490,7 @@ argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 |---|---|---|---|
 | D1 | RFC 9457; does the error response change? | Keep the envelope: an RFC 9457 problem inside `error`; Spring's own errors keep their status | §8 |
 | D2 | Instant or LocalDateTime? | Type per job; time from an injected `Clock` (P16) | §5 |
-| D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch | §3 |
+| D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch. Confirmed 2026-11-29: 90 days of security fixes for the previous major, one library owner approves | §3 |
 | D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally | §6 |
 | D5 | `@Data` on domain classes | By layer: always-valid domain, record DTOs, Lombok entities; ArchUnit and Checkstyle | §5 |
 | D6 | Anemic or rich domain | L1 always valid mandatory; L2 where a rule exists; L3 opt-in | §5 |
@@ -552,8 +554,8 @@ Defects fixed at once under D20, each with the test that failed on it first.
 
 ## P32 Values that classify a patient's health are not logged, enums included
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-11-29
 Proposed: 2026-11-24
 Evidence: held-out scenario H1 (2026-11-24), runs 1 and 2 logged an allergy's `category` and
 `severity` at INFO and WARN beside `patientId` ("patient X has a SEVERE DRUG allergy"); the
@@ -568,4 +570,19 @@ Lean: accept. "Patient X has a severe drug allergy" next to an id is health data
 whether the field is free text or an enum.
 Guide section: 7
 
-## Next id: P33
+## P33 No health data or personal data in a URL
+
+Status: accepted
+Decided: 2026-11-29
+Proposed: 2026-11-29
+Evidence: D17 as amended on 2026-11-24 keeps exception messages, and Reactor's checkpoint note in
+a stack trace names the full request URI with its query (`ErrorResponseIntegrationTest`); access
+logs and browser history keep URLs too.
+Today: nothing said where a value may travel; `?mobile=…` reached the error log.
+Change: a §6 Convention: paths and query strings carry ids only, never health data or personal
+data; values go in the body. Tanvir's words: "never health data is in url".
+Cost: a search by a personal value (a phone number) is a POST with a body.
+Lean: accept.
+Guide section: 6
+
+## Next id: P34

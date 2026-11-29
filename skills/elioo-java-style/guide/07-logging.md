@@ -8,10 +8,10 @@ shows its whole path.
 
 | Level | Use for | Example |
 |---|---|---|
-| INFO | State changes and outcomes an operator would ask about | `Vital sign recorded: id={}, patientId={}, type={}` |
+| INFO | State changes and outcomes an operator would ask about | `Vital sign recorded: id={}, patientId={}` |
 | WARN | A rejected or unresolvable request that is not a system fault, logged where the rejection is decided | `Patient not found for the caller: userId={}` |
 | ERROR | An unexpected failure, logged where the cause is caught, the exception passed last so the stack trace is kept | `log.error("Vital sign insert failed: patientId={}", id, e)` |
-| DEBUG | Anything per request or per row: entries, reads, cache hits, lines that pass an outcome along | `Recording vital sign: type={}` |
+| DEBUG | Anything per request or per row: entries, reads, cache hits, lines that pass an outcome along | `Recording vital sign` |
 
 ### Layer × outcome
 
@@ -34,7 +34,7 @@ shows its whole path.
 
 ```java
 public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
-    log.debug("Recording vital sign: type={}", request.type());
+    log.debug("Recording vital sign");
 
     return resolvePatient(caller)
             .flatMap(patient -> {
@@ -42,17 +42,16 @@ public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignReques
                 try {
                     reading = VitalSign.create(patient.id(), request.type(), request.value());   // the rule, §5
                 } catch (AppException e) {
-                    log.warn("Vital sign rejected: patientId={}, type={}, code={}",
-                            patient.id(), request.type(), e.getErrorCode());
+                    log.warn("Vital sign rejected: patientId={}, code={}",
+                            patient.id(), e.getErrorCode());
                     return Mono.<VitalSign>error(e);
                 }
                 return vitalSignPersistencePort.create(reading);
             })
             .map(responseMapper::toDto)
-            .doOnSuccess(saved -> log.info("Vital sign recorded: id={}, patientId={}, type={}",
-                    saved.id(), saved.patientId(), saved.type()))
-            .doOnError(e -> log.debug("Recording vital sign failed: type={}, error={}",
-                    request.type(), ErrorCodes.of(e)));
+            .doOnSuccess(saved -> log.info("Vital sign recorded: id={}, patientId={}",
+                    saved.id(), saved.patientId()))
+            .doOnError(e -> log.debug("Recording vital sign failed: error={}", ErrorCodes.of(e)));
 }
 
 /** caller -> patient. A miss is a rejected request (WARN), not a system fault. */
@@ -89,16 +88,16 @@ DEBUG; at INFO each request is two to four lines.
 ```
 201 recorded
   INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[authorization, content-type, trace-id] contentType=application/json
-· DEBUG VitalSignController          POST /patient/vitals type=BLOOD_PRESSURE
-· DEBUG VitalSignService             Recording vital sign: type=BLOOD_PRESSURE
+· DEBUG VitalSignController          POST /patient/vitals
+· DEBUG VitalSignService             Recording vital sign
 · DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
-  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=8d2c…, type=BLOOD_PRESSURE
+  INFO  VitalSignService             Vital sign recorded: id=3f9c…, patientId=8d2c…
 · DEBUG VitalSignController          POST /patient/vitals done: status=201 CREATED
   INFO  IWebFilter                   Response sent: 201 CREATED in 44 ms
 
 404 unknown patient
   WARN  VitalSignService             Patient not found for the caller: userId=7c1e…   (decided here)
-· DEBUG VitalSignService             Recording vital sign failed: type=PULSE, error=PATIENT_NOT_FOUND
+· DEBUG VitalSignService             Recording vital sign failed: error=PATIENT_NOT_FOUND
 · DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
@@ -116,7 +115,10 @@ DEBUG; at INFO each request is two to four lines.
 
 ### Never in a log line
 
-- Clinical values and free text (PHI): `value=120 secondaryValue=80`, `note="chest pain"`.
+- Clinical values and free text (PHI): `value=120 secondaryValue=80`, `note="chest pain"`. Any field
+  of a health record other than its ids is a value, **enums included**: `type=BLOOD_PRESSURE`,
+  `severity=SEVERE`, `category=DRUG` beside a patient id say what is wrong with that person
+  (accepted: P32). Log the record's id; support finds the rest through it.
 - Personal data in clear: a username, mobile number, email, name or national id. Log the
   database id instead; only where a value must appear, `piiMasker.mask(value)`.
 - Tokens and credentials: `Authorization: Bearer …`, passwords, codes sent to users.
@@ -220,6 +222,7 @@ Kit: `kit/src/main/resources/logback-spring.xml`.
 - **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
+- **Convention** No field of a health record is logged except its ids, enums included (`type`, `severity`, `category`); lines carry ids and error codes. (accepted: P32)
 - **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
 - **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
