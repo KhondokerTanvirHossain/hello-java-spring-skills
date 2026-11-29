@@ -1,0 +1,116 @@
+# Hand-run requests, one per endpoint (GUIDE §12). Local: `docker compose up -d` in the repo root
+# starts Postgres and the mock OAuth2 issuer; run the app with SPRING_PROFILES_ACTIVE=local.
+# Run the two token requests first; the mock signs a token for any subject and role.
+
+@host = http://localhost:8080
+@base = {{host}}/api/v1/appointment
+
+### Token: a patient (subject patient-a)
+# @name patientToken
+POST http://localhost:8090/default/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=patient-a&client_secret=any&role=PATIENT
+
+### Token: a doctor (subject doctor-a)
+# @name doctorToken
+POST http://localhost:8090/default/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=doctor-a&client_secret=any&role=DOCTOR
+
+@patient = {{patientToken.response.body.access_token}}
+@doctor = {{doctorToken.response.body.access_token}}
+
+### Doctor: register own profile
+POST {{base}}/doctor/me
+Authorization: Bearer {{doctor}}
+Content-Type: application/json
+
+{ "fullName": "Dr. Nusrat Jahan", "specialty": "Cardiology" }
+
+### Doctor: read own profile
+GET {{base}}/doctor/me
+Authorization: Bearer {{doctor}}
+
+### Doctor: replace name and specialty
+PUT {{base}}/doctor/me
+Authorization: Bearer {{doctor}}
+Content-Type: application/json
+
+{ "fullName": "Dr. Nusrat Jahan", "specialty": "Cardiology" }
+
+### Patient: register own profile
+POST {{base}}/patient/me
+Authorization: Bearer {{patient}}
+Content-Type: application/json
+
+{ "fullName": "Rahim Uddin", "dateOfBirth": "1990-04-12" }
+
+### Patient: read own profile
+GET {{base}}/patient/me
+Authorization: Bearer {{patient}}
+
+### Patient: replace name and date of birth
+PUT {{base}}/patient/me
+Authorization: Bearer {{patient}}
+Content-Type: application/json
+
+{ "fullName": "Rahim Uddin", "dateOfBirth": "1990-04-12" }
+
+### Patient: browse the doctor directory
+# @name directory
+GET {{base}}/patient/doctors?specialty=Cardiology&page=0&size=20
+Authorization: Bearer {{patient}}
+
+@doctorId = {{directory.response.body.data[0].id}}
+
+### Patient: one doctor from the directory
+GET {{base}}/patient/doctors/{{doctorId}}
+Authorization: Bearer {{patient}}
+
+### Patient: request an appointment (any day, any time in the future)
+# @name requested
+POST {{base}}/patient/appointments
+Authorization: Bearer {{patient}}
+Content-Type: application/json
+
+{ "doctorId": "{{doctorId}}", "startsAt": "2026-12-03T09:30:00Z", "reason": "Follow-up on blood pressure" }
+
+@appointmentId = {{requested.response.body.data.id}}
+
+### Patient: list own appointments
+GET {{base}}/patient/appointments?page=0&size=20
+Authorization: Bearer {{patient}}
+
+### Patient: one of own appointments
+GET {{base}}/patient/appointments/{{appointmentId}}
+Authorization: Bearer {{patient}}
+
+### Doctor: the appointments waiting on me
+GET {{base}}/doctor/appointments?status=REQUESTED
+Authorization: Bearer {{doctor}}
+
+### Doctor: one appointment addressed to me
+GET {{base}}/doctor/appointments/{{appointmentId}}
+Authorization: Bearer {{doctor}}
+
+### Doctor: accept it (REQUESTED -> CONFIRMED)
+POST {{base}}/doctor/appointments/{{appointmentId}}/accept
+Authorization: Bearer {{doctor}}
+
+### Doctor: decline it (REQUESTED -> DECLINED; 409 once confirmed)
+POST {{base}}/doctor/appointments/{{appointmentId}}/decline
+Authorization: Bearer {{doctor}}
+
+### Patient: cancel it (REQUESTED or CONFIRMED -> CANCELLED)
+POST {{base}}/patient/appointments/{{appointmentId}}/cancel
+Authorization: Bearer {{patient}}
+
+### Patient: delete own profile
+DELETE {{base}}/patient/me
+Authorization: Bearer {{patient}}
+
+### Doctor: delete own profile
+DELETE {{base}}/doctor/me
+Authorization: Bearer {{doctor}}

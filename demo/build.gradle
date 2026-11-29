@@ -1,0 +1,87 @@
+// Root build.gradle (multi-module). In a single-module repo, put the subprojects {} body at
+// top level and add the service's dependencies from service.build.gradle. GUIDE §2.
+plugins {
+    alias(libs.plugins.spring.boot) apply false
+    alias(libs.plugins.spring.dependency.management) apply false
+    alias(libs.plugins.spotless) apply false
+    alias(libs.plugins.sonarqube)
+}
+
+allprojects {
+    group = 'com.elioo'
+    version = '0.0.1-SNAPSHOT'
+    repositories {
+        mavenCentral()
+    }
+}
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'io.spring.dependency-management'
+    apply plugin: 'checkstyle'
+    apply plugin: 'jacoco'
+    apply plugin: 'com.diffplug.spotless'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    configurations {
+        compileOnly {
+            extendsFrom annotationProcessor
+        }
+    }
+
+    // The Boot BOM manages Testcontainers at 1.x; the catalog's version must win.
+    ext['testcontainers.version'] = libs.versions.testcontainers.get()
+
+    dependencyManagement {
+        imports {
+            mavenBom "org.springframework.boot:spring-boot-dependencies:${libs.versions.spring.boot.get()}"
+        }
+    }
+
+    dependencies {
+        compileOnly 'org.projectlombok:lombok'
+        annotationProcessor 'org.projectlombok:lombok'
+        testCompileOnly 'org.projectlombok:lombok'
+        testAnnotationProcessor 'org.projectlombok:lombok'
+
+        testImplementation 'org.springframework.boot:spring-boot-starter-test'
+        testImplementation 'io.projectreactor:reactor-test'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+    // Spring binds parameter names by reflection.
+    tasks.withType(JavaCompile).configureEach {
+        options.compilerArgs.add('-parameters')
+    }
+
+    checkstyle {
+        toolVersion = libs.versions.checkstyle.get()
+        configFile = rootProject.file('config/checkstyle/checkstyle.xml')
+        maxWarnings = 0
+        ignoreFailures = false
+    }
+    // Checkstyle 10.x pulls in both guava and the legacy google-collections; prefer guava.
+    configurations.checkstyle {
+        resolutionStrategy.capabilitiesResolution.withCapability('com.google.collections:google-collections') {
+            select('com.google.guava:guava:0')
+        }
+    }
+    // The rules describe production code; tests legitimately block and have long fixtures.
+    tasks.matching { it.name in ['checkstyleTest', 'checkstyleIntegrationTest'] }.configureEach {
+        enabled = false
+    }
+
+    apply from: rootProject.file('gradle/spotless.gradle')
+
+    tasks.named('test') {
+        useJUnitPlatform()
+        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
+        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
+        finalizedBy jacocoTestReport
+    }
+}

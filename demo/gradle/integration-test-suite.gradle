@@ -1,0 +1,50 @@
+// The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
+// `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+testing {
+    suites {
+        test {
+            useJUnitJupiter()
+        }
+        integrationTest(JvmTestSuite) {
+            dependencies {
+                implementation project()
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
+                implementation 'io.projectreactor:reactor-test'
+                implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.liquibase:liquibase-core'
+                implementation 'org.postgresql:postgresql'
+                implementation catalog.findLibrary('testcontainers-postgres').get()
+                implementation catalog.findLibrary('testcontainers-junit').get()
+                implementation catalog.findLibrary('testcontainers-r2dbc').get()
+                implementation catalog.findLibrary('wiremock').get()
+                compileOnly 'org.projectlombok:lombok'
+                annotationProcessor 'org.projectlombok:lombok'
+            }
+            targets {
+                all {
+                    testTask.configure {
+                        shouldRunAfter(test)
+                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (WebFlux, R2DBC, validation), which `implementation project()` does not pass on.
+// Declared after the suite: the suite creates these configurations (Gradle 9 refuses them earlier).
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+
+tasks.named('check') {
+    dependsOn testing.suites.integrationTest   // never removed from check
+}
