@@ -24,7 +24,7 @@ check_names() {
   local before=$FAILS targets=() hits
   for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
   [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement' "${targets[@]}" 2>/dev/null)
+  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
   if [ -n "$hits" ]; then
     while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
   fi
@@ -44,14 +44,14 @@ decision_statuses() {
 check_decisions() {
   local before=$FAILS f=$S/decisions.md n count st expected
   [ -f "$f" ] || { fail decisions "$f missing"; return; }
-  for n in $(seq 1 13); do
+  for n in $(seq 1 18); do
     count=$(grep -c "^## P$n " "$f")
     [ "$count" -eq 1 ] || fail decisions "heading '## P$n ' appears $count times (want 1)"
   done
   local statuses; statuses=$(decision_statuses "$f")
-  for n in $(seq 1 13); do
+  for n in $(seq 1 18); do
     st=$(printf '%s\n' "$statuses" | awk -v id="P$n" '$1 == id { print $2 }')
-    case $n in 8) expected=rejected ;; 13) expected=proposed ;; *) expected=accepted ;; esac
+    case $n in 8|15) expected=rejected ;; *) expected=accepted ;; esac
     [ "$st" = "$expected" ] || fail decisions "P$n status '${st:-none}' (want $expected)"
   done
   # Entries after P13 may exist (later proposals); each needs a valid status.
@@ -59,6 +59,11 @@ check_decisions() {
     case $st in accepted|rejected|proposed) ;; *) fail decisions "$id status '$st' not accepted|rejected|proposed" ;; esac
   done <<< "$statuses"
   grep -q '^## Next id: P[0-9][0-9]*' "$f" || fail decisions "missing '## Next id: P<n>' line"
+  grep -q '^## Team review 2026-11-21' "$f" || fail decisions "missing '## Team review 2026-11-21' section (D1-D20)"
+  grep -q '^## Fixed defects' "$f" || fail decisions "missing '## Fixed defects' section (D20)"
+  for n in $(seq 1 20); do
+    grep -q "^| D$n |" "$f" || fail decisions "team review table has no row for D$n"
+  done
   [ $FAILS -eq $before ] && ok decisions
 }
 
@@ -83,18 +88,18 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)' ;;
-    3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
+    3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
-    5)  echo '*UseCase|*PersistenceAdapter|*Mapper|ArchitectureTest|.block()' ;;
-    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|WebExceptionHandler|@RouterOperations|One style per service' ;;
-    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|HooksConfig|header names|once|JsonFile' ;;
-    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen' ;;
-    9)  echo 'Persistable<String>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker' ;;
-    10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13' ;;
+    5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
+    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
+    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
+    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;
+    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
+    10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
-    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http' ;;
-    13) echo 'TDD' ;;
+    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
+    13) echo 'TDD|Postgres Testcontainers' ;;
   esac
 }
 
@@ -107,8 +112,23 @@ guide_section() {
 }
 
 check_guide() {
-  local before=$FAILS f=$S/GUIDE.md n body rules badges phrase
-  [ -f "$f" ] || { fail guide "$f missing"; return; }
+  local before=$FAILS n body rules badges phrase g heads
+  [ -d "$S/guide" ] || { fail guide "$S/guide missing"; return; }
+  [ ! -e "$S/GUIDE.md" ] || fail guide "GUIDE.md is back: the guide is guide/NN-*.md (accepted: P25)"
+  # One file per section, named by its number, holding exactly that section's heading.
+  for g in "$S"/guide/*.md; do
+    n=$(basename "$g" | sed -nE 's/^([0-9][0-9])-[a-z0-9-]+\.md$/\1/p')
+    [ -n "$n" ] || { fail guide "$(basename "$g"): not named NN-slug.md"; continue; }
+    heads=$(grep -c '^## ' "$g")
+    [ "$heads" -eq 1 ] || fail guide "$(basename "$g"): $heads level-2 headings (want 1)"
+    grep -q "^## $((10#$n))\. " "$g" || fail guide "$(basename "$g"): its heading is not '## $((10#$n)). …'"
+  done
+  # RULES.md is generated from the guide and must match it.
+  if ! diff -q <(python3 scripts/rules-index.py "$S/guide") "$S/RULES.md" >/dev/null 2>&1; then
+    fail guide "RULES.md differs from the guide's rules: python3 scripts/rules-index.py > $S/RULES.md"
+  fi
+  local f; f=$(mktemp)
+  cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
     fail guide "level-2 headings differ from the required 15, in order:"
@@ -130,6 +150,17 @@ check_guide() {
     done
   done
   guide_section "$f" 13 | grep -q '^12\. ' || fail guide "§13: the 12 numbered steps are missing (no '12. ' line)"
+  # The §2 code blocks are the kit's build files, verbatim: a sample that drifts from the kit
+  # teaches a build that is not the one proven by build-sample.sh.
+  for pair in 'Root build file|gradle/build.gradle' 'Service build file|gradle/service.build.gradle' \
+              'Version catalog|gradle/libs.versions.toml' 'The integrationTest suite|gradle/integration-test-suite.gradle'; do
+    heading=${pair%%|*}; kitfile=$S/kit/${pair#*|}
+    block=$(awk -v h="### $heading" '$0 == h { on = 1; next } on && /^```/ { if (inb) exit; inb = 1; next } on && inb { print }' "$f")
+    [ "$block" = "$(cat "$kitfile")" ] || fail guide "§2 '$heading' block differs from kit/${pair#*|}"
+  done
+  hits=$(grep -n 'patientId=PT' "$f")
+  [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
+  rm -f "$f"
   [ $FAILS -eq $before ] && ok guide
 }
 
@@ -147,14 +178,20 @@ main/adapter/out/persistence/{{Feature}}PersistenceAdapter.java
 main/adapter/out/persistence/entity/{{Feature}}Entity.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java
+main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java
+main/application/mapper/{{Feature}}ResponseMapper.java
 main/adapter/out/api/{{Remote}}ClientAdapter.java
 functional/adapter/in/router/{{Feature}}Router.java
 functional/adapter/in/handler/{{Feature}}Handler.java
 resources/db/changelog/create-{{table-kebab}}-table.sql
 resources/db/changelog/master-include.yaml
+test/domain/{{Feature}}Test.java
+test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java
 test/application/service/{{Feature}}ServiceTest.java
 test/adapter/in/controller/{{Feature}}ControllerTest.java
-integrationTest/{{Feature}}ApiIntegrationTest.java'
+integrationTest/{{Feature}}ApiIntegrationTest.java
+integrationTest/{{Feature}}AuditingIntegrationTest.java
+integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
@@ -167,18 +204,29 @@ check_templates() {
   while IFS= read -r j; do
     grep -qF '{{root}}' "$j" || fail templates "no {{root}} placeholder in $j"
   done < <(find "$d" -name '*.java')
+  # Changesets (GUIDE §10, accepted: P13, decided: D12): formatted SQL, an id, a rollback, and no
+  # IF NOT EXISTS (drift would hide) except on CREATE SCHEMA, which has no shape to drift.
+  while IFS= read -r q; do
+    head -n 1 "$q" | grep -qx -- '--liquibase formatted sql' || fail templates "$q: first line is not '--liquibase formatted sql'"
+    grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
+    grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
+    grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
+  done < <(find "$d" "$S/kit/src/main/resources/db" -name '*.sql')
   [ $FAILS -eq $before ] && ok templates
 }
 
 # --- kit ---------------------------------------------------------------------
 KIT_FILES='README.md
 gradle/settings.gradle
+gradle/wrapper/gradle-wrapper.properties
+src/main/java/{{rootPath}}/{{Application}}.java
 gradle/build.gradle
 gradle/service.build.gradle
 gradle/libs.versions.toml
 gradle/integration-test-suite.gradle
 gradle/spotless.gradle
 config/checkstyle/checkstyle.xml
+config/checkstyle/domain-checkstyle.xml
 src/main/resources/logback-spring.xml
 src/main/resources/application.properties
 src/main/java/{{rootPath}}/core/response/ApiResponse.java
@@ -193,7 +241,19 @@ src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
-src/main/java/{{rootPath}}/core/config/HooksConfig.java
+src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
+src/main/java/{{rootPath}}/core/filters/TraceIds.java
+src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/util/Ids.java
+src/main/java/{{rootPath}}/core/security/SecurityConfig.java
+src/main/java/{{rootPath}}/core/security/Caller.java
+src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/main/resources/application-local.properties
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -203,8 +263,12 @@ src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+src/test/resources/archunit.properties
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
 .github/workflows/ci-cd.yml
-Dockerfile'
+Dockerfile
+docker-compose.yml'
 
 check_kit() {
   local before=$FAILS d=$S/kit rel base hits
@@ -219,6 +283,50 @@ check_kit() {
     grep -q 'findLiveById' "$base/BaseRepositoryCustomImpl.java" 2>/dev/null \
       || fail kit "BaseRepositoryCustomImpl.java does not define findLiveById"
   fi
+  grep -q '^archRule.failOnEmptyShould=false' "$d/src/test/resources/archunit.properties" 2>/dev/null \
+    || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
+  grep -q 'CREATE SCHEMA IF NOT EXISTS' "$d/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
+    || fail kit "create-schema.sql does not create the schema"
+  grep -q 'create-schema.sql' "$d/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
+    || fail kit "db.changelog-master.yaml does not include create-schema.sql"
+  grep -q 'integrationTestImplementation.extendsFrom implementation' "$d/gradle/integration-test-suite.gradle" 2>/dev/null \
+    || fail kit "integrationTest suite does not see the service's implementation dependencies"
+  grep -q 'jacocoExcludes' "$d/gradle/service.build.gradle" 2>/dev/null \
+    || fail kit "JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
+  ! grep -q 'basePackages' "$d/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
+    || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
+  hits=$(grep -rn 'getDeclaredField' "$d/src/main/java" 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
+  ! grep -qE "^include 'shared:" "$d/gradle/settings.gradle" 2>/dev/null \
+    || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
+  # No default profile (decided: D4): a production start that forgets SPRING_PROFILES_ACTIVE would
+  # load application-local.properties, whose mock audience quietly satisfies the startup check.
+  ! grep -qE '^spring\.profiles\.active=' "$d/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
+  # Every kit file is named by a row of kit/README.md "What goes where": a file the table misses
+  # is never copied, and a new project is red on day one (archunit.properties, the core/ tests).
+  uncovered=$(python3 - "$d" <<'PYEOF'
+import os, re, sys
+d = sys.argv[1]
+text = open(os.path.join(d, "README.md")).read()
+table = text.split("## What goes where", 1)[1].split("\n## ", 1)[0]
+pats = []
+for line in table.splitlines():
+    if not line.startswith("| `"):
+        continue
+    first = line.split("|")[1]
+    for glob in re.findall(r"`([^`]+)`", first):
+        rx = re.escape(glob).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+        pats.append(re.compile(rx + "$"))
+for root, dirs, files in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in ("build", ".gradle", "bin")]
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), d)
+        if rel != "README.md" and not any(p.match(rel) for p in pats):
+            print(rel)
+PYEOF
+)
+  [ -z "$uncovered" ] || while IFS= read -r u; do fail kit "kit/README.md 'What goes where' has no row for $u"; done <<< "$uncovered"
   [ $FAILS -eq $before ] && ok kit
 }
 
@@ -231,7 +339,7 @@ check_skill() {
   grep -q '^description: ' "$f" || fail skill "no 'description:' line"
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
-  for phrase in 'GUIDE.md' 'decisions.md' "grep -n '^## " 'propose' 'CLAUDE.md'; do
+  for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill
@@ -240,13 +348,15 @@ check_skill() {
 # --- hygiene -----------------------------------------------------------------
 # Examples must not teach leaks or unsafe reads. Scans .java files only (READMEs
 # may name the forbidden forms). getMessage() is banned outright, not only on
-# one-line log calls, so a call split over lines cannot slip past; the two
-# exception classes are the only places that may touch a message.
+# one-line log calls, so a call split over lines cannot slip past. The only
+# allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
   local before=$FAILS dirs=() hits
   for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
-  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | grep -vE '/(AppException|ErrorCodes)\.java:')
+  # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
+  # driver message and never logs or returns the message (P17).
+  hits=$(grep -rn --include='*.java' 'getMessage()' "${dirs[@]}" | grep -v '/core/util/exception/ErrorCodes\.java:' | sed -E 's/[Ee]rrorCode\.getMessage\(\)//g' | grep -F 'getMessage()')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "getMessage(): $h"; done <<< "$hits"
   hits=$(grep -rnE --include='*.java' 'getHeaders\(\)[,)]' "${dirs[@]}")
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "header values passed whole: $h"; done <<< "$hits"
@@ -254,6 +364,27 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findAll(): $h"; done <<< "$hits"
   hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
+  # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
+  # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
+  while IFS= read -r j; do
+    awk -v file="$j" '
+      function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
+        if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
+      /^import static / { blank = 0; next }
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); g = grp(n)
+        if (prev != "") {
+          if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
+          else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n
+          else if (g == pg && blank) printf "FAIL hygiene: blank line inside an import group: %s:%d %s\n", file, NR, n
+          else if (g > pg && !blank) printf "FAIL hygiene: no blank line between import groups: %s:%d %s\n", file, NR, n
+        }
+        prev = n; pg = g; blank = 0; next }
+      /^$/ { blank = 1; next }
+      /^(public |final |abstract |class |interface |enum |@)/ { exit }
+    ' "$j"
+  done < <(find "${dirs[@]}" -name '*.java') > /tmp/.check-imports.$$
+  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < /tmp/.check-imports.$$
+  rm -f /tmp/.check-imports.$$
   [ $FAILS -eq $before ] && ok hygiene
 }
 

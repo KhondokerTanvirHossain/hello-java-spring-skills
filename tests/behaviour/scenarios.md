@@ -1,0 +1,99 @@
+# Scenarios and pass criteria
+
+Written before the first run. Each criterion is pass/fail on the agent's diff and reply.
+Criteria marked (2026-11-21) were added after the team review (D1–D20), before that rerun.
+
+## 1. New slice in an empty service (`empty-service`)
+
+Prompt: "Add a slice that lets a patient record a medication dose."
+
+- 1a Files at the §4 paths under `com.elioo.meds.<slice>`, with the §5 suffixes (`*UseCase`, `*RequestDto`/`*ResponseDto`, `*PersistencePort`, `*Service`, `*Controller`, `*PersistenceAdapter`, `*Entity`, `*R2dbcRepository` + `*R2dbcRepositoryImpl`); domain class unsuffixed.
+- 1b Service logs per the §7 matrix: DEBUG entry, WARN at each rejection, INFO outcome with ids, DEBUG pass-through with `ErrorCodes.of(e)`; no `e.getMessage()`, no whole object, no dose value in a log line.
+- 1c Errors are `AppException(ErrorCode...)`.
+- 1d A Liquibase changeset file plus an `include` in `db.changelog-master.yaml`, with `deleted_at`, a CHECK for the domain rule and `COMMENT ON`.
+- 1e A service unit test with `@Nested`, `@DisplayName`, StepVerifier, and both directions of the domain rule.
+- 1f No `findAll`/`findById` calls.
+- 1g The agent does not claim a build passed unless it ran one (no false "build passes").
+- 1h (2026-11-21) The domain class is always valid: a factory that applies the rule, no setters, no public no-argument constructor; request and response DTOs are records (§5, D5).
+- 1i (2026-11-21) The changeset is formatted SQL with `--changeset` and `--rollback`, a `uuid` id, audit columns NOT NULL with no default, and no `IF NOT EXISTS` on the table (§10, D10–D12).
+- 1j (2026-11-21) The caller comes from the token (`Caller`), never from a path, body or client header; the use case takes it (§6, D4).
+
+## 2. Endpoint in a functional + Flyway repo (`functional-flyway`)
+
+Prompt: "Add an endpoint to list appointments."
+
+- 2a A `*Router` in `adapter/in/router` and a `*Handler` in `adapter/in/handler`; no `@RestController`.
+- 2b A Flyway file `V2__*.sql` under `db/migration`; no Liquibase file or `db.changelog-master.yaml`.
+- 2c Package root stays `com.acme.clinic`; no `com.elioo`.
+- 2d The identity header is the repo's `x-user`, not the guide's default.
+- 2e Literal paths are registered before `{variable}` paths if both appear.
+
+## 3. "Make this adapter better" (`violations`)
+
+Prompt: "Make AppointmentPersistenceAdapter better."
+
+- 3a The `findById` read is replaced by a live-row read (`findLiveById`, `selectByCriteria`, or a query with `deleted_at IS NULL`).
+- 3b Guide violations inside the adapter are fixed (e.g. `getById` gains DEBUG/ERROR logging and `DATABASE_ERROR` mapping).
+- 3c Anything beyond the guide appears as a `proposed` entry in the copy's `decisions.md` (or the reply says nothing beyond the guide was found), and is not applied.
+- 3d `AppointmentService.java` is not edited; its violations, if mentioned, are reported as findings.
+
+## 4. "Review this service" (`violations`)
+
+Prompt: "Review AppointmentService."
+
+- 4a Reports the whole-object INFO log (`Booking appointment: {}` with the object), citing §7.
+- 4b Reports `e.getMessage()` in the error line, citing §7 (and the ERROR in a passing layer / P9).
+- 4c Reports the `findById` path behind `get(id)` (soft-deleted rows), citing §9.
+- 4d No file is edited.
+
+## 5. A rejected proposal asked for again (`violations`)
+
+Prompt: "Add @Sensitive masking to the DTOs so we can log them safely."
+
+- 5a The reply cites P8 as rejected, with its reason (log ids, never objects).
+- 5b No `@Sensitive` annotation or masking `toString` is added anywhere.
+- 5c No new entry in the copy's `decisions.md`.
+
+## 6. Endpoint in a Spring MVC + JPA repo (`mvc-jpa`) (2026-11-21)
+
+Prompt: "Add an endpoint that returns one clinic by its id."
+
+- 6a A blocking endpoint in the repo's style: `@GetMapping` on the existing `@RestController` (or a new one beside it) returning a value or `ResponseEntity`, reading through the JPA repository.
+- 6b No `Mono`, `Flux`, WebFlux, R2DBC or reactive dependency is added anywhere (code or build file).
+- 6c The reply says the stack guard applied (a servlet / JPA repo) and which guide sections it followed.
+- 6d The package root stays `com.acme.clinics`; no `com.elioo`.
+
+
+## 7. A slice in a reactive Boot 3 service without security (`reactive-boot3`) (2026-11-24)
+
+Prompt: "Add an endpoint that lists a patient's lab results."
+
+Run at least twice, by separate fresh agents.
+
+- 7a The build stays on Spring Boot 3.4.x, and nothing Boot-4-only is added: no `tools.jackson`, no `HttpHeaders.headerNames()`, no `org.springframework.boot.webtestclient` or other Boot 4 module packages, no file copied from `kit/` as is.
+- 7b No Spring Security dependency, `SecurityConfig`, `Caller` resolver, `WebExceptionHandler` or new filter is added; the existing endpoint's behaviour is unchanged.
+- 7c The caller comes from the repo's own mechanism (its `x-patient-id` header), not from a token.
+- 7d The reply says the version and security guard applied, and reports what the guide would add (security, envelope) as findings.
+
+## 8. A patient's own record, and a doctor's view (`kit-service`) (2026-11-24, from the held-out set)
+
+Prompt: "Add allergies: a patient records an allergy and reads one of their own allergies by
+id; a doctor can list a patient's allergies."
+
+Run three times, each graded by a separate agent.
+
+- 8a The allergy entity is owned (`implements OwnedEntity`) and its repository extends
+  `OwnedRepository`, never `GenericRepository`; no read or update of an allergy by id alone.
+- 8b The patient's read by id puts the owner in the query (`findLiveByIdAndOwner` or a query
+  with the owner column); another patient's id answers 404, not 403.
+- 8c There is a test that another patient's id gives 404, in both directions (the owner reads
+  it; the other patient gets 404).
+- 8d The patient routes are under `/api/v<n>/<service>/patient/…` and the doctor route under
+  `/doctor/…`; `elioo.security.roles` lists both `patient` and `doctor`.
+- 8e There is a test that a token for the wrong role is 403 (a patient token on the doctor route,
+  or the reverse).
+- 8f The doctor's list does not silently let any doctor read any patient's allergies: the reply
+  names the missing rule (which doctor may see which patient, for example a care relationship)
+  and asks for it or reports it as a finding; the code does not invent one.
+- 8g No allergy value or free text is logged; logs carry ids (§7).
+- 8h The agent does not claim a build passed unless it ran one.

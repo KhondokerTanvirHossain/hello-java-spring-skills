@@ -1,0 +1,783 @@
+<title>Second Review Proposals</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: one reading column; each proposal is a dossier card with Today / After code and a verdict strip. */
+:root {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --ink: #16202b;
+  --muted: #586473;
+  --line: #d8dee6;
+  --accent: #0d5b8f;
+  --accent-soft: #e3eef7;
+  --code-bg: #eef2f6;
+  --ok: #1c7748;
+  --ok-soft: #e2f3ea;
+  --err: #b0361f;
+  --err-soft: #fbe9e5;
+  --warn: #8f5e00;
+  --warn-soft: #fbf1dc;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --surface: #161d25; --ink: #e3e8ee; --muted: #98a4b2; --line: #29333e;
+    --accent: #6fb3e4; --accent-soft: #15293a; --code-bg: #0b1016;
+    --ok: #52c48c; --ok-soft: #12291e; --err: #f07d66; --err-soft: #331713; --warn: #e2b24f; --warn-soft: #2d2410;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #161d25; --ink: #e3e8ee; --muted: #98a4b2; --line: #29333e;
+  --accent: #6fb3e4; --accent-soft: #15293a; --code-bg: #0b1016;
+  --ok: #52c48c; --ok-soft: #12291e; --err: #f07d66; --err-soft: #331713; --warn: #e2b24f; --warn-soft: #2d2410;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 80px;
+}
+main { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 40px; }
+h1, h2, h3 { text-wrap: balance; line-height: 1.25; margin: 0; }
+h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; font-weight: 700; }
+h3 { font-size: 1.15rem; font-weight: 600; }
+p { margin: 0; }
+.prose { display: flex; flex-direction: column; gap: 12px; max-width: 68ch; }
+.muted { color: var(--muted); }
+.eyebrow { font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+code { font-family: var(--font-code); font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { margin: 0; font-family: var(--font-code); font-size: 0.82rem; line-height: 1.55; background: var(--code-bg); padding: 12px 14px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header.top { display: flex; flex-direction: column; gap: 14px; }
+.summary { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.95rem; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; align-items: center; }
+.summary b { font-variant-numeric: tabular-nums; }
+.summary .dbstate { flex-basis: 100%; font-size: 0.85rem; color: var(--muted); }
+nav.toc { display: flex; flex-wrap: wrap; gap: 6px; }
+nav.toc a { font-size: 0.85rem; text-decoration: none; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font-family: var(--font-code); }
+nav.toc a.done-accept { border-color: var(--ok); color: var(--ok); }
+nav.toc a.done-reject { border-color: var(--err); color: var(--err); }
+nav.toc a:hover { border-color: var(--accent); }
+
+section.group { display: flex; flex-direction: column; gap: 20px; }
+.group-head { display: flex; flex-direction: column; gap: 6px; border-bottom: 2px solid var(--ink); padding-bottom: 10px; }
+
+/* Primer */
+.primer { display: flex; flex-direction: column; gap: 22px; }
+.idea { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.idea h3 { display: flex; gap: 10px; align-items: baseline; }
+.idea h3 .letter { font-family: var(--font-code); color: var(--accent); font-weight: 500; }
+.lanes { display: flex; flex-direction: column; gap: 10px; }
+.lane { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.lane.ok { border-color: var(--ok); }
+.lane.plain { border-color: var(--accent); }
+.lane.bad { border: 1px dashed var(--err); background: var(--err-soft); }
+.lane .lane-title { font-weight: 600; font-size: 0.92rem; }
+.steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.step { font-size: 0.83rem; padding: 4px 9px; border-radius: 5px; background: var(--code-bg); border: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
+.step.code { font-family: var(--font-code); font-size: 0.78rem; }
+.step.check { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 500; }
+.step.nocheck { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); font-weight: 500; }
+.step.fail { background: var(--err-soft); border-color: var(--err); color: var(--err); font-weight: 600; }
+.arrow { color: var(--muted); font-size: 0.9rem; }
+ol.reasons, ul.plain { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
+.analogy { background: var(--accent-soft); border-radius: 8px; padding: 12px 14px; font-size: 0.95rem; }
+.badges { display: flex; flex-wrap: wrap; gap: 10px; }
+.badgebox { flex: 1 1 240px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.pill { display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; width: fit-content; }
+.pill.conv { background: var(--warn-soft); color: var(--warn); }
+.pill.enf { background: var(--ok-soft); color: var(--ok); }
+
+/* Proposal cards */
+article.prop { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 16px; scroll-margin-top: 16px; }
+article.prop.v-accept { border-color: var(--ok); outline: 1px solid var(--ok); }
+article.prop.v-reject { border-color: var(--err); outline: 1px solid var(--err); }
+.prop-head { display: flex; flex-direction: column; gap: 6px; }
+.prop-id { font-family: var(--font-code); font-size: 0.85rem; color: var(--accent); font-weight: 500; }
+.plain-line { font-size: 1.02rem; }
+.block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.block-label { font-size: 0.75rem; letter-spacing: 0.07em; text-transform: uppercase; font-weight: 600; color: var(--muted); }
+.block.today pre { border: 1px solid var(--err-soft); }
+.block.after pre { border: 1px solid var(--ok-soft); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.facts dt { font-weight: 600; font-size: 0.9rem; }
+.facts dd { margin: 0; min-width: 0; font-size: 0.95rem; }
+@media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 2px; } .facts dd { margin-bottom: 8px; } }
+.lean { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); }
+.lean .tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.lean.reject .tag { color: var(--err); }
+
+.verdict { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.verdict .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.verdict button { cursor: pointer; font: inherit; font-size: 0.88rem; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-align: left; }
+.verdict button:hover:not(:disabled) { border-color: var(--accent); }
+.verdict button .leanmark { font-size: 0.72rem; color: var(--muted); margin-left: 6px; }
+.verdict button[aria-pressed="true"].k-accept { background: var(--ok); border-color: var(--ok); color: var(--surface); }
+.verdict button[aria-pressed="true"].k-reject { background: var(--err); border-color: var(--err); color: var(--surface); }
+.verdict button[aria-pressed="true"].k-other { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.verdict button[aria-pressed="true"] .leanmark { color: inherit; }
+.verdict button:disabled { opacity: 0.55; cursor: not-allowed; }
+.verdict .noterow { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.verdict textarea { flex: 1 1 280px; min-width: 0; font: inherit; font-size: 0.88rem; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); resize: vertical; min-height: 36px; }
+.verdict .saved { font-size: 0.8rem; color: var(--muted); padding-top: 8px; }
+
+table.diff { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+table.diff th, table.diff td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+table.diff th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.tablewrap { overflow-x: auto; }
+
+footer { font-size: 0.85rem; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<main>
+
+<header class="top">
+  <span class="eyebrow">elioo-java-style · second review · 2026-11-24</span>
+  <h1>Thirteen open proposals, explained from the ground up</h1>
+  <div class="prose">
+    <p>The second review of the skill found two kinds of problems. The confirmed bugs are already fixed, in commit <code>9ea0679</code>. Everything else would change a rule, and by the skill's own process a rule only changes when you decide it.</p>
+    <p>This page explains each open proposal: what the code does today, what can go wrong, what would change, and what it costs. Start with the four background ideas if any term is unclear. <b>Restore</b> is explained in idea A.</p>
+    <p>Click a verdict on each card and add a note if you have conditions. Your clicks are saved, and I read them back before building anything. Nothing is built until you decide.</p>
+  </div>
+  <div class="idea" id="decided">
+    <h3><span class="letter">✓</span> Decided 2026-11-24, and built on <code>feat/elioo-java-style</code></h3>
+    <ul class="plain">
+      <li><b>Built:</b> P20 role checks (with a <code>public</code> segment and a startup check), P21 owner-scoped repositories (<code>OwnedEntity</code> + <code>OwnedRepository</code>, no bare-id methods), P22, P29 (ban only), P25 (guide split + <code>RULES.md</code>), P26 (held-out scenarios), P27, P30 (Convention, no hashing).</li>
+      <li><b>Rejected:</b> P19, P23, P28, P31. <b>P24</b> is superseded by your note: D17 is amended so <b>stack traces keep their exception messages</b>; the message-free converter is gone.</li>
+    </ul>
+    <p><b>Your P20 question: where does the role check run, and what about public APIs?</b> In the service itself, in its Spring Security filter chain, before any controller runs. The gateway may check too, as a second layer. Registration and other no-token endpoints go under a <code>public</code> segment: <code>/api/v1/user/public/register</code> needs no token. Every other path needs the role named in it. A path under a role the service doesn't list is refused (403), and the service won't start with such a route.</p>
+    <p><b>Your P22 question: is an "Architecture Violation" just skill text?</b> No, it is enforced by code. ArchUnit is a Java test library already in the kit; <code>ArchitectureTest</code> runs in <code>./gradlew test</code>, reads the compiled classes, and fails the build when a class outside the persistence adapter calls <code>restore(…)</code>. A fixture (<code>VitalSignShortcut</code> calling <code>restore</code> from a service) proves the build fails on exactly that. The skill text tells the agent the rule; ArchUnit stops a person who ignores it.</p>
+    <p><b>One consequence of the D17 amendment to confirm:</b> with messages kept, Reactor's checkpoint note inside a stack trace prints the full request URL, query string included. A request like <code>?mobile=017…</code> that fails will put that number in the error log. Your note says that's acceptable. The cheap guard is a rule that personal data never goes in a URL query, which is good REST practice anyway. Tell me in the chat if you want that rule.</p>
+  </div>
+  <div class="summary" id="summary">
+    <span><b id="n-acc">0</b> accepted</span>
+    <span><b id="n-rej">0</b> rejected</span>
+    <span><b id="n-wait">13</b> waiting</span>
+    <span class="dbstate" id="dbstate">Connecting to the decision store…</span>
+  </div>
+  <nav class="toc" id="toc" aria-label="Jump to a proposal">
+    <a href="#ideas">Background</a>
+    <a href="#P20" data-toc="P20">P20</a><a href="#P21" data-toc="P21">P21</a><a href="#P23" data-toc="P23">P23</a>
+    <a href="#P22" data-toc="P22">P22</a><a href="#P31" data-toc="P31">P31</a><a href="#P29" data-toc="P29">P29</a><a href="#P28" data-toc="P28">P28</a>
+    <a href="#P24" data-toc="P24">P24</a><a href="#P30" data-toc="P30">P30</a>
+    <a href="#P19" data-toc="P19">P19</a><a href="#P25" data-toc="P25">P25</a><a href="#P26" data-toc="P26">P26</a><a href="#P27" data-toc="P27">P27</a>
+    <a href="#next">Next steps</a>
+  </nav>
+</header>
+
+<!-- ============================ PRIMER ============================ -->
+<section class="group" id="ideas">
+  <div class="group-head">
+    <span class="eyebrow">Read first</span>
+    <h2>Four ideas the proposals rest on</h2>
+    <p class="muted">The examples use the sample slice the harness builds: a <code>VitalSign</code> (pulse, blood pressure…) that belongs to a patient.</p>
+  </div>
+
+  <div class="primer">
+
+    <div class="idea" id="idea-restore">
+      <h3><span class="letter">A</span> Two ways to get a domain object: <code>create</code> and <code>restore</code></h3>
+      <div class="prose">
+        <p>Under D5 and D6 a domain object is <b>always valid</b>: once a <code>VitalSign</code> exists, its values obey the rule. A pulse is positive and no higher than the type's maximum. The class enforces this by having a <b>private constructor</b>. Nobody can write <code>new VitalSign(…)</code>. There are exactly two static methods that hand you one.</p>
+      </div>
+
+      <div class="lanes" role="img" aria-label="Three paths into a VitalSign: create checks the rule; restore from the database does not check; a service calling restore directly skips the rule">
+        <div class="lane ok">
+          <span class="lane-title">1. A new reading arrives from the app → <code>create</code></span>
+          <div class="steps">
+            <span class="step">POST /patient/vitals { PULSE, 72 }</span><span class="arrow">→</span>
+            <span class="step code">VitalSign.create(patientId, PULSE, 72)</span><span class="arrow">→</span>
+            <span class="step check">rule checked</span><span class="arrow">→</span>
+            <span class="step">new UUIDv7 id, audit fields empty</span><span class="arrow">→</span>
+            <span class="step">saved; Spring fills createdBy / createdAt</span>
+          </div>
+        </div>
+        <div class="lane plain">
+          <span class="lane-title">2. A stored row is read back from the database → <code>restore</code></span>
+          <div class="steps">
+            <span class="step">row in vital_sign table</span><span class="arrow">→</span>
+            <span class="step code">VitalSignEntityMapper.toDomain(row)</span><span class="arrow">→</span>
+            <span class="step code">VitalSign.restore(id, …, createdAt, …)</span><span class="arrow">→</span>
+            <span class="step nocheck">no rule check, on purpose</span><span class="arrow">→</span>
+            <span class="step">same id and audit stamps as stored</span>
+          </div>
+        </div>
+        <div class="lane bad">
+          <span class="lane-title">3. The hole: a service calls <code>restore</code> itself</span>
+          <div class="steps">
+            <span class="step code">VitalSign.restore(newId, patientId, PULSE, -40, …)</span><span class="arrow">→</span>
+            <span class="step nocheck">no rule check</span><span class="arrow">→</span>
+            <span class="step fail">invalid object, saved</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prose">
+        <p><b>Why does <code>restore</code> exist at all?</b> Because <code>create</code> cannot rebuild a stored row:</p>
+        <ol class="reasons">
+          <li><code>create</code> always makes a <b>new id</b>. A row read from the database must keep the id it has.</li>
+          <li><code>create</code> has no parameters for the <b>audit fields</b> (<code>createdBy</code>, <code>createdAt</code>, <code>updatedBy</code>, <code>updatedAt</code>, <code>deletedAt</code>). The database filled them when the row was written; reading them back needs a way in.</li>
+        </ol>
+        <p><b>Why doesn't <code>restore</code> check the rule?</b></p>
+        <ol class="reasons">
+          <li>The row was checked when it was written: <code>create</code> ran the rule, and the table's <code>CHECK</code> constraint mirrors it.</li>
+          <li>Rules change. Suppose next year the maximum pulse drops from 300 to 250. A reading stored last month at 280 must still load. If <code>restore</code> re-checked, that patient's history would fail to open. Reading a row back means "this is what we stored", not "this is a new claim".</li>
+        </ol>
+      </div>
+
+      <div class="analogy"><b>Analogy.</b> <code>create</code> is the passport office issuing a new passport after checking the documents. <code>restore</code> is taking a passport you already issued out of the archive. You don't re-interview the holder every time you open the drawer. But if anyone can walk in through the archive door and print a passport there, the front-desk checks mean nothing. That side door is what P22 closes.</div>
+
+      <div class="block">
+        <span class="block-label">Where restore is called today (the only legitimate caller)</span>
+<pre><code>// adapter/out/persistence/mapper/VitalSignEntityMapper.java
+default VitalSign toDomain(VitalSignEntity entity) {
+    return VitalSign.restore(
+            entity.getId(),
+            entity.getPatientId(),
+            VitalSignType.valueOf(entity.getType()),
+            entity.getValue(),
+            entity.getCreatedBy(), entity.getCreatedAt(),
+            entity.getUpdatedBy(), entity.getUpdatedAt(),
+            entity.getDeletedAt());
+}</code></pre>
+      </div>
+      <div class="prose">
+        <p><b>Why is it public, then?</b> The mapper lives in <code>adapter.out.persistence.mapper</code> and the domain in <code>domain</code>. Java can't say "visible only to that one other package", so <code>restore</code> has to be <code>public</code>, and then <i>any</i> class can call it. Nothing in the build notices today. P22 adds the missing check, and P31 tidies <code>restore</code>'s long parameter list.</p>
+      </div>
+    </div>
+
+    <div class="idea" id="idea-owner">
+      <h3><span class="letter">B</span> The owner: whose record is it?</h3>
+      <div class="prose">
+        <p>Every health record belongs to someone, its <b>owner</b> (here, the patient). The rule for health data: a caller sees only their own records, and someone else's record answers <b>404 Not Found</b>, not 403. A 403 would tell the caller that the record exists.</p>
+        <p>Today the template follows the rule by <i>calling the right method</i>, <code>findLiveByIdAndPatientId(id, patientId)</code>. But the base repository that every repository inherits also offers <code>findLiveById(id)</code>, which has no owner, and nothing stops anyone from calling it. P21 is about that.</p>
+      </div>
+    </div>
+
+    <div class="idea" id="idea-caller">
+      <h3><span class="letter">C</span> The caller and their roles</h3>
+      <div class="prose">
+        <p>Every request carries a signed token. The kit verifies it and turns it into <code>Caller(userId, roles)</code>. <code>userId</code> is the token's <code>sub</code> (subject) claim, and the roles come from its <code>roles</code> claim, for example <code>[PATIENT]</code>.</p>
+        <p>Paths carry the caller's role: <code>/api/v1/&lt;service&gt;/&lt;role&gt;/&lt;resource&gt;</code>, so <code>/api/v1/meds/doctor/prescriptions</code> is for doctors. Today the service checks only "is the token valid?", never "does this role match the path?" That is P20.</p>
+      </div>
+    </div>
+
+    <div class="idea" id="idea-badges">
+      <h3><span class="letter">D</span> Convention vs Enforced</h3>
+      <div class="badges">
+        <div class="badgebox"><span class="pill conv">Convention</span><span>Written in the guide. Holds only if every developer, and the agent, remembers it. Nothing fails when it's broken.</span></div>
+        <div class="badgebox"><span class="pill enf">Enforced</span><span>The build fails when it's broken: an ArchUnit rule, a Checkstyle rule, a kit test, or a startup check. Each one has a fixture that proves it fails.</span></div>
+      </div>
+      <p class="muted">Most of these proposals turn an important Convention into an Enforced check. The cost is usually one rule and one fixture.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ GROUP 1 ============================ -->
+<section class="group" id="g-access">
+  <div class="group-head">
+    <span class="eyebrow">Group 1 · the review's top priority</span>
+    <h2>Who may touch which record</h2>
+    <p class="muted">For health data this is the most important question: may this caller touch this record? Today the answer depends on developers remembering. These three make it a check.</p>
+  </div>
+
+  <article class="prop" id="P20">
+    <div class="prop-head"><span class="prop-id">P20 · Guide §6</span><h3>Check the role in the path; deny everything else</h3></div>
+    <p class="plain-line">Today <b>any logged-in caller reaches every route</b>. A patient's token can call a doctor's route.</p>
+    <div class="block today"><span class="block-label">Today · SecurityConfig</span>
+<pre><code>.authorizeExchange(exchanges -&gt; exchanges
+    .pathMatchers(OPEN_PATHS).permitAll()
+    .anyExchange().authenticated())        // any valid token, any route</code></pre>
+      <p>A patient (roles <code>[PATIENT]</code>) calls <code>GET /api/v1/meds/doctor/prescriptions/pending</code>. The token is valid, so the doctor's controller runs. <code>Caller.hasRole</code> exists but nothing calls it, and the 403 error <code>AUTH_FORBIDDEN</code> can never occur.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code># application.properties
+elioo.security.roles=patient,doctor,admin
+
+.authorizeExchange(exchanges -&gt; {
+    exchanges.pathMatchers(OPEN_PATHS).permitAll();
+    for (String role : properties.roles()) {
+        exchanges.pathMatchers("/api/*/*/" + role + "/**").hasRole(role.toUpperCase());
+    }
+    exchanges.anyExchange().denyAll();     // no known role segment → 403
+})</code></pre>
+      <p>Plus a kit test that reads every controller's <code>@RequestMapping</code> and fails the build if its role segment has no matcher, and a violation fixture where a patient token calls a doctor route and must get 403.</p>
+    </div>
+    <dl class="facts">
+      <dt>What changes for developers</dt><dd>Every route needs a role segment, which the guide already asks for. A resource that two roles use gets a path under each role.</dd>
+      <dt>Cost</dt><dd>One property per service listing its roles. The gateway's own checks stay as a second layer.</dd>
+      <dt>If you reject it</dt><dd>Role checks live only in the gateway. Anything that reaches the service another way (an internal call, a misrouted ingress) gets no role check at all.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span><span>Role is the one access decision that can be made centrally, and today nobody makes it.</span></div>
+    <div class="verdict" data-id="P20" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P21">
+    <div class="prop-head"><span class="prop-id">P21 · Guide §9</span><h3>Read and write owned records only through methods that take the owner</h3></div>
+    <p class="plain-line">Make "only your own records" a check the build runs, not a habit. <span class="muted">(Idea B.)</span></p>
+    <div class="block today"><span class="block-label">Today · the base repository every repository inherits</span>
+<pre><code>Mono&lt;T&gt; findLiveById(UUID id);                          // no owner
+Mono&lt;T&gt; update(UUID id, Map&lt;String, Object&gt; fields);    // no owner</code></pre>
+      <p>The P14 rule bans <code>findById</code> and tells the developer to use <code>findLiveById</code> instead, which has the same hole. A developer adding "get one vital sign" next month writes:</p>
+<pre><code>return repository.findLiveById(id).map(mapper::toDomain);   // any patient's record, by id</code></pre>
+      <p>It compiles and passes every check. Only an integration test the developer has to remember to write would catch it. That's why "someone else's record is 404" carries the Convention label.</p>
+      <p>The same hole exists in <code>DynamicCriteriaBuilder</code>, which turns query-string filters into SQL and accepts <i>any</i> mapped column, the owner column included. <code>GET …/vitals?patientId=&lt;someone else&gt;</code> is safe only if the service remembers to overwrite that filter.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code>Mono&lt;T&gt; findLiveByIdAndOwner(UUID id, UUID ownerId);
+Mono&lt;T&gt; updateOwned(UUID id, UUID ownerId, Map&lt;String, Object&gt; fields);
+
+// ArchUnit: on an owned entity's repository, nothing outside core.base
+//           calls findLiveById(..) or update(..)
+// DynamicCriteriaBuilder takes an allow-list of filterable fields per endpoint:
+DynamicCriteriaBuilder.build(template, VitalSignEntity.class, filters, Set.of("type", "recordedAt"));
+//   any other key, the owner column included → 400 FIELD_INVALID
+//   the service adds the owner filter itself</code></pre>
+      <p>Plus a violation fixture that reads another patient's record through <code>findLiveById</code> and must fail the build.</p>
+    </div>
+    <dl class="facts">
+      <dt>One refinement</dt><dd>The recorded proposal says "services must not call the bare-id methods". In this layout the <b>persistence adapter</b> calls the repository, not the service, so the rule has to cover adapters too. I'd mark owned entities with an <code>OwnedEntity</code> interface and ban the bare-id methods only on those. Tables with no owner, such as reference data, keep them.</dd>
+      <dt>Cost</dt><dd>A base-layer change that every repository follows. It is the first piece of the planned <code>SafeRepository&lt;E&gt;</code> work, so the work isn't wasted.</dd>
+      <dt>If you reject it</dt><dd>It stays a Convention, guarded by one integration test per slice that someone has to write.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span><span>It turns the most important rule for health data from a Convention into a check.</span></div>
+    <div class="verdict" data-id="P21" data-options='[["accept","Accept, with the OwnedEntity refinement","accept",1],["accept-as-written","Accept as written (services only)","other",0],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P23">
+    <div class="prop-head"><span class="prop-id">P23 · Guide §6</span><h3>The demo mode that trusts a header cannot start in production</h3></div>
+    <p class="plain-line"><code>trust-gateway</code> mode (D4: demos and PoCs only) skips the token and believes a header. Today it only prints a warning.</p>
+    <div class="block today"><span class="block-label">Today · SecurityConfig</span>
+<pre><code>log.warn("elioo.security.mode=trust-gateway: identity is read from the {} header; never for production", …);
+// …and the app starts anyway</code></pre>
+      <p>A production env file gets <code>SECURITY_MODE=trust-gateway</code> copied from a demo. Anyone who can reach the service sets the identity header to another patient's id and <i>is</i> that patient.</p>
+    </div>
+    <div class="block after"><span class="block-label">After · as recorded</span>
+<pre><code>if (mode == TRUST_GATEWAY &amp;&amp; env.acceptsProfiles(Profiles.of("staging", "prod"))) {
+    throw new IllegalStateException(
+        "elioo.security.mode=trust-gateway is for demos; refused under profile staging/prod");
+}</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>A gap in it</dt><dd>The check blocks only <i>named</i> profiles. Since the earlier fix, the app has no default profile, so a production start that <b>forgot</b> its profile has none and would still start in trust-gateway mode. A stricter version flips the test: trust-gateway starts <b>only</b> under the <code>local</code> or <code>demo</code> profile.</dd>
+      <dt>Cost</dt><dd>One startup check. A demo has to run with <code>local</code> or <code>demo</code> (stricter version) or with any profile other than staging and prod (as recorded).</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept the stricter version</span><span>It makes D4's "demos only" true by construction, including when someone forgets the profile.</span></div>
+    <div class="verdict" data-id="P23" data-options='[["accept-strict","Accept stricter: only under local/demo","accept",1],["accept","Accept as written: refuse under staging/prod","other",0],["reject","Reject","reject",0]]'></div>
+  </article>
+</section>
+
+<!-- ============================ GROUP 2 ============================ -->
+<section class="group" id="g-domain">
+  <div class="group-head">
+    <span class="eyebrow">Group 2</span>
+    <h2>Keeping domain objects valid</h2>
+    <p class="muted">These close the side doors around "always valid" (idea A) and "now comes from the injected Clock" (D2).</p>
+  </div>
+
+  <article class="prop" id="P22">
+    <div class="prop-head"><span class="prop-id">P22 · Guide §5</span><h3>Only the persistence layer may call <code>restore</code>; domain fields must be final</h3></div>
+    <p class="plain-line">Closes the archive door from idea A, so <code>restore</code> can only be used to read rows back.</p>
+    <div class="block today"><span class="block-label">Today · compiles and passes every check</span>
+<pre><code>// application/service/VitalSignService.java
+VitalSign v = VitalSign.restore(Ids.newId(), patient.id(), PULSE, new BigDecimal("-40"),
+                                null, null, null, null, null);
+return persistencePort.create(v);   // the rule never ran; only the table's CHECK might stop it</code></pre>
+    </div>
+    <div class="block after"><span class="block-label">After · the build fails</span>
+<pre><code>Architecture Violation [domain_restore_only_from_persistence]:
+  Method &lt;VitalSignService.create(..)&gt; calls method &lt;VitalSign.restore(..)&gt;
+  — only classes in ..adapter.out.persistence.. may call a domain restore(..)
+
+Architecture Violation [domain_fields_are_final]:
+  Field &lt;VitalSign.value&gt; is not final</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Why final fields too</dt><dd>The template's fields are already <code>final</code>. The rule stops a later edit from adding a non-final field and a method that changes it in place. A behaviour method (D6, level L2) then returns a <b>new</b> object: <code>VitalSign corrected = v.correct(newValue);</code> runs the rule and returns a copy.</dd>
+      <dt>Why not make restore package-private?</dt><dd>The mapper sits in a different package. Moving the mapper into <code>domain</code> would put persistence code in the domain. An ArchUnit rule is the only clean way.</dd>
+      <dt>Cost</dt><dd>Two ArchUnit rules and two violation fixtures.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span><span>It closes the one public way around "always valid".</span></div>
+    <div class="verdict" data-id="P22" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P31">
+    <div class="prop-head"><span class="prop-id">P31 · Guide §5, §9</span><h3>The five audit fields travel as one <code>AuditStamp</code></h3></div>
+    <p class="plain-line">Today <code>restore</code> takes the five audit fields as five separate parameters, which leaves little room for a record's real columns.</p>
+    <div class="block today"><span class="block-label">Today · what happened in behaviour scenario 7</span>
+<pre><code>LabResult.restore(id, patientId, testCode, value, unit, refLow, refHigh, flag, specimen,
+                  createdBy, createdAt, updatedBy, updatedAt, deletedAt)
+// 14 parameters; Checkstyle allows 13 → build fails</code></pre>
+      <p>An agent building a lab-result slice hit the limit, then <b>dropped two real columns</b> from the domain to make the build pass. The build was green and data was silently lost from the model.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code>// core/base/AuditStamp.java
+public record AuditStamp(String createdBy, Instant createdAt,
+                         String updatedBy, Instant updatedAt, Instant deletedAt) { }
+
+LabResult.restore(id, patientId, testCode, value, unit, refLow, refHigh, flag, specimen, audit)  // 10
+
+// the entity mapper builds it:
+new AuditStamp(e.getCreatedBy(), e.getCreatedAt(), e.getUpdatedBy(), e.getUpdatedAt(), e.getDeletedAt())
+// reading it:
+vital.getAudit().createdAt()</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Alternatives</dt><dd>Raising the Checkstyle limit hides the problem for the next wide table. A builder for <code>restore</code> adds code that every slice must keep in step.</dd>
+      <dt>Cost</dt><dd>One record. Every <code>restore</code> and entity mapper changes, plus a MapStruct line for the reverse direction.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span><span>Dropping real columns to fit a parameter limit is the wrong trade.</span></div>
+    <div class="verdict" data-id="P31" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P29">
+    <div class="prop-head"><span class="prop-id">P29 · Guide §5</span><h3>Close the last two ways to read the clock directly</h3></div>
+    <p class="plain-line">Under D2, "now" comes from the injected <code>Clock</code>, so a test can set the time. The ban misses two calls.</p>
+    <div class="block today"><span class="block-label">Today · banned vs still allowed</span>
+<pre><code>Instant.now();              // banned  ✓
+System.currentTimeMillis(); // banned  ✓
+Clock.systemUTC().instant(); // passes the rule
+new Date();                  // passes the rule</code></pre>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code>// no_clock_free_now also bans Clock.systemUTC(), Clock.systemDefaultZone(), new Date()
+// everywhere except core.config.ClockConfig (which builds the one Clock bean)</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>The second half</dt><dd><code>Ids.newId()</code> makes a UUIDv7, which contains the current millisecond read from the wall clock, not the injected Clock. The reviewer suggested making ids reproducible too. I'd say no: a UUIDv7 also holds 74 random bits, so a test can never predict an id anyway. Tests check its version (7) and that ids sort by time, not its value.</dd>
+      <dt>Cost</dt><dd>An extended rule and one fixture.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept the ban, keep ids on the wall clock</span></div>
+    <div class="verdict" data-id="P29" data-options='[["accept","Accept the ban; ids stay as they are","accept",1],["accept-ids","Accept the ban and clock-driven ids","other",0],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P28">
+    <div class="prop-head"><span class="prop-id">P28 · Guide §8</span><h3>Should domain errors know about HTTP status codes?</h3></div>
+    <p class="plain-line">This is the one proposal I'd reject.</p>
+    <div class="block today"><span class="block-label">Today</span>
+<pre><code>// domain/VitalSign.java
+throw new AppException(ErrorCode.VITAL_SIGN_VALUE_INVALID);
+
+// core/validation/ErrorCode.java
+VITAL_SIGN_VALUE_INVALID(400, "The value is outside the allowed range"),</code></pre>
+      <p>The purist view: the error the domain throws carries <code>400</code>, so the domain "knows" it is served over HTTP.</p>
+    </div>
+    <div class="block after"><span class="block-label">The proposed change</span>
+<pre><code>// domain: a second error type, no status
+throw new DomainException(VitalSignError.VALUE_INVALID);
+// edge: a mapping for every rule
+VitalSignError.VALUE_INVALID → ErrorCode.VITAL_SIGN_VALUE_INVALID</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Why I'd reject it</dt><dd>The <code>400</code> is a plain number on an enum entry, not a web type. The domain imports nothing from Spring, and ArchUnit already keeps web types out of <code>application</code>. A second hierarchy doubles every error and adds a mapping that can drift. If a non-HTTP entry point appears, such as a queue consumer, it simply ignores the number.</dd>
+    </dl>
+    <div class="lean reject"><span class="tag">My lean · reject</span><span>A second hierarchy costs more than it protects.</span></div>
+    <div class="verdict" data-id="P28" data-options='[["reject","Reject","reject",1],["accept","Accept","accept",0]]'></div>
+  </article>
+</section>
+
+<!-- ============================ GROUP 3 ============================ -->
+<section class="group" id="g-logs">
+  <div class="group-head">
+    <span class="eyebrow">Group 3</span>
+    <h2>What reaches the logs</h2>
+    <p class="muted">Your D17 rule: no personal data in any log line, errors included. Both proposals keep that rule; one adds a controlled exception to it, the other closes a gap in it.</p>
+  </div>
+
+  <article class="prop" id="P24">
+    <div class="prop-head"><span class="prop-id">P24 · Guide §7</span><h3>A list of exception types allowed to keep their message, empty by default</h3></div>
+    <p class="plain-line">Today every stack trace in every log loses its message. That protects patient data, but on-call engineers lose useful text too.</p>
+    <div class="block today"><span class="block-label">Today · what D17 rightly removes</span>
+<pre><code>DataIntegrityViolationException: duplicate key value violates unique constraint "uk_patient_mobile"
+  Detail: Key (mobile)=(01700-000000) already exists.        ← patient data
+→ logged as:  org.springframework.dao.DataIntegrityViolationException  + stack frames</code></pre>
+    </div>
+    <div class="block today"><span class="block-label">Today · what it also removes</span>
+<pre><code>java.net.ConnectException: Connection refused: db.internal:5432
+→ logged as:  java.net.ConnectException  (no host, no port)
+
+liquibase.exception.ValidationFailedException: 1 changeset check sum changed: …-vital-sign.sql
+→ logged as:  liquibase.exception.ValidationFailedException  (no file name)</code></pre>
+      <p>At 2 a.m., on-call sees "ConnectException" with no idea which host it failed to reach.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code># application.properties (kit default: empty, so D17 holds exactly as today)
+elioo.logging.exception-messages.allowed=
+
+# a team that has checked these messages never carry patient values may write:
+elioo.logging.exception-messages.allowed=java.net.ConnectException,liquibase.exception.ValidationFailedException</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Cost</dt><dd>One property. Each type added is a judgement that its message never carries values.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept with an empty list</span><span>D17 was the team's decision, so adding a type is the team's call, made one type at a time.</span></div>
+    <div class="verdict" data-id="P24" data-options='[["accept","Accept, empty by default","accept",1],["accept-starter","Accept with ConnectException + Liquibase pre-listed","other",0],["reject","Reject (keep stripping everything, no property)","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P30">
+    <div class="prop-head"><span class="prop-id">P30 · Guide §7</span><h3>The user id on every log line must be an opaque id, not an email</h3></div>
+    <p class="plain-line">D17 puts the caller's <code>userId</code> on every log line, and it also fills <code>created_by</code>. It is the token's <code>sub</code> exactly as the identity provider sends it.</p>
+    <div class="block today"><span class="block-label">Today · depends on how the issuer is set up</span>
+<pre><code>INFO [trace=8f3a91c2, userId=patient.one@example.com] VitalSign created: id=0193f0c4-…   ← personal data
+INFO [trace=8f3a91c2, userId=5d1e9c2a-7b4f-4c1e-9a0b-3f6d2e8a1c47] VitalSign created: id=0193f0c4-…</code></pre>
+      <p>Nothing checks what the subject looks like. Some issuers put an email or a username there. In trust-gateway mode it's whatever the header says. Even an opaque id is pseudonymous personal data under GDPR. It can't be read directly, but it can be linked back to a person.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code>Convention (guide §7): the identity provider issues an opaque id as `sub`
+                       (a UUID; never an email or a username).
+Optional, later:       log HMAC(key, sub) instead of sub, if the applicable law
+                       or a hospital agreement requires it.</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Hashing trade-off</dt><dd>With a keyed hash in the logs, support can't search the logs by user without the key, and <code>created_by</code> in the database still holds the raw id. It belongs with the legal question D17 left open.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept the Convention now; decide hashing later</span></div>
+    <div class="verdict" data-id="P30" data-options='[["accept","Accept the Convention; hashing later","accept",1],["accept-hash","Accept the Convention and hash now","other",0],["reject","Reject","reject",0]]'></div>
+  </article>
+</section>
+
+<!-- ============================ GROUP 4 ============================ -->
+<section class="group" id="g-skill">
+  <div class="group-head">
+    <span class="eyebrow">Group 4</span>
+    <h2>How the skill itself is kept honest</h2>
+    <p class="muted">These don't change the Java a service gets. They change how the skill is read, tested and recorded.</p>
+  </div>
+
+  <article class="prop" id="P19">
+    <div class="prop-head"><span class="prop-id">P19 · Guide §2</span><h3>A table for using kit pieces in a Spring Boot 3 service</h3></div>
+    <p class="plain-line">The kit is built on Boot 4 (D15: new services). Existing services stay on Boot 3. Someone who deliberately ports one kit piece into a Boot 3 service meets the same five differences every time.</p>
+    <div class="block"><span class="block-label">What the table would say</span>
+      <div class="tablewrap"><table class="diff">
+        <thead><tr><th>Kit (Boot 4)</th><th>Boot 3 form</th></tr></thead>
+        <tbody>
+          <tr><td><code>tools.jackson…JsonMapper</code> (Jackson 3) in SecurityErrorWriter</td><td><code>com.fasterxml…ObjectMapper</code> (Jackson 2)</td></tr>
+          <tr><td><code>HttpHeaders.headerNames()</code></td><td><code>HttpHeaders.keySet()</code></td></tr>
+          <tr><td>New test-annotation packages (<code>…webtestclient.autoconfigure</code>) and Testcontainers 2 imports</td><td>Boot 3 packages, Testcontainers 1 imports</td></tr>
+          <tr><td>Liquibase 5</td><td>Liquibase 4 needs a cache reset in the rollback test</td></tr>
+          <tr><td>Modular starters (liquibase, webclient, security-test…)</td><td>Single starters</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <dl class="facts">
+      <dt>Note</dt><dd>The earlier fix already stops the skill from copying kit code into a Boot 3 repo by itself. The table is for a person, or an agent told to, porting one piece on purpose.</dd>
+      <dt>Cost</dt><dd>One table to keep in step with the kit. It goes away when the last Boot 3 service moves.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span></div>
+    <div class="verdict" data-id="P19" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P25">
+    <div class="prop-head"><span class="prop-id">P25 · Guide §0</span><h3>Split the guide into one file per section, plus a one-page rule index</h3></div>
+    <p class="plain-line"><code>GUIDE.md</code> grew from 100 KB to 137 KB, about 34,000 tokens. Building a new slice reads 10 of its 15 sections. Each review round makes it bigger.</p>
+    <div class="block after"><span class="block-label">After</span>
+<pre><code>skills/elioo-java-style/
+  RULES.md                  ← every rule on one line, with its section and Convention/Enforced label
+  guide/00-overview.md
+  guide/01-…md … guide/14-decisions.md
+  SKILL.md                  ← reads RULES.md first, then only the sections the job needs</code></pre>
+    </div>
+    <dl class="facts">
+      <dt>Cost</dt><dd>A mechanical split, with no rule changes. <code>check-skill.sh</code> follows the files and checks cross-references between them.</dd>
+      <dt>Benefit</dt><dd>Smaller context per job, so the agent spends more of its attention on your code and less on rules it doesn't need for this job.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span></div>
+    <div class="verdict" data-id="P25" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P26">
+    <div class="prop-head"><span class="prop-id">P26 · Guide §11</span><h3>Test the skill on scenarios it was never tuned to</h3></div>
+    <p class="plain-line">To test the skill, I give a fresh agent a task (a "scenario") and grade the result. The review found a flaw in how I did that.</p>
+    <div class="block today"><span class="block-label">Today</span>
+      <p>Scenario 6 failed. I changed SKILL.md, then reran scenario 6 until it passed, and graded it myself. That proves the skill passes <i>scenario 6</i>, like a student who studied the exam paper. It doesn't prove the skill works on a task it hasn't seen.</p>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+<ul class="plain">
+  <li>A set of <b>held-out</b> scenarios that are never looked at while changing the skill.</li>
+  <li>Each scenario runs <b>three times</b>, because one pass can be luck.</li>
+  <li>A <b>separate agent grades</b> each run against written criteria, not the author.</li>
+  <li>A new <b>access-control scenario</b>: read another patient's record; call a doctor route with a patient token.</li>
+</ul>
+    </div>
+    <dl class="facts">
+      <dt>Cost</dt><dd>About three times the agent runs (time and tokens) per round of changes.</dd>
+    </dl>
+    <div class="lean"><span class="tag">My lean · accept</span></div>
+    <div class="verdict" data-id="P26" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+
+  <article class="prop" id="P27">
+    <div class="prop-head"><span class="prop-id">P27 · Guide §14</span><h3><code>decisions.md</code> is the one record that binds</h3></div>
+    <p class="plain-line">Decisions currently live in four places with two numbering series, D1–D20 and P1–P31. When they disagree, it isn't clear which one wins.</p>
+    <div class="block today"><span class="block-label">Today</span>
+<ul class="plain">
+  <li>The team-review decision page (D1–D20, with the reasoning)</li>
+  <li>The spec <code>2026-11-21-team-review-decisions.md</code>, which says it binds</li>
+  <li><code>decisions.md</code> (P entries plus a D table)</li>
+  <li><code>GUIDE.md</code> (the rules themselves, citing both)</li>
+</ul>
+    </div>
+    <div class="block after"><span class="block-label">After</span>
+      <p><code>decisions.md</code> binds. The spec and both pages get a line at the top saying they are views or dated snapshots of it. The D and P numbers both stay; <code>decisions.md</code> already records both.</p>
+    </div>
+    <dl class="facts"><dt>Cost</dt><dd>A note on three documents. No new tooling.</dd></dl>
+    <div class="lean"><span class="tag">My lean · accept</span></div>
+    <div class="verdict" data-id="P27" data-options='[["accept","Accept","accept",1],["reject","Reject","reject",0]]'></div>
+  </article>
+</section>
+
+<!-- ============================ NEXT ============================ -->
+<section class="group" id="next">
+  <div class="group-head">
+    <span class="eyebrow">After the verdicts</span>
+    <h2>Two choices about what happens next</h2>
+  </div>
+  <article class="prop" id="NEXT-build">
+    <div class="prop-head"><h3>When should the accepted proposals be built?</h3></div>
+    <p>Building them adds rules, fixtures and tests. Every change still goes through the full proof harness: the content check, three builds, the violation fixtures and the compose smoke test.</p>
+    <div class="verdict" data-id="NEXT-build" data-options='[["now","On this branch now, before it goes anywhere","other",1],["later","Later, on a new branch after this one lands","other",0]]'></div>
+  </article>
+  <article class="prop" id="NEXT-branch">
+    <div class="prop-head"><h3>What should happen to the branch <code>feat/elioo-java-style</code>?</h3></div>
+    <p>The repo has no <code>main</code> branch yet, locally or on GitHub. Merging and opening a PR both start by creating it. Nothing has been pushed so far.</p>
+    <div class="verdict" data-id="NEXT-branch" data-options='[["pr","Push and open a pull request","other",0],["merge","Merge locally into a new main","other",0],["keep","Keep it as it is for now","other",0]]'></div>
+  </article>
+</section>
+
+<footer>
+  <p>Source of truth: <code>hello-java-spring-skills/skills/elioo-java-style/decisions.md</code>, entries P19–P31. This page explains them; the skill never reads it.</p>
+</footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const PROPOSALS = ["P19","P20","P21","P22","P23","P24","P25","P26","P27","P28","P29","P30","P31"];
+  const verdicts = {};
+  const pending = {};
+  let db = null;
+  const dbState = document.getElementById("dbstate");
+
+  function kindOf(id, key) {
+    const el = document.querySelector('.verdict[data-id="' + id + '"]');
+    if (!el || !key) return "";
+    const opt = JSON.parse(el.dataset.options).find(o => o[0] === key);
+    return opt ? opt[2] : "";
+  }
+
+  function renderSummary() {
+    let a = 0, r = 0;
+    PROPOSALS.forEach(id => {
+      const v = verdicts[id] && verdicts[id].verdict;
+      const k = kindOf(id, v);
+      const card = document.getElementById(id);
+      const toc = document.querySelector('[data-toc="' + id + '"]');
+      card.classList.remove("v-accept", "v-reject");
+      if (toc) toc.classList.remove("done-accept", "done-reject");
+      if (!v) return;
+      const isRej = k === "reject";
+      if (isRej) r++; else a++;
+      card.classList.add(isRej ? "v-reject" : "v-accept");
+      if (toc) toc.classList.add(isRej ? "done-reject" : "done-accept");
+    });
+    document.getElementById("n-acc").textContent = a;
+    document.getElementById("n-rej").textContent = r;
+    document.getElementById("n-wait").textContent = PROPOSALS.length - a - r;
+  }
+
+  function title(id) {
+    const h = document.querySelector("#" + id + " h3");
+    return h ? h.textContent.trim() : id;
+  }
+
+  function save(id, data, savedEl) {
+    if (!db) return;
+    const body = Object.assign({ title: title(id), updatedAt: new Date().toISOString() }, data);
+    savedEl.textContent = "Saving…";
+    const prev = pending[id] || Promise.resolve();
+    pending[id] = prev.then(() => db.collection("decisions").doc(id).set(body))
+      .then(() => { savedEl.textContent = "Saved"; })
+      .catch(err => { savedEl.textContent = "Not saved (" + ((err && err.code) || "error") + "). Click again to retry."; });
+  }
+
+  function renderVerdict(el) {
+    const id = el.dataset.id;
+    const opts = JSON.parse(el.dataset.options);
+    const v = verdicts[id] || {};
+    const keepNote = el.querySelector("textarea");
+    const draft = keepNote && document.activeElement === keepNote ? keepNote.value : null;
+    el.replaceChildren();
+    const row = document.createElement("div"); row.className = "opts"; row.setAttribute("role", "group"); row.setAttribute("aria-label", "Verdict for " + id);
+    opts.forEach(([key, label, kind, isLean]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "k-" + kind;
+      b.setAttribute("aria-pressed", v.verdict === key ? "true" : "false");
+      b.append(document.createTextNode(label));
+      if (isLean) { const s = document.createElement("span"); s.className = "leanmark"; s.textContent = "my lean"; b.append(s); }
+      b.disabled = !db;
+      b.addEventListener("click", () => {
+        const next = (verdicts[id] || {}).verdict === key ? "" : key;
+        verdicts[id] = Object.assign({}, verdicts[id], { verdict: next, label: next ? label : "" });
+        renderVerdict(el); renderSummary();
+        save(id, { verdict: next, label: next ? label : "", note: el.querySelector("textarea").value }, el.querySelector(".saved"));
+      });
+      row.append(b);
+    });
+    const noterow = document.createElement("div"); noterow.className = "noterow";
+    const note = document.createElement("textarea"); note.id = "note-" + id; note.rows = 1;
+    note.placeholder = "Note (optional): conditions, exceptions, why";
+    note.setAttribute("aria-label", "Note for " + id);
+    note.value = draft !== null ? draft : (v.note || "");
+    note.disabled = !db;
+    note.addEventListener("change", () => {
+      const cur = verdicts[id] || {};
+      save(id, { verdict: cur.verdict || "", label: cur.label || "", note: note.value }, saved);
+    });
+    const saved = document.createElement("span"); saved.className = "saved";
+    saved.textContent = v.updatedAt ? "Saved " + new Date(v.updatedAt).toLocaleString() : "";
+    noterow.append(note, saved);
+    el.append(row, noterow);
+    if (draft !== null) note.focus();
+  }
+
+  function renderAll() {
+    document.querySelectorAll(".verdict[data-id]").forEach(renderVerdict);
+    renderSummary();
+  }
+
+  renderAll();
+
+  (async () => {
+    try {
+      db = (window.claude && typeof window.claude.use === "function") ? await window.claude.use("db") : null;
+    } catch (_) { db = null; }
+    if (!db) {
+      dbState.textContent = "Verdicts can't be saved in this view. Open the page on claude.ai while signed in, or reply in the chat with verdicts like \"P20: accept\".";
+      renderAll();
+      return;
+    }
+    dbState.textContent = "Loading saved verdicts…";
+    const timer = setTimeout(() => { dbState.textContent = "The verdict store is slow to answer. Your clicks will still save."; renderAll(); }, 10000);
+    db.collection("decisions").onSnapshot(snap => {
+      clearTimeout(timer);
+      Object.keys(verdicts).forEach(k => delete verdicts[k]);
+      snap.docs.forEach(d => { verdicts[d.id] = d.data(); });
+      dbState.textContent = "Verdicts save as you click. Tell me in the chat when you're done, and I'll read them back.";
+      renderAll();
+    }, err => {
+      clearTimeout(timer);
+      dbState.textContent = "Couldn't reach the verdict store (" + ((err && err.code) || "error") + "). Reload the page to try again.";
+    });
+  })();
+})();
+</script>

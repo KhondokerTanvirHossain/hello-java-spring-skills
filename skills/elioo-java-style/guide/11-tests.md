@@ -1,0 +1,165 @@
+## 11. Tests
+
+Mocks for logic, real Postgres for anything with a constraint. Tests are written first
+(§13).
+
+### Kinds of test
+
+| Kind | Where | Tools | Runs in |
+|---|---|---|---|
+| Unit: service | `src/test/java/<root>/<slice>/application/service/*ServiceTest` | `MockitoExtension`, `@Mock` ports, `@InjectMocks`, StepVerifier, AssertJ, `ArgumentCaptor` | `./gradlew test` (no Docker) |
+| Unit: controller | `src/test/java/<root>/<slice>/adapter/in/controller/*ControllerTest` | Mocked use case; asserts status and envelope | `test` |
+| Architecture | `src/test/java/<root>/ArchitectureTest` | ArchUnit: layers, suffix → package | `test` |
+| Integration | `src/integrationTest/java/<root>/integration/<slice>/*ApiIntegrationTest` | `AbstractIntegrationTest`: one Postgres container for the whole run, `WebTestClient`, `DatabaseClient` | `integrationTest`, part of `check` (needs Docker) |
+| Schema | `src/integrationTest/java/<root>/integration/LiquibaseMigrationTest` | Applies the changelog to an empty Postgres, asserts the schema, applies it again as a no-op | `integrationTest` |
+| Outbound HTTP | integration tests | WireMock on a dynamic port; base URL injected with `@DynamicPropertySource`; stubs in `*WireMockStubs` | `integrationTest` |
+| Paid or real cloud APIs | anywhere | `@EnabledIfEnvironmentVariable(named = "RUN_EXTERNAL_TESTS", matches = "true")` | by hand only |
+
+### Shape of every test class
+
+- `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
+  test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
+- Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
+  builder helpers.
+- Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- Unhappy paths assert the `ErrorCode` and `verify(port, never())` on what must not happen.
+- `ArgumentCaptor` checks what the service passed to a port.
+- `// Given`, `// When & Then` comments mark the parts when a test has more than a few lines.
+- Never mutate a mock's argument inside `thenAnswer`; build a new object.
+
+```java
+@ExtendWith(MockitoExtension.class)
+@DisplayName("VitalSignService")
+class VitalSignServiceTest {
+
+    private static final Caller CALLER = new Caller("user-a", Set.of());
+    private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
+
+    @Mock private PatientUseCase patientUseCase;
+    @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
+    @InjectMocks private VitalSignService service;
+
+    private void stubPatientResolves() {
+        when(patientUseCase.findByIdentity(CALLER.userId()))
+                .thenReturn(Mono.just(new PatientRefDto(PATIENT_ID)));   // the owner slice's DTO, never its domain
+    }
+
+    @Nested
+    @DisplayName("recordOwn()")
+    class RecordOwn {
+
+        // Both directions of the shape rule, written before the code:
+        @Test
+        @DisplayName("rejects blood pressure without a diastolic value")
+        void rejectsBloodPressureWithOneValue() {
+            stubPatientResolves();
+
+            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+                    .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
+                    .verify();
+
+            verify(vitalSignPersistencePort, never()).create(any());
+        }
+
+        @Test
+        @DisplayName("persists blood pressure with both values, the patient FK and its unit")
+        void persistsBloodPressure() { … }
+
+        @Test
+        @DisplayName("rejects a pulse that carries a second value")
+        void rejectsPulseWithTwoValues() { … }
+
+        @Test
+        @DisplayName("errors PATIENT_NOT_FOUND and never touches the port when the patient is unknown")
+        void unknownPatient() { … }
+    }
+}
+```
+
+Templates: `templates/test/application/service/{{Feature}}ServiceTest.java`,
+`templates/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
+
+### Integration tests
+
+`AbstractIntegrationTest` (kit) is the base of every integration test:
+
+- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `@AutoConfigureWebTestClient`,
+  `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
+  services (identity provider, notification sender).
+- One `PostgreSQLContainer` started once in a static block and shared by every subclass
+  (singleton), wired in with `@DynamicPropertySource` for both R2DBC and Liquibase.
+- `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
+  asserts the list is not empty, and truncates them all with `CASCADE`. A table added by a
+  later changeset is cleaned without anyone remembering it, and an empty list fails instead
+  of passing vacuously.
+
+```java
+@BeforeEach
+void cleanDatabase() {
+    List<String> tables = databaseClient.sql("""
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'health_record' AND table_type = 'BASE TABLE'
+              AND table_name NOT LIKE 'databasechangelog%'
+            """)
+            .map(row -> row.get("table_name", String.class))
+            .all().collectList().block();
+    assertThat(tables).as("tables to clean").isNotEmpty();
+    databaseClient.sql("TRUNCATE " + String.join(", ",
+            tables.stream().map(t -> "health_record." + t).toList()) + " CASCADE").then().block();
+}
+```
+
+An integration test checks the status, the envelope, the row in the table, and every
+database constraint on its own (insert past the service and assert the constraint's name in
+the error):
+
+```java
+@Test
+@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
+void databaseRefusesWrongShape() {
+    String patientId = givenPatient("PT123456789");
+
+    StepVerifier.create(databaseClient.sql("""
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
+                    VALUES ('x', :p, 'PULSE', 72, 1, 'bpm', now())
+                    """)
+                    .bind("p", patientId)
+                    .then())
+            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_shape_chk"))
+            .verify();
+}
+```
+
+Template: `templates/integrationTest/{{Feature}}ApiIntegrationTest.java`.
+Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/`.
+
+### Guards that must fail for the right reason
+
+- **A regression test is replayed against the old code** before it counts. It must fail
+  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
+  but was: …`), not a `NullPointerException` in the test's own setup.
+- **For a rule with two directions** (accept X, still reject Y), write both tests before the
+  implementation. A one-directional fix passes the safe case and hides the dangerous one.
+- **A path with a database constraint is tested on real Postgres**, never only with a mock:
+  a mock cannot fail the way the database fails.
+- **A check derived from the system** (tables from `information_schema`) guards itself
+  against an empty result.
+- **Match the field, not the document**: assert on `$.error.code`, not on a substring of the
+  whole body.
+
+### Rules
+
+- **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
+- **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
+- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
+- **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
+- **Enforced** `ArchitectureTest` runs in every build.
+- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
+- **Convention** Every database constraint is exercised against real Postgres in an integration test.
+- **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
+- **Convention** A regression test is replayed against the old code and its failure names the bug.

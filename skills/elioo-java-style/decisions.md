@@ -1,0 +1,588 @@
+# Decisions
+
+The record of every improvement proposed to the guide and Tanvir's verdict on it.
+The guide (`RULES.md`, `guide/`) holds what has been accepted; this file holds why, and what was turned down.
+
+**This file is the one binding record of decisions** (accepted: P27): the P entries, the team
+review's D1–D20 below, their amendments and the fixed defects. The spec of 2026-11-21, the team
+review page and the house-style page are views of it; where one differs, this file wins.
+
+## How proposals work
+
+The guide is what Tanvir has accepted. The skill writes code as the guide says and never
+applies an improvement he has not accepted.
+
+**Where the line is**
+
+- Code the task touches is written or corrected to match the guide. That is applying the
+  guide, not improving it.
+- A guide violation **outside** what the task touches is reported as a finding, not fixed.
+- Anything **beyond** the guide (a new rule, a different pattern, a library) is proposed
+  and never applied.
+- "Make this better" means: fix guide violations in that code, and propose everything else.
+- A review reports; it fixes only when asked.
+
+**Making a proposal**
+
+1. Read this file first. If the same change was **rejected**, do not propose it again;
+   say that it was rejected and quote the reason. If it is already **proposed**, point to
+   that entry instead of adding a second one.
+2. Add an entry with the id on the `## Next id` line, then increase that line by one.
+3. Fill every field: `Status: proposed`, `Decided:` left as `-` (it is set when Tanvir
+   decides), `Proposed:` today's date, `Evidence:` file and line, `Today:` what happens now,
+   `Change:`, `Cost:`, `Lean:` (accept or reject, and why), `Guide section:`.
+4. Tell Tanvir in the reply: the id, the title and the lean, in one or two lines.
+
+**When Tanvir decides**
+
+- Accepted: `Status: accepted`, `Decided:` the date. The guide section named in the entry
+  changes in the same commit, and the rule carries `(accepted: P<n>)`.
+- Rejected: `Status: rejected`, `Decided:` the date, `Reason:` his reason. The entry stays
+  for good, so the same change is never proposed again.
+
+**Confirmed defects are not proposals** (decided: D20). Code that breaks the guide's own stated
+rule, or a kit or template that cannot do what the guide says it does, is fixed at once: a test
+that fails on the defect first, then the fix, then a line under "Fixed defects" below. It does
+not wait in the queue. A change in what the rule *is* stays a proposal.
+
+Verdicts may also be given on the visual page
+(https://claude.ai/artifact/9KxgLNvEkKF6bm1VpbY1q4). This file is the record the skill
+reads; the page is optional and is synced on request.
+
+---
+
+## P1 The request filter logs header names, never header values
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `core/filters/IWebFilter.java:56-73` (the reference service). Every request was logged at
+INFO with `request.getHeaders()`.
+Today: the Authorization bearer token and the identity header value (a doctor's mobile number)
+reached every log file.
+Change: one line per request and one per response: method, path, header names, content type;
+status and duration. No values.
+Cost: the multi-line block goes away; anyone who greps for the old text updates the search.
+Lean: accept. A live leak, not a style preference.
+Guide section: 7
+
+## P2 Exception details carry ids, never personal data
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `ChamberService.resolveDoctor` and `GlobalExceptionHandler.handleAppException`
+(the reference service).
+Today: `"User not found with username: " + username` was thrown and the handler logged
+`ex.getMessage()`. The mobile number was logged and the detail could reach the response.
+Change: throw `AppException(ErrorCode.X)` or a detail with ids only; log the masked username
+at the throw site. A unit test on the handler asserts the detail never contains the input.
+Cost: a one-time sweep of existing throw sites.
+Lean: accept.
+Guide section: 8
+
+## P3 Integration tests in their own suite, still in check
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `build.gradle`; unit and Testcontainers tests shared the `test` task.
+Today: `./gradlew test` needs Docker and runs everything; there is no fast, Docker-free loop.
+Change: a `jvm-test-suite` named `integrationTest` (`src/integrationTest/java`) that `check`
+depends on. `./gradlew test` stays fast; `./gradlew build` still runs both.
+Cost: moving files and one Gradle block.
+Lean: accept.
+Guide section: 2, 11
+
+## P4 One version catalog: gradle/libs.versions.toml
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: testcontainers 1.19.3 vs 2.0.3, modelmapper declared twice, postgres twice
+(program-management).
+Today: versions are typed per `build.gradle` and drift between repos and inside one file.
+Change: every version lives in the catalog; build files say `libs.testcontainers.postgres`.
+Cost: a mechanical change per repo.
+Lean: accept for new repos; migrate old ones when their build is touched.
+Guide section: 2
+
+## P5 Publish core/ as shared starters instead of copying it
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `core/` exists in at least five repos with drift: a masking annotation in two, a
+Gson exclusion in one, different folder names.
+Today: each repo has its own copy of the filters, exception handling, masking and base CRUD.
+Change: `shared/core-commons`, `web-starter`, `observability-starter`, `db-starter` as real
+auto-configured starters, published to GitHub Packages.
+Cost: a package registry, versioned releases, and one migration per repo.
+Lean: accept as the direction; start with web-starter (filter, MDC, handler).
+Guide section: 3
+
+## P6 Every outbound HTTP call has a timeout and a circuit breaker
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: the two appointment-service clients in the reference service; pin-service's
+resilience4j properties are inert.
+Today: no timeout or breaker: a slow downstream holds the request open.
+Change: every `*ClientAdapter` applies `.timeout(…)` and Resilience4j's
+`CircuitBreakerOperator`; WireMock tests cover the timeout and open-circuit paths.
+Cost: one dependency and a few lines per adapter.
+Lean: accept.
+Guide section: 9, 11
+
+## P7 Integration cleanup reads tables from information_schema
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `AbstractIntegrationTest.cleanupDatabase` (a hand-written DELETE list).
+Today: a table added later is not cleaned unless someone remembers to add it.
+Change: truncate every base table in the schema found by query, and fail if the query finds
+none.
+Cost: `TRUNCATE … CASCADE` needs the test user to own the tables (it does in Testcontainers).
+Lean: accept.
+Guide section: 11
+
+## P8 Keep a masking annotation (@Sensitive) as a second safety net
+
+Status: rejected
+Decided: 2026-11-18
+Evidence: a Gson `SensitiveTypeAdapterFactory` in program-management and an older
+the reference service.
+Today: `PiiMasker` covers values logged deliberately. Nothing covers a whole DTO logged by
+accident.
+Change (rejected): mark personal-data fields `@Sensitive` and give DTOs a masked `toString`,
+alongside `PiiMasker`.
+Cost: two masking mechanisms, and Lombok's `@Data` `toString` has to be overridden everywhere.
+Reason: Two masking mechanisms; "log ids, never objects" is simpler.
+Guide section: 7
+
+## P9 Log an error once, where it happens
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `GlobalExceptionHandler` logged 5xx with the stack trace after the adapter already
+had.
+Today: one database failure printed two ERROR lines with two stack traces.
+Change: the layer that catches the cause logs ERROR with it; the handler logs status, code and
+path only, without the stack trace.
+Cost: an error thrown outside any adapter needs its own log line at the throw site.
+Lean: accept.
+Note: 2026-11-29, Tanvir keeps both lines where a failure is caught in an adapter and the
+last-resort handler also logs its own ERROR line (status, code, path): "keep both".
+Guide section: 7, 8
+
+## P10 updateByFilter is removed
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `BaseRepositoryCustomImpl.updateByFilter` (lines 122-129) via a base controller's
+`PATCH /update-by-filter` (the reference service).
+Today: the keys of `updateFields` were checked, but the keys of `filterCriteria` went into the
+SQL text as column names unchecked, and the UPDATE also hit soft-deleted rows.
+Change: remove the method and its endpoint. Updates go by id through `update(id, fields)`,
+which resolves every key through the entity mapping and touches live rows only.
+Cost: small; the controllers that extended the base controller are checked.
+Lean: accept. Agreed in chat.
+Guide section: 9
+
+## P11 Base adapter and base service log ids at DEBUG, never whole objects
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: `BasePersistenceAdapter.update` / `getById`, `BaseService.updateByFilter`.
+Today: `"Updating resource: {}"` logged the whole domain object at INFO; for a patient that
+includes national ID, date of birth and address.
+Change: log the entity name and id at DEBUG, and errors once with the cause (P9).
+Cost: a few lines.
+Lean: accept. Agreed in chat.
+Guide section: 7, 9
+
+## P12 ErrorCode becomes an interface in shared core-commons
+
+Status: accepted
+Decided: 2026-11-18
+Evidence: needed once `core/` moves into shared starters (P5).
+Today: each service has one concrete `ErrorCode` enum, which shared code cannot extend.
+Change: core-commons declares `interface ErrorCode { String name(); int getHttpStatus();
+String getMessage(); }`. `AppException` takes it; each service keeps its own enum. The
+handler's base package and the problem URL become properties.
+Cost: a rename per service when it adopts the starter.
+Lean: accept. Agreed in chat.
+Guide section: 3, 8
+
+## P13 Liquibase files use formatted SQL headers
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-18
+Evidence: the office changesets are plain SQL files included from `db.changelog-master.yaml`;
+Liquibase then derives the changeset id and author from the file path, and nothing records a
+rollback.
+Today: no author, no explicit id, no rollback in the file.
+Change: every changeset file starts with `--liquibase formatted sql`, then
+`--changeset elioo:<yyyymmdd>-<slug>`, and ends each change with a `--rollback` line.
+Cost: three header lines per file; existing files stay as they are (never edit an applied
+file).
+Lean: accept. The id and rollback live next to the SQL they describe.
+Guide section: 10
+
+## P14 ArchitectureTest bans findById/findAll outside core.base
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-19
+Evidence: the source repos' ArchitectureTest has no rule for it; the reference service's
+`BasePersistenceAdapter.getById` used `findById` and returned soft-deleted rows.
+Today: the kit's `GenericRepository` no longer exposes `findById`/`findAll`, but a repo whose
+repositories still extend `R2dbcRepository` relies on review alone.
+Change: an ArchUnit rule: no class outside `..core.base..` calls `findById`, `findAll` or
+`deleteById` on a Spring Data repository.
+Cost: one rule; existing callers fail the build until they move to `findLiveById` or
+`selectByCriteria`.
+Lean: accept for repos that keep `R2dbcRepository`; redundant with the kit's
+`GenericRepository`.
+Guide section: 9
+
+## P15 HooksConfig restores the MDC on every signal, not only on subscribe
+
+Status: rejected
+Decided: 2026-11-21
+Reason: superseded by D18: Spring Boot's context propagation and Micrometer Tracing replace HooksConfig and its hand-copied MDC map, so the old mechanism is removed rather than repaired.
+Proposed: 2026-11-19
+Evidence: the reference service's `core/config/HooksConfig.java:27-46` sets the MDC in `onSubscribe`
+only; `onNext`, `onError` and `onComplete` pass straight through.
+Today: a `doOnSuccess`/`doOnError` log line that runs on a different thread from the
+subscription can print without `traceId`.
+Change: set the MDC from the context map in `onNext`, `onError` and `onComplete` too (or move
+to Reactor's automatic context propagation with Micrometer's context-propagation library).
+Cost: a map copy per signal, or one dependency and a property.
+Lean: accept after measuring: missing trace ids on outcome lines defeat the logging rules.
+Guide section: 7
+
+## P16 Services that check time take an injected Clock
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-19
+Evidence: behaviour test 1 (2026-11-19), a medication-dose slice whose rule is "taken at most
+5 minutes in the future": with `Instant.now()` in the service, the exact boundary could be
+tested only in the database CHECK, not in the service unit test.
+Today: services call `Instant.now()` directly.
+Change: a `Clock` bean in `core/config`; services that apply a time rule inject it and call
+`Instant.now(clock)`; unit tests pass `Clock.fixed(...)`.
+Cost: one bean and a constructor parameter per time-checking service.
+Lean: accept. Both directions of a time rule become testable at the boundary.
+Guide section: 5, 11
+
+## P17 Constraint violations are logged by constraint name, not exception text
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-19
+Evidence: final review of the kit (2026-11-19). Adapters log ERROR with the exception (P9), and
+PostgreSQL's message for a unique or foreign-key violation includes
+`DETAIL: Key (column)=(value)`. On a table with a unique personal value (an identity or a
+mobile number), that value reaches `error.log`.
+Today: the stack trace and message of every database error are logged as they are.
+Change: adapters map `DataIntegrityViolationException` / R2DBC integrity errors to an
+`ErrorCode` (`CONFLICT`-style) and log the constraint name and ids only; other database errors
+keep P9's log-with-cause.
+Cost: one mapping per adapter (or one helper in `core/base`), and a test per constraint.
+Lean: accept. It closes the one path where P9 and "never log personal data" collide.
+Guide section: 7, 9
+
+## P18 Rolling log files have a total size cap
+
+Status: accepted
+Decided: 2026-11-21
+Proposed: 2026-11-21
+Evidence: team review (D13): logs stay in files; logback's rolling policies had `maxHistory`
+but no total cap, so a burst of logging could fill the disk and stop the service.
+Today: `JsonFile` rolls at 10 MB per hour for 30 days, `ErrorFile` daily for 30 days; no cap.
+Change: `<totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>` on both rolling policies.
+Cost: none; the oldest archives are deleted first when the cap is reached.
+Lean: accept.
+Guide section: 7
+
+## P19 The guide says how to apply the kit in a Spring Boot 3 repo
+
+Status: rejected
+Decided: 2026-11-24
+Reason: not needed. The kit is for new services (D15), and since the second review SKILL.md does not copy kit code into a Boot 3 repo; a port by hand finds the five differences in the build.
+Proposed: 2026-11-21
+Evidence: behaviour scenario 1 (2026-11-21), an empty service on Boot 3.4.2: copying the kit's
+pieces needed five changes: the Jackson 2 `ObjectMapper` in `SecurityErrorWriter` (Boot 4 has
+Jackson 3's `JsonMapper`), `HttpHeaders.keySet()` for `headerNames()` in `IWebFilter`, the Boot 3
+packages of `@AutoConfigureWebTestClient` and the Testcontainers imports, a Liquibase 4 cache
+reset in the rollback test, and the build (no modular starters).
+Today: the kit targets Boot 4 only (D15: new services); an existing Boot 3 repo that takes a kit
+piece finds these by trial.
+Change: a short table in GUIDE §2, "Using kit pieces in a Boot 3 repo": each difference and its
+Boot 3 form. No second kit.
+Cost: one table to keep in step with the kit; it goes when the last Boot 3 service moves.
+Lean: accept. Existing services stay on Boot 3 (D15), and every one that adopts a kit piece
+meets the same five changes.
+Guide section: 2
+
+## P20 Routes are denied by default; each role path segment has a role matcher
+
+Status: accepted
+Decided: 2026-11-24
+Note: the check runs in the service, in the Spring Security filter chain, before any controller; the gateway may check as well. Open endpoints such as registration use the `public` role segment (`/api/v1/<service>/public/<resource>`), which is permitAll.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `SecurityConfig` only says `.anyExchange().authenticated()`; `Caller.hasRole` is never called; `AUTH_FORBIDDEN` cannot occur; a patient token reaches `/doctor/` and `/admin/` routes.
+Today: any authenticated caller reaches every route; the `<role>` path segment is decoration.
+Change: deny by default; `pathMatchers("/api/*/*/doctor/**").hasRole("DOCTOR")` per role (from `elioo.security.roles`); a kit test that fails when a controller's role segment has no matcher; a violation fixture where a patient token calls a doctor route.
+Cost: one property per service listing its roles; the gateway's checks stay as a second layer.
+Lean: accept. Role checks are the one access decision that can be made centrally, and today none is made.
+Guide section: 6
+
+## P21 Owned records are read and written only through owner-scoped repository methods
+
+Status: accepted
+Decided: 2026-11-24
+Note: accepted with the refinement: owned entities implement `OwnedEntity`, and the bare-id methods are banned on their repositories wherever they are called (the persistence adapter is the caller, not the service); tables with no owner keep them.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `GenericRepositoryCustom.findLiveById(UUID)` and `update(UUID, fields)` take no owner; ArchUnit points developers from `findById` to `findLiveById`, which has the same hole; `DynamicCriteriaBuilder` filters on any mapped column, the owner column included.
+Today: "someone else's record is 404" depends on each developer writing an owner-scoped query and its test.
+Change: owner-scoped base methods (`findLiveByIdAndOwner`, `updateOwned`); an ArchUnit rule that services and use cases do not call the bare-id methods; an allow-list of filterable fields per endpoint in `DynamicCriteriaBuilder`, the owner filter added by the service only; a violation fixture that reads another owner's record through `findLiveById`.
+Cost: a base-layer change every repository fragment follows; it overlaps `SafeRepository<E>`, so it is the first piece of that work.
+Lean: accept. It turns the most important rule for health data from a Convention into a check.
+Guide section: 9
+
+## P22 `restore(…)` is called only by the persistence adapter, and domain fields are final
+
+Status: accepted
+Decided: 2026-11-24
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `{{Feature}}.restore(…)` is public and skips the rule; any service can call it; ArchUnit checks setter names and no-argument constructors, not `final` fields.
+Today: a service can build an invalid domain object through `restore`.
+Change: ArchUnit: only `..adapter.out.persistence..` (and its mappers) call a domain `restore`; every non-static field of a `..domain..` class is final.
+Cost: two rules and two violation fixtures.
+Lean: accept. It closes the one public way around "always valid".
+Guide section: 5
+
+## P23 `trust-gateway` refuses to start under a staging or production profile
+
+Status: rejected
+Decided: 2026-11-24
+Reason: not wanted; `trust-gateway` keeps its startup WARN, and which mode production runs in is a deploy decision.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: in `trust-gateway` mode the app only logs a WARN; D4 meant it for demos and PoCs.
+Today: a production deploy with `SECURITY_MODE=trust-gateway` trusts a header anyone can send.
+Change: startup fails when the mode is `trust-gateway` and the active profiles include `staging` or `prod`.
+Cost: one check; a demo on a `prod` profile must change profile.
+Lean: accept. It makes D4's "demos only" true by construction.
+Guide section: 6
+
+## P24 An allow-list of exception types whose messages may be logged
+
+Status: rejected
+Decided: 2026-11-24
+Reason: superseded by the D17 amendment of 2026-11-24. "Developers must see everything except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't lose important error info." Stack traces keep their messages; an allow-list is not needed.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `MessageFreeThrowableConverter` also strips SQL grammar errors, detailed NullPointerException text, Liquibase validation failures and "connection refused host:port"; third-party code that puts a message into the log text itself is not covered either.
+Today: every stack trace is message-free (D17), which costs on-call time.
+Change: `elioo.logging.exception-messages.allowed`, a list of exception classes whose messages are kept; empty by default, so D17 holds unless a team adds types.
+Cost: one property; each type added is a judgement that its message never carries values.
+Lean: accept with the empty default; adding a type is the team's call, because D17 was the team's decision.
+Guide section: 7
+
+## P25 The guide is split into one file per section, with a one-page rules index
+
+Status: accepted
+Decided: 2026-11-24
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: GUIDE.md grew from 100 KB to 137 KB (about 34k tokens); a new slice still reads 10 of 15 sections.
+Today: one large file, read in ranges.
+Change: `guide/00-…md` to `guide/14-…md` plus `RULES.md` (every rule, one line, with its section); SKILL.md reads the index first and only the sections a job needs.
+Cost: a mechanical split; the content check follows the files.
+Lean: accept. The context cost grows with every round.
+Guide section: 0
+
+## P26 Behaviour tests use held-out scenarios, several runs each, graded by a separate agent
+
+Status: accepted
+Decided: 2026-11-24
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: one run per scenario, graded by the author; scenario 6 failed, SKILL.md changed, the same scenario was rerun until it passed.
+Today: a scenario can be passed by tuning the skill to it.
+Change: a set of held-out scenarios never used while changing the skill; every scenario run three times; a separate agent grades each run against the written criteria; an access-control scenario (another user's record, a patient token on a doctor route).
+Cost: about three times the agent runs per round.
+Lean: accept.
+Guide section: 11
+
+## P27 `decisions.md` is the one binding record of decisions
+
+Status: accepted
+Decided: 2026-11-24
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: the decisions live in four places (the decision page, the spec's D-list, decisions.md, GUIDE.md) with two id series.
+Today: the spec of 2026-11-21 says it binds; decisions.md holds P entries and a D table.
+Change: decisions.md binds; the spec and both pages are views of it, regenerated or marked as snapshots.
+Cost: a note on the spec and the pages; no new tooling.
+Lean: accept.
+Guide section: 14
+
+## P28 Domain errors carry no HTTP status
+
+Status: rejected
+Decided: 2026-11-24
+Reason: the status is a number on a catalogue entry, not a web type; a second hierarchy costs more than it protects.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: the domain throws `AppException(ErrorCode)`, and `ErrorCode` carries an HTTP status, so the domain knows about HTTP.
+Today: one catalogue with statuses; the domain uses it.
+Change: a domain error type without a status, mapped to an `ErrorCode` at the edge.
+Cost: a second hierarchy and a mapping for every rule.
+Lean: reject. The status is a number on a catalogue entry, not a web type; the domain still imports nothing from Spring, and a second hierarchy costs more than it protects.
+Guide section: 8
+
+## P29 The clock ban also covers `Clock.system…()` and `new Date()`
+
+Status: accepted
+Decided: 2026-11-24
+Note: accepted for the ban only; `Ids.newId()` stays on the wall clock.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `no_clock_free_now` catches no-argument `now()` and `currentTimeMillis()`, not `Clock.systemUTC()` or `new Date()`; `Ids.newId()` reads the wall clock.
+Today: two ways round the ban remain.
+Change: ban `Clock.systemUTC()`, `Clock.systemDefaultZone()` and `new Date()` outside `ClockConfig`; keep `Ids.newId()` on the wall clock (a UUIDv7 is random anyway; tests assert its version, not its value).
+Cost: an extended rule and a fixture.
+Lean: accept the ban; reject making ids reproducible.
+Guide section: 5
+
+## P30 The token subject logged as `userId` must be an opaque id
+
+Status: accepted
+Decided: 2026-11-24
+Note: accepted as a Convention only. "Everything has an opaque id; we make sure of it. No hashing." Hashing the subject is not to be proposed again.
+Proposed: 2026-11-24
+Evidence: second review 2026-11-24: `userId` (every log line, `created_by`) is the token's subject; many issuers put an email or username there; in trust-gateway mode it is the header value; a pseudonymous id is still personal data under GDPR.
+Today: nothing checks what the subject looks like.
+Change: a Convention that the issuer's subject is an opaque id; optionally, a keyed hash of the subject in logs, if the applicable law or agreements require it.
+Cost: issuer configuration; the hash, if chosen, makes support look-ups need the key.
+Lean: accept the Convention now; decide the hash with the legal question D17 left open.
+Guide section: 7
+
+## P31 `restore(…)` takes the audit columns as one `AuditStamp`
+
+Status: rejected
+Decided: 2026-11-24
+Reason: "Don't need over-engineering. Audit columns can be there. It is okay." `restore(…)` keeps the five audit parameters; a wide table that hits the parameter cap is reported, never fixed by dropping a column.
+Proposed: 2026-11-24
+Evidence: behaviour scenario 7 run 2 (2026-11-24): a lab-result domain with "one field per column"
+through `restore(…)` hit Checkstyle's 13-parameter cap, and the run dropped two real columns to fit.
+Today: `restore` takes the five audit fields (`createdBy`, `createdAt`, `updatedBy`, `updatedAt`,
+`deletedAt`) as separate parameters.
+Change: a `record AuditStamp(String createdBy, Instant createdAt, String updatedBy, Instant updatedAt,
+Instant deletedAt)` in `core/base`; `restore(…)` and the domain take it as one parameter.
+Cost: one record and a change to every `restore`; the entity mapper builds the stamp.
+Lean: accept. Dropping real columns to fit a parameter limit is the wrong trade.
+Guide section: 5, 9
+
+## Team review 2026-11-21
+
+The team of three reviewed the skill (their six issues, a second reviewer's critique, and a meeting
+on 2026-11-19) and decided twenty questions on 2026-11-21. The reasoning, options and pros and
+cons: https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9 (a view). The spec
+`docs/superpowers/specs/2026-11-21-team-review-decisions.md` is the dated snapshot the rebuild
+argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
+
+| Id | Question | Verdict | Guide |
+|---|---|---|---|
+| D1 | RFC 9457; does the error response change? | Keep the envelope: an RFC 9457 problem inside `error`; Spring's own errors keep their status | §8 |
+| D2 | Instant or LocalDateTime? | Type per job; time from an injected `Clock` (P16) | §5 |
+| D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch. Confirmed 2026-11-29: 90 days of security fixes for the previous major, one library owner approves | §3 |
+| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally | §6 |
+| D5 | `@Data` on domain classes | By layer: always-valid domain, record DTOs, Lombok entities; ArchUnit and Checkstyle | §5 |
+| D6 | Anemic or rich domain | L1 always valid mandatory; L2 where a rule exists; L3 opt-in | §5 |
+| D7 | Spring's benefits; where DTOs live | DTOs in `port/in`; no web types in `application` | §5 |
+| D8 | `@Transactional` | On application services | §9 |
+| D9 | ModelMapper or MapStruct | MapStruct, unmapped targets fail the compile | §9 |
+| D10 | Id type | `uuid` with UUIDv7 for new tables | §9, §10 |
+| D11 | Audit columns | Spring Data auditing; NOT NULL, no default | §9, §10 |
+| D12 | Liquibase style | No `IF NOT EXISTS` (schema excepted); P13; migrate at startup for now | §10 |
+| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them) | §7, §12 |
+| D14 | Dockerfile | The fixed, non-root, layered Dockerfile | §12 |
+| D15 | Spring Boot 4 | New services only; the kit runs on 4.1.3 | §2 |
+| D16 | Slices sharing domain types | DTOs across slices; ArchUnit stops domain imports | §4, §5 |
+| D17 | Personal data in logs | Full mask in our own log lines and in API errors; `userId` on every line. Amended 2026-11-24: stack traces keep their exception messages (P24 note) | §7 |
+| D18 | Trace id, HooksConfig | Boot context propagation and Micrometer Tracing; P15 superseded | §7 |
+| D19 | The skill in MVC / JPA repos | A stack guard in SKILL.md | SKILL.md |
+| D20 | Defects in the proposal queue | Fixed at once, failing test first, logged below | this file |
+
+## Fixed defects
+
+Defects fixed at once under D20, each with the test that failed on it first.
+
+- F1 2026-11-21: the template integration test inserted the owner row without its identity, so
+  the owner lookup never matched and the "creates a record" test could never pass. Test: the
+  template's `createsRecord`, red in `build-sample.sh` ("null value in column identity").
+- F2 2026-11-21: `AbstractIntegrationTest` required the schema to have tables before cleaning,
+  so a new project's integration tests were red on day one. Test: `ErrorResponseIntegrationTest`
+  on the kit alone; the misspelt-schema direction replayed ("schema mds exists" fails).
+- F3 2026-11-21: the functional handler template threw `AppException` synchronously, which skips
+  `GlobalExceptionHandler`; Boot answered 500. Tests: `missingTypeIs400`, `malformedIdIs400` in
+  functional mode (500 before the fix).
+- F4 2026-11-21: Checkstyle's exclusion `.*[\\/]build[\\/].*` dropped every file under any
+  directory named `build`, so in such a checkout no rule ran; it now excludes `build/generated/`
+  only, and the sample build fails when Checkstyle checks nothing (replayed with the old pattern).
+- F5 2026-11-21: the blocking-call rule caught `.block()` only, though badged Enforced; it now
+  catches `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional` and `toFuture().get()`.
+  Tests: three violation fixtures, red against the old regex with Checkstyle running.
+- F6 2026-11-21: day one was red: `settings.gradle` included `shared:` modules a new project does
+  not have (Gradle 9 refuses), the migration test expected tables before any slice, and `core/`
+  shipped no tests (coverage 0.28). Test: `build-sample.sh --kit-only`.
+- F7 2026-11-21: `PiiMasker.username` showed a 6-character value in full. Test:
+  `PiiMaskerTest.defaultMasksEverything` (`"ABC123"` → `****`).
+- F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
+  line). Test: `TraceIdsTest.replacesHostileInput`.
+
+- F9 2026-11-24: the kit's integration tests replaced `elioo.security.roles` with
+  `{{role}},patient,doctor`, so a slice route under `doctor` passed its tests even when
+  `application.properties` did not list `doctor` (found by held-out runs 1 and 3 of H1). The tests
+  now keep the service's own roles and add only `kit-a`, `kit-b`. Test:
+  `RouteRoleCheckIntegrationTest.testRolesDoNotMaskTheServiceRoles`, red before the rename
+  ("not to contain [patient] but found [patient]").
+
+## Amendments
+
+- D17, 2026-11-24 (Tanvir, on P24): "Developers must see everything except PII. No exception can
+  be cut. If that means an error prints PII, then be it, but I can't lose important error info."
+  Stack traces in every appender keep their exception messages; `MessageFreeThrowableConverter`
+  is removed. Unchanged: the code's own log lines carry ids, never values (`PiiMasker` where a
+  value must appear); a constraint violation is still logged by constraint name and ids (P17),
+  which shows everything but the value; API errors still carry no exception message.
+
+## P32 Values that classify a patient's health are not logged, enums included
+
+Status: accepted
+Decided: 2026-11-29
+Proposed: 2026-11-24
+Evidence: held-out scenario H1 (2026-11-24), runs 1 and 2 logged an allergy's `category` and
+`severity` at INFO and WARN beside `patientId` ("patient X has a SEVERE DRUG allergy"); the
+separate graders failed them on "no clinical value in a log line". The agents copied the
+template, whose service logs `type={}` (the vital sign's type) at INFO with the patient id.
+Today: §7 bans "clinical values and free text" but does not say whether an enum that classifies
+a patient's health (severity, category, diagnosis type) is one; the template suggests it is not.
+Change: §7 says any field of a health record other than its ids is a value, enums included; the
+templates log ids and error codes only (the `type=` goes from the service's log lines).
+Cost: less context in INFO lines; support finds the type through the id.
+Lean: accept. "Patient X has a severe drug allergy" next to an id is health data about a person,
+whether the field is free text or an enum.
+Guide section: 7
+
+## P33 No health data or personal data in a URL
+
+Status: accepted
+Decided: 2026-11-29
+Proposed: 2026-11-29
+Evidence: D17 as amended on 2026-11-24 keeps exception messages, and Reactor's checkpoint note in
+a stack trace names the full request URI with its query (`ErrorResponseIntegrationTest`); access
+logs and browser history keep URLs too.
+Today: nothing said where a value may travel; `?mobile=…` reached the error log.
+Change: a §6 Convention: paths and query strings carry ids only, never health data or personal
+data; values go in the body. Tanvir's words: "never health data is in url".
+Cost: a search by a personal value (a phone number) is a POST with a body.
+Lean: accept.
+Guide section: 6
+
+## Next id: P34

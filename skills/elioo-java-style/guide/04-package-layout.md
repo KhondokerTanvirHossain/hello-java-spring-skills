@@ -1,0 +1,156 @@
+## 4. Package layout, file by file
+
+The root package is the service's package (`com.elioo.healthrecord`). Under it: the
+application class, `core/`, then one package per feature slice. Sub-slices nest
+(`persona/doctor/discovery`). Leave out any folder a slice does not need.
+
+### The whole tree
+
+```
+services/health-record/                  (or the repo root, single module)
+├── build.gradle
+├── Dockerfile
+├── rest.http                            one hand-run request per endpoint (§12)
+├── src/main/java/com/elioo/healthrecord/
+│   ├── HealthRecordApplication.java
+│   ├── core/
+│   │   ├── adapter/in/web/GlobalExceptionHandler.java
+│   │   ├── base/                        BaseDomain, BaseEntity, GenericRepository,
+│   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
+│   │   │                                OwnedEntity, OwnedRepository, OwnedRepositoryCustom,
+│   │   │                                OwnedRepositoryCustomImpl, DynamicCriteriaBuilder
+│   │   ├── config/                      ClockConfig, AuditingConfig, LoggingConfig, WebClientConfig,
+│   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
+│   │   ├── filters/                     IWebFilter, TraceIds, RequestLogProperties, MDCKeys, HeaderNames
+│   │   ├── logging/                     ContextPropagationConfig
+│   │   ├── security/                    SecurityConfig, Caller, CallerArgumentResolver, … (§6)
+│   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
+│   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
+│   │   ├── util/                        PiiMasker, Ids
+│   │   ├── util/exception/              AppException, ErrorCodes
+│   │   ├── event/                       in-process ApplicationEvents
+│   │   └── featureflag/                 a small slice of its own
+│   ├── patient/                         another slice
+│   ├── devicesync/adapter/out/api/      an outbound HTTP adapter
+│   └── vitalsign/                       the example slice
+│       ├── domain/
+│       │   ├── VitalSign.java
+│       │   └── VitalType.java
+│       ├── application/
+│       │   ├── port/in/VitalSignUseCase.java
+│       │   ├── port/in/dto/request/RecordVitalSignRequestDto.java
+│       │   ├── port/in/dto/response/VitalSignResponseDto.java
+│       │   ├── port/out/VitalSignPersistencePort.java
+│       │   └── service/VitalSignService.java
+│       └── adapter/
+│           ├── in/controller/VitalSignController.java
+│           ├── out/persistence/VitalSignPersistenceAdapter.java
+│           ├── out/persistence/entity/VitalSignEntity.java
+│           ├── out/persistence/repository/VitalSignR2dbcRepository.java
+│           └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java
+├── src/main/resources/
+│   ├── application.properties           + application-{local,dev,staging,prod}.properties
+│   ├── logback-spring.xml
+│   └── db/changelog/
+│       ├── db.changelog-master.yaml
+│       └── create-vital-sign-table.sql
+├── src/test/java/com/elioo/healthrecord/
+│   ├── ArchitectureTest.java
+│   └── vitalsign/
+│       ├── application/service/VitalSignServiceTest.java
+│       └── adapter/in/controller/VitalSignControllerTest.java
+└── src/integrationTest/java/com/elioo/healthrecord/integration/
+    ├── AbstractIntegrationTest.java
+    ├── LiquibaseMigrationTest.java
+    └── vitalsign/VitalSignApiIntegrationTest.java
+```
+
+### Root package
+
+`HealthRecordApplication.java`: the `@SpringBootApplication` entry point and nothing else.
+No `@ComponentScan` of other roots; shared modules auto-configure themselves (§3).
+
+### core/
+
+Code every slice uses, and no feature logic. In a multi-module repo it lives in `shared/`
+instead (§3). Until the shared starters exist, a new project copies it from
+`kit/src/main/java/{{rootPath}}/core/`.
+
+| Folder / file | What goes there | Never there |
+|---|---|---|
+| `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
+| `core/base/` | `BaseDomain`, `BaseEntity`, `OwnedEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `OwnedRepository`, `OwnedRepositoryCustom`, `OwnedRepositoryCustomImpl` (the same, always with the owner); `DynamicCriteriaBuilder` with an allow-list (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
+| `core/config/` | Spring wiring: `ClockConfig` (the one `Clock`, §5), `AuditingConfig` (§9), `LoggingConfig` (§7), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
+| `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
+| `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
+| `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
+| `core/util/PiiMasker.java` | The single place personal data is masked for logs (§7) | Local mask helpers |
+| `core/util/exception/AppException.java` | The one exception type the code throws (§8) | Other exception types for business errors |
+| `core/util/exception/ErrorCodes.java` | `ErrorCodes.of(e)`: what a pass-through log line may say about a failure (§7) | |
+| `core/event/` | In-process Spring `ApplicationEvent`s consumed inside this service | Contracts with other services; outbound events go through a messaging slice |
+| `core/featureflag/` | A small hexagonal slice: `port/in` strategy, `port/out` client port, `adapter/out/api` to the flag service | A slice reading the flag service directly |
+
+### A slice
+
+One package per feature, hexagonal inside. Each file's template is under
+`templates/main/` with the same relative path.
+
+| Path in the slice | Holds | Rules |
+|---|---|---|
+| `domain/{{Feature}}.java` | The framework-free model, always valid: `create(…)` applies the rule, `restore(…)` rebuilds a stored row, getters only, `toString()` prints the id (§5). No suffix. | `@Getter` only from Lombok; no setter, no public constructor; no Spring, Jakarta, R2DBC or adapter type |
+| `domain/{{Feature}}Type.java` | The slice's value enums, carrying their data (a unit per type) | No switch statements spread around the slice; a technical enum used everywhere (`ErrorCode`, `SecurityMode`) lives in `core/` instead |
+| `application/port/in/{{Feature}}UseCase.java` | The slice's public surface; Javadoc on every method says who calls it and what it guarantees; takes and returns DTOs | The only type another slice may call; never returns a domain object (decided: D16) |
+| `application/port/in/dto/request/*RequestDto.java` | Request bodies as records, Bean Validation and `@Schema` on every component: shape only | Rules, including any needing two fields together, go in the domain |
+| `application/port/in/dto/response/*ResponseDto.java` | What the API and other slices get, as records; leaves out audit actors and `deleted_at` | A slice another slice resolves by identity also offers a small `*RefDto` record (`PatientRefDto(UUID id)`) |
+| `application/port/out/{{Feature}}PersistencePort.java` | Only the operations this slice needs, in domain types | Never an entity in a signature |
+| `application/port/out/*ClientPort.java` | What the slice needs from another service, in domain types | |
+| `application/service/{{Feature}}Service.java` | Implements the use case: resolves identity, builds through the domain factory, calls the ports, logs every stage (§7) | Orchestrates; the rule's `if` lives in the domain (decided: D6). Never imports an adapter or a web type (decided: D7) |
+| `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
+| `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `repository.findLiveByIdAndOwner(id, patientId)` |
+| `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `BaseEntity` (`Persistable<UUID>`), audited columns, `deleted_at` (§9) | `isNew()` without side effects |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `OwnedRepository` (an owned entity) or `GenericRepository` (no owner) plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` and the owner |
+| `adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `application/mapper/{{Feature}}ResponseMapper.java` | MapStruct mappers (§9) | → domain only through `restore(…)`/`create(…)` |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
+| `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
+| `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
+
+A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
+
+**Enums.** A value enum of one slice (`VitalSignType`) lives in that slice's `domain/`. A
+technical enum every slice uses (`ErrorCode`, `SecurityMode`) lives in `core/`, and moves to the
+platform library with it (§3). (decided by the team, 2026-11-19)
+
+**Domain types stay `public`.** Java has no "visible inside this slice only" short of JPMS
+modules: the persistence adapter sits in another package of the same slice and must reach the
+domain. `ArchitectureTest.slices_share_dtos_not_domain` stops *other* slices from using it.
+
+### src/main/resources
+
+| File | Holds |
+|---|---|
+| `application.properties` | Shared defaults; every secret and URL comes from an environment variable (§12) |
+| `application-{local,dev,staging,prod}.properties` | Profile overrides |
+| `logback-spring.xml` | Console, JSON file and error file appenders (§7) |
+| `db/changelog/db.changelog-master.yaml` | The ordered list of changesets (§10) |
+| `db/changelog/<verb>-<thing>-table.sql` | One file per change (§10) |
+
+A repo on Flyway keeps `db/migration/V<n>__<description>.sql` instead.
+
+### src/test and src/integrationTest
+
+- `src/test/java/<root>/` mirrors the main tree: a class's unit test sits in the same
+  package (`vitalsign/application/service/VitalSignServiceTest.java`).
+  `ArchitectureTest.java` sits at the root package. These run without Docker.
+- `src/integrationTest/java/<root>/integration/` holds `AbstractIntegrationTest`,
+  `LiquibaseMigrationTest`, and one package per slice (`integration/vitalsign/`). These need
+  Docker (§11). Resources for it go in `src/integrationTest/resources`.
+
+### Rules
+
+- **Enforced** Package names are lowercase with no separators (`changepassword`, never `change_password` or `changePassword`) (Checkstyle).
+- **Enforced** `*Controller` lives only in `adapter.in.controller`, `*UseCase` only in `application.port.in`, `*PersistencePort` only in `application.port.out`, `*PersistenceAdapter` only in `adapter.out.persistence`, `*Entity` only in `adapter.out.persistence.entity`, `*RequestDto`/`*ResponseDto` only in `application/port/in/dto/request|response` (ArchitectureTest).
+- **Enforced** `ApiResponse` exists once, in `core.response`; `ErrorCode` exists once, in `core.validation` (ArchitectureTest).
+- **Convention** `core/` holds no feature logic; the application class holds nothing but `main`.
+- **Convention** Outbound HTTP lives in `adapter/out/api/` with `client/` and `dto/` beneath it.
+- **Convention** Unit tests mirror the main package tree under `src/test`; integration tests live under `src/integrationTest/java/<root>/integration/`.
+- **Convention** A slice leaves out folders it does not need; sub-slices nest the same layout.

@@ -1,0 +1,205 @@
+## 6. Inbound: controllers and functional repos
+
+### Which style
+
+- **New service or new slice: `@RestController`** in `adapter/in/controller`. `@Valid` runs
+  the custom constraints, one `GlobalExceptionHandler` covers every controller, and
+  springdoc reads `@Operation`.
+- **One style per service.** A repo that is already functional (router + handler) stays
+  functional, and new endpoints there follow it. Never convert a repo just for style.
+- Functional fits a route table that is the product itself: a gateway, a proxy, routes built
+  at runtime, per-group filter chains.
+
+### A controller
+
+- Path: `/api/v<n>/<service>/<role>/<resource>`, for example
+  `/api/v2/health-record/patient/vitals`. `<role>` is who calls it (`patient`, `doctor`,
+  `admin`), and the service checks it: a route under `doctor` needs the `DOCTOR` role (see
+  "Security" below). An endpoint anyone may call without a token, such as registration, goes under
+  `public`: `/api/v1/user/public/register`. A resource two roles use gets a path under each.
+- The caller is a `Caller` parameter (`@Parameter(hidden = true) Caller caller`): the verified
+  token's subject and roles, resolved by the kit (see "Security" below). It is passed to the
+  use case. Identity never comes from a path, a body or a header the client sets.
+- `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
+  strings).
+- The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
+  lists) and returned as `Mono<ResponseEntity<ApiResponse<T>>>` (§8).
+- `@Tag` on the class, `@Operation` on every method, `@Parameter` on headers, `@Schema` on
+  DTO record components.
+- Class Javadoc lists the endpoints and says the caller is the verified token's subject.
+- Log: entry at DEBUG, outcome at DEBUG, failure at DEBUG with `ErrorCodes.of(e)`. The
+  request filter already logs every request at INFO (§7).
+- No business rule, no repository, no entity.
+
+```java
+@RestController
+@RequestMapping("/api/v2/health-record/patient/vitals")
+@Tag(name = "Patient Vitals", description = "Record and list a patient's own vital signs")
+@RequiredArgsConstructor
+@Slf4j
+public class VitalSignController {
+
+    private final VitalSignUseCase useCase;
+
+    @Operation(
+        summary = "Record a vital sign",
+        description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
+            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID."
+    )
+    @PostMapping
+    public Mono<ResponseEntity<ApiResponse<VitalSignResponseDto>>> recordOwn(
+            @Parameter(hidden = true) Caller caller,
+            @Valid @RequestBody RecordVitalSignRequestDto request) {
+
+        log.debug("POST /patient/vitals");
+
+        return useCase.recordOwn(caller, request)
+            .map(created -> ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(ApiResponse.created(created, "Vital sign recorded successfully")))
+            .doOnSuccess(response -> log.debug("POST /patient/vitals done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("POST /patient/vitals failed: error={}", ErrorCodes.of(e)));
+    }
+
+    @Operation(summary = "List the caller's vital signs",
+        description = "Live readings of one type, newest first. Always enveloped with meta.pagination.")
+    @GetMapping
+    public Mono<ResponseEntity<ApiResponse<List<VitalSignResponseDto>>>> listOwn(
+            @Parameter(hidden = true) Caller caller,
+            @RequestParam("type") VitalType type) {
+
+        log.debug("GET /patient/vitals");
+
+        return useCase.listOwn(caller, type)
+            .collectList()
+            .map(readings -> ResponseEntity.ok(
+                ApiResponse.ok(readings, "Vital signs retrieved successfully", PaginationMeta.single(readings.size()))));
+    }
+}
+```
+
+Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
+
+### Security
+
+Three questions, all answered in every service (decided: D4, accepted: P20):
+
+1. **Who are you?** The service verifies the JWT itself: Spring's resource server checks the
+   signature against the issuer's public keys (fetched once and cached), the expiry, the issuer
+   and the audiences. No call to the auth server per request: that is the point of a JWT.
+2. **May you touch this record?** Verifying the token says nothing here. Broken object level
+   authorization (another user's id in the path) is number one in the OWASP API Top 10, and the
+   most important check for health data. It is the service's job, on every read and write:
+   - identity comes from the token, never from the path or body for one's own data
+     (`/patients/me/profile`, not `/patients/{userId}/profile`);
+   - every query that serves a caller includes the owner (`findLiveByIdAndOwner(id,
+     patientId)`), instead of fetching first and checking after; an owned entity's repository
+     has no way to read or update by id alone (§9, accepted: P21);
+   - someone else's record answers **404, not 403**, so its existence is not revealed;
+   - every endpoint that takes an id has a test "another user's id gives 404", in both
+     directions (the template's `otherCallerGets404ForTheSameId` and `ownerReadsOwnRecord`).
+   Product rules (who may edit a patient's name) are product decisions, applied in one policy
+   method per aggregate.
+3. **May your role call this route?** The service checks it, in its own security chain, before
+   any controller runs; a gateway may check as well, as a second layer. `elioo.security.roles`
+   lists the role segments the service's routes use (`patient,doctor`). Each becomes a matcher:
+   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the token's `roles` claim holding `DOCTOR`.
+   `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
+   role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
+   service with such a route, naming it, so it never gets that far. A public route takes no
+   `Caller`: there is none.
+
+`core/security/SecurityConfig` builds the one chain from `elioo.security.mode`:
+
+| `elioo.security.mode` | For | What runs |
+|---|---|---|
+| `standard` (default) | production | JWT verified locally; record-level checks; access tokens short (5 minutes) |
+| `strict` | payments, admin actions, health record exports | `standard` plus a `TokenRevocationCheck` bean on every request; the app refuses to start without one |
+| `trust-gateway` | demos and PoCs on a network nobody else can reach | the gateway's identity header (`elioo.security.identity-header`, default `x-identity`) and roles header (`elioo.security.roles-header`, default `x-roles`, comma-separated); a WARN at startup |
+
+```properties
+elioo.security.roles=patient,doctor      # every role segment the routes use; "public" is implied
+```
+
+- Health, info, the API docs and `public` routes are open; a role route needs its role; every
+  other request is denied.
+- The issuer and the audience are Spring Boot's own properties, from the environment:
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). In
+  `standard` and `strict` the app **refuses to start without an audience**: without it, a token the
+  same issuer minted for any other service would pass. Locally the mock issuer puts `default` in
+  `aud`, and `application-local.properties` expects it. Roles come from the `roles` claim
+  (`elioo.security.roles-claim`).
+- A token must name its caller: one without a `sub` is 401. The subject is the `userId` on every
+  log line and the auditor of every write.
+- Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired, wrong
+  issuer or audience, no subject, revoked), 403 `AUTH_FORBIDDEN`, and 503 `DOWNSTREAM_UNAVAILABLE`
+  when the issuer or the revocation store cannot be reached (the token may be fine; a 401 would
+  send a client into a re-login loop). Nothing in the security chain answers with Boot's own error
+  body or logs the request's query string.
+- Origin or CORS checks are not security for an API: browsers enforce them, Postman and scripts
+  do not. mTLS proves the caller is one of our services, not who the user is; it is
+  infrastructure (a service mesh), not application code.
+
+**Your day as a developer**
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
+| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
+| Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
+
+```bash
+curl -s -X POST localhost:8090/default/token \
+  -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT \
+  | jq -r .access_token      # role= puts "roles": ["PATIENT"] in the token (the compose file's JSON_CONFIG)
+```
+
+Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
+`CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
+`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
+`RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
+`StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
+`JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
+audience and wrong issuer are 401), `StrictModeStartupTest`.
+
+### In a functional repo
+
+When the repo already routes functionally, a slice gets a router and a handler instead of a
+controller:
+
+- `adapter/in/router/{{Feature}}Router.java`: a `@Configuration` with one
+  `RouterFunction<ServerResponse>` bean. Paths come from `RouteNames` constants. Literal
+  paths are registered before `{variable}` paths (`/vitals/latest` before `/vitals/{id}`),
+  or the variable route captures them. Group checks go in `.before(…)`.
+- `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
+  injected `jakarta.validation.Validator`, calls the use case, wraps the result in
+  `ApiResponse`. No per-handler `onErrorResume`.
+- Errors go through the same `GlobalExceptionHandler` as in a controller repo: the
+  `@RestControllerAdvice` handles an error a handler *signals* in its `Mono` (seen on Boot 3.4
+  and 4.1). An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
+  its own body: parse path variables and query parameters inside the chain
+  (`Mono.fromCallable(() -> parseId(request.pathVariable("id")))`), never before it.
+- API docs go in `@RouterOperations` on the router bean.
+- Identity, logging and envelope rules are the same as for a controller.
+
+Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
+`templates/functional/adapter/in/handler/{{Feature}}Handler.java`.
+
+### Rules
+
+- **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
+- **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
+- **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
+- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
+- **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
+- **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
+- **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
+- **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). The owner in the query is enforced (§9, P21); answering 404 rather than 403 is not. (decided: D4)
+- **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
+- **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
+- **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
+- **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
+- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
