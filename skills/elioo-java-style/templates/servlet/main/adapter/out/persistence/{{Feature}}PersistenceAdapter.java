@@ -29,11 +29,12 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Maps through {{Feature}}EntityMapper (MapStruct, D9); audit columns come from Spring Data auditing (D11).
  * A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name without
- * the driver's exception (P17); every other database failure ({@code DataAccessException}, a pool
- * with no free connection included) becomes {@code AppException(DATABASE_ERROR)} with the cause
- * attached, logged here, once, with the stack trace. The base layer's own refusal (a sort property
- * the entity does not map: {@code FIELD_INVALID}) is the caller's error and passes through as it is.
- * Reads and writes log ids at DEBUG, never objects.
+ * the driver's exception (P17). Every other failure (a {@code DataAccessException}, a pool with no
+ * free connection included, or a row the mapper cannot read back) becomes
+ * {@code AppException(DATABASE_ERROR)} with the cause attached, logged here, once, with the stack
+ * trace, as on the reactive stack. An {@code AppException} passes through as it is: the base
+ * layer's own refusal (a sort property the entity does not map: {@code FIELD_INVALID}) is the
+ * caller's error. Reads and writes log ids at DEBUG, never objects.
  */
 @Component
 @RequiredArgsConstructor
@@ -49,11 +50,13 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
             {{Feature}} saved = mapper.toDomain(repository.save(mapper.toEntity({{featureCamel}})));
             log.debug("{{Feature}} persisted: id={}", saved.getId());
             return saved;
-        } catch (DataAccessException e) {
+        } catch (AppException e) {
+            throw e;
+        } catch (RuntimeException e) {
             // Spring Data JDBC wraps a failed statement in DbActionExecutionException: the
             // constraint violation is its cause.
-            if (e.contains(DataIntegrityViolationException.class)) {
-                throw refused({{featureCamel}}, e);
+            if (e instanceof DataAccessException dataAccess && dataAccess.contains(DataIntegrityViolationException.class)) {
+                throw refused({{featureCamel}}, dataAccess);
             }
             log.error("{{Feature}} insert failed: id={}, {{ownerCamel}}Id={}", {{featureCamel}}.getId(), {{featureCamel}}.get{{Owner}}Id(), e);
             throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to save {{featureCamel}}", e);
@@ -71,7 +74,9 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
                     () -> repository.countOwnedByCriteria({{ownerCamel}}Id, ofType));
             log.debug("{{Feature}} read: {{ownerCamel}}Id={}, count={}", {{ownerCamel}}Id, rows.size());
             return page;
-        } catch (DataAccessException e) {
+        } catch (AppException e) {
+            throw e;
+        } catch (RuntimeException e) {
             log.error("{{Feature}} read failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e);
             throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to list {{featureCamel}}", e);
         }
@@ -83,7 +88,9 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
             Optional<{{Feature}}> found = repository.findLiveByIdAndOwner(id, {{ownerCamel}}Id).map(mapper::toDomain);
             log.debug("{{Feature}} read: id={}, found={}", id, found.isPresent());
             return found;
-        } catch (DataAccessException e) {
+        } catch (AppException e) {
+            throw e;
+        } catch (RuntimeException e) {
             log.error("{{Feature}} read failed: id={}", id, e);
             throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read {{featureCamel}}", e);
         }

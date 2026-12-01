@@ -450,11 +450,12 @@ return repository.selectOwnedByCriteria(patient.id(), criteria,
 #### Port and adapter
 
 The port speaks plain values: the created `VitalSign`, an `Optional` for a read that may miss, a
-`Page` for a list read by the caller's `Pageable`. The adapter catches Spring's
-`DataAccessException` (every JDBC failure, a pool with no free connection included) where the
-repository call fails, logs it once at ERROR with the exception, and throws
-`AppException(DATABASE_ERROR, detail, cause)`. The base layer's own `AppException` (a sort property
-the entity does not map, `FIELD_INVALID`) is the caller's error and passes through unchanged.
+`Page` for a list read by the caller's `Pageable`. An `AppException` passes through unchanged: the
+base layer's own refusal (a sort property the entity does not map, `FIELD_INVALID`) is the caller's
+error. Every other failure (a `DataAccessException`, a pool with no free connection included, or a
+row the mapper cannot read back, such as a type the code no longer knows) is logged once at ERROR
+with the exception and thrown as `AppException(DATABASE_ERROR, detail, cause)`: the same code the
+reactive adapter answers for every error.
 
 ```java
 @Override
@@ -463,11 +464,13 @@ public VitalSign create(VitalSign vitalSign) {
         VitalSign saved = mapper.toDomain(repository.save(mapper.toEntity(vitalSign)));
         log.debug("Vital sign persisted: id={}", saved.getId());
         return saved;
-    } catch (DataAccessException e) {
+    } catch (AppException e) {
+        throw e;
+    } catch (RuntimeException e) {
         // Spring Data JDBC wraps a failed statement in DbActionExecutionException: the
         // constraint violation is its cause.
-        if (e.contains(DataIntegrityViolationException.class)) {
-            throw refused(vitalSign, e);
+        if (e instanceof DataAccessException dataAccess && dataAccess.contains(DataIntegrityViolationException.class)) {
+            throw refused(vitalSign, dataAccess);
         }
         log.error("Vital sign insert failed: patientId={}", vitalSign.getPatientId(), e);
         throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e);
@@ -482,7 +485,9 @@ public Page<VitalSign> findLiveByPatientIdAndType(UUID patientId, VitalType type
                 .map(mapper::toDomain)
                 .toList();
         return PageableExecutionUtils.getPage(rows, pageable, () -> repository.countOwnedByCriteria(patientId, ofType));
-    } catch (DataAccessException e) {
+    } catch (AppException e) {
+        throw e;
+    } catch (RuntimeException e) {
         log.error("Vital sign read failed: patientId={}", patientId, e);
         throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to list vital signs", e);
     }
@@ -493,7 +498,8 @@ public Page<VitalSign> findLiveByPatientIdAndType(UUID patientId, VitalType type
 
 `repository.save(…)` reports a refused statement as Spring Data JDBC's
 `DbActionExecutionException`, with the `DataIntegrityViolationException` as its cause, so the
-adapter asks `e.contains(DataIntegrityViolationException.class)` instead of catching the type. The
+adapter asks `dataAccess.contains(DataIntegrityViolationException.class)` instead of catching the
+type. The
 mapping is the same as on the reactive stack: WARN with the constraint's name and ids, `CONFLICT`,
 the driver's exception dropped (accepted: P17).
 

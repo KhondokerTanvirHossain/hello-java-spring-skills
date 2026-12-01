@@ -202,6 +202,28 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("a stored row the code cannot read back (a type it no longer knows) is 500 DATABASE_ERROR, not INTERNAL_ERROR")
+    void unreadableRowIsDatabaseError() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+        UUID id = UUID.randomUUID();
+        jdbcClient.sql("""
+                        INSERT INTO {{schema}}.{{table}}
+                            (id, {{owner_table}}_id, type, value, created_by, created_at, updated_by, updated_at)
+                        VALUES (:id, :o, 'NOT_A_TYPE', 120, 'test', now(), 'test', now())
+                        """)
+                .param("id", id)
+                .param("o", ownerId)
+                .update();
+
+        restTestClient.get().uri(URI + "/" + id)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isEqualTo(500)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("DATABASE_ERROR");
+    }
+
+    @Test
     @DisplayName("a sort by a property the record does not have is 400 FIELD_INVALID in the envelope, never SQL built from it")
     void unknownSortIs400() {
         given{{Owner}}(IDENTITY);

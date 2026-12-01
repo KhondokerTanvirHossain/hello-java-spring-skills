@@ -93,7 +93,11 @@ class {{Remote}}ClientAdapterTest {
 
     /** An adapter over a client on the kit's builder, with a breaker that opens after two failed calls. */
     private void withAdapter(Consumer<{{Remote}}ClientAdapter> test) {
-        httpClient.run(context -> {
+        withAdapter(httpClient, test);
+    }
+
+    private void withAdapter(ApplicationContextRunner pool, Consumer<{{Remote}}ClientAdapter> test) {
+        pool.run(context -> {
             RestClient restClient = context.getBean(RestClient.Builder.class).baseUrl(REMOTE.baseUrl()).build();
             {{Remote}}Client client = ({{ownerCamel}}Id, since) -> restClient.get().uri(PATH)
                     .retrieve()
@@ -163,6 +167,24 @@ class {{Remote}}ClientAdapterTest {
 
         assertThat(errors()).as("one ERROR line, with the exception").singleElement()
                 .satisfies(event -> assertThat(event.getThrowableProxy()).isNotNull());
+    }
+
+    @Test
+    @DisplayName("a call cut off at the timeout gives its connection back: with a pool of one, the next call answers")
+    void timedOutCallReleasesItsConnection() {
+        REMOTE.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse()
+                .withHeader("Content-Type", "application/json").withBody("[]")
+                .withChunkedDribbleDelay(2, 4000)));
+
+        withAdapter(httpClient.withPropertyValues("elioo.http-client.max-connections=1"), adapter -> {
+            assertThatThrownBy(() -> adapter.fetchSince("owner-1", Instant.EPOCH)).isInstanceOf(AppException.class);
+
+            // The trickling reply would hold the one connection for 3 s more, past the 2 s a queued
+            // call waits for it: only a released connection lets this call answer.
+            REMOTE.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse()
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+            assertThat(adapter.fetchSince("owner-1", Instant.EPOCH)).isEmpty();
+        });
     }
 
     @Test

@@ -289,9 +289,17 @@ public ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> listOwn(
 
     log.debug("GET /patient/vitals");
 
-    Page<VitalSignResponseDto> page = useCase.listOwn(caller, type, pageable);
-    return ResponseEntity.ok(ApiResponse.ok(page.getContent(), "Vital signs retrieved successfully",
-        PaginationMeta.of(page.getNumber(), page.getSize(), page.getTotalElements())));
+    try {
+        Page<VitalSignResponseDto> page = useCase.listOwn(caller, type, pageable);
+        ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> response = ResponseEntity.ok(
+            ApiResponse.ok(page.getContent(), "Vital signs retrieved successfully",
+                PaginationMeta.of(page.getNumber(), page.getSize(), page.getTotalElements())));
+        log.debug("GET /patient/vitals done: status={}", response.getStatusCode());
+        return response;
+    } catch (RuntimeException e) {
+        log.debug("GET /patient/vitals failed: error={}", ErrorCodes.of(e));
+        throw e;
+    }
 }
 ```
 

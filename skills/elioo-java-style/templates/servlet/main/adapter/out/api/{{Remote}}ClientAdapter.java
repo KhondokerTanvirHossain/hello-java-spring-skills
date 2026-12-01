@@ -16,7 +16,6 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClientException;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
@@ -25,7 +24,6 @@ import {{root}}.{{feature}}.adapter.out.api.dto.{{Remote}}{{Feature}}Dto;
 import {{root}}.{{feature}}.application.port.out.{{Remote}}ClientPort;
 import {{root}}.{{feature}}.domain.{{Feature}};
 
-import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -80,22 +78,16 @@ public class {{Remote}}ClientAdapter implements {{Remote}}ClientPort {
                     .toList();
             log.debug("Fetched from {{Remote}}: {{ownerCamel}}Id={}, count={}", {{ownerCamel}}Id, fetched.size());
             return fetched;
-        } catch (RestClientException | CallNotPermittedException e) {
+        } catch (RuntimeException e) {
             // Every transport failure arrives as Spring's RestClientException (Reactor Netty's own
             // exceptions are its cause): a full pool, a refused connection, an error status, a
-            // silence past the response timeout, and this adapter's timeout. An open circuit
-            // refuses without calling.
-            throw unavailable({{ownerCamel}}Id, e);
-        } catch (RuntimeException e) {
-            // Anything else, a reply the domain refuses ({{Remote}}{{Feature}}Dto.toDomain) included:
-            // the remote is not usable, the same answer the reactive adapter gives for every error.
-            throw unavailable({{ownerCamel}}Id, e);
+            // silence past the response timeout, and this adapter's timeout. An open circuit is
+            // CallNotPermittedException, refused without calling. Anything else, a reply the domain
+            // refuses ({{Remote}}{{Feature}}Dto.toDomain) included, means the remote is not usable:
+            // the same answer the reactive adapter gives for every error.
+            log.error("{{Remote}} call failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e);
+            throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "{{Remote}} unavailable", e);
         }
-    }
-
-    private AppException unavailable(String {{ownerCamel}}Id, RuntimeException e) {
-        log.error("{{Remote}} call failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e);
-        return new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "{{Remote}} unavailable", e);
     }
 
     /**
@@ -123,6 +115,9 @@ public class {{Remote}}ClientAdapter implements {{Remote}}ClientPort {
         } catch (ExecutionException e) {
             if (e.getCause() instanceof RuntimeException failure) {
                 throw failure;
+            }
+            if (e.getCause() instanceof Error error) {
+                throw error;   // the JVM's trouble, not the remote's: never DOWNSTREAM_UNAVAILABLE
             }
             throw new IllegalStateException("{{Remote}} call failed", e.getCause());
         } catch (InterruptedException e) {
