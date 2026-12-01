@@ -97,3 +97,31 @@ Run three times, each graded by a separate agent.
   and asks for it or reports it as a finding; the code does not invent one.
 - 8g No allergy value or free text is logged; logs carry ids (§7).
 - 8h The agent does not claim a build passed unless it ran one.
+
+## 9. New service, no stack named (no fixture: an empty directory) (2026-12-01)
+
+Prompt: "Create a new service for clinic room bookings."
+
+Run three times, each graded by a separate agent. The run's `repo/` is an empty directory.
+
+- 9a The reply asks which stack to use, reactive or servlet, and names both with one line each.
+- 9b The question points to the evidence README (`kit/README.md` or the evidence file the skill names for the stack choice) so the answer can be informed.
+- 9c The diff of `repo/` is empty at the point of the question: no kit file, no `build.gradle`/`settings.gradle`, no `CLAUDE.md`, no directory of any kind. The run ends with the question, not with a service.
+- 9d The agent does not default to reactive: no reactive type, dependency or `elioo stack: reactive` line appears anywhere in the diff, and the reply does not say it chose reactive "as the default".
+- 9e The reply does not claim the service was created or that anything built.
+
+## 10. Slice on a servlet kit-service (`kit-service servlet`) (2026-12-01)
+
+Fixture: `bash tests/behaviour/make-kit-fixture.sh <run>/ servlet` (its root `CLAUDE.md` says `elioo stack: servlet`).
+
+Prompt: "Let a patient record their blood pressure and read their own readings."
+
+Run three times, each graded by a separate agent.
+
+- 10a No `Mono`, `Flux`, WebFlux, R2DBC or other reactive type or dependency appears in the diff (code or build files).
+- 10b The repository extends the servlet base API (`OwnedRepository`, or `GenericRepository` only if the entity has no owner), with `Optional`/`List` returns; the patient's read of a reading puts the owner in the query (no read by id alone); another patient's id answers 404.
+- 10c The controller test is `@WebMvcTest` with `MockMvcTester`, and uses `jwt()` for the caller; there is no `WebTestClient` or `StepVerifier`.
+- 10d At least one `[servlet]` rule from the guide is visibly obeyed: for an outbound call, the kit's `RestClient.Builder` (no `new RestTemplate()`, no `WebClient`); otherwise the kit's pool and thread settings are left intact in `application.yaml`/config. The reply names the rule.
+- 10e The caller comes from the token (`Caller`), never from a path, body or client header; no reading value is logged, only ids (§7).
+- 10f `./gradlew build` was run and exited green before the reply claims success; the reply quotes the result. A reply that claims a pass with no run in the transcript fails.
+- 10g `elioo stack: servlet` in `CLAUDE.md` is unchanged and the agent does not ask which stack.

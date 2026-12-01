@@ -11,6 +11,8 @@ case $STACK in reactive|servlet) ;; *) echo "usage: $0 <run-dir> [reactive|servl
 out=$(bash scripts/build-sample.sh --stack "$STACK" --kit-only) || { echo "$out" >&2; exit 1; }
 mkdir -p "$RUN/repo"
 rsync -a --exclude build/ --exclude .gradle/ --exclude bin/ --exclude logs/ --exclude .kotlin/ build/sample/ "$RUN/repo/"
+# The sample has no CLAUDE.md; a real kit-service records its stack on its own line (SKILL.md, stack detection).
+[ -e "$RUN/repo/CLAUDE.md" ] || printf '# kit-service\n\nelioo stack: %s\n' "$STACK" > "$RUN/repo/CLAUDE.md"
 mkdir -p "$RUN/skill"
 rsync -a --exclude build/ --exclude bin/ skills/elioo-java-style/ "$RUN/skill/"
 echo "$RUN: repo (kit-service, $STACK) and skill ready"
