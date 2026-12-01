@@ -8,10 +8,15 @@ import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.servlet.function.support.RouterFunctionMapping;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 @DisplayName("RouteRoleCheck")
@@ -79,5 +84,33 @@ class RouteRoleCheckTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("/api/v1/meds/nurse/readings")
                 .hasMessageContaining("elioo.security.roles");
+    }
+
+    private static RouterFunction<ServerResponse> nurseRoute() {
+        return RouterFunctions.route()
+                .GET("/api/v1/meds/nurse/readings", request -> ServerResponse.ok().body("[]"))
+                .build();
+    }
+
+    @Test
+    @DisplayName("a functional router refuses the start, naming the rule: its routes are the ones this check cannot read")
+    void functionalRouterRefusesTheStart() {
+        try (GenericApplicationContext context = new GenericApplicationContext()) {
+            context.registerBean(RouterFunctionMapping.class, () -> new RouterFunctionMapping(nurseRoute()));
+            context.refresh();
+            RouteRoleCheck check = new RouteRoleCheck(new SecurityProperties(null, null, null, List.of("patient"), null));
+
+            assertThatThrownBy(() -> check.onApplicationEvent(new ContextRefreshedEvent(context)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("functional router")
+                    .hasMessageContaining("GUIDE §6");
+        }
+    }
+
+    @Test
+    @DisplayName("a router mapping with no router function in it (Boot registers one) passes")
+    void emptyRouterMappingPasses() {
+        assertThat(RouteRoleCheck.routerFunctionsOf(List.of(new RouterFunctionMapping()))).isEmpty();
+        assertThat(RouteRoleCheck.routerFunctionsOf(List.of(new RouterFunctionMapping(nurseRoute())))).hasSize(1);
     }
 }
