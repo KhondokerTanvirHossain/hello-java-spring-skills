@@ -69,7 +69,7 @@ The JDBC driver Liquibase runs over is not JDBC data access. Boot 3, or no Sprin
 version and security guard applies too, whatever the row. Detection does not edit `CLAUDE.md`;
 say in the reply which stack you applied and why.
 **Every reply that changes code in a reactive or servlet repo opens with one line:** `Stack: <stack> — [<stack>] rules relied on: <rule>, <rule>`
-(e.g. `Stack: servlet — [servlet] rules relied on: pool settings left at the kit's explicit values; OwnedRepository on Spring Data JDBC`).
+(list only rules you actually applied; e.g. `Stack: servlet — [servlet] rules relied on: pool settings left at the kit's explicit values`).
 
 ## Stack guard
 
@@ -121,10 +121,11 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 
 ## Order of work for a slice (TDD)
 
-**No owner slice yet?** The templates expect one (`templates/README.md`). Do not stop to ask: first
-add a minimal read-only owner slice (its table with a unique `identity` column, `findByIdentity`,
-`<OWNER>_NOT_FOUND`, no registration endpoint) and report it in the reply as a decision for the user.
-Then, from GUIDE §13 (each step starts from its template):
+**No owner slice, and nothing in the repo or request says where the owner lives?** Do not stop to
+ask: first add a minimal read-only one (its table with a unique `identity` column, `findByIdentity`,
+`<OWNER>_NOT_FOUND`, no registration endpoint) and report it as a decision for the user. If the repo
+or request names another service or system as the owner's home, call it through an outbound port
+instead and say so. Then, from GUIDE §13 (each step starts from its template):
 1. Package tree (§4), leaving out folders the slice does not need.
 2. Domain class first, framework-free and always valid: `create(…)` applies the rule,
    `restore(…)`, getters only (`templates/common/main/domain/`), and its test at the boundaries.
@@ -189,8 +190,7 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 
 ## Never (untagged lines hold on both stacks)
 
-- Never write the name of an employer platform into new code; new code is elioo (`com.elioo.*`,
-  `elioo.*` properties), unless the repo already has its own root.
+- Never write the name of an employer platform into new code; new code is elioo (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
 - Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a
   hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
 - Never two stacks in one repository, and never a new service's stack picked silently.

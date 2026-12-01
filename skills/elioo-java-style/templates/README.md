@@ -53,8 +53,10 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   `{{FEATURE}}_VALUE_INVALID(400, "FILL: the rule in words")`.
 - The owning slice's use case has `findByIdentity`, with `record {{Owner}}RefDto(UUID id)` in its
   `application/port/in/dto/response/`: a slice never hands out its domain (GUIDE §4, decided: D16).
-  No owning slice yet: do not stop to ask; add a minimal read-only one first and report it as a
-  decision (SKILL.md, "Order of work for a slice").
+  No owning slice, and nothing in the repo or request says where the owner lives: do not stop to
+  ask; add a minimal read-only one first and report it as a decision. If the repo or request names
+  another service or system as the owner's home, call it through an outbound port instead and say
+  so (SKILL.md, "Order of work for a slice").
 
   | Stack | Owner use case | An unknown identity |
   |---|---|---|
