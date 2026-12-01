@@ -208,6 +208,10 @@ public ResponseEntity<ApiResponse<Void>> handleAppException(AppException ex, Htt
 }
 ```
 
+Every answer sets `Content-Type: application/json` itself, so it is JSON whatever the request's
+`Accept` says. Left to content negotiation, a client asking for HTML would get no body Spring can
+write, and Spring would forward the error to `/error`, which the security chain denies (§6): 401
+or 403 instead of the real status. `ErrorResponseIntegrationTest` pins 404 and 405 asked for as HTML.
 `spring.mvc.problemdetails.enabled=false` (the kit's `application.properties`) keeps Spring's own
 problem+json bodies off.
 Kit: `kit/servlet/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.

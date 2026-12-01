@@ -145,6 +145,26 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("an unknown route asked for as HTML is still 404 in the JSON envelope, never a forward to /error")
+    void unknownRouteAskedAsHtmlIs404() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/nope")
+                .header("Authorization", bearer())
+                .accept(MediaType.TEXT_HTML), 404);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_404");
+    }
+
+    @Test
+    @DisplayName("a wrong method asked for as HTML is still 405 in the JSON envelope")
+    void wrongMethodAskedAsHtmlIs405() {
+        JsonNode error = envelope(restTestClient.delete().uri(BASE + "/things")
+                .header("Authorization", bearer())
+                .accept(MediaType.TEXT_HTML), 405);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_405");
+    }
+
+    @Test
     @DisplayName("a method the route does not take is 405 in the envelope")
     void wrongMethodIs405() {
         JsonNode error = envelope(restTestClient.delete().uri(BASE + "/things")

@@ -236,6 +236,12 @@ as there. Where the servlet chain differs:
   `AuthenticationServiceException` (keys that cannot be fetched), and Boot's issuer-uri decoder
   wraps a failed issuer lookup in an exception nothing translates; either would leave the chain as
   a 500. `SecurityConfig` answers both 503 `DOWNSTREAM_UNAVAILABLE`.
+- **Nothing reaches `/error`.** Every refusal is written where it happens, and `/error`, like
+  every unlisted path, is denied (fail closed): a forward there would turn any status into 401 or
+  403. Spring's firewall refuses a path that is not normalised (a `;` parameter, a `//`) before
+  the chain runs; its default handler forwards to `/error`. The kit's `RequestRejectedHandler`
+  bean answers 400 `HTTP_400` in the envelope instead, as on the reactive stack, and its log line
+  names no path.
 - **Revocation is blocking.** `TokenRevocationCheck.isRevoked(Jwt)` returns `boolean`; a failure
   is thrown, logged once with its stack trace, and answered 503.
 - **Controllers only.** `RouteRoleCheck` reads the `RequestMappingHandlerMapping` patterns,
@@ -265,6 +271,6 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
-- **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500, and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
+- **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Convention** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads.
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.

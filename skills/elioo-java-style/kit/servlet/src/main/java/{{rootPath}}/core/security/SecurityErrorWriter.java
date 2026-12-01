@@ -53,16 +53,29 @@ public class SecurityErrorWriter {
 
     /** Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1). */
     public void respondStatus(HttpServletRequest request, HttpServletResponse response, int status) throws IOException {
+        send(response, statusProblem(status, request.getRequestURI()));
+    }
+
+    /**
+     * A request Spring Security's firewall refused before any chain ran (a {@code ;} parameter, a
+     * {@code //} or an encoded slash in the path): 400 {@code HTTP_400}, as on the reactive stack.
+     * Neither the log line nor the body carries the path: it holds what the firewall refused.
+     */
+    public void reject(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        log.warn("Request rejected by the firewall: {} 400", request.getMethod());
+        send(response, statusProblem(HttpStatus.BAD_REQUEST.value(), null));
+    }
+
+    private ProblemDetail statusProblem(int status, String instance) {
         HttpStatus known = HttpStatus.resolve(status);
-        ProblemDetail problem = ProblemDetail.builder()
+        return ProblemDetail.builder()
             .type(problemBaseUri + "http-" + status)
             .title(known != null ? known.getReasonPhrase() : "HTTP " + status)
             .status(status)
-            .instance(request.getRequestURI())
+            .instance(instance)
             .code("HTTP_" + status)
             .timestamp(Instant.now(clock))
             .build();
-        send(response, problem);
     }
 
     /** Replaces whatever the response has buffered, so the envelope is the whole body. */

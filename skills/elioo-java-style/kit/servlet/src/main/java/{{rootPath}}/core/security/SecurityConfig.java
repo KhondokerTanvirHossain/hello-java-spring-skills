@@ -38,10 +38,14 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.AuthenticationEntryPointFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationFilter;
+import org.springframework.security.web.firewall.CompositeRequestRejectedHandler;
+import org.springframework.security.web.firewall.ObservationMarkingRequestRejectedHandler;
+import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import {{root}}.core.validation.ErrorCode;
 
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -135,6 +139,20 @@ public class SecurityConfig {
         }
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
+    }
+
+    /**
+     * A request the firewall refuses (a path that is not normalised) is 400 in the envelope. Spring's
+     * default handler sends an error the servlet container forwards to {@code /error}; this chain
+     * denies {@code /error} like every unlisted path, so the client would get 401 instead.
+     */
+    @Bean
+    public RequestRejectedHandler requestRejectedHandler(SecurityErrorWriter errorWriter,
+                                                         ObjectProvider<ObservationRegistry> observations) {
+        RequestRejectedHandler envelope = (request, response, rejected) -> errorWriter.reject(request, response);
+        ObservationRegistry registry = observations.getIfAvailable(() -> ObservationRegistry.NOOP);
+        return registry.isNoop() ? envelope
+            : new CompositeRequestRejectedHandler(new ObservationMarkingRequestRejectedHandler(registry), envelope);
     }
 
     /** {@code /api/v<n>/<service>/<role>/**}: the role is the fourth path segment (GUIDE §6). */

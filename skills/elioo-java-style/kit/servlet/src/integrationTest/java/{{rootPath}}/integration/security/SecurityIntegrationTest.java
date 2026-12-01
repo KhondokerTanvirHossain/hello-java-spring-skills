@@ -1,10 +1,25 @@
 package {{root}}.integration.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 
+import {{root}}.core.filters.HeaderNames;
 import {{root}}.integration.AbstractIntegrationTest;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The default mode, standard (GUIDE §6, decided: D4): every API call carries a verified JWT;
@@ -13,6 +28,14 @@ import {{root}}.integration.AbstractIntegrationTest;
 @DisplayName("Security, standard mode")
 @Import(WhoAmIRoute.class)
 class SecurityIntegrationTest extends AbstractIntegrationTest {
+
+    private static final JsonMapper JSON = new JsonMapper();
+
+    @Value("${spring.application.name}")
+    private String appName;
+
+    @LocalServerPort
+    private int port;
 
     @Test
     @DisplayName("no token is 401 AUTH_REQUIRED in the envelope")
@@ -120,5 +143,44 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class).isEqualTo("pong");
+    }
+
+    /**
+     * Servlet only: Spring Security's firewall refuses a path that is not normalised before any
+     * chain runs. Its default handler sends an error the servlet container forwards to /error, which
+     * the chain denies: 401 instead of the reactive stack's 400.
+     */
+    private void firewallRejects(URI uri, String marker) throws Exception {
+        String traceId = "t-firewall-" + marker + "-" + UUID.randomUUID().toString().substring(0, 8);
+        restTestClient.get().uri(uri)
+                .header(HeaderNames.TRACE_ID, traceId)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.error.code").isEqualTo("HTTP_400");
+
+        List<JsonNode> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log")).stream()
+                .map(JSON::readTree)
+                .filter(line -> traceId.equals(line.path("Trace-Id").asString()))
+                .toList();
+        assertThat(lines).as("the firewall's own line").anySatisfy(line ->
+                assertThat(line.path("message").asString()).startsWith("Request rejected by the firewall"));
+        assertThat(lines).filteredOn(line -> line.path("message").asString().startsWith("Request rejected"))
+                .allSatisfy(line -> assertThat(line.path("message").asString()).doesNotContain("/api/"));
+    }
+
+    @Test
+    @DisplayName("a path the firewall rejects (a ';' parameter) is 400 HTTP_400 in the envelope, as on the reactive stack, and its line logs no path")
+    void semicolonPathIs400() throws Exception {
+        firewallRejects(URI.create(WhoAmIRoute.PUBLIC_PATH + ";x=1"), "semicolon");
+    }
+
+    @Test
+    @DisplayName("a path the firewall rejects (a double slash) is 400 HTTP_400 in the envelope")
+    void doubleSlashPathIs400() throws Exception {
+        // Absolute: a URI template would merge the two slashes before the request leaves.
+        firewallRejects(URI.create("http://localhost:" + port + "/api/v1/test//public/ping"), "double-slash");
     }
 }

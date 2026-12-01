@@ -10,6 +10,7 @@ import jakarta.validation.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -121,7 +122,7 @@ public class GlobalExceptionHandler {
         log.error("Unhandled error at {}: {}", request.getRequestURI(), ErrorCodes.of(ex), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getRequestURI(), problemBaseUri,
             Instant.now(clock));
-        return ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     private ResponseEntity<ApiResponse<Void>> respondStatus(ErrorResponse errorResponse, HttpServletRequest request) {
@@ -139,7 +140,7 @@ public class GlobalExceptionHandler {
             .build();
         // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
         HttpHeaders responseHeaders = errorResponse.getHeaders();
-        return ResponseEntity.status(status).headers(responseHeaders).body(ApiResponse.error(problem));
+        return json(ResponseEntity.status(status).headers(responseHeaders), problem);
     }
 
     private ResponseEntity<ApiResponse<Void>> respond(ErrorCode errorCode, String detail, HttpServletRequest request) {
@@ -151,6 +152,16 @@ public class GlobalExceptionHandler {
             log.warn("Application error at {}: {} {}", path, status, errorCode.name());
         }
         ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
-        return ResponseEntity.status(status).body(ApiResponse.error(problem));
+        return json(ResponseEntity.status(status), problem);
+    }
+
+    /**
+     * The envelope is JSON whatever the request's {@code Accept} says. Without the content type set
+     * here, a client asking for HTML gets no error body Spring can write; Spring then sends the
+     * error to {@code /error}, which the security chain denies, so the client would get 401 or 403
+     * instead of the real status.
+     */
+    private static ResponseEntity<ApiResponse<Void>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+        return response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem));
     }
 }
