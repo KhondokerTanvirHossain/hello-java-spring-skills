@@ -143,6 +143,17 @@ check_guide() {
     else
       badges=$(printf '%s\n' "$rules" | grep -cE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*')
       [ "$badges" -ge 1 ] || fail guide "§$n: '### Rules' has no badge line"
+      # A rule that names a stack type carries a [reactive] or [servlet] tag after its badge.
+      local rl tag
+      while IFS= read -r rl; do
+        printf '%s\n' "$rl" | grep -qE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*' || continue
+        tag=$(printf '%s\n' "$rl" | sed -nE 's/^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\* \[([^]]*)\].*/\2/p')
+        if [ -n "$tag" ]; then
+          [ "$tag" = reactive ] || [ "$tag" = servlet ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
+        elif printf '%s\n' "$rl" | grep -qE 'Mono|Flux|R2dbc|R2DBC|WebFlux|WebClient|ServerHttpSecurity|StepVerifier|WebTestClient|reactive chain|JdbcClient|JdbcAggregateTemplate|RestClient|HikariCP|MockMvc|virtual thread'; then
+          fail guide "§$n rule names a stack type but has no [reactive]/[servlet] tag: ${rl:0:60}"
+        fi
+      done <<< "$rules"
     fi
     IFS='|' read -r -a phrases <<< "$(guide_phrases "$n")"
     for phrase in "${phrases[@]}"; do

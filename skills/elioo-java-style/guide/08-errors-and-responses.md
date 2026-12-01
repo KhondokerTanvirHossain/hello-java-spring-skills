@@ -185,4 +185,4 @@ return Mono.usingWhen(
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
-- **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+- **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.

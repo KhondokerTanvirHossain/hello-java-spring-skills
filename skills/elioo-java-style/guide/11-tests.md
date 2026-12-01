@@ -153,11 +153,11 @@ Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, `kit/react
 
 - **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
 - **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
-- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** [reactive] Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
 - **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
 - **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
 - **Enforced** `ArchitectureTest` runs in every build.
-- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** [reactive] Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)

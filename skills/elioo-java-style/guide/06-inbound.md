@@ -202,4 +202,4 @@ Templates: `templates/reactive/functional/adapter/in/router/{{Feature}}Router.ja
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
-- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+- **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.

@@ -53,7 +53,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 ## §5 Naming and dependency direction (`guide/05-naming-and-dependencies.md`)
 
 - **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
-- **Enforced** `domain` depends on no Spring, Jakarta, R2DBC, MapStruct or `adapter` type (ArchitectureTest).
+- **Enforced** [reactive] `domain` depends on no Spring, Jakarta, R2DBC, MapStruct or `adapter` type (ArchitectureTest).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
 - **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
 - **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
@@ -63,7 +63,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
-- **Enforced** No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
@@ -88,12 +88,12 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
-- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+- **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 
 ## §7 Logging (`guide/07-logging.md`)
 
 - **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.
-- **Convention** Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
+- **Convention** [reactive] Every layer logs entry, success and failure as the layer × outcome table says; every reactive chain keeps `doOnSuccess`/`doOnError`.
 - **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
 - **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
@@ -118,7 +118,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
-- **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+- **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 
 ## §9 Persistence (`guide/09-persistence.md`)
 
@@ -140,8 +140,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
-- **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
-- **Convention** No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** [reactive] `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
+- **Convention** [reactive] No repository call inside a per-row `flatMap`; batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.
 
@@ -163,11 +163,11 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
 - **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
-- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** [reactive] Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
 - **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
 - **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
 - **Enforced** `ArchitectureTest` runs in every build.
-- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** [reactive] Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
@@ -177,7 +177,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 ## §12 Build and ship (`guide/12-build-and-ship.md`)
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
-- **Enforced** Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
+- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).

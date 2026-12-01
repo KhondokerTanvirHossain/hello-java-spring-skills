@@ -323,7 +323,7 @@ Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
-- **Convention** `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
-- **Convention** No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** [reactive] `@Transactional` on the application service method that is one unit of work; `TransactionalOperator` only inside a larger chain. (decided: D8)
+- **Convention** [reactive] No repository call inside a per-row `flatMap`; batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.
