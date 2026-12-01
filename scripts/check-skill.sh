@@ -191,8 +191,8 @@ Version catalog||common/gradle/libs.versions.toml'
 }
 
 # --- templates ---------------------------------------------------------------
-# Paths relative to templates/common and templates/reactive (README.md stays at templates/).
-# common/ holds what compiles against neither stack; reactive/ the rest (spec §5.6).
+# Paths relative to templates/common, templates/reactive and templates/servlet (README.md stays at
+# templates/). common/ holds what compiles against neither stack; each stack's folder the rest (spec §5.6).
 TEMPLATE_COMMON_FILES='main/domain/{{Feature}}.java
 main/domain/{{Feature}}Type.java
 main/application/port/in/dto/request/Create{{Feature}}RequestDto.java
@@ -221,6 +221,23 @@ integrationTest/{{Feature}}ApiIntegrationTest.java
 integrationTest/{{Feature}}AuditingIntegrationTest.java
 integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 
+# The servlet set: the reactive one in synchronous form, without functional files, plus the
+# outbound adapter's WireMock test (spec §5.6).
+TEMPLATE_SERVLET_FILES='main/application/port/in/{{Feature}}UseCase.java
+main/application/port/out/{{Feature}}PersistencePort.java
+main/application/service/{{Feature}}Service.java
+main/adapter/in/controller/{{Feature}}Controller.java
+main/adapter/out/persistence/{{Feature}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Feature}}JdbcRepository.java
+main/adapter/out/persistence/repository/{{Feature}}JdbcRepositoryImpl.java
+main/adapter/out/api/{{Remote}}ClientAdapter.java
+test/application/service/{{Feature}}ServiceTest.java
+test/adapter/in/controller/{{Feature}}ControllerTest.java
+test/adapter/out/api/{{Remote}}ClientAdapterTest.java
+integrationTest/{{Feature}}ApiIntegrationTest.java
+integrationTest/{{Feature}}AuditingIntegrationTest.java
+integrationTest/{{Feature}}PersistenceIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -231,6 +248,10 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/reactive/$rel" ] || fail templates "missing reactive/$rel"
   done <<< "$TEMPLATE_REACTIVE_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/$rel" ] || fail templates "missing servlet/$rel"
+  done <<< "$TEMPLATE_SERVLET_FILES"
+  [ ! -d "$d/servlet/functional" ] || fail templates "servlet/functional exists: the servlet stack has no functional router (GUIDE §6)"
   hits=$(grep -rlE 'VitalSign|vitalsign|healthrecord' "$d" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail templates "example name left in $h"; done <<< "$hits"
   while IFS= read -r j; do
