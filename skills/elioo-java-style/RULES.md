@@ -105,7 +105,9 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
 - **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
-- **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [reactive] `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`LogContextIntegrationTest`). (decided: D18)
+- **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
 - **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
 - **Convention** No logging in validators or repository interfaces.
@@ -122,6 +124,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
 - **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+- **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
+- **Enforced (kit)** [servlet] An error raised in a filter answers in the envelope through `LastResortErrorHandler`, a filter around every other filter, never Boot's error page; a stack trace never reaches a body (`ErrorResponseIntegrationTest`). (decided: D1)
 
 ## §9 Persistence (`guide/09-persistence.md`)
 

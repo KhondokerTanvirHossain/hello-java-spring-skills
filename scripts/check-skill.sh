@@ -311,6 +311,11 @@ KIT_SERVLET_FILES='gradle/service.build.gradle
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
+src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
+src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
+src/main/java/{{rootPath}}/core/filters/IWebFilter.java
+src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 docker-compose.yml'
@@ -355,8 +360,10 @@ check_kit() {
     grep -q 'jacocoExcludes' "$d/$stack/gradle/service.build.gradle" 2>/dev/null \
       || fail kit "$stack JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
   done
-  ! grep -q 'basePackages' "$r/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
-    || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
+  for stack in reactive servlet; do
+    ! grep -q 'basePackages' "$d/$stack/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
+      || fail kit "$stack GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
+  done
   hits=$(grep -rn 'getDeclaredField' "$c/src/main/java" "$r/src/main/java" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
   ! grep -qE "^include 'shared:" "$c/gradle/settings.gradle" 2>/dev/null \

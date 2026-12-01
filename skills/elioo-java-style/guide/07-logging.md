@@ -147,12 +147,13 @@ Kit: `kit/common/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
 
 ### The request filter
 
-`core/filters/IWebFilter` (a `WebFilter`, first in the chain) does three things per request:
+`core/filters/IWebFilter` does three things per request:
 
 1. Takes the client's `trace-id` header only if it is letters, digits and dashes, 64 at most
    (`TraceIds.acceptOrNew`); anything else (a newline that forges a log line) is replaced by a
    new id. Returns it in the response header.
-2. Writes `Trace-Id`, `Method` and `Uri` into the Reactor context (see the next section).
+2. Puts `Trace-Id`, `Method` and `Uri` on every log line of the request (how depends on the
+   stack: `### Reactive` and `### Servlet` below).
 3. Logs **one** request line at INFO with method, path, header names and content type, and
    **one** response line with status and duration. Header names only, never values.
 
@@ -170,8 +171,13 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 | MDC key | Set by |
 |---|---|
 | `traceId`, `spanId` | Micrometer Tracing (Brave); the W3C `traceparent` header is read automatically |
-| `Trace-Id`, `Method`, `Uri` | `IWebFilter`, into the Reactor context |
+| `Trace-Id`, `Method`, `Uri` | `IWebFilter` |
 | `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+
+### Reactive
+
+`IWebFilter` is a `WebFilter`, first in the chain. It writes `Trace-Id`, `Method` and `Uri` into
+the Reactor context, and `CallerContextFilter` writes `userId` there.
 
 `spring.reactor.context-propagation=auto` makes Reactor restore these around every signal on
 whichever thread runs it, and put the previous values back afterwards, so nothing leaks to the
@@ -181,6 +187,50 @@ the MDC once per operator subscription and never cleared it: a line could carry 
 request's trace id. Proved by `LogContextIntegrationTest`, which reads the log files: a line
 logged on another thread has `userId` and both trace ids; 20 concurrent callers never see each
 other's; work on a worker after a request finds no `userId`.
+
+### Servlet
+
+`IWebFilter` is a `OncePerRequestFilter` ordered right after Micrometer's
+`ServerHttpObservationFilter` (`Ordered.HIGHEST_PRECEDENCE + 2`, one after it), so its own two
+lines carry `traceId` and `spanId` too. No context propagation is needed: the MDC is thread-local
+and each request runs on its own virtual thread. The rule is the one every thread-local needs:
+put at the start, remove in `finally`, exactly the keys you put.
+
+```java
+MDC.put(MDCKeys.REQUEST_TRACE_ID, traceId);
+MDC.put(MDCKeys.METHOD, request.getMethod());
+MDC.put(MDCKeys.URI, path);
+try {
+    if (logged) {
+        logRequest(traced, path);
+    }
+    chain.doFilter(traced, response);
+} finally {
+    if (logged) {
+        logResponse(response, startedAtNanos);
+    }
+    MDC.remove(MDCKeys.REQUEST_TRACE_ID);
+    MDC.remove(MDCKeys.METHOD);
+    MDC.remove(MDCKeys.URI);
+}
+```
+
+`CallerContextFilter`, also a `OncePerRequestFilter`, sits in the security chain right after
+authentication and does the same for `userId`. It is not a bean: as one, the servlet container
+would run it a second time, outside the chain. The request line is logged before authentication
+and carries no `userId`; every line after authentication does.
+
+The MDC does not follow work to another thread. A task a request hands to an executor or to
+`CompletableFuture.supplyAsync` logs with an empty context, or with a pooled thread's stale one.
+Keep a request's work on its own thread (blocking is the model, §5), or copy the MDC into the task
+(`MDC.getCopyOfContextMap()`, then `MDC.setContextMap(…)`) and clear it in `finally`.
+
+Proved by `LogContextIntegrationTest`, which reads the log files: every line of a request carries
+its `traceId` and `Trace-Id`, the `Trace-Id` response header is the logged one, the handler's line
+carries `userId`, 20 concurrent callers never see each other's, and the next request, made without
+a token, logs no `userId`.
+Kit: `kit/servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java` and
+`kit/servlet/src/main/java/{{rootPath}}/core/security/CallerContextFilter.java`.
 
 ### logback-spring.xml
 
@@ -227,7 +277,9 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Convention** `PiiMasker` is the only masker for logs, fully masking by default; response masking is separate. (decided: D17)
 - **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
-- **Enforced (kit)** `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [reactive] `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`LogContextIntegrationTest`). (decided: D18)
+- **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
 - **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
 - **Convention** No logging in validators or repository interfaces.

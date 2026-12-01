@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,17 +22,20 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import {{root}}.integration.security.TestJwts;
+import {{root}}.integration.security.TestSecurityConfig;
 
 /**
  * Base for integration tests (GUIDE §11): one Postgres container for the whole run, RestTestClient
  * on a random port, outside services replaced by test configs.
  *
- * <p>Add {@code @Import} of the test configurations that replace outside services (the token
- * issuer's key, a notification sender) on this class.
+ * <p>Tokens are real and signed ({@code TestJwts}); {@link TestSecurityConfig} verifies them with
+ * the test key. Add {@code @Import} of the test configurations that replace other outside
+ * services (notification sender) on this class.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
+@Import(TestSecurityConfig.class)
 public abstract class AbstractIntegrationTest {
 
     /** The service's schema; cleanup sweeps every base table in it. */
