@@ -31,7 +31,7 @@ subprojects {
 
     java {
         toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
+            languageVersion = JavaLanguageVersion.of(25)
         }
     }
 
@@ -96,7 +96,7 @@ subprojects {
 
 What each block is for:
 
-- **Toolchain** `JavaLanguageVersion.of(21)`: every module compiles with Java 21 whatever
+- **Toolchain** `JavaLanguageVersion.of(25)`: every module compiles with Java 25 whatever
   JDK runs Gradle.
 - **Boot BOM** through `dependencyManagement`: library versions Spring Boot manages are never
   written by hand.
@@ -230,7 +230,7 @@ tasks.named('check') {
 }
 ```
 
-New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 21 (decided: D15); existing
+New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 25 (decided: D15, P34); existing
 services stay on the version they run until they are migrated on purpose. Boot 4 splits its
 auto-configuration into modules, so each technology has its own starter:
 `spring-boot-starter-liquibase` (Liquibase runs over its own JDBC connection beside R2DBC),
@@ -369,11 +369,11 @@ Kit: `kit/gradle/build.gradle`, `kit/gradle/service.build.gradle`,
 
 ### Rules
 
-- **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(21)`.
+- **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(25)`.
 - **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
 - **Convention** Every `JavaCompile` task passes `-parameters`.
 - **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
 - **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).
-- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 21. (decided: D15)
+- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 25. (decided: D15, P34)

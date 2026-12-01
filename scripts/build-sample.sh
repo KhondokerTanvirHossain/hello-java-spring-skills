@@ -13,7 +13,7 @@
 #   --up             builds the image and runs the compose smoke test (Task 10)
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1.
 #
-# BSD/macOS compatible; needs Java 21, Docker, perl and a Gradle 9 distribution under
+# BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
 # ~/.gradle/wrapper/dists (used once, to generate the wrapper).
 
 set -u

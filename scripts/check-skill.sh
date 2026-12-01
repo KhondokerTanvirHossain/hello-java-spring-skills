@@ -88,7 +88,7 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;

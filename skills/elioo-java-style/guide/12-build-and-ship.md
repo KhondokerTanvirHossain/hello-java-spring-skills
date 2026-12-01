@@ -20,7 +20,7 @@ moves, not the rule.
 
 Fixed shape (decided: D14):
 
-- Two stages. The builder runs the project's own Gradle wrapper on `eclipse-temurin:21-jdk`, so
+- Two stages. The builder runs the project's own Gradle wrapper on `eclipse-temurin:25-jdk`, so
   the Gradle version lives in one place (`gradle-wrapper.properties`) and no image tag can
   disagree with it.
 - Build files are copied and dependencies resolved **before** the source: a source change does
@@ -41,7 +41,7 @@ Fixed shape (decided: D14):
 # --- build ---------------------------------------------------------------------------------
 # The project's own wrapper picks the Gradle version (gradle/wrapper/gradle-wrapper.properties),
 # so the image and the build never disagree about it.
-FROM eclipse-temurin:21-jdk AS builder
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /workspace
 
 # Build files first: dependency resolution is cached until one of them changes.
@@ -60,7 +60,7 @@ RUN --mount=type=cache,target=/root/.gradle \
 RUN java -Djarmode=tools -jar services/health-record/build/libs/health-record.jar extract --layers --destination extracted
 
 # --- run -----------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 # A non-root user. The log directory belongs to it, so a volume mounted there is writable.
@@ -162,7 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
+        with: { distribution: temurin, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew clean check
       - run: ./gradlew sonar -Dsonar.qualitygate.wait=true

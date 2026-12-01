@@ -585,4 +585,60 @@ Cost: a search by a personal value (a phone number) is a POST with a body.
 Lean: accept.
 Guide section: 6
 
-## Next id: P34
+## P34 Reactive kit on Java 25
+
+Status: accepted
+Decided: 2026-12-01
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §4.3 and §4.4. The
+reactive kit was on Java 21 by carry-over; D15 decided Spring Boot 4, not Java.
+Today: kit toolchain, Dockerfile and CI use Java 21.
+Change: the kit's root build, Dockerfile and CI workflow use Java 25 (the current LTS); the
+harness and the demo move with it. Code and rules do not change.
+Cost: one JDK 25 on developer machines and CI.
+Lean: accept. One toolchain, one base image and one CI setup for both stacks, a longer support
+window, and opt-in compact object headers (JEP 519).
+Guide section: 2, 12
+
+## P35 A second stack: servlet
+
+Status: accepted
+Decided: 2026-12-01
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md`; measurements in
+`docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md`.
+Today: the skill has one stack, reactive (WebFlux, R2DBC).
+Change: the skill holds a second stack, Spring MVC on virtual threads, in the same guide, with
+`kit/` and `templates/` split by stack (spec §4):
+- one skill with a shared guide and stack-specific parts side by side (§4.1);
+- data access with Spring Data JDBC for repositories and `JdbcClient` for SQL the criteria API
+  cannot express (§4.2);
+- Java 25 for the servlet stack, so a virtual thread is not pinned inside `synchronized`
+  (JEP 491) (§4.3);
+- the servlet stack proven by the harness plus an appointment demo rebuilt as `demo-servlet/`
+  (§4.5);
+- Tomcat as the server, and `RestClient` on Reactor Netty (`ReactorClientHttpRequestFactory`)
+  with the connection pool and timeouts set by properties (§4.6).
+Cost: more to maintain: each shared rule is checked against two stacks.
+Lean: accept. A shared guide keeps shared rules in one place; the evidence shows both stacks are
+viable.
+Guide section: 0, 2, 5, 6, 7, 8, 9, 11, 12, 13
+
+## P36 Pool rule for the reactive stack
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §5.4a and §5.11;
+`docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (pool size moved throughput more
+than the stack: default `WebClient` pool vs raised, 4.9k to 9.2k rps).
+Today: the R2DBC pool (r2dbc-pool) and the `WebClient` connection pool run on library defaults.
+Change: the pool rule of §5.4a applied to the reactive stack: the R2DBC pool and the `WebClient`
+pool are each set in `application.properties` from an environment variable with a stated default;
+a kit startup check refuses to start when one is not set explicitly; one violation fixture per
+pool. Nothing in the reactive kit changes until accepted.
+Cost: a startup check, two fixtures and a few properties per service.
+Lean: accept.
+Guide section: 9
+
+## Next id: P37

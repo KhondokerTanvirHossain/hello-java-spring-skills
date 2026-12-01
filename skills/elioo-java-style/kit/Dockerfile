@@ -6,7 +6,7 @@
 # --- build ---------------------------------------------------------------------------------
 # The project's own wrapper picks the Gradle version (gradle/wrapper/gradle-wrapper.properties),
 # so the image and the build never disagree about it.
-FROM eclipse-temurin:21-jdk AS builder
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /workspace
 
 # Build files first: dependency resolution is cached until one of them changes.
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.gradle \
 RUN java -Djarmode=tools -jar services/{{service}}/build/libs/{{service}}.jar extract --layers --destination extracted
 
 # --- run -----------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 # A non-root user. The log directory belongs to it, so a volume mounted there is writable.
