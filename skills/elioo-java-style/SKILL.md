@@ -121,11 +121,10 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 
 ## Order of work for a slice (TDD)
 
-**No owner slice, and nothing in the repo or request says where the owner lives?** Do not stop to
-ask: first add a minimal read-only one (its table with a unique `identity` column, `findByIdentity`,
-`<OWNER>_NOT_FOUND`, no registration endpoint) and report it as a decision for the user. If the repo
-or request names another service or system as the owner's home, call it through an outbound port
-instead and say so. Then, from GUIDE §13 (each step starts from its template):
+**No owner slice?** In a new service with no other slices yet (a fresh kit service), and nothing in the repo or request naming the owner's home, do not stop
+to ask: first add a minimal read-only one (its table with a unique `identity` column, `findByIdentity`, `<OWNER>_NOT_FOUND`, no registration
+endpoint) and report it as a decision for the user. In a repo that has slices, ask where the owner lives, unless the repo or request names its home:
+then call it through an outbound port and say so. Then, from GUIDE §13 (each step starts from its template):
 1. Package tree (§4), leaving out folders the slice does not need.
 2. Domain class first, framework-free and always valid: `create(…)` applies the rule,
    `restore(…)`, getters only (`templates/common/main/domain/`), and its test at the boundaries.
