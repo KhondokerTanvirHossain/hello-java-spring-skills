@@ -43,7 +43,9 @@ import org.ff4j.strategy.time.OfficeHourStrategy;
  * after the start and strictly before the end); {@code publicHolidays} is a comma-separated list
  * of {@code yyyy-MM-dd} days, closed; {@code specialOpenings} is a {@code ;}-separated list of
  * {@code [intervals]@yyyy-MM-dd}, which win over the week and the holidays. Dates and hours are
- * read leniently, as ff4j's {@code SimpleDateFormat} reads them. An {@code overridedDate}
+ * read leniently, as ff4j's {@code SimpleDateFormat} reads them, in {@link Locale#ROOT} whatever
+ * the JVM's default locale (a locale with other digits would never match a holiday). An
+ * {@code overridedDate}
  * ({@code Calendar}) in the execution context replaces "now".
  */
 final class LocalOfficeHourStrategy implements FlippingStrategy {
@@ -166,7 +168,7 @@ final class LocalOfficeHourStrategy implements FlippingStrategy {
     }
 
     private static SimpleDateFormat format(String pattern, ZoneId zone) {
-        SimpleDateFormat format = new SimpleDateFormat(pattern);
+        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ROOT);   // ASCII digits, as the keys
         format.setTimeZone(TimeZone.getTimeZone(zone));
         return format;
     }

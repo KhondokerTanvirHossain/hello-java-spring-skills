@@ -76,7 +76,8 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
      * @throws IllegalArgumentException when either document is not that JSON; the message names
      *     the part that failed, never the content. Other runtime exceptions (a Jackson
      *     {@code JacksonException}, for one) can escape too: callers treat any
-     *     {@code RuntimeException} as a failed fetch.
+     *     {@code RuntimeException} as a failed fetch. Log only the exception's class, never its
+     *     message chain or cause: a parser error can quote part of the response body.
      */
     public static FlagDocument parse(String featuresJson, String propertiesJson) {
         Map<String, Feature> features = new LinkedHashMap<>();

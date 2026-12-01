@@ -11,15 +11,18 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -474,6 +477,24 @@ class FlagEngineTest {
                     "publicHolidays", "2015-03-10");
             assertThat(at(mondayEightPmUtc, ZoneOffset.UTC, allDayButHoliday)).contains(true);
             assertThat(at(mondayEightPmUtc, ZoneId.of("Asia/Tokyo"), allDayButHoliday)).contains(false);
+        }
+
+        @Test
+        @DisplayName("close on a holiday whatever the JVM's format locale writes digits with")
+        void holidaysIgnoreTheDefaultLocale() {
+            Locale original = Locale.getDefault(Locale.Category.FORMAT);
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("bn-BD"));
+            try {
+                // Guard: this locale really writes dates with non-ASCII digits
+                assertThat(new SimpleDateFormat("yyyy").format(new Date(0))).doesNotContain("1970");
+
+                Instant christmasNine = LocalDateTime.parse("2015-12-25T09:00").atZone(DHAKA).toInstant();
+                assertThat(at(christmasNine, DHAKA, FF4J_OFFICE)).contains(false);
+                Instant specialEleven = LocalDateTime.parse("2015-01-02T11:00").atZone(DHAKA).toInstant();
+                assertThat(at(specialEleven, DHAKA, FF4J_OFFICE)).contains(true);
+            } finally {
+                Locale.setDefault(Locale.Category.FORMAT, original);
+            }
         }
 
         @Test
