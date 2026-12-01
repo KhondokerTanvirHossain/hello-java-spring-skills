@@ -13,18 +13,28 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.ff4j.core.Feature;
 import org.ff4j.core.FeatureStore;
 import org.ff4j.core.FlippingExecutionContext;
+import org.ff4j.store.InMemoryFeatureStore;
 import org.ff4j.strategy.AbstractFlipStrategy;
+import org.ff4j.strategy.PonderationStrategy;
+import org.ff4j.strategy.ServerFilterStrategy;
 import org.ff4j.strategy.WhiteListStrategy;
+import org.ff4j.strategy.el.ExpressionFlipStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -88,6 +98,18 @@ class FlagEngineTest {
         return FlagDocument.parse(fixture("features.json"), fixture("properties.json"));
     }
 
+    /** ff4j's test-expressionFlipStategy-ok.xml: A on, B and C as given, D = A & B | !C | B. */
+    private static FlagDocument expressionDoc(boolean b, boolean c) {
+        return doc(new Feature("A", true), new Feature("B", b), new Feature("C", c),
+                new Feature("D", true, null, null, null, new ExpressionFlipStrategy("D", "A & B | !C | B")));
+    }
+
+    private static FlagDocument twoExpressions() {
+        return doc(new Feature("a", true), new Feature("b", false), new Feature("c", true),
+                new Feature("x", true, null, null, null, new ExpressionFlipStrategy("x", "a & c")),
+                new Feature("y", true, null, null, null, new ExpressionFlipStrategy("y", "a & b")));
+    }
+
     private List<ILoggingEvent> warnings() {
         return logged.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
     }
@@ -128,6 +150,158 @@ class FlagEngineTest {
             assertThat(engine.isOn("beta", U1)).contains(true);
             assertThat(engine.isOn("beta", U2)).contains(false);
             assertThat(engine.isOn("beta", ANONYMOUS)).contains(false);
+        }
+
+        @Test
+        @DisplayName("a percentage rollout is ff4j's: per call, so weight 0 is always off and weight 1 always on")
+        void ponderationFollowsFf4jSemantics() {
+            engine.replace(doc(new Feature("never", true, null, null, null, new PonderationStrategy(0.0)),
+                    new Feature("always", true, null, null, null, new PonderationStrategy(1.0))));
+
+            for (int i = 0; i < 100; i++) {
+                assertThat(engine.isOn("never", U1)).contains(false);
+                assertThat(engine.isOn("always", U1)).contains(true);
+            }
+        }
+
+        @Test
+        @DisplayName("an expression keeps ff4j's semantics (ff4j's own ExpressionFlipStategyTest cases)")
+        void expressionFollowsFf4jSemantics() {
+            // A & B | !C | B, with A on, B and C off (ff4j's test-expressionFlipStategy-ok.xml)
+            engine.replace(expressionDoc(false, false));
+            assertThat(engine.isOn("D", U1)).contains(true);
+
+            engine.replace(expressionDoc(false, true));
+            assertThat(engine.isOn("D", U1)).contains(false);
+
+            engine.replace(expressionDoc(true, false));
+            assertThat(engine.isOn("D", U1)).contains(true);
+        }
+
+        @Test
+        @DisplayName("an expression ignores ff4j's static expression map, so another feature cannot change it")
+        void expressionHasNoSharedState() {
+            engine.replace(expressionDoc(false, false));
+
+            new ExpressionFlipStrategy("D", "C");   // ff4j's class rewrites its static map for "D"
+
+            assertThat(engine.isOn("D", U1)).contains(true);
+        }
+
+        @Test
+        @DisplayName("an expression in the execution context overrides the feature's, as in ff4j")
+        void expressionContextOverrides() {
+            FeatureStore store = new InMemoryFeatureStore(new LinkedHashMap<>(expressionDoc(false, false).features()));
+            LocalExpressionStrategy strategy = new LocalExpressionStrategy("A & B | !C | B");
+            FlippingExecutionContext context = new FlippingExecutionContext();
+
+            context.putString(ExpressionFlipStrategy.PARAM_EXPRESSION, "D");
+            assertThat(strategy.evaluate("D", store, context)).isTrue();
+            context.putString(ExpressionFlipStrategy.PARAM_EXPRESSION, "TOTO");
+            assertThat(strategy.evaluate("D", store, context)).isFalse();
+        }
+
+        @Test
+        @DisplayName("two expressions evaluated by many threads during replaces always answer right")
+        void expressionIsThreadSafe() throws Exception {
+            // Given: x = a & c is on, y = a & b is off, in two equal documents swapped in turn
+            FlagDocument first = twoExpressions();
+            FlagDocument second = twoExpressions();
+            engine.replace(first);
+            int threads = 8;
+            int calls = 2_000;
+            AtomicInteger wrong = new AtomicInteger();
+            ExecutorService pool = Executors.newFixedThreadPool(threads + 1);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                List<Future<?>> running = new ArrayList<>();
+                for (int t = 0; t < threads; t++) {
+                    running.add(pool.submit(() -> {
+                        start.await();
+                        for (int i = 0; i < calls; i++) {
+                            if (!engine.isOn("x", U1).equals(Optional.of(true))
+                                    || !engine.isOn("y", U1).equals(Optional.of(false))) {
+                                wrong.incrementAndGet();
+                            }
+                        }
+                        return null;
+                    }));
+                }
+                running.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 200; i++) {
+                        engine.replace(i % 2 == 0 ? second : first);
+                    }
+                    return null;
+                }));
+
+                // When
+                start.countDown();
+                for (Future<?> task : running) {
+                    task.get(30, TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+
+            // Then
+            assertThat(wrong).hasValue(0);
+        }
+
+        @Test
+        @DisplayName("a server filter resolves the host name once per replace, never during a check")
+        void serverFilterResolvesHostOnceAtReplace() {
+            AtomicInteger lookups = new AtomicInteger();
+            FlagEngine onDev01 = new FlagEngine(CLOCK, () -> {
+                lookups.incrementAndGet();
+                return "dev01";
+            });
+            // ff4j's test-serverFilterStrategy.xml: grantedServers "dev01, dev02, dev03", read by init
+            ServerFilterStrategy servers = new ServerFilterStrategy();
+            servers.init("first", Map.of("grantedServers", "dev01, dev02, dev03"));
+            ServerFilterStrategy others = new ServerFilterStrategy();
+            others.init("second", Map.of("grantedServers", "dev02"));
+
+            onDev01.replace(doc(new Feature("first", true, null, null, null, servers),
+                    new Feature("second", true, null, null, null, others)));
+            for (int i = 0; i < 100; i++) {
+                assertThat(onDev01.isOn("first", U1)).contains(true);
+                assertThat(onDev01.isOn("second", U1)).contains(false);
+            }
+            assertThat(lookups).hasValue(1);
+
+            onDev01.replace(doc(new Feature("plain", true)));
+            assertThat(lookups).hasValue(1);
+        }
+
+        @Test
+        @DisplayName("a server filter matches a serverHostName in the context, as in ff4j's ServerFilterStrategyTest")
+        void serverFilterContextHostName() {
+            LocalServerFilterStrategy strategy = new LocalServerFilterStrategy("dev01, dev02, dev03", "elsewhere");
+            FlippingExecutionContext context = new FlippingExecutionContext();
+
+            context.addValue(ServerFilterStrategy.SERVER_HOSTNAME, "dev01");
+            assertThat(strategy.evaluate("first", null, context)).isTrue();
+            context.addValue(ServerFilterStrategy.SERVER_HOSTNAME, "newFeature");
+            assertThat(strategy.evaluate("first", null, context)).isFalse();
+        }
+
+        @Test
+        @DisplayName("a host name that cannot be resolved makes server filters off, with one WARN")
+        void serverFilterHostNameFailure() {
+            FlagEngine noHost = new FlagEngine(CLOCK, () -> {
+                throw new IllegalArgumentException("Cannot find the target host by itself");
+            });
+            ServerFilterStrategy servers = new ServerFilterStrategy();
+            servers.init("first", Map.of("grantedServers", "dev01"));
+            FlagDocument document = doc(new Feature("first", true, null, null, null, servers));
+
+            noHost.replace(document);
+            noHost.replace(document);
+
+            assertThat(noHost.isOn("first", U1)).contains(false);
+            assertThat(warnings()).singleElement().satisfies(event ->
+                    assertThat(event.getFormattedMessage()).contains("Local host name not resolved"));
         }
 
         @Test

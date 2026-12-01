@@ -11,6 +11,7 @@ import org.ff4j.core.Feature;
 import org.ff4j.core.FeatureStore;
 import org.ff4j.core.FlippingExecutionContext;
 import org.ff4j.core.FlippingStrategy;
+import org.ff4j.strategy.el.ExpressionFlipStrategy;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -35,7 +36,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       {@code value} (always a string) and {@code fixedValues}.</li>
  * </ul>
  * A strategy class this service does not have becomes a {@link MissingStrategy}: the feature
- * then answers its plain {@code enable} value, and {@link FlagEngine} logs the class once.
+ * then answers its plain {@code enable} value, and {@link FlagEngine} logs the class once. ff4j's
+ * expression strategy is read straight into {@link LocalExpressionStrategy}, never instantiated.
  * Custom properties of a feature are not read: no evaluation uses them.
  */
 public record FlagDocument(Map<String, Feature> features, Map<String, String> properties) {
@@ -116,6 +118,11 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
         JsonNode params = node.get("initParams");
         if (params != null && params.isObject()) {
             params.properties().forEach(param -> initParams.put(param.getKey(), param.getValue().asString()));
+        }
+        if (ExpressionFlipStrategy.class.getName().equals(type)) {
+            // ff4j's own class would write its static maps here: the engine's equivalent never does
+            String expression = initParams.get(ExpressionFlipStrategy.PARAM_EXPRESSION);
+            return expression == null ? new MissingStrategy(type) : new LocalExpressionStrategy(expression);
         }
         Class<?> strategyClass;
         try {

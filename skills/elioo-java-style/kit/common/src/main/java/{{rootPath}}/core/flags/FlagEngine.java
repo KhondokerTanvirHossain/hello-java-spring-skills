@@ -8,18 +8,24 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.ff4j.FF4j;
 import org.ff4j.core.Feature;
 import org.ff4j.core.FlippingExecutionContext;
+import org.ff4j.core.FlippingStrategy;
 import org.ff4j.property.Property;
 import org.ff4j.property.PropertyString;
 import org.ff4j.property.store.InMemoryPropertyStore;
 import org.ff4j.security.AbstractAuthorizationManager;
 import org.ff4j.store.InMemoryFeatureStore;
 import org.ff4j.strategy.ClientFilterStrategy;
+import org.ff4j.strategy.ServerFilterStrategy;
+import org.ff4j.strategy.el.ExpressionFlipStrategy;
 import org.ff4j.strategy.time.OfficeHourStrategy;
+import org.ff4j.utils.IOUtil;
 
 import {{root}}.core.security.Caller;
 
@@ -37,6 +43,11 @@ import lombok.extern.slf4j.Slf4j;
  * checked against the caller's roles through an ff4j {@code AuthorizationsManager}; an anonymous
  * caller has no roles, so a feature with permissions is off for it.
  *
+ * <p>Two ff4j strategies are swapped at load time for kit equivalents of the same semantics:
+ * the expression strategy ({@link LocalExpressionStrategy}: ff4j's keeps static, unsynchronised
+ * state) and the server filter ({@link LocalServerFilterStrategy}: ff4j's looks up the host name on
+ * every check). The local host name is resolved once per {@link #replace}.
+ *
  * <p>A strategy that fails while evaluating (a whitelist asked about an anonymous caller, for one)
  * makes the feature off: a flag only ever narrows.
  */
@@ -50,12 +61,20 @@ public final class FlagEngine {
     public static final String ROLES = "roles";
 
     private final Clock clock;
+    private final Supplier<String> localHostName;
     private final CallerRoles callerRoles = new CallerRoles();
     private final Set<String> missingStrategiesLogged = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean hostNameFailureLogged = new AtomicBoolean();
     private final AtomicReference<FF4j> current;
 
     public FlagEngine(Clock clock) {
+        this(clock, IOUtil::resolveHostName);
+    }
+
+    /** {@code localHostName} is asked at most once per {@link #replace}, never during a check. */
+    FlagEngine(Clock clock, Supplier<String> localHostName) {
         this.clock = clock;
+        this.localHostName = localHostName;
         this.current = new AtomicReference<>(build(FlagDocument.empty()));
     }
 
@@ -108,13 +127,57 @@ public final class FlagEngine {
         Map<String, Property<?>> properties = new LinkedHashMap<>();
         document.properties().forEach((name, value) -> properties.put(name, new PropertyString(name, value)));
         FF4j ff4j = new FF4j();
-        ff4j.setFeatureStore(new InMemoryFeatureStore(new LinkedHashMap<>(document.features())));
+        ff4j.setFeatureStore(new InMemoryFeatureStore(withLocalStrategies(document.features())));
         ff4j.setPropertiesStore(new InMemoryPropertyStore(properties));
         ff4j.setAuthorizationsManager(callerRoles);
         // ff4j initialises lazily on first store access: do it here, on the refreshing thread.
         ff4j.getFeatureStore();
         ff4j.removeCurrentContext();
         return ff4j;
+    }
+
+    /**
+     * Swaps the two ff4j strategies that are unsafe on the request path for the kit's equivalents
+     * of the same semantics: the expression strategy (static shared state) and the server filter
+     * (host-name lookup per check). The host name is resolved here, once, and only if needed.
+     */
+    private Map<String, Feature> withLocalStrategies(Map<String, Feature> features) {
+        Map<String, Feature> local = new LinkedHashMap<>();
+        boolean hostNameResolved = false;
+        String hostName = null;
+        for (Feature feature : features.values()) {
+            FlippingStrategy strategy = feature.getFlippingStrategy();
+            FlippingStrategy replacement = null;
+            if (strategy != null && strategy.getClass() == ExpressionFlipStrategy.class) {
+                replacement = new LocalExpressionStrategy(
+                        strategy.getInitParams().get(ExpressionFlipStrategy.PARAM_EXPRESSION));
+            } else if (strategy != null && strategy.getClass() == ServerFilterStrategy.class) {
+                if (!hostNameResolved) {
+                    hostName = resolveLocalHostName();
+                    hostNameResolved = true;
+                }
+                replacement = new LocalServerFilterStrategy(
+                        strategy.getInitParams().get(LocalServerFilterStrategy.PARAM_SERVERLIST), hostName);
+            }
+            local.put(feature.getUid(), replacement == null ? feature : new Feature(feature.getUid(),
+                    feature.isEnable(), feature.getDescription(), feature.getGroup(), feature.getPermissions(),
+                    replacement));
+        }
+        return local;
+    }
+
+    private String resolveLocalHostName() {
+        try {
+            String name = localHostName.get();
+            hostNameFailureLogged.set(false);
+            return name;
+        } catch (RuntimeException e) {
+            if (hostNameFailureLogged.compareAndSet(false, true)) {
+                log.warn("Local host name not resolved, server-filter flags are off: error={}",
+                        e.getClass().getSimpleName());
+            }
+            return null;
+        }
     }
 
     private void logMissingStrategies(FlagDocument document) {
