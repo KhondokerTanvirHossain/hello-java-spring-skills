@@ -143,7 +143,7 @@ partner agreements allow it sets `elioo.logging.pii.visible-chars` (for example 
 a value no longer than twice that stays fully masked. Prefer the id: a database key tells support
 everything and a reader nothing. No local mask helpers; a partly shown value in an API response is
 a wire contract, kept in its own method and never routed through `PiiMasker`.
-Kit: `kit/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
+Kit: `kit/common/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
 
 ### The request filter
 
@@ -212,7 +212,7 @@ logging.level.root=INFO
 logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
 ```
 
-Kit: `kit/src/main/resources/logback-spring.xml`.
+Kit: `kit/common/src/main/resources/logback-spring.xml`.
 
 ### Rules
 

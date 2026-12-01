@@ -78,8 +78,8 @@ class VitalSignServiceTest {
 }
 ```
 
-Templates: `templates/test/application/service/{{Feature}}ServiceTest.java`,
-`templates/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
+Templates: `templates/reactive/test/application/service/{{Feature}}ServiceTest.java`,
+`templates/reactive/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
 
 ### Integration tests
 
@@ -132,8 +132,8 @@ void databaseRefusesWrongShape() {
 }
 ```
 
-Template: `templates/integrationTest/{{Feature}}ApiIntegrationTest.java`.
-Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/`.
+Template: `templates/reactive/integrationTest/{{Feature}}ApiIntegrationTest.java`.
+Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, `kit/reactive/src/integrationTest/java/{{rootPath}}/integration/`.
 
 ### Guards that must fail for the right reason
 

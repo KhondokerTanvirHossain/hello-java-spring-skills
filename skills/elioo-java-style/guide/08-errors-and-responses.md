@@ -89,7 +89,7 @@ public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException e
 ```
 
 A functional repo uses the same `GlobalExceptionHandler`, as long as its handlers signal errors in the `Mono` (§6). An error raised in a filter, outside every handler, reaches the kit's `LastResortErrorHandler` (a `WebExceptionHandler` ahead of Boot's): the envelope, and a log line with the path only, never the query.
-Kit: `kit/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
+Kit: `kit/reactive/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
 
 ### The envelope
 

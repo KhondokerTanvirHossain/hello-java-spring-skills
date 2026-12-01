@@ -2,7 +2,9 @@
 
 One file per kind of file the skill writes, in the elioo style of the guide (`RULES.md`, `guide/`). Copy a file to
 the path its own folder shows (relative to `src/main/java/<root>/<feature>/`, or the
-resources/test folders named below), then replace every placeholder.
+resources/test folders named below), then replace every placeholder. A slice takes `common/`
+(the files that compile against neither stack) and its stack's folder (`reactive/`); the path
+after that first folder is the one to copy to.
 
 **Status: proven by `scripts/build-sample.sh`**, which fills them with the values in
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3, in controller style and
@@ -56,24 +58,24 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   a `{{Remote}}Client` (the `WebClient` calls) in `adapter/out/api/client/`, a wire DTO
   `{{Remote}}{{Feature}}Dto` record with `toDomain()` in `adapter/out/api/dto/`, a
   `{{Remote}}ClientPort` in `application/port/out/`, and a `CircuitBreakerRegistry` bean.
-  `tests/sample/fixtures/` shows each.
+  `tests/sample/fixtures/reactive/` shows each.
 
 ## Files
 
 | Template | Becomes | Guide |
 |---|---|---|
-| `main/domain/{{Feature}}.java`, `{{Feature}}Type.java` | `<feature>/domain/` | §4, §5 |
-| `main/application/port/in/{{Feature}}UseCase.java` and `dto/request`, `dto/response` | `<feature>/application/port/in/` | §4, §6 |
-| `main/application/port/out/{{Feature}}PersistencePort.java` | `<feature>/application/port/out/` | §9 |
-| `main/application/service/{{Feature}}Service.java` | `<feature>/application/service/` | §7, §8 |
-| `main/adapter/in/controller/{{Feature}}Controller.java` | `<feature>/adapter/in/controller/` | §6 |
-| `main/adapter/out/persistence/…` | `<feature>/adapter/out/persistence/` | §9 |
-| `main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `main/application/mapper/{{Feature}}ResponseMapper.java` | `<feature>/adapter/out/persistence/mapper/`, `<feature>/application/mapper/` (MapStruct) | §9 |
-| `main/adapter/out/api/{{Remote}}ClientAdapter.java` | `<feature>/adapter/out/api/` | §9 |
-| `functional/adapter/in/router/…`, `functional/adapter/in/handler/…` | Only in a functional repo, instead of the controller | §6 |
-| `resources/db/changelog/create-{{table-kebab}}-table.sql`, `master-include.yaml` | `src/main/resources/db/changelog/` | §10 |
-| `test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java` | `src/test/java/<root>/<feature>/adapter/out/persistence/mapper/` (every field survives a round trip) | §9, §11 |
-| `test/domain/{{Feature}}Test.java` | `src/test/java/<root>/<feature>/domain/` (the rule at its boundaries, both directions) | §5, §11 |
-| `test/…` | `src/test/java/<root>/<feature>/…` | §11 |
-| `integrationTest/{{Feature}}AuditingIntegrationTest.java`, `{{Feature}}PersistenceIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` (audit columns both ways; a constraint is CONFLICT without values) | §9, §11 |
-| `integrationTest/{{Feature}}ApiIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` | §11 |
+| `common/main/domain/{{Feature}}.java`, `{{Feature}}Type.java` | `<feature>/domain/` | §4, §5 |
+| `reactive/main/application/port/in/{{Feature}}UseCase.java` and `common/main/application/port/in/dto/request`, `dto/response` | `<feature>/application/port/in/` | §4, §6 |
+| `reactive/main/application/port/out/{{Feature}}PersistencePort.java` | `<feature>/application/port/out/` | §9 |
+| `reactive/main/application/service/{{Feature}}Service.java` | `<feature>/application/service/` | §7, §8 |
+| `reactive/main/adapter/in/controller/{{Feature}}Controller.java` | `<feature>/adapter/in/controller/` | §6 |
+| `reactive/main/adapter/out/persistence/…`, `common/main/adapter/out/persistence/entity/…` | `<feature>/adapter/out/persistence/` | §9 |
+| `common/main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `common/main/application/mapper/{{Feature}}ResponseMapper.java` | `<feature>/adapter/out/persistence/mapper/`, `<feature>/application/mapper/` (MapStruct) | §9 |
+| `reactive/main/adapter/out/api/{{Remote}}ClientAdapter.java` | `<feature>/adapter/out/api/` | §9 |
+| `reactive/functional/adapter/in/router/…`, `reactive/functional/adapter/in/handler/…` | Only in a functional repo, instead of the controller | §6 |
+| `common/resources/db/changelog/create-{{table-kebab}}-table.sql`, `master-include.yaml` | `src/main/resources/db/changelog/` | §10 |
+| `common/test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java` | `src/test/java/<root>/<feature>/adapter/out/persistence/mapper/` (every field survives a round trip) | §9, §11 |
+| `common/test/domain/{{Feature}}Test.java` | `src/test/java/<root>/<feature>/domain/` (the rule at its boundaries, both directions) | §5, §11 |
+| `reactive/test/…` | `src/test/java/<root>/<feature>/…` | §11 |
+| `reactive/integrationTest/{{Feature}}AuditingIntegrationTest.java`, `{{Feature}}PersistenceIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` (audit columns both ways; a constraint is CONFLICT without values) | §9, §11 |
+| `reactive/integrationTest/{{Feature}}ApiIntegrationTest.java` | `src/integrationTest/java/<root>/integration/<feature>/` | §11 |

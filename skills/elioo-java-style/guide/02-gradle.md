@@ -363,9 +363,9 @@ dependencies (WebFlux, R2DBC); `implementation project()` alone does not pass th
 Sources live in `src/integrationTest/java` and `src/integrationTest/resources` (§4, §11).
 The suite is never removed from `check`.
 
-Kit: `kit/gradle/build.gradle`, `kit/gradle/service.build.gradle`,
-`kit/gradle/libs.versions.toml`, `kit/gradle/integration-test-suite.gradle`,
-`kit/gradle/spotless.gradle`.
+Kit: `kit/reactive/gradle/build.gradle`, `kit/reactive/gradle/service.build.gradle`,
+`kit/common/gradle/libs.versions.toml`, `kit/reactive/gradle/integration-test-suite.gradle`,
+`kit/common/gradle/spotless.gradle`.
 
 ### Rules
 

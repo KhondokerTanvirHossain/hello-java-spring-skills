@@ -74,7 +74,7 @@ No `@ComponentScan` of other roots; shared modules auto-configure themselves (§
 
 Code every slice uses, and no feature logic. In a multi-module repo it lives in `shared/`
 instead (§3). Until the shared starters exist, a new project copies it from
-`kit/src/main/java/{{rootPath}}/core/`.
+`kit/common/src/main/java/{{rootPath}}/core/` and `kit/reactive/src/main/java/{{rootPath}}/core/`.
 
 | Folder / file | What goes there | Never there |
 |---|---|---|
@@ -93,7 +93,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 ### A slice
 
 One package per feature, hexagonal inside. Each file's template is under
-`templates/main/` with the same relative path.
+`templates/common/main/` or `templates/reactive/main/` with the same relative path.
 
 | Path in the slice | Holds | Rules |
 |---|---|---|

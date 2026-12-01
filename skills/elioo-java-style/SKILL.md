@@ -90,9 +90,9 @@ From GUIDE §13; each step starts from its template:
 
 1. Package tree (§4), leaving out folders the slice does not need.
 2. Domain class first, framework-free and always valid: `create(…)` applies the rule,
-   `restore(…)`, getters only (`templates/main/domain/`), and its test at the boundaries.
+   `restore(…)`, getters only (`templates/common/main/domain/`), and its test at the boundaries.
 3. `*UseCase` in `application/port/in` with request/response DTOs.
-4. Failing service tests: both directions of every rule (`templates/test/...ServiceTest.java`). Run them; watch them fail.
+4. Failing service tests: both directions of every rule (`templates/reactive/test/...ServiceTest.java`). Run them; watch them fail.
 5. `*Service` until they pass: logs per §7, errors per §8.
 6. `*PersistencePort` in domain types.
 7. Persistence adapter, entity, repository, `{Name}Impl` fragment.

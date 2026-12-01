@@ -50,7 +50,7 @@ include 'services:health-record'
 - Each service has its own `Dockerfile`, built with the repository root as context because it
   needs the root build files (§12); with several services, name them `Dockerfile.<service>`.
 
-Kit: `kit/gradle/settings.gradle`. It ships with the `shared:` lines commented out: a new
+Kit: `kit/common/gradle/settings.gradle`. It ships with the `shared:` lines commented out: a new
 project has no `shared/` modules yet, and Gradle 9 fails the build for an included project whose
 directory does not exist. Uncomment a line when its module is created.
 

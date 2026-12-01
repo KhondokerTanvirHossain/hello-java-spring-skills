@@ -175,7 +175,7 @@ jobs:
     # docker login ghcr.io, build, push ghcr.io/<repo>:<sha>
 ```
 
-Kit: `kit/.github/workflows/ci-cd.yml`, `kit/Dockerfile`.
+Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
 
 ### Configuration
 
@@ -202,7 +202,7 @@ logging.level.root=INFO
 logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
 ```
 
-Kit: `kit/src/main/resources/application.properties`.
+Kit: `kit/reactive/src/main/resources/application.properties`.
 
 ### rest.http
 

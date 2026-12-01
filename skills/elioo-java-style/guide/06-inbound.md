@@ -78,7 +78,7 @@ public class VitalSignController {
 }
 ```
 
-Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
+Template: `templates/reactive/main/adapter/in/controller/{{Feature}}Controller.java`.
 
 ### Security
 
@@ -184,8 +184,8 @@ controller:
 - API docs go in `@RouterOperations` on the router bean.
 - Identity, logging and envelope rules are the same as for a controller.
 
-Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
-`templates/functional/adapter/in/handler/{{Feature}}Handler.java`.
+Templates: `templates/reactive/functional/adapter/in/router/{{Feature}}Router.java`,
+`templates/reactive/functional/adapter/in/handler/{{Feature}}Handler.java`.
 
 ### Rules
 

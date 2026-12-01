@@ -127,7 +127,7 @@ domain.
 Ids are `UUID` in Java from the domain outward. Reactive end to end: `Mono`/`Flux` from
 controller to repository.
 
-`ArchitectureTest` (kit: `kit/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
+`ArchitectureTest` (kit: `kit/reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
 layer and suffix rules on every build.
 
 ### Time

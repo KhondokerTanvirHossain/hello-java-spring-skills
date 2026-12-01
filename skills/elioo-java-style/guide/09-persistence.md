@@ -300,8 +300,8 @@ return client.readings(patientId, since)
         .onErrorMap(e -> new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e));
 ```
 
-Templates: `templates/main/adapter/out/persistence/…`, `templates/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
-Kit: `kit/src/main/java/{{rootPath}}/core/base/`.
+Templates: `templates/reactive/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/reactive/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
+Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`.
 
 ### Rules
 
