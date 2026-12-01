@@ -39,7 +39,7 @@ dependencies {
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
-    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9)
+    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9), the flag refresher's (P41)
 }
 
 // MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.

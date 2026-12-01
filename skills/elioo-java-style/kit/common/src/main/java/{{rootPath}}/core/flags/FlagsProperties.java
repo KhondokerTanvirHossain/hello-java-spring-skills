@@ -1,11 +1,13 @@
 package {{root}}.core.flags;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
+import org.ff4j.core.Feature;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -32,6 +34,26 @@ public record FlagsProperties(boolean enabled, @Valid Server server, @NotNull Du
         }
         requireAtLeastOneMilli("elioo.flags.refresh-interval", refreshInterval);
         local = local == null ? Map.of() : Map.copyOf(local);
+    }
+
+    /**
+     * The {@link #local} flags as one snapshot, loaded once when the refresher is off: a value of
+     * {@code true} or {@code false} (any case) is a feature, any other value a property (a switch).
+     * Spring keeps the dots of a key; a key with other characters needs brackets, as every route
+     * flag does: {@code elioo.flags.local.[route.GET./api/v1/meds/patient/readings]=false}.
+     */
+    public FlagDocument localFlags() {
+        Map<String, Feature> features = new LinkedHashMap<>();
+        Map<String, String> properties = new LinkedHashMap<>();
+        local.forEach((name, value) -> {
+            String trimmed = value == null ? "" : value.strip();
+            if ("true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed)) {
+                features.put(name, new Feature(name, Boolean.parseBoolean(trimmed)));
+            } else {
+                properties.put(name, value);
+            }
+        });
+        return new FlagDocument(features, properties);
     }
 
     /**

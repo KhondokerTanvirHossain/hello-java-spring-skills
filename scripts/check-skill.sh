@@ -299,6 +299,7 @@ src/main/java/{{rootPath}}/core/flags/FeatureSwitches.java
 src/main/java/{{rootPath}}/core/flags/RouteDecision.java
 src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
 src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
+src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -338,6 +339,9 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
+src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
+src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
@@ -366,6 +370,9 @@ src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
+src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
+src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
+src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/OwnedRepository.java
@@ -445,6 +452,11 @@ check_kit() {
   for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
     grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+  done
+  # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
+  for stack in reactive servlet; do
+    grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
   done
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is

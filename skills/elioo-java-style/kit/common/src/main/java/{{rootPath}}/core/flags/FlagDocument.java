@@ -52,6 +52,19 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public record FlagDocument(Map<String, Feature> features, Map<String, String> properties) {
 
+    /**
+     * ff4j-webapi 3.0.0's group endpoint: a service's features are its group, named after
+     * {@code spring.application.name}. ff4j answers 404 for a group with no feature left
+     * ({@code GroupNotFoundException}), so a refresher reads that 404 as {@link #NO_FEATURES}.
+     */
+    public static final String GROUP_PATH = "/ff4j/store/groups/{group}";
+
+    /** ff4j-webapi 3.0.0's property store; properties have no group, so {@link #forService} keeps the service's prefix. */
+    public static final String PROPERTIES_PATH = "/ff4j/propertyStore/properties";
+
+    /** The group endpoint's answer when the group has no feature: an empty array. */
+    public static final String NO_FEATURES = "[]";
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** ff4j strategies with shared static state or request-path I/O, rebuilt by the engine. */
@@ -94,6 +107,24 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
             properties.put(name, text(node, "value"));
         }
         return new FlagDocument(features, properties);
+    }
+
+    /**
+     * One service's flags, as its refresher fetched them: the features of its group
+     * ({@link #GROUP_PATH}) and, of the shared property store ({@link #PROPERTIES_PATH}), only the
+     * properties named {@code <service>.*}, the switches it reads. Same failure contract as
+     * {@link #parse}.
+     */
+    public static FlagDocument forService(String service, String groupJson, String propertiesJson) {
+        FlagDocument all = parse(groupJson, propertiesJson);
+        String prefix = service + ".";
+        Map<String, String> own = new LinkedHashMap<>();
+        all.properties().forEach((name, value) -> {
+            if (name.startsWith(prefix)) {
+                own.put(name, value);
+            }
+        });
+        return new FlagDocument(all.features(), own);
     }
 
     private static JsonNode array(String json, String part) {
