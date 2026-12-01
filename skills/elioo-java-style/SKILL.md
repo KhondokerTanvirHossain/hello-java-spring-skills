@@ -68,6 +68,8 @@ root `CLAUDE.md` (create it if missing), before any other file; then copy `kit/c
 The JDBC driver Liquibase runs over is not JDBC data access. Boot 3, or no Spring Security: the
 version and security guard applies too, whatever the row. Detection does not edit `CLAUDE.md`;
 say in the reply which stack you applied and why.
+**Every reply that changes code in a reactive or servlet repo opens with one line:** `Stack: <stack> — [<stack>] rules relied on: <rule>, <rule>`
+(e.g. `Stack: servlet — [servlet] rules relied on: pool settings left at the kit's explicit values; OwnedRepository on Spring Data JDBC`).
 
 ## Stack guard
 
@@ -136,8 +138,6 @@ Then, from GUIDE §13 (each step starts from its template):
 10. Integration test on real Postgres, every new constraint; a request in `rest.http`.
 11. Route registration wherever the system guards routes: say so if it is outside this repo.
 12. `./gradlew build`. If ArchUnit or Checkstyle refuses, the code moves, not the rule.
-13. The reply names the stack and at least the `[<stack>]`-tagged rules the change relied on
-    (e.g. "[servlet] pool settings left at the kit's explicit values").
 
 ## Logging, in one paragraph
 
