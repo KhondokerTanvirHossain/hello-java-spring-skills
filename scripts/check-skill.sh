@@ -315,7 +315,7 @@ src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 docker-compose.yml'
 
 # A stack type in common/ means a file that one stack cannot compile.
-STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient'
+STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
 
 check_kit() {
   local before=$FAILS d=$S/kit c=$S/kit/common r=$S/kit/reactive sv=$S/kit/servlet rel base hits stack

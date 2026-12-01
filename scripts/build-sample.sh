@@ -128,7 +128,9 @@ JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
 # Templates, per templates/README.md "Files": common/ first, then the stack's folder.
 if [ "$MODE" != kit-only ]; then
   no_overlap "$TPL"
-  for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done | while IFS= read -r lrel; do
+  # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail
+  # prints but does not stop the script.
+  while IFS= read -r lrel; do
     src=$TPL/$lrel
     rel=${lrel#*/}
     out_rel=$(render_str "$rel")
@@ -143,17 +145,17 @@ if [ "$MODE" != kit-only ]; then
       resources/*)  put "$src" "$SVC/src/main/${out_rel}" ;;
       *) fail "template with no destination: $lrel" ;;
     esac
-  done
+  done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
 
   # Fixtures: the owner slice and the remote client the templates expect to exist.
   FIX=$SAMPLE_SRC/fixtures/$STACK
-  (cd "$FIX" && find . -type f | sed 's|^\./||') | while IFS= read -r rel; do
+  while IFS= read -r rel; do
     case $rel in
       functional-only/*) [ "$MODE" = functional ] || continue; put "$FIX/$rel" "$OUT/${rel#functional-only/}" ;;
       master-include.yaml) : ;;
       *) put "$FIX/$rel" "$OUT/$rel" ;;
     esac
-  done
+  done < <(cd "$FIX" && find . -type f | sed 's|^\./||')
 
   # Changelog: the owner's table first (the slice's FK points at it), then the slice's.
   INCLUDE=resources/db/changelog/master-include.yaml
