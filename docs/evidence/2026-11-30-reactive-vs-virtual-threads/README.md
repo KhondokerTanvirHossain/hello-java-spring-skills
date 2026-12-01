@@ -156,23 +156,42 @@ Both are virtual threads on MVC, from run 2 (same sitting, same power setting):
 | 100 ms call | 4,000 | 11,037 | 5.21 | 18,952 | 2.68 |
 
 On the 100 ms call the Reactor Netty client used fewer cores than the JDK `HttpClient` at 1,000
-concurrent (1.08 against 2.19) and reached more requests/s at 4,000 (18,952 against 11,037). The
-DB workload does not use the client, so those rows differ only by noise.
+concurrent (1.08 against 2.19) and reached more requests/s at 4,000 (18,952 against 11,037).
+
+**Variance caveat.** Single-run variance on this laptop is about 25 to 30 percent. The DB rows
+show it: that workload does not use the HTTP client, yet the two versions differ by 26 to 33
+percent (18,015 against 24,479 at 50 concurrent; 23,116 against 17,362 at 2,000). The aborted run
+shows the same size of swing for one unchanged version (`mvc-virtual-java21`, DB read at 500:
+15,556 in `results-run2-aborted.csv` against 21,548 in `results-run2.csv`). The Netty advantage on
+the 100 ms call is therefore a single observation, not a repeated result. The aborted run points
+the same way (15,279 requests/s for Netty at 4,000 concurrent) but is incomplete. The CPU
+difference at 1,000 concurrent is the larger and steadier signal.
 
 ## Conclusions
 
 These are the statements the servlet-stack design rests on (spec section 1).
 
-1. **Database reads:** JDBC on virtual threads matched or beat R2DBC on WebFlux at the same pool
-   size and similar CPU. On Java 21 the ratio of requests/s (virtual over reactive) was 1.23, 1.57
-   and 1.50 in run 1, and 1.09, 1.25 and 1.22 in run 2, at 50, 500 and 2,000 concurrent.
+1. **Database reads:** JDBC on virtual threads was never worse than R2DBC on WebFlux at the same
+   pool size and similar CPU, but the margin depends on the reactive build. Ratio of requests/s
+   (virtual over reactive) at 50, 500 and 2,000 concurrent:
+
+   | | Run 1 | Run 2 |
+   |---|---|---|
+   | against reactive Java 21 | 1.23, 1.57, 1.50 | 1.09, 1.25, 1.22 |
+   | against reactive Java 17 | 1.04, 0.99, 1.02 (a tie) | 1.33, 1.43, 1.20 |
+
+   Reactive Java 21 was the weaker build in run 1. Reactive Java 17 tied virtual threads in run 1
+   and lost to them in run 2.
 2. **API calls at normal load:** a tie at 100 and 1,000 concurrent (about 960 to 970 and 9,750 to
    9,855 requests/s in both runs). At 4,000 in flight, reactive kept lower CPU and memory (MVC with
    the JDK client used 2.67 to 3.20 times the CPU and 1.42 to 1.48 times the memory across both runs and both concurrency levels).
-3. **What moved the numbers most was not the concurrency model:** the HTTP client (JDK against
-   Reactor Netty) and the pool sizes (WebClient default pool, JDBC and R2DBC pool sizes).
-4. **Platform threads are not an option for the remote call:** MVC without virtual threads stalled
-   at about 1,950 requests/s at 1,000 and 4,000 concurrent.
+3. **Between the viable options, the concurrency model moved the numbers less than other
+   choices:** comparing virtual threads with reactive, the HTTP client (JDK against Reactor
+   Netty) and the pool sizes (WebClient default pool, JDBC and R2DBC pool sizes) changed results
+   more than the model did.
+4. **Platform threads are not viable for waiting work:** MVC without virtual threads stalled at
+   1,952 requests/s at 1,000 concurrent on the 100 ms call in run 1 (9,791 with virtual threads,
+   about 5 times more) and 1,936 at 4,000.
 5. **Memory:** reactive stayed near 0.9 GB; virtual threads reached 1.2 to 1.4 GB at high
    concurrency, both with the same 1 GB heap.
 
@@ -199,11 +218,22 @@ python3 exp.py                        # pool experiments, writes experiments.csv
 | `REVERSE` | unset | when set, run the approaches in reverse order |
 | `JAVA17`, `JAVA21` | `java` | JDK binaries for the reactive-java17 and Java 21 runs |
 
-It needs PostgreSQL 17 on `localhost:5434` (database `bench`, see `application.properties` in `mvc/` and `reactive/`) with the 10,000-row table the apps read, and ports 8080
-and 9000 free. Run 2 was `OUT=results-run2.csv REVERSE=1 python3 run.py`.
+Database setup (the apps read `localhost:5434`, database, user and password all `bench`; the
+MVC and reactive `application.properties` carry these):
+
+```bash
+docker run -d --name bench-pg -p 5434:5432 \
+  -e POSTGRES_DB=bench -e POSTGRES_USER=bench -e POSTGRES_PASSWORD=bench postgres:17-alpine
+docker exec -i bench-pg psql -U bench -d bench < bench/db.sql
+```
+
+`bench/db.sql` creates the `patient` table and seeds 10,000 rows. It was written from the
+original container's schema; the seed reproduces its rows exactly (`Patient N`, birth date
+1950-01-01 plus N days). Ports 8080 and 9000 must be free. Run 2 was
+`OUT=results-run2.csv REVERSE=1 python3 run.py`.
 
 ## Files
 
 - `data/`: the CSVs above.
-- `bench/`: the benchmark source (`reactive/`, `mvc/`, `stub/`, `loadgen/`, `run.py`, `exp.py`).
+- `bench/`: the benchmark source (`reactive/`, `mvc/`, `stub/`, `loadgen/`, `run.py`, `exp.py`, `db.sql`).
 - `page.html`: the published page that narrates the result.
