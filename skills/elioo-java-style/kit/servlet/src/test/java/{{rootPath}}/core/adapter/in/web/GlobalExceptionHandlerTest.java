@@ -21,6 +21,7 @@ import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingPathVariableException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import {{root}}.core.response.ApiResponse;
@@ -75,6 +76,18 @@ class GlobalExceptionHandlerTest {
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(problemOf(response).getCode()).isEqualTo("REQUEST_INVALID");
+        }
+
+        @Test
+        @DisplayName("a missing path variable (the route and the method disagree) keeps its 500, as HTTP_500")
+        void missingPathVariableIs500() throws Exception {
+            MethodParameter parameter = new MethodParameter(Object.class.getMethod("equals", Object.class), 0);
+
+            ResponseEntity<ApiResponse<Void>> response =
+                    handler.handleInput(new MissingPathVariableException("id", parameter), request);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(problemOf(response).getCode()).isEqualTo("HTTP_500");
         }
 
         @Test

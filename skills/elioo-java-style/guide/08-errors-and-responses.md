@@ -196,9 +196,9 @@ the query. It maps:
 | Exception | Answer |
 |---|---|
 | `AppException` | its code's status and name |
-| `MethodArgumentNotValidException` (a `@Valid` body), `HandlerMethodValidationException` (constrained handler parameters), `ConstraintViolationException` | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
-| `HttpMessageNotReadableException` (malformed JSON), `MethodArgumentTypeMismatchException`, `ServletRequestBindingException` (missing header or parameter), `MissingServletRequestPartException` | 400 `REQUEST_INVALID` |
-| `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
+| `MethodArgumentNotValidException` (a `@Valid` body), `ConstraintViolationException` | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
+| `HttpMessageNotReadableException` (malformed JSON), `MethodArgumentTypeMismatchException`, `ServletRequestBindingException` (missing header or parameter), `MissingServletRequestPartException` | 400 `REQUEST_INVALID`; a 5xx binding error (a path variable missing from its route) keeps its status, `HTTP_500`, as on the reactive stack |
+| `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included, and `HandlerMethodValidationException`, a constrained handler parameter: 400 `HTTP_400` as on the reactive stack; P37 proposes `FIELD_INVALID` on both) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
 | any other `Exception` | a Spring `ErrorResponse` with a 4xx status keeps it, as above; everything else is 500 `INTERNAL_ERROR`, logged here with its stack trace |
 
 ```java
@@ -238,13 +238,18 @@ Account account = identityPort.createAccount(request);              // the side 
 try {
     return persistencePort.create(toDomain(request, account));
 } catch (RuntimeException e) {
-    identityPort.deleteAccount(account.id());                       // failure: undo
+    try {
+        identityPort.deleteAccount(account.id());                   // failure: undo
+    } catch (RuntimeException undo) {
+        e.addSuppressed(undo);                                      // a failed undo rides along
+    }
     throw e;                                                        // and never swallow it
 }
 ```
 
-If the compensating call fails too, its adapter logs that failure where it is caught; the
-original exception is still the one rethrown.
+If the compensating call fails too, its adapter logs that failure where it is caught, and it is
+added to the original exception as a suppressed one: the original is still the one rethrown, and
+its stack trace shows both.
 
 ### Rules
 

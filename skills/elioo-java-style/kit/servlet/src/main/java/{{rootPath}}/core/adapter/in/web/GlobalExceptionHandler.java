@@ -21,7 +21,6 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -74,17 +73,6 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
     }
 
-    /** Bean Validation on a handler's parameters ({@code @RequestParam @Min(1)}): the parameters' names. */
-    @ExceptionHandler(HandlerMethodValidationException.class)
-    public ResponseEntity<ApiResponse<Void>> handleMethodValidation(HandlerMethodValidationException ex,
-                                                                   HttpServletRequest request) {
-        String parameters = ex.getParameterValidationResults().stream()
-            .map(result -> result.getMethodParameter().getParameterName())
-            .distinct()
-            .collect(Collectors.joining(", "));
-        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + parameters, request);
-    }
-
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(ConstraintViolationException ex,
                                                                       HttpServletRequest request) {
@@ -95,17 +83,24 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
     }
 
-    /** Unreadable body, wrong parameter type, missing header, parameter or part. */
+    /**
+     * Unreadable body, wrong parameter type, missing header, parameter or part. A 5xx binding error
+     * (a missing path variable: the route and the method disagree) is not the client's fault and
+     * keeps its status, as {@code HTTP_500}.
+     */
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
         ServletRequestBindingException.class, MissingServletRequestPartException.class})
     public ResponseEntity<ApiResponse<Void>> handleInput(Exception ex, HttpServletRequest request) {
+        if (ex instanceof ErrorResponse errorResponse && errorResponse.getStatusCode().is5xxServerError()) {
+            return respondStatus(errorResponse, request);
+        }
         return respond(ErrorCode.REQUEST_INVALID, null, request);
     }
 
     /**
      * Spring's own status errors (no route: 404, wrong method: 405, unsupported media type: 415,
-     * a {@code ResponseStatusException}) keep their status, and their headers ({@code Allow},
-     * {@code Accept}).
+     * a {@code ResponseStatusException}, a constrained handler parameter: 400) keep their status,
+     * and their headers ({@code Allow}, {@code Accept}).
      */
     @ExceptionHandler({NoResourceFoundException.class, HttpRequestMethodNotSupportedException.class,
         HttpMediaTypeNotSupportedException.class, ErrorResponseException.class})

@@ -641,4 +641,21 @@ Cost: a startup check, two fixtures and a few properties per service.
 Lean: accept.
 Guide section: 9
 
-## Next id: P37
+## P37 A constrained handler parameter answers FIELD_INVALID on both stacks
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: the two handlers: `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java` and
+`kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java` both let Spring's
+`HandlerMethodValidationException` (a `ResponseStatusException`) fall to their status path, while a
+`@Valid` body and a `ConstraintViolationException` answer `FIELD_INVALID` with the field names.
+Today: a constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `HTTP_400`
+on both stacks, with no field named.
+Change: a `HandlerMethodValidationException` handler on both stacks answering 400 `FIELD_INVALID`
+with the field (parameter) names, never their values; a test on each stack.
+Cost: a code change visible to clients (the code of that 400 changes from `HTTP_400`).
+Lean: accept.
+Guide section: 8
+
+## Next id: P38

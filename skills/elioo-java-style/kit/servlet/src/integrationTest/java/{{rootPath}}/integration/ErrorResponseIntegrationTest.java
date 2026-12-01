@@ -10,6 +10,7 @@ import java.util.UUID;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
 import org.junit.jupiter.api.DisplayName;
@@ -22,8 +23,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -55,7 +58,10 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     record Thing(@Size(max = 3) String name) {
     }
 
-    /** Test-only routes: one that takes a JSON body, one that throws an AppException. */
+    /**
+     * Test-only routes: one that takes a JSON body, one that throws an AppException, one with a
+     * constrained parameter, and one whose path variable is missing from its route.
+     */
     @RestController
     static class Routes {
 
@@ -67,6 +73,16 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(BASE + "/missing-thing")
         String missing() {
             throw new AppException(ErrorCode.NOT_FOUND, "thingId=42");
+        }
+
+        @GetMapping(BASE + "/counted")
+        String counted(@RequestParam @Min(1) int count) {
+            return "counted";
+        }
+
+        @GetMapping(BASE + "/broken-route")
+        String brokenRoute(@PathVariable String id) {
+            return id;
         }
     }
 
@@ -169,6 +185,24 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
         assertThat(error.path("detail").asString()).contains("name").doesNotContain("01700000001");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter out of range is 400 HTTP_400, as on the reactive stack (P37 proposes FIELD_INVALID)")
+    void constrainedParameterIs400() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/counted?count=0")
+                .header("Authorization", bearer()), 400);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_400");
+    }
+
+    @Test
+    @DisplayName("a path variable missing from its route is 500 HTTP_500, as on the reactive stack")
+    void missingPathVariableIs500() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/broken-route")
+                .header("Authorization", bearer()), 500);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_500");
     }
 
     @Test

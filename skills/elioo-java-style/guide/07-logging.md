@@ -225,7 +225,9 @@ The MDC does not follow work to another thread. A task a request hands to an exe
 Keep a request's work on its own thread (blocking is the model, §5), or copy the MDC into the task
 (`MDC.getCopyOfContextMap()`, then `MDC.setContextMap(…)`) and clear it in `finally`.
 
-Proved by `LogContextIntegrationTest`, which reads the log files: every line of a request carries
+`IWebFilterTest` and `CallerContextFilterTest` prove each filter removes exactly its keys, also
+when the chain throws; on virtual threads a missing removal would not show in the log files.
+`LogContextIntegrationTest` reads those files: every line of a request carries
 its `traceId` and `Trace-Id`, the `Trace-Id` response header is the logged one, the handler's line
 carries `userId`, 20 concurrent callers never see each other's, and the next request, made without
 a token, logs no `userId`.
@@ -278,7 +280,7 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
 - **Enforced (kit)** [reactive] `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
-- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
 - **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
