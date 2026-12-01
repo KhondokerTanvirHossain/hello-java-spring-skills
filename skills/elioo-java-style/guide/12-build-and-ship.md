@@ -141,6 +141,22 @@ volumes:
   health-record-logs:
 ```
 
+On the servlet stack the file is the same without `DB_R2DBC_URL`: the app and Liquibase share one
+JDBC `DataSource`, and the pool sizes keep the defaults stated in `application.properties` (§9).
+The service's environment is then:
+
+```yaml
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
+      DB_USERNAME: elioo
+      DB_PASSWORD: elioo
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+```
+
+Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.
+
 Kit check: `scripts/build-sample.sh --up` builds the image, checks it runs as uid 10001, starts
 this stack, fetches a token from the mock issuer, creates and lists a record through the API, and
 finds the request lines, with the caller's `userId`, in the log file on the volume.
@@ -186,7 +202,9 @@ Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
   forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
   audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
   in the IDE run configuration; `docker-compose.yml` sets it for the app.
-- R2DBC for the app and JDBC for Liquibase, both from the environment.
+- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment. Servlet: one
+  JDBC `DataSource` (HikariCP) for the app and Liquibase, from the environment, with every pool
+  size set on purpose (§9), and requests on virtual threads.
 - Log levels per package from the environment (§7).
 
 ```properties
@@ -202,7 +220,23 @@ logging.level.root=INFO
 logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
 ```
 
-Kit: `kit/reactive/src/main/resources/application.properties`.
+Servlet:
+
+```properties
+spring.application.name=health-record
+spring.threads.virtual.enabled=true
+spring.datasource.url=${DB_JDBC_URL}
+spring.datasource.username=${DB_USERNAME}
+spring.datasource.password=${DB_PASSWORD}
+spring.datasource.hikari.maximum-pool-size=${DB_POOL_MAX_SIZE:20}
+spring.datasource.hikari.connection-timeout=${DB_POOL_CONNECTION_TIMEOUT:3000}
+spring.liquibase.change-log=classpath:db/changelog/db.changelog-master.yaml
+logging.level.root=INFO
+logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
+```
+
+Kit: `kit/reactive/src/main/resources/application.properties`,
+`kit/servlet/src/main/resources/application.properties`.
 
 ### rest.http
 

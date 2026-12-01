@@ -380,7 +380,192 @@ Kit: `kit/reactive/gradle/service.build.gradle`, `kit/reactive/gradle/integratio
 
 ### Servlet
 
-See Task 6.
+#### Service build file
+
+```groovy
+// services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
+plugins {
+    id 'org.springframework.boot'
+}
+
+bootJar {
+    archiveFileName = '{{service}}.jar'
+}
+
+dependencies {
+    // Shared starters, once they exist (GUIDE §3). Until then the service has core/ from the kit.
+    // implementation project(':shared:web-starter')
+    // implementation project(':shared:observability-starter')
+    // implementation project(':shared:db-starter')
+
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // Spring MVC on Tomcat; requests on virtual threads
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // outbound HTTP adapters (§9)
+    implementation 'io.projectreactor.netty:reactor-netty-http'               // the RestClient engine, never the JDK HttpClient (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
+    implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs on the app's DataSource
+    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation libs.mapstruct
+    annotationProcessor libs.mapstruct.processor
+    annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
+    testAnnotationProcessor libs.mapstruct.processor
+    implementation libs.springdoc.webmvc
+    implementation libs.resilience4j.circuitbreaker
+    implementation libs.logstash.encoder
+    implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    runtimeOnly 'org.postgresql:postgresql'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // jwt() in @WebMvcTest
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation libs.archunit
+}
+
+// MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll([
+        '-Amapstruct.unmappedTargetPolicy=ERROR',
+        '-Amapstruct.defaultComponentModel=spring'
+    ])
+}
+
+apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+// Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
+tasks.register('checkstyleDomain', Checkstyle) {
+    description = 'Checks domain/ and dto/ sources against config/checkstyle/domain-checkstyle.xml.'
+    configFile = rootProject.file('config/checkstyle/domain-checkstyle.xml')
+    source = sourceSets.main.allJava.matching { include '**/domain/**', '**/dto/**' }
+    classpath = files()
+    checkstyleClasspath = configurations.checkstyle
+    maxWarnings = 0
+    ignoreFailures = false
+    reports {
+        xml.required = false
+        html.required = false
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkstyleDomain'
+}
+
+// Excluded from coverage, as in the source repos: wiring, data shapes and the shared base layer.
+def jacocoExcludes = [
+    '**/config/**',
+    '**/dto/**',
+    '**/entity/**',
+    '**/*Application.class',
+    '**/exception/**',
+    '**/core/base/**',
+    '**/core/util/**'
+]
+
+// Coverage counts every suite the build runs: persistence adapters are proved by the
+// integrationTest suite, so a unit-only count reads them as 0% however well they are tested.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect { fileTree(dir: it, exclude: jacocoExcludes) }))
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(jacocoTestReport.classDirectories)
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}
+```
+
+The same file as the reactive one, with the servlet starters: `spring-boot-starter-webmvc`
+(Spring MVC on Tomcat; `spring.threads.virtual.enabled=true` puts each request on its own virtual
+thread), `spring-boot-starter-restclient` with `reactor-netty-http` as its engine (outbound HTTP,
+§9; never the JDK `HttpClient`), `spring-boot-starter-data-jdbc` (Spring Data JDBC, `JdbcClient`
+and HikariCP; no JPA), and `spring-boot-starter-liquibase`, which runs on the app's own
+`DataSource`. `spring-boot-starter-webmvc-test` gives `@WebMvcTest` and `MockMvcTester`;
+`reactor-test` and `resilience4j-reactor` are not needed. MapStruct, `checkstyleDomain` and JaCoCo
+are unchanged.
+
+#### The integrationTest suite
+
+```groovy
+// The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
+// `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+testing {
+    suites {
+        test {
+            useJUnitJupiter()
+        }
+        integrationTest(JvmTestSuite) {
+            dependencies {
+                implementation project()
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webmvc-test'   // RestTestClient, @AutoConfigureRestTestClient
+                implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.liquibase:liquibase-core'
+                implementation 'org.postgresql:postgresql'
+                implementation catalog.findLibrary('testcontainers-postgres').get()
+                implementation catalog.findLibrary('testcontainers-junit').get()
+                implementation catalog.findLibrary('wiremock').get()
+                compileOnly 'org.projectlombok:lombok'
+                annotationProcessor 'org.projectlombok:lombok'
+            }
+            targets {
+                all {
+                    testTask.configure {
+                        shouldRunAfter(test)
+                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (Spring MVC, Spring Data JDBC, validation), which `implementation project()` does not pass on.
+// Declared after the suite: the suite creates these configurations (Gradle 9 refuses them earlier).
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+
+tasks.named('check') {
+    dependsOn testing.suites.integrationTest   // never removed from check
+}
+```
+
+The reactive suite without `webflux-test`, `reactor-test` or `testcontainers-r2dbc`.
+`spring-boot-starter-webmvc-test` brings `spring-boot-resttestclient`: integration tests call the
+running service through `RestTestClient` (`@AutoConfigureRestTestClient`) and clean the database
+with `JdbcClient`.
+
+Kit: `kit/servlet/gradle/service.build.gradle`, `kit/servlet/gradle/integration-test-suite.gradle`.
 
 ### Rules
 

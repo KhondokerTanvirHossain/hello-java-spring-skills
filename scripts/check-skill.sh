@@ -248,8 +248,9 @@ check_templates() {
 }
 
 # --- kit ---------------------------------------------------------------------
-# Paths relative to kit/common and kit/reactive (README.md stays at kit/). common/ holds only
-# what compiles against neither WebFlux nor servlet APIs (spec §5.3); reactive/ the rest.
+# Paths relative to kit/common, kit/reactive and kit/servlet (README.md stays at kit/). common/
+# holds only what compiles against neither WebFlux nor servlet APIs (spec §5.3); each stack's
+# folder the rest.
 KIT_COMMON_FILES='gradle/settings.gradle
 gradle/build.gradle
 gradle/wrapper/gradle-wrapper.properties
@@ -304,11 +305,20 @@ src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 docker-compose.yml'
 
+KIT_SERVLET_FILES='gradle/service.build.gradle
+gradle/integration-test-suite.gradle
+config/checkstyle/checkstyle.xml
+src/main/resources/application.properties
+src/test/java/{{rootPath}}/ArchitectureTest.java
+src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+docker-compose.yml'
+
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient'
 
 check_kit() {
-  local before=$FAILS d=$S/kit c=$S/kit/common r=$S/kit/reactive rel base hits
+  local before=$FAILS d=$S/kit c=$S/kit/common r=$S/kit/reactive sv=$S/kit/servlet rel base hits stack
   [ -d "$d" ] || { fail kit "$d missing"; return; }
   [ -f "$d/README.md" ] || fail kit "missing README.md"
   while IFS= read -r rel; do
@@ -317,6 +327,9 @@ check_kit() {
   while IFS= read -r rel; do
     [ -f "$r/$rel" ] || fail kit "missing reactive/$rel"
   done <<< "$KIT_REACTIVE_FILES"
+  while IFS= read -r rel; do
+    [ -f "$sv/$rel" ] || fail kit "missing servlet/$rel"
+  done <<< "$KIT_SERVLET_FILES"
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
@@ -335,10 +348,12 @@ check_kit() {
     || fail kit "create-schema.sql does not create the schema"
   grep -q 'create-schema.sql' "$c/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
     || fail kit "db.changelog-master.yaml does not include create-schema.sql"
-  grep -q 'integrationTestImplementation.extendsFrom implementation' "$r/gradle/integration-test-suite.gradle" 2>/dev/null \
-    || fail kit "integrationTest suite does not see the service's implementation dependencies"
-  grep -q 'jacocoExcludes' "$r/gradle/service.build.gradle" 2>/dev/null \
-    || fail kit "JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
+  for stack in reactive servlet; do
+    grep -q 'integrationTestImplementation.extendsFrom implementation' "$d/$stack/gradle/integration-test-suite.gradle" 2>/dev/null \
+      || fail kit "$stack integrationTest suite does not see the service's implementation dependencies"
+    grep -q 'jacocoExcludes' "$d/$stack/gradle/service.build.gradle" 2>/dev/null \
+      || fail kit "$stack JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
+  done
   ! grep -q 'basePackages' "$r/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
     || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
   hits=$(grep -rn 'getDeclaredField' "$c/src/main/java" "$r/src/main/java" 2>/dev/null)
@@ -347,8 +362,15 @@ check_kit() {
     || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
   # No default profile (decided: D4): a production start that forgets SPRING_PROFILES_ACTIVE would
   # load application-local.properties, whose mock audience quietly satisfies the startup check.
-  ! grep -qE '^spring\.profiles\.active=' "$r/src/main/resources/application.properties" 2>/dev/null \
-    || fail kit "application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
+  for stack in reactive servlet; do
+    ! grep -qE '^spring\.profiles\.active=' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
+  done
+  # Servlet (spec §5.4, §5.4a): requests on virtual threads; the database pool sized on purpose.
+  grep -qx 'spring.threads.virtual.enabled=true' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.threads.virtual.enabled=true"
+  grep -qE '^spring\.datasource\.hikari\.maximum-pool-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.datasource.hikari.maximum-pool-size from DB_POOL_MAX_SIZE with a default"
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
   # red on day one (archunit.properties, the core/ tests).

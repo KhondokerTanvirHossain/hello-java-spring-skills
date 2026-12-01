@@ -27,7 +27,6 @@ Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_
 - A version suffix on a class (`…V2`). The package or the path says the version.
 - A mapper outside the two places above, or a hand-written mapping MapStruct could write.
   ModelMapper is not used: it maps by reflection at run time, so a dropped field is silent.
-- `.block()` (or `.blockFirst()`, `.blockLast()`) outside tests.
 - Package names with `_` or capitals.
 
 ### Dependency direction
@@ -39,7 +38,7 @@ adapter/in ──▶ application/port/in ◀── application/service ──▶
                                            domain
 ```
 
-- `domain` imports no Spring, Jakarta, R2DBC, MapStruct or adapter type.
+- `domain` imports no Spring, Jakarta, database-driver (R2DBC, JDBC), MapStruct or adapter type.
 - `application` imports no `adapter`.
 - Another slice is reached through its `*UseCase` only, never its service, adapter, entity
   or repository.
@@ -124,11 +123,10 @@ The service orchestrates: resolve, build through the factory, save, map. Validat
 shape (required, format, range) on the request record with Bean Validation; the rule in the
 domain.
 
-Ids are `UUID` in Java from the domain outward. Reactive end to end: `Mono`/`Flux` from
-controller to repository.
+Ids are `UUID` in Java from the domain outward.
 
-`ArchitectureTest` (kit: `kit/reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`) checks the
-layer and suffix rules on every build.
+`ArchitectureTest` (kit: `kit/<stack>/src/test/java/{{rootPath}}/ArchitectureTest.java`, one per
+stack, the shared rules under the same names) checks the layer and suffix rules on every build.
 
 ### Time
 
@@ -175,6 +173,25 @@ is not a rule) and `core.config` (which builds the one `Clock` bean). `Ids.newId
 clock for its UUIDv7 on purpose: 74 of its bits are random, so a test asserts its version and
 order, never its value.
 
+### Reactive
+
+Reactive end to end: `Mono`/`Flux` from controller to repository. Never `.block()` (or
+`.blockFirst()`, `.blockLast()`) outside tests; Checkstyle fails the build on it.
+
+### Servlet
+
+Blocking is the model. Each request runs on its own virtual thread
+(`spring.threads.virtual.enabled=true`), so controllers, use cases, ports and repositories take
+and return plain values (`VitalSignResponseDto`, `List<…>`, `Optional<…>`), and a blocking call is
+just a call: the reactive Checkstyle rule against `.block()` is not in the servlet kit.
+
+`Mono` and `Flux` stay out of servlet application code: a `Mono` in a service either hides a
+blocking call or is a result nobody subscribes to. `ArchitectureTest.no_reactor_types_in_application`
+fails the build on any `reactor.core.publisher` type outside `core.config`, where the HTTP client is
+wired on Reactor Netty (§9). On this stack `application_is_free_of_web_types` also refuses
+`jakarta.servlet` types, and `domain_is_free_of_framework_types` refuses JDBC (`java.sql`,
+`javax.sql`) where the reactive one refuses R2DBC.
+
 ### Rules
 
 - **Enforced** Each suffix lives only in its package (table above) (ArchitectureTest).
@@ -189,6 +206,8 @@ order, never its value.
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
 - **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
+- **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
