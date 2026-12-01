@@ -369,7 +369,9 @@ public interface GenericRepositoryCustom<T> {
 `ListCrudRepository`, so the unsafe inherited reads are not callable at all.
 
 - **Reads** go through `JdbcAggregateTemplate` with a `Query` over the live-row `Criteria`
-  (`findOne`, `findAll`, `count`): values bound, columns from the mapping.
+  (`findOne`, `findAll`, `count`): values bound, columns from the mapping. The live filter comes
+  first and the caller's criteria are nested under it as one group
+  (`deleted_at IS NULL AND (label = ? OR label = ?)`), so an OR cannot reach a deleted row.
 - **Sort.** Every `Sort.Order` property is resolved through the entity mapping before any SQL is
   built; a name the entity does not map (a column name such as `deleted_at`, a typo, any text from
   a request) is `FIELD_INVALID` naming it. Spring Data JDBC itself writes an unmapped sort property

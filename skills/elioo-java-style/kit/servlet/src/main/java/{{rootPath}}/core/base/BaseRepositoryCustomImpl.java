@@ -253,6 +253,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             return criteria;
         }
         Criteria live = Criteria.where(SOFT_DELETE_FIELD).isNull();
-        return criteria == null || criteria.isEmpty() ? live : criteria.and(live);
+        // Live first: and(criteria) nests the caller's whole chain as one group, so an OR inside it
+        // cannot escape the filter. criteria.and(live) would render "a OR b AND deleted_at IS NULL".
+        return criteria == null || criteria.isEmpty() ? live : live.and(criteria);
     }
 }

@@ -81,7 +81,7 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     /** One stored row, read straight from the table. */
     record Stored(String label, Instant recordedAt, String createdBy, Instant createdAt,
-                  String updatedBy, Instant updatedAt, Instant deletedAt) {
+                  String updatedBy, Instant updatedAt, Instant deletedAt, String kind, UUID refId) {
     }
 
     @Autowired
@@ -100,6 +100,8 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     owner_id    uuid        NOT NULL,
                     label       text        NOT NULL,
                     recorded_at timestamptz,
+                    kind        text        NOT NULL,
+                    ref_id      uuid,
                     created_by  text        NOT NULL,
                     created_at  timestamptz NOT NULL,
                     updated_by  text        NOT NULL,
@@ -129,8 +131,9 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
     private UUID inserted(UUID owner, String label, Instant deletedAt) {
         UUID id = Ids.newId();
         jdbcClient.sql("""
-                INSERT INTO %s (id, owner_id, label, recorded_at, created_by, created_at, updated_by, updated_at, deleted_at)
-                VALUES (:id, :owner, :label, :recordedAt, :seeder, :earlier, :seeder, :earlier, :deletedAt)
+                INSERT INTO %s (id, owner_id, label, recorded_at, kind, created_by, created_at, updated_by, updated_at,
+                                deleted_at)
+                VALUES (:id, :owner, :label, :recordedAt, 'A', :seeder, :earlier, :seeder, :earlier, :deletedAt)
                 """.formatted(TABLE))
                 .param("id", id)
                 .param("owner", owner)
@@ -154,7 +157,7 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     private Stored stored(UUID id) {
         return jdbcClient.sql("""
-                SELECT label, recorded_at, created_by, created_at, updated_by, updated_at, deleted_at
+                SELECT label, recorded_at, created_by, created_at, updated_by, updated_at, deleted_at, kind, ref_id
                 FROM %s WHERE id = :id
                 """.formatted(TABLE))
                 .param("id", id)
@@ -162,7 +165,8 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                         instant(rs.getObject("recorded_at", OffsetDateTime.class)),
                         rs.getString("created_by"), instant(rs.getObject("created_at", OffsetDateTime.class)),
                         rs.getString("updated_by"), instant(rs.getObject("updated_at", OffsetDateTime.class)),
-                        instant(rs.getObject("deleted_at", OffsetDateTime.class))))
+                        instant(rs.getObject("deleted_at", OffsetDateTime.class)),
+                        rs.getString("kind"), rs.getObject("ref_id", UUID.class)))
                 .single();
     }
 
@@ -191,9 +195,9 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
         void fillsAuditColumnsFromCallerAndClock() {
             UUID id = Ids.newId();
 
-            repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, null, null, null, null, null));
+            repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, ProbeEntity.Kind.A, null, null, null, null, null, null));
 
-            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED, CALLER, NOW, CALLER, NOW, null));
+            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED, CALLER, NOW, CALLER, NOW, null, "A", null));
         }
 
         @Test
@@ -202,7 +206,7 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             SecurityContextHolder.getContextHolderStrategy().clearContext();
             UUID id = Ids.newId();
 
-            repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, null, null, null, null, null));
+            repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, ProbeEntity.Kind.A, null, null, null, null, null, null));
 
             assertThat(stored(id).createdBy()).isEqualTo("system");
             assertThat(stored(id).updatedBy()).isEqualTo("system");
@@ -245,6 +249,20 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             assertThat(probes.countByCriteria(Criteria.empty())).isEqualTo(2);
             assertThat(labels(probes.selectByCriteria(Criteria.where("label").is("c")))).isEmpty();
             assertThat(probes.countByCriteria(Criteria.where("label").is("c"))).isZero();
+        }
+
+        @Test
+        @DisplayName("an OR in the caller's criteria stays inside the live filter: no soft-deleted row escapes")
+        void orStaysInsideTheLiveFilter() {
+            live(OWNER, "a");
+            deleted(OWNER, "c");
+            Criteria either = Criteria.where("label").is("c").or("label").is("a");
+
+            assertThat(labels(probes.selectByCriteria(either))).containsExactly("a");
+            assertThat(labels(probes.selectByCriteria(either, PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("a");
+            assertThat(probes.countByCriteria(either)).isEqualTo(1);
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, either))).containsExactly("a");
+            assertThat(repository.countOwnedByCriteria(OWNER, either)).isEqualTo(1);
         }
 
         @Test
@@ -293,7 +311,36 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             ProbeEntity updated = probes.update(id, Map.of("recordedAt", RECORDED_LATER));
 
             assertThat(updated.getRecordedAt()).isEqualTo(RECORDED_LATER);
-            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED_LATER, SEEDER, EARLIER, CALLER, NOW, null));
+            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED_LATER, SEEDER, EARLIER, CALLER, NOW, null, "A", null));
+        }
+
+        @Test
+        @DisplayName("an enum and a UUID are stored as save stores them: the enum's name, the uuid itself")
+        void enumAndUuidAreStoredAsSaveStoresThem() {
+            UUID ref = Ids.newId();
+            UUID saved = Ids.newId();
+            repository.save(new ProbeEntity(saved, OWNER, "a", RECORDED, ProbeEntity.Kind.B, ref,
+                    null, null, null, null, null));
+            UUID updated = live(OWNER, "a");
+
+            ProbeEntity read = probes.update(updated, Map.of("kind", ProbeEntity.Kind.B, "refId", ref));
+
+            assertThat(stored(updated).kind()).isEqualTo("B").isEqualTo(stored(saved).kind());
+            assertThat(stored(updated).refId()).isEqualTo(ref).isEqualTo(stored(saved).refId());
+            assertThat(read.getKind()).isEqualTo(ProbeEntity.Kind.B);
+            assertThat(read.getRefId()).isEqualTo(ref);
+        }
+
+        @Test
+        @DisplayName("a hostile string value is bound, stored literally, and runs nothing")
+        void hostileValueIsStoredLiterally() {
+            UUID id = live(OWNER, "a");
+            String hostile = "x'; DROP TABLE " + TABLE + "; --";
+
+            probes.update(id, Map.of("label", hostile));
+
+            assertThat(stored(id).label()).isEqualTo(hostile);
+            assertThat(probes.countByCriteria(Criteria.empty())).as("the table is still there").isEqualTo(1);
         }
 
         @ParameterizedTest(name = "key {0}")
@@ -387,7 +434,7 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             ProbeEntity updated = repository.updateOwned(id, OWNER, Map.of("label", "b"));
 
             assertThat(updated.getLabel()).isEqualTo("b");
-            assertThat(stored(id)).isEqualTo(new Stored("b", RECORDED, SEEDER, EARLIER, CALLER, NOW, null));
+            assertThat(stored(id)).isEqualTo(new Stored("b", RECORDED, SEEDER, EARLIER, CALLER, NOW, null, "A", null));
         }
 
         @Test

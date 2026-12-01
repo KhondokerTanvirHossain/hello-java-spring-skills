@@ -40,6 +40,12 @@ public class ProbeEntity implements OwnedEntity {
     @Column("recorded_at")
     private Instant recordedAt;
 
+    @Column("kind")
+    private Kind kind;
+
+    @Column("ref_id")
+    private UUID refId;
+
     @CreatedBy
     @Column("created_by")
     private String createdBy;
@@ -58,6 +64,12 @@ public class ProbeEntity implements OwnedEntity {
 
     @Column("deleted_at")
     private Instant deletedAt;
+
+    /** Stored as its name in a text column, as a slice's enum is. */
+    public enum Kind {
+        A,
+        B
+    }
 
     @Override
     public boolean isNew() {
