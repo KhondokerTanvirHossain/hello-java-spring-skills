@@ -22,8 +22,8 @@ import org.ff4j.strategy.el.ExpressionParser;
  * <p>As in ff4j: an {@code expression} key in the execution context overrides the feature's
  * expression; each name in the expression is the referenced feature's state in the same store
  * (its strategy evaluated when it is enabled and has one that is not an expression, else its
- * {@code enable} value); a name the store does not have is false. An expression ff4j cannot parse
- * fails every evaluation, which the engine answers as off.
+ * {@code enable} value, ignoring its permissions); a name the store does not have is false. An
+ * expression ff4j cannot parse is refused at load time, and the engine turns the feature off.
  */
 final class LocalExpressionStrategy implements FlippingStrategy {
 
@@ -31,19 +31,28 @@ final class LocalExpressionStrategy implements FlippingStrategy {
 
     private final String expression;
     private final transient ExpressionNode root;
-    private final transient RuntimeException parseFailure;
 
+    /**
+     * Parses {@code expression} with ff4j's parser.
+     *
+     * @throws IllegalArgumentException when there is no expression or ff4j cannot parse it; the
+     *     engine then turns the feature off (ff4j would fail on every check instead)
+     */
     LocalExpressionStrategy(String expression) {
-        this.expression = expression;
-        ExpressionNode parsed = null;
-        RuntimeException failure = null;
-        try {
-            parsed = ExpressionParser.parseExpression(expression);
-        } catch (RuntimeException e) {
-            failure = e;
+        if (expression == null || expression.isBlank()) {
+            throw new IllegalArgumentException("Parameter 'expression' is required for this FlippingStrategy");
         }
-        this.root = parsed;
-        this.parseFailure = failure;
+        this.expression = expression;
+        try {
+            this.root = ExpressionParser.parseExpression(expression);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Expression cannot be parsed", e);
+        }
+    }
+
+    /** Parses again after deserialization, so a copy never runs without its tree. */
+    private Object readResolve() {
+        return new LocalExpressionStrategy(expression);
     }
 
     @Override
@@ -53,7 +62,7 @@ final class LocalExpressionStrategy implements FlippingStrategy {
 
     @Override
     public Map<String, String> getInitParams() {
-        return expression == null ? Map.of() : Map.of(ExpressionFlipStrategy.PARAM_EXPRESSION, expression);
+        return Map.of(ExpressionFlipStrategy.PARAM_EXPRESSION, expression);
     }
 
     @Override
@@ -61,9 +70,6 @@ final class LocalExpressionStrategy implements FlippingStrategy {
         if (context != null && context.containsKey(ExpressionFlipStrategy.PARAM_EXPRESSION)) {
             return ExpressionParser.parseExpression(context.getString(ExpressionFlipStrategy.PARAM_EXPRESSION))
                     .evalue(featureStates(store, context));
-        }
-        if (root == null) {
-            throw new IllegalStateException("Expression cannot be parsed", parseFailure);
         }
         return root.evalue(featureStates(store, context));
     }

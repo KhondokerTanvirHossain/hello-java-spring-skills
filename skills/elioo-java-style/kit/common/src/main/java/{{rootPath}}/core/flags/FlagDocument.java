@@ -11,7 +11,9 @@ import org.ff4j.core.Feature;
 import org.ff4j.core.FeatureStore;
 import org.ff4j.core.FlippingExecutionContext;
 import org.ff4j.core.FlippingStrategy;
+import org.ff4j.strategy.ServerFilterStrategy;
 import org.ff4j.strategy.el.ExpressionFlipStrategy;
+import org.ff4j.strategy.time.OfficeHourStrategy;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -35,14 +37,26 @@ import tools.jackson.databind.json.JsonMapper;
  *       an array of {@code PropertyApiBean}: {@code name}, {@code description}, {@code type},
  *       {@code value} (always a string) and {@code fixedValues}.</li>
  * </ul>
- * A strategy class this service does not have becomes a {@link MissingStrategy}: the feature
- * then answers its plain {@code enable} value, and {@link FlagEngine} logs the class once. ff4j's
- * expression strategy is read straight into {@link LocalExpressionStrategy}, never instantiated.
+ * Strategies, as {@link FlagEngine} then treats them:
+ * <ul>
+ *   <li>a class this service does not have becomes a {@link MissingStrategy}: the feature answers
+ *       its plain {@code enable} value (spec §5.2), and the engine logs the class once;</li>
+ *   <li>a class that is not a strategy, or refuses its parameters, becomes a
+ *       {@link FailedStrategy}: the feature is off (a flag only narrows), and the engine logs the
+ *       feature and class once;</li>
+ *   <li>ff4j's expression, server-filter and office-hour strategies are not instantiated here (they
+ *       keep shared static state or do I/O); they stay a {@link DeferredStrategy} until the engine
+ *       builds its own equivalent.</li>
+ * </ul>
  * Custom properties of a feature are not read: no evaluation uses them.
  */
 public record FlagDocument(Map<String, Feature> features, Map<String, String> properties) {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** ff4j strategies with shared static state or request-path I/O, rebuilt by the engine. */
+    static final Set<String> DEFERRED_TYPES = Set.of(ExpressionFlipStrategy.class.getName(),
+            ServerFilterStrategy.class.getName(), OfficeHourStrategy.class.getName());
 
     public FlagDocument {
         features = features == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(features));
@@ -54,10 +68,15 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
     }
 
     /**
-     * Reads ff4j-webapi 3.0.0 JSON (see the class comment for the endpoints).
+     * Reads ff4j-webapi 3.0.0 JSON (see the class comment for the endpoints). It fails loudly, so a
+     * refresh never swaps in a half-read or misread snapshot: anything but a JSON array (an HTML
+     * error page, an error object, {@code {}}) and any feature without a {@code uid} or property
+     * without a {@code name} throws. {@code []} is a valid, empty answer.
      *
      * @throws IllegalArgumentException when either document is not that JSON; the message names
-     *     the part that failed, never the content
+     *     the part that failed, never the content. Other runtime exceptions (a Jackson
+     *     {@code JacksonException}, for one) can escape too: callers treat any
+     *     {@code RuntimeException} as a failed fetch.
      */
     public static FlagDocument parse(String featuresJson, String propertiesJson) {
         Map<String, Feature> features = new LinkedHashMap<>();
@@ -117,12 +136,11 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
         Map<String, String> initParams = new HashMap<>();
         JsonNode params = node.get("initParams");
         if (params != null && params.isObject()) {
-            params.properties().forEach(param -> initParams.put(param.getKey(), param.getValue().asString()));
+            params.properties().forEach(param -> initParams.put(param.getKey(),
+                    param.getValue().isNull() ? null : param.getValue().asString()));
         }
-        if (ExpressionFlipStrategy.class.getName().equals(type)) {
-            // ff4j's own class would write its static maps here: the engine's equivalent never does
-            String expression = initParams.get(ExpressionFlipStrategy.PARAM_EXPRESSION);
-            return expression == null ? new MissingStrategy(type) : new LocalExpressionStrategy(expression);
+        if (DEFERRED_TYPES.contains(type)) {
+            return new DeferredStrategy(type, initParams);
         }
         Class<?> strategyClass;
         try {
@@ -131,14 +149,14 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
             return new MissingStrategy(type);
         }
         if (!FlippingStrategy.class.isAssignableFrom(strategyClass)) {
-            return new MissingStrategy(type);
+            return new FailedStrategy(type, "NotAFlippingStrategy");
         }
         try {
             FlippingStrategy strategy = (FlippingStrategy) strategyClass.getDeclaredConstructor().newInstance();
             strategy.init(uid, initParams);
             return strategy;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return new MissingStrategy(type);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return new FailedStrategy(type, e.getClass().getSimpleName());
         }
     }
 
@@ -147,17 +165,75 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
         return value == null || value.isNull() ? null : value.asString();
     }
 
-    /**
-     * Stands in for a strategy class that cannot run here (absent, not a strategy, or refusing its
-     * parameters): it never narrows, so the feature answers its {@code enable} value.
-     */
-    static final class MissingStrategy implements FlippingStrategy {
+    /** A strategy class this service does not have: never narrows, so the feature is its {@code enable}. */
+    static final class MissingStrategy extends Placeholder {
+
+        private static final long serialVersionUID = 1L;
+
+        MissingStrategy(String className) {
+            super(className);
+        }
+
+        @Override
+        public boolean evaluate(String featureName, FeatureStore store, FlippingExecutionContext context) {
+            return true;
+        }
+    }
+
+    /** A strategy that could not be configured (wrong type, bad parameters): the feature is off. */
+    static final class FailedStrategy extends Placeholder {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String error;
+
+        FailedStrategy(String className, String error) {
+            super(className);
+            this.error = error;
+        }
+
+        String error() {
+            return error;
+        }
+
+        @Override
+        public boolean evaluate(String featureName, FeatureStore store, FlippingExecutionContext context) {
+            return false;
+        }
+    }
+
+    /** One of ff4j's strategies the engine replaces with its own, kept as class name and parameters. */
+    static final class DeferredStrategy extends Placeholder {
+
+        private static final long serialVersionUID = 1L;
+
+        private final Map<String, String> initParams;
+
+        DeferredStrategy(String className, Map<String, String> initParams) {
+            super(className);
+            this.initParams = Collections.unmodifiableMap(new HashMap<>(initParams));
+        }
+
+        @Override
+        public Map<String, String> getInitParams() {
+            return initParams;
+        }
+
+        @Override
+        public boolean evaluate(String featureName, FeatureStore store, FlippingExecutionContext context) {
+            throw new IllegalStateException("Deferred strategy evaluated before FlagEngine built it");
+        }
+    }
+
+    /** A strategy that stands for a class name and never runs a rule of its own. */
+    abstract static sealed class Placeholder implements FlippingStrategy
+            permits MissingStrategy, FailedStrategy, DeferredStrategy {
 
         private static final long serialVersionUID = 1L;
 
         private final String className;
 
-        MissingStrategy(String className) {
+        Placeholder(String className) {
             this.className = className;
         }
 
@@ -167,17 +243,12 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
 
         @Override
         public void init(String featureName, Map<String, String> initParam) {
-            // nothing to configure: this strategy never runs a rule
+            // nothing to configure
         }
 
         @Override
         public Map<String, String> getInitParams() {
             return Map.of();
-        }
-
-        @Override
-        public boolean evaluate(String featureName, FeatureStore store, FlippingExecutionContext context) {
-            return true;
         }
     }
 }

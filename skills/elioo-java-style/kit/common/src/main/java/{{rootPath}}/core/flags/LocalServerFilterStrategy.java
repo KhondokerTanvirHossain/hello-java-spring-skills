@@ -31,8 +31,11 @@ final class LocalServerFilterStrategy implements FlippingStrategy {
     private final String localHostName;
 
     LocalServerFilterStrategy(String rawServerList, String localHostName) {
+        if (rawServerList == null) {
+            throw new IllegalArgumentException("Parameter 'grantedServers' is required for this FlippingStrategy");
+        }
         this.rawServerList = rawServerList;
-        this.grantedServers = rawServerList == null ? Set.of() : Set.copyOf(Arrays.asList(rawServerList.split(",")));
+        this.grantedServers = Set.copyOf(Arrays.asList(rawServerList.split(",")));
         this.localHostName = localHostName;
     }
 
@@ -43,7 +46,7 @@ final class LocalServerFilterStrategy implements FlippingStrategy {
 
     @Override
     public Map<String, String> getInitParams() {
-        return rawServerList == null ? Map.of() : Map.of(PARAM_SERVERLIST, rawServerList);
+        return Map.of(PARAM_SERVERLIST, rawServerList);
     }
 
     @Override

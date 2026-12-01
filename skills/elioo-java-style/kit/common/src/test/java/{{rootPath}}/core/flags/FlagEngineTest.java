@@ -1,6 +1,7 @@
 package {{root}}.core.flags;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -12,8 +13,11 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,11 +39,14 @@ import org.ff4j.strategy.PonderationStrategy;
 import org.ff4j.strategy.ServerFilterStrategy;
 import org.ff4j.strategy.WhiteListStrategy;
 import org.ff4j.strategy.el.ExpressionFlipStrategy;
+import org.ff4j.strategy.time.OfficeHourStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import {{root}}.core.security.Caller;
@@ -342,6 +349,219 @@ class FlagEngineTest {
     }
 
     @Nested
+    @DisplayName("parse() fails loudly")
+    class ParseContract {
+
+        @Test
+        @DisplayName("an HTML error page instead of JSON throws")
+        void htmlPageThrows() {
+            assertThatThrownBy(() -> FlagDocument.parse("<html><body>502 Bad Gateway</body></html>", "[]"))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("Bad Gateway");
+        }
+
+        @Test
+        @DisplayName("an object instead of an array ({} or an error envelope) throws")
+        void objectThrows() {
+            assertThatThrownBy(() -> FlagDocument.parse("{}", "[]")).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> FlagDocument.parse("[]", "{\"error\":{\"code\":\"UNAUTHORIZED\"}}"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        @DisplayName("a feature without a uid, or a property without a name, throws")
+        void entryWithoutIdThrows() {
+            assertThatThrownBy(() -> FlagDocument.parse("[{}]", "[]")).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> FlagDocument.parse("[]", "[{}]")).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        @DisplayName("empty arrays are a valid, empty document")
+        void emptyArraysAreEmpty() {
+            FlagDocument document = FlagDocument.parse("[]", "[]");
+
+            assertThat(document.features()).isEmpty();
+            assertThat(document.properties()).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("strategies that cannot be configured")
+    class FailClosed {
+
+        private static final String BROKEN = """
+                [ {"uid":"no-list","enable":true,
+                   "flippingStrategy":{"type":"org.ff4j.strategy.WhiteListStrategy","initParams":{}}},
+                  {"uid":"not-a-strategy","enable":true,
+                   "flippingStrategy":{"type":"java.lang.String","initParams":{}}},
+                  {"uid":"no-expression","enable":true,
+                   "flippingStrategy":{"type":"org.ff4j.strategy.el.ExpressionFlipStrategy","initParams":{}}},
+                  {"uid":"no-servers","enable":true,
+                   "flippingStrategy":{"type":"org.ff4j.strategy.ServerFilterStrategy","initParams":{}}},
+                  {"uid":"bad-holiday","enable":true,
+                   "flippingStrategy":{"type":"org.ff4j.strategy.time.OfficeHourStrategy",
+                                       "initParams":{"publicHolidays":"20152-01-xx01,2015-05-01"}}} ]
+                """;
+
+        @Test
+        @DisplayName("make the feature off, with one WARN per feature naming it and the class, never the parameters")
+        void initFailureTurnsFeatureOff() {
+            engine.replace(FlagDocument.parse(BROKEN, "[]"));
+            engine.replace(FlagDocument.parse(BROKEN, "[]"));
+
+            for (String uid : List.of("no-list", "not-a-strategy", "no-expression", "no-servers", "bad-holiday")) {
+                assertThat(engine.isOn(uid, U1)).as(uid).contains(false);
+            }
+            assertThat(warnings()).hasSize(5).allSatisfy(event -> assertThat(event.getFormattedMessage())
+                    .startsWith("Flag strategy not configurable, the feature is off: feature=")
+                    .doesNotContain("20152"));
+            assertThat(warnings()).anySatisfy(event -> assertThat(event.getFormattedMessage())
+                    .contains("feature=no-list").contains("strategy=org.ff4j.strategy.WhiteListStrategy"));
+        }
+    }
+
+    @Nested
+    @DisplayName("office hours")
+    class OfficeHours {
+
+        private static final ZoneId DHAKA = ZoneId.of("Asia/Dhaka");
+
+        /** ff4j 3.0.0's test-strategy-officehour.xml. */
+        private static final Map<String, String> FF4J_OFFICE = Map.of(
+                "monday", "08:00-12:00,13:30-18:00", "tuesday", "08:00-12:00,13:30-18:00",
+                "wednesday", "08:00-12:00,13:30-18:00", "thursday", "08:00-12:00,13:30-18:00",
+                "friday", "08:00-12:00,13:30-18:00", "saturday", "10:00-19:00", "sunday", "",
+                "publicHolidays", "2015-01-01,2015-05-01,2015-12-25",
+                "specialOpenings", "[08:00-12:00]@2015-01-01;[08:00-12:00]@2015-01-02");
+
+        private static FlagDocument office(String uid, Map<String, String> params) {
+            return doc(new Feature(uid, true, null, null, null,
+                    new FlagDocument.DeferredStrategy(OfficeHourStrategy.class.getName(), params)));
+        }
+
+        private static Optional<Boolean> at(Instant instant, ZoneId zone, Map<String, String> params) {
+            FlagEngine local = new FlagEngine(Clock.fixed(instant, zone));
+            local.replace(office("first", params));
+            return local.isOn("first", U1);
+        }
+
+        @ParameterizedTest(name = "{0} -> {1}")
+        @CsvSource({
+            // mondays, saturday, sunday, a public holiday (ff4j's OfficeHourStrategyTest)
+            "2015-03-09T05:00, false", "2015-03-09T09:00, true", "2015-03-09T13:00, false",
+            "2015-03-09T17:00, true", "2015-03-09T20:00, false",
+            "2015-03-14T05:00, false", "2015-03-14T11:00, true", "2015-03-14T20:00, false",
+            "2015-03-15T05:00, false", "2015-03-15T09:00, false", "2015-03-15T13:00, false", "2015-03-15T17:00, false",
+            "2015-12-25T05:00, false", "2015-12-25T09:00, false", "2015-12-25T13:00, false", "2015-12-25T17:00, false",
+            // special openings win over a holiday and over the week
+            "2015-01-01T05:00, false", "2015-01-01T11:00, true", "2015-01-01T14:00, false",
+            "2015-01-02T05:00, false", "2015-01-02T11:00, true", "2015-01-02T14:00, false"
+        })
+        @DisplayName("keep ff4j's semantics (ff4j's own OfficeHourStrategyTest cases), in the clock's zone")
+        void officeHoursFollowFf4jSemantics(LocalDateTime local, boolean open) {
+            assertThat(at(local.atZone(DHAKA).toInstant(), DHAKA, FF4J_OFFICE)).contains(open);
+        }
+
+        @Test
+        @DisplayName("read hours, day and date in the clock's zone, never the JVM's")
+        void officeHoursUseTheClockZone() {
+            Instant mondayThreeUtc = Instant.parse("2015-03-09T03:00:00Z");   // 09:00 in Dhaka
+            Map<String, String> mornings = Map.of("monday", "08:00-12:00");
+            assertThat(at(mondayThreeUtc, DHAKA, mornings)).contains(true);
+            assertThat(at(mondayThreeUtc, ZoneOffset.UTC, mornings)).contains(false);
+
+            Instant mondayEightPmUtc = Instant.parse("2015-03-09T20:00:00Z");   // Tuesday 05:00 in Tokyo
+            Map<String, String> allDayButHoliday = Map.of("monday", "00:00-23:59", "tuesday", "00:00-23:59",
+                    "publicHolidays", "2015-03-10");
+            assertThat(at(mondayEightPmUtc, ZoneOffset.UTC, allDayButHoliday)).contains(true);
+            assertThat(at(mondayEightPmUtc, ZoneId.of("Asia/Tokyo"), allDayButHoliday)).contains(false);
+        }
+
+        @Test
+        @DisplayName("swap bounds given in the wrong order, as ff4j's HourInterval does")
+        void reversedBoundsAreSwapped() {
+            assertThat(at(LocalDateTime.parse("2015-03-09T13:00").atZone(DHAKA).toInstant(), DHAKA,
+                    Map.of("monday", "18:00-12:00"))).contains(true);
+        }
+
+        @ParameterizedTest(name = "{0}={1}")
+        @CsvSource(delimiter = '|', value = {
+            "publicHolidays|20152-01-xx01,2015-05-01,2015-12-25",
+            "specialOpenings|[08:00-12:00]@2015@-01-01;[08:00-12:00]@2015-01-02",
+            "specialOpenings|[08:00-12:00]@2ss015-01-01;[08:00-12:00]@2015-01-02",
+            "monday|ksqjhdsqkjhdlh"
+        })
+        @DisplayName("parameters ff4j refuses make the feature off, even inside open hours (ff4j's own invalid cases)")
+        void invalidParametersTurnOff(String name, String value) {
+            Map<String, String> params = new HashMap<>(Map.of("monday", "00:00-23:59"));
+            params.put(name, value);
+
+            assertThat(at(Instant.parse("2015-03-09T03:00:00Z"), DHAKA, Map.of("monday", "00:00-23:59")))
+                    .contains(true);
+            assertThat(at(Instant.parse("2015-03-09T03:00:00Z"), DHAKA, params)).contains(false);
+            assertThat(warnings()).singleElement().satisfies(event -> assertThat(event.getFormattedMessage())
+                    .contains("feature=first").contains("strategy=" + OfficeHourStrategy.class.getName()));
+        }
+
+        @Test
+        @DisplayName("two office-hour features checked by many threads during replaces always answer right")
+        void officeHoursAreThreadSafe() throws Exception {
+            // Given: Monday 10:00 in Dhaka; ff4j's own instances, swapped for the engine's at replace
+            FlagEngine local = new FlagEngine(Clock.fixed(Instant.parse("2015-03-09T04:00:00Z"), DHAKA));
+            FlagDocument first = twoOffices();
+            FlagDocument second = twoOffices();
+            local.replace(first);
+            AtomicInteger wrong = new AtomicInteger();
+            ExecutorService pool = Executors.newFixedThreadPool(9);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                List<Future<?>> running = new ArrayList<>();
+                for (int t = 0; t < 8; t++) {
+                    running.add(pool.submit(() -> {
+                        start.await();
+                        for (int i = 0; i < 2_000; i++) {
+                            if (!local.isOn("open", U1).equals(Optional.of(true))
+                                    || !local.isOn("closed", U1).equals(Optional.of(false))) {
+                                wrong.incrementAndGet();
+                            }
+                        }
+                        return null;
+                    }));
+                }
+                running.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 200; i++) {
+                        local.replace(i % 2 == 0 ? second : first);
+                    }
+                    return null;
+                }));
+
+                // When
+                start.countDown();
+                for (Future<?> task : running) {
+                    task.get(30, TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+
+            // Then
+            assertThat(wrong).hasValue(0);
+        }
+
+        private static FlagDocument twoOffices() {
+            return doc(new Feature("open", true, null, null, null, ff4jOffice("open", "08:00-12:00")),
+                    new Feature("closed", true, null, null, null, ff4jOffice("closed", "13:00-14:00")));
+        }
+
+        private static OfficeHourStrategy ff4jOffice(String uid, String monday) {
+            OfficeHourStrategy strategy = new OfficeHourStrategy();
+            strategy.init(uid, Map.of("monday", monday, "publicHolidays", "2015-12-25",
+                    "specialOpenings", "[08:00-09:00]@2015-12-24"));
+            return strategy;
+        }
+    }
+
+    @Nested
     @DisplayName("permissions")
     class Permissions {
 
@@ -454,7 +674,11 @@ class FlagEngineTest {
         }
     }
 
-    /** Networking unavailable: every connection java.net would open asks here first, and fails. */
+    /**
+     * Networking unavailable: every connection java.net would open asks here first, and fails. It
+     * replaces the JVM-wide default {@link ProxySelector} for the test's duration, so it is only sound
+     * while tests run one at a time (the kit runs JUnit sequentially).
+     */
     private static final class RefusingProxySelector extends ProxySelector {
 
         private final AtomicInteger attempts = new AtomicInteger();
