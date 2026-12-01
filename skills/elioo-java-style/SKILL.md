@@ -46,41 +46,44 @@ your first reply asks this question and does nothing else. Never pick silently, 
 reactive, never scaffold first and ask later.
 
 > Which stack should this service use?
-> - **reactive**: Spring WebFlux, R2DBC, `WebClient`; every layer returns `Mono`/`Flux`. Lowest CPU and memory with thousands of slow calls in flight.
+> - **reactive**: Spring WebFlux, R2DBC, `WebClient`; every layer returns `Mono`/`Flux`. Lowest memory with thousands of slow calls in flight.
 > - **servlet**: Spring MVC on virtual threads, Spring Data JDBC + `JdbcClient`, `RestClient`; plain blocking code. As fast or faster on database reads in the benchmark.
-> - Evidence: `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` in the skill's repository (`../../` from this file).
+> - Evidence: `<skill repo>/docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md`
 
-Only a stack the request names outright is an answer ("reactive", "WebFlux", "servlet", "MVC on
-virtual threads"); say which one you took. A library in the request is not. With the answer, the
-first file you write is the line `elioo stack: <stack>` in the root `CLAUDE.md` (create it if
-missing); then copy `kit/common/` and `kit/<stack>/`.
+Give the evidence path absolute: `<skill repo>` is two folders above this file's real path
+(`realpath` on `SKILL.md`; the skill is usually a symlink). Only a stack the request names outright
+is an answer ("reactive", "WebFlux", "servlet", "MVC on virtual threads"); say which one you took.
+A library in the request is not. With the answer, the first file you write is the line
+`elioo stack: <stack>` in the root `CLAUDE.md` (create it if missing); then copy `kit/common/` and
+`kit/<stack>/`.
 
 **An existing repo** is detected from its build; the first row that matches wins:
 
 | The build has | Apply |
 |---|---|
 | a root `CLAUDE.md` line `elioo stack: …` | that stack |
-| WebFlux (`spring-boot-starter-webflux`) and R2DBC | reactive |
-| Spring MVC (`spring-boot-starter-webmvc`/`-web`) and Spring Data JDBC or plain JDBC, no JPA | servlet |
-| Spring MVC with JPA (`spring-boot-starter-data-jpa`, `jakarta.persistence`) | the stack guard |
-| WebFlux and MVC together, or R2DBC and JDBC together | the stack guard |
+| WebFlux (`spring-boot-starter-webflux`) and R2DBC, without MVC, JDBC data access or JPA | reactive |
+| Spring MVC (`spring-boot-starter-webmvc`/`-web`, `spring-webmvc`) and Spring Data JDBC or plain JDBC, without WebFlux, R2DBC or JPA | servlet |
+| JPA (`spring-boot-starter-data-jpa`, `jakarta.persistence`) on either web stack | the stack guard |
+| anything else: WebFlux and MVC together, R2DBC and JDBC data access together, or no row above | the stack guard |
 
-Boot 3, or no Spring Security: the version and security guard applies too, whatever the row.
-Detection does not edit `CLAUDE.md`; say in the reply which stack you applied and why.
+The JDBC driver Liquibase runs over is not JDBC data access. Boot 3, or no Spring Security: the
+version and security guard applies too, whatever the row. Detection does not edit `CLAUDE.md`;
+say in the reply which stack you applied and why.
 
 ## Stack guard
 
 The two stacks never mix: never add `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit to a servlet
-repo, and never add blocking JDBC or `RestClient` calls to a reactive repo. An MVC repo with JPA, or
-a mixed build, is on neither stack (decided: D19):
-- apply only the sections that do not depend on the stack: §0, the naming and layout of §4 and §5,
-  §7 logging, §8 errors, §10 migrations, §11 tests, §12 build, and only their untagged rules;
-- write blocking code in the repo's own style, **in the repo's own packages and classes**: add the
-  endpoint to the existing controller (or a new class beside it), read through the existing JPA
-  repository (in a mixed build: as the code beside it does). Do not move, rename or restructure
-  existing files into the guide's hexagonal layout, and do not add app-wide pieces (an exception
-  handler, filters, the kit's `core/`) that change how existing endpoints behave;
-- never add `Mono`, `Flux`, WebFlux, R2DBC or either kit to it;
+repo, and never add blocking JDBC or `RestClient` calls to a reactive repo. A repo with JPA, a mixed
+build, or one no row matches is on neither stack (decided: D19):
+- apply only the sections that do not depend on the stack (§0, the naming and layout of §4 and §5,
+  §7 logging, §8 errors, §10 migrations, §11 tests, §12 build): their shared parts and untagged rules only;
+- write code in the style of the code it sits beside (blocking in an MVC + JPA repo), **in the
+  repo's own packages and classes**: add the endpoint to the existing controller (or a new class
+  beside it), read through the existing repository. Do not move, rename or restructure existing
+  files into the guide's hexagonal layout, and do not add app-wide pieces (an exception handler,
+  filters, the kit's `core/`) that change how existing endpoints behave;
+- add no stack dependency or kit the build does not already have;
 - report what the guide would change beyond the task (layout, envelope, security) as findings;
 - say in the reply that the stack guard applied, and which sections you followed.
 
@@ -93,8 +96,7 @@ taking anything from `kit/` or a template that needs `Caller`:
   own Boot 3 APIs and its own identity mechanism (the header or principal it already uses).
 - Never add a security chain, a `Caller` resolver, an exception handler or a filter as a side
   effect of a slice: on a service without security that turns every existing endpoint into a 401.
-- Report what the guide would add (security, the envelope, the kit's checks) as findings, and say
-  in the reply that this guard applied.
+- Report what the guide would add (security, the envelope, the kit's checks) as findings; say this guard applied.
 
 ## Reading the guide
 
@@ -113,10 +115,7 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 | 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` (only for a new project) |
 | 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection) | `templates/common/` + `templates/<stack>/` |
 | 3. Change existing code | §0 and only the sections the change touches | |
-| 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report, don't edit |
-
-For a review, report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`),
-the file and line, and the fix. Change nothing unless asked.
+| 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`), the file and line, and the fix; change nothing unless asked |
 
 ## Order of work for a slice (TDD)
 
@@ -178,13 +177,12 @@ test that fails on the defect first, then the fix, then a line under "Fixed defe
 ## Kit
 
 An existing repo keeps its own `core/`. One with no `core/` gets only the kit pieces the new code
-needs, from `kit/common/` and its stack's folder, copied in and listed in your reply, and only on
-Spring Boot 4 with Spring Security already in place (see the version and security guard); otherwise
-none. Copy all of `kit/common/` and `kit/<stack>/` only when creating a new project, replacing
-`{{root}}`, `{{rootPath}}`, `{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`; never
-over an existing repo's build or `core/`. Both stacks are proven by `scripts/build-sample.sh --stack
-reactive|servlet` in the skill's repo (Spring Boot 4.1.3, Gradle 9.9.2, Java 25); still run
-`./gradlew build` before calling anything done.
+needs (from `kit/common/` and its stack's folder), listed in your reply, and only on Spring Boot 4
+with Spring Security in place (see the version and security guard); otherwise none. Copy all of
+`kit/common/` and `kit/<stack>/` only for a new project, replacing `{{root}}`, `{{rootPath}}`,
+`{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`; never over an existing build or
+`core/`. Both stacks are proven by `scripts/build-sample.sh --stack reactive|servlet` in the skill's
+repo (Spring Boot 4.1.3, Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 
 ## Never (untagged lines hold on both stacks)
 
@@ -192,9 +190,9 @@ reactive|servlet` in the skill's repo (Spring Boot 4.1.3, Gradle 9.9.2, Java 25)
   `elioo.*` properties), unless the repo already has its own root.
 - Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a
   hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
-- Never two stacks in one repository, and never a new service's stack picked without asking.
+- Never two stacks in one repository, and never a new service's stack picked silently.
 - Never claim a build passed without running it.
 - `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC
   or `RestClient` calls in a reactive repo.
-- `[servlet]` Never `Mono` or `Flux` outside `core.config`, WebFlux, R2DBC or the reactive kit; never
-  JPA, a functional router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default.
+- `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
+  router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default.

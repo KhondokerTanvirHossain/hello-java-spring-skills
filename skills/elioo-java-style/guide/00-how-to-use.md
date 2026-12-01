@@ -67,8 +67,8 @@ has the question and the detection table). Mixing stacks in one repository is no
 Why there are two, and what each costs: the benchmark in
 `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` in the skill's repository. In
 short: JDBC on virtual threads was never worse than R2DBC on database reads at the same pool size;
-the two tied on API calls at normal load; reactive kept lower CPU and memory with thousands of calls
-in flight; and the HTTP client and the pool sizes moved the numbers more than the concurrency model
+the two tied on API calls at normal load; reactive kept lower memory with thousands of calls in
+flight; and the HTTP client and the pool sizes moved the numbers more than the concurrency model
 did.
 
 A section whose content differs per stack keeps its shared part first, then a `### Reactive` and

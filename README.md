@@ -19,8 +19,8 @@ code the way Tanvir does, and change that way only through proposals he accepts.
 A repository (a single service or a whole multi-module platform) has one stack, recorded in its
 root `CLAUDE.md` as `elioo stack: reactive` or `elioo stack: servlet`. For a new service the skill
 asks which stack before it writes anything; an existing repo's stack is read from that line or
-detected from its build (an MVC repo with JPA stays under the stack guard). Why two: the benchmark
-in [docs/evidence/2026-11-30-reactive-vs-virtual-threads/](docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md).
+detected from its build (a repo with JPA, or a mixed build, stays under the stack guard). Why
+two: the benchmark in [docs/evidence/2026-11-30-reactive-vs-virtual-threads/](docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md).
 
 ## Layout
 
