@@ -279,6 +279,9 @@ src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
+src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
+src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/resources/archunit.properties
 .github/workflows/ci-cd.yml
 Dockerfile'
@@ -302,7 +305,6 @@ src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
@@ -311,7 +313,6 @@ config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 docker-compose.yml'
 
 # A stack type in common/ means a file that one stack cannot compile.

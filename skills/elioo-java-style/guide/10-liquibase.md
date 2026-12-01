@@ -92,7 +92,7 @@ COMMENT ON COLUMN health_record.vital_sign.value           IS 'Primary value; sy
 Postgres container, in three ways: it applies cleanly and creates the schema; a second run is a
 no-op; and a full rollback (every changeset's `--rollback`, newest first) leaves no schema, after
 which the changelog applies again. Kit:
-`kit/reactive/src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java`.
+`kit/common/src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java`.
 
 Templates: `templates/common/resources/db/changelog/create-{{table-kebab}}-table.sql`,
 `templates/common/resources/db/changelog/master-include.yaml`.
