@@ -11,25 +11,29 @@ builds the kit alone, as a new project on day one. A failure there is a kit bug 
 
 ## What goes where
 
+The kit is split in folders a new project gets two of: `common/` (what compiles against
+neither stack) and its stack's folder (`reactive/` or `servlet/`). Both land in the same paths; a
+file is in one folder only.
+
 | Kit file | Copy to | Guide |
 |---|---|---|
-| `gradle/settings.gradle` | `settings.gradle` | §1 |
-| `gradle/build.gradle` | `build.gradle` (root) | §2 |
-| `gradle/service.build.gradle` | `services/<service>/build.gradle` (single module: merge into the root build) | §2 |
-| `gradle/libs.versions.toml` | `gradle/libs.versions.toml` | §2 |
-| `gradle/integration-test-suite.gradle` | `gradle/integration-test-suite.gradle` (applied by the service build) | §2, §11 |
-| `gradle/spotless.gradle` | `gradle/spotless.gradle` (applied by the root build) | §12 |
-| `gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
-| `config/checkstyle/checkstyle.xml`, `config/checkstyle/domain-checkstyle.xml` | `config/checkstyle/` (the second is the `checkstyleDomain` task's) | §5, §12 |
-| `src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
-| `src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
-| `src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
-| `src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §7, §8, §9 |
-| `src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
-| `src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
-| `src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
-| `src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests) | §6, §10, §11 |
-| `.github/workflows/ci-cd.yml`, `Dockerfile`, `docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
+| `common/gradle/settings.gradle` | `settings.gradle` | §1 |
+| `common/gradle/build.gradle` | `build.gradle` (root) | §2 |
+| `reactive/gradle/service.build.gradle`, `servlet/gradle/service.build.gradle` | `services/<service>/build.gradle` (single module: merge into the root build) | §2 |
+| `common/gradle/libs.versions.toml` | `gradle/libs.versions.toml` | §2 |
+| `reactive/gradle/integration-test-suite.gradle`, `servlet/gradle/integration-test-suite.gradle` | `gradle/integration-test-suite.gradle` (applied by the service build) | §2, §11 |
+| `common/gradle/spotless.gradle` | `gradle/spotless.gradle` (applied by the root build) | §12 |
+| `common/gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
+| `reactive/config/checkstyle/checkstyle.xml`, `servlet/config/checkstyle/checkstyle.xml`, `common/config/checkstyle/domain-checkstyle.xml` | `config/checkstyle/` (`domain-checkstyle.xml` is the `checkstyleDomain` task's) | §5, §12 |
+| `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
+| `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
+| `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
+| `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9 |
+| `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
+| `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
+| `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
+| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
+| `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
 second service needs it, the package moves into `shared/` as it is.
@@ -43,6 +47,7 @@ Same as `templates/README.md`, plus:
 | `{{platform}}` | Root project name of a multi-module repo | `elioo-platform` |
 | `{{Application}}` | The `@SpringBootApplication` class | `MedsApplication` |
 | `{{date}}` | The day the project starts, in the schema changeset's id | `2026-11-21` |
+| `{{role}}` | In `application.properties`: every role segment the service's routes use, comma-separated (`elioo.security.roles`, GUIDE §6) | `patient,doctor` |
 
 `{{root}}` also appears inside `checkstyle.xml` (the inline fully-qualified type rule, with
 dots escaped as `\.`) and `ArchitectureTest.java`.
@@ -54,6 +59,15 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `findLiveById` replaces the id lookup.
 - `update(id, fields)` resolves every key through the entity mapping and updates live rows
   only; the filter-based mass update is gone (P10).
+- On the servlet stack the same base layer runs on Spring Data JDBC: reads through
+  `JdbcAggregateTemplate` with the same live-row `Criteria`, `update(id, fields)` as one
+  `UPDATE` built with `JdbcClient` from the entity mapping, and every sort property checked
+  against the mapping (Spring Data JDBC writes an unmapped one into `ORDER BY` unquoted,
+  behind a character check only).
+- On the servlet stack, `core/config/HttpClientConfig` gives every outbound adapter one
+  `RestClient.Builder` on Reactor Netty with a named pool sized by `elioo.http-client.*`, and
+  `PoolSettingsCheck` refuses to start when that pool or the database pool is not set on purpose
+  (§9 pool rule).
 - `IWebFilter` logs header names, never values (P1). `GlobalExceptionHandler` logs status,
   code and path, never the message or stack (P2, P9); only the last-resort handler for an
   exception nothing caught logs the stack trace.

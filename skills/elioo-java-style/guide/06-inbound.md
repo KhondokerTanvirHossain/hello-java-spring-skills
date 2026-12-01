@@ -23,13 +23,16 @@
 - `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
   strings).
 - The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
-  lists) and returned as `Mono<ResponseEntity<ApiResponse<T>>>` (§8).
+  lists) and returned as `ResponseEntity<ApiResponse<T>>` (§8): inside a `Mono` on the reactive
+  stack, plain on the servlet stack.
 - `@Tag` on the class, `@Operation` on every method, `@Parameter` on headers, `@Schema` on
   DTO record components.
 - Class Javadoc lists the endpoints and says the caller is the verified token's subject.
 - Log: entry at DEBUG, outcome at DEBUG, failure at DEBUG with `ErrorCodes.of(e)`. The
   request filter already logs every request at INFO (§7).
 - No business rule, no repository, no entity.
+
+On the reactive stack (the servlet controller is under `### Servlet` below):
 
 ```java
 @RestController
@@ -78,7 +81,7 @@ public class VitalSignController {
 }
 ```
 
-Template: `templates/main/adapter/in/controller/{{Feature}}Controller.java`.
+Template: `templates/<stack>/main/adapter/in/controller/{{Feature}}Controller.java`.
 
 ### Security
 
@@ -145,7 +148,7 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Activity | How | Needs a server? |
 |---|---|---|
 | Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
-| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Controller tests | a mock JWT on the request, no issuer; how, per stack: `### Reactive`, `### Servlet` below | no |
 | Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
 | Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
 | Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
@@ -156,7 +159,7 @@ curl -s -X POST localhost:8090/default/token \
   | jq -r .access_token      # role= puts "roles": ["PATIENT"] in the token (the compose file's JSON_CONFIG)
 ```
 
-Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
+Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
 `TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
 `RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
@@ -184,8 +187,129 @@ controller:
 - API docs go in `@RouterOperations` on the router bean.
 - Identity, logging and envelope rules are the same as for a controller.
 
-Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
-`templates/functional/adapter/in/handler/{{Feature}}Handler.java`.
+Templates: `templates/reactive/functional/adapter/in/router/{{Feature}}Router.java`,
+`templates/reactive/functional/adapter/in/handler/{{Feature}}Handler.java`.
+
+### Reactive
+
+`SecurityConfig` builds a `SecurityWebFilterChain` on `ServerHttpSecurity`. A functional handler
+takes its caller from `CallerArgumentResolver.from(request)`. `TokenRevocationCheck.isRevoked`
+returns `Mono<Boolean>`.
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+
+Kit: `kit/reactive/src/main/java/{{rootPath}}/core/security/`.
+
+### Servlet
+
+`SecurityConfig` is a `SecurityFilterChain` bean on `HttpSecurity`, with the same three modes, the
+same open paths and the same route rule: one matcher per configured role, `public` open, and
+everything else denied.
+
+```java
+http.authorizeHttpRequests(requests -> {
+    requests.requestMatchers(OPEN_PATHS).permitAll();
+    requests.requestMatchers(rolePath(SecurityProperties.PUBLIC_SEGMENT)).permitAll();   // /api/*/*/public/**
+    for (String role : properties.roles()) {
+        requests.requestMatchers(rolePath(role)).hasRole(SecurityProperties.authorityOf(role));   // /api/*/*/doctor/** needs DOCTOR
+    }
+    // Deny by default: a route whose role segment is no configured role is refused.
+    requests.anyRequest().denyAll();
+});
+```
+
+`standard` and `strict` refuse to start without an audience, and `strict` without a
+`TokenRevocationCheck` bean, as on the reactive stack. A refusal answers the same status and code
+as there. Where the servlet chain differs:
+
+- **Stateless.** `SessionCreationPolicy.STATELESS`: no session and no saved request; every request
+  authenticates itself.
+- **Its own filters are not beans.** `CallerContextFilter` (§7) is added right after the
+  authentication filter (`BearerTokenAuthenticationFilter`, or trust-gateway's
+  `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and strict mode's revocation
+  check right after it, so the refusals' log lines carry `userId` too. As beans, the servlet
+  container would run them a second time, outside the chain.
+- **An anonymous caller is no caller.** The servlet chain marks a request without a token as
+  anonymous, and Spring counts that as authenticated. `CallerArgumentResolver`, a
+  `HandlerMethodArgumentResolver` that reads `SecurityContextHolder` (registered by
+  `CallerWebConfig`), answers it 401 `AUTH_REQUIRED`, never a `Caller` named `anonymousUser`.
+- **The issuer unreachable is still 503.** Spring's servlet resource server rethrows an
+  `AuthenticationServiceException` (keys that cannot be fetched), and Boot's issuer-uri decoder
+  wraps a failed issuer lookup in an exception nothing translates; either would leave the chain as
+  a 500. `SecurityConfig` answers both 503 `DOWNSTREAM_UNAVAILABLE`.
+- **Nothing reaches `/error`.** Every refusal is written where it happens, and `/error`, like
+  every unlisted path, is denied (fail closed): a forward there would turn any status into 401 or
+  403. Spring's firewall refuses a path that is not normalised (a `;` parameter, a `//`) before
+  the chain runs; its default handler forwards to `/error`. The kit's `RequestRejectedHandler`
+  bean answers 400 `HTTP_400` in the envelope instead, as on the reactive stack, and its log line
+  names no path.
+- **Revocation is blocking.** `TokenRevocationCheck.isRevoked(Jwt)` returns `boolean`; a failure
+  is thrown, logged once with its stack trace, and answered 503.
+- **Controllers only.** `RouteRoleCheck` reads the `RequestMappingHandlerMapping` patterns,
+  class-level prefixes included. The servlet stack has no functional router, and `RouteRoleCheck`
+  refuses to start a service that declares one (a `RouterFunction` bean puts its routes in a
+  `RouterFunctionMapping`, which the check cannot read): `A functional router is registered: …
+  (GUIDE §6: no functional router on the servlet stack)`.
+- `SecurityErrorWriter` writes the envelope to the `HttpServletResponse`; the last-resort handler
+  for filter errors (§8) writes through it too.
+
+A controller, with plain return types: the request runs on its own virtual thread, and a failure
+is thrown to `GlobalExceptionHandler`. A list takes Spring Data's `Pageable` (`page`, `size`,
+`sort` from the query; `@PageableDefault` for the defaults) and answers one page with
+`PaginationMeta.of(page, size, total)`; a sort property the record does not map is 400
+`FIELD_INVALID` (§9). The DEBUG lines are the same as on the reactive stack (§7).
+
+```java
+@PostMapping
+public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
+        @Parameter(hidden = true) Caller caller,
+        @Valid @RequestBody RecordVitalSignRequestDto request) {
+
+    log.debug("POST /patient/vitals");
+
+    try {
+        ResponseEntity<ApiResponse<VitalSignResponseDto>> response = ResponseEntity
+            .status(HttpStatus.CREATED)
+            .body(ApiResponse.created(useCase.recordOwn(caller, request), "Vital sign recorded successfully"));
+        log.debug("POST /patient/vitals done: status={}", response.getStatusCode());
+        return response;
+    } catch (RuntimeException e) {
+        log.debug("POST /patient/vitals failed: error={}", ErrorCodes.of(e));
+        throw e;
+    }
+}
+
+@GetMapping
+public ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> listOwn(
+        @Parameter(hidden = true) Caller caller,
+        @RequestParam("type") VitalType type,
+        @PageableDefault(size = 20, sort = "measuredAt", direction = Sort.Direction.DESC) Pageable pageable) {
+
+    log.debug("GET /patient/vitals");
+
+    try {
+        Page<VitalSignResponseDto> page = useCase.listOwn(caller, type, pageable);
+        ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> response = ResponseEntity.ok(
+            ApiResponse.ok(page.getContent(), "Vital signs retrieved successfully",
+                PaginationMeta.of(page.getNumber(), page.getSize(), page.getTotalElements())));
+        log.debug("GET /patient/vitals done: status={}", response.getStatusCode());
+        return response;
+    } catch (RuntimeException e) {
+        log.debug("GET /patient/vitals failed: error={}", ErrorCodes.of(e));
+        throw e;
+    }
+}
+```
+
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Controller tests | `@WebMvcTest` + `MockMvcTester`, the request built with the `jwt()` post-processor: `mvc.get().uri(…).with(jwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`). `@WebMvcTest` does not load the kit's security chain: the test imports it, `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (§11) | no |
+
+Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `WhoAmIRoute` a
+`@RestController`, and `CallerArgumentResolverTest` (the anonymous caller).
 
 ### Rules
 
@@ -202,4 +326,6 @@ Templates: `templates/functional/adapter/in/router/{{Feature}}Router.java`,
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
-- **Convention** Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+- **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
+- **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
+- **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.

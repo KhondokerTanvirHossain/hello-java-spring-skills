@@ -88,7 +88,7 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(21)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
@@ -143,6 +143,17 @@ check_guide() {
     else
       badges=$(printf '%s\n' "$rules" | grep -cE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*')
       [ "$badges" -ge 1 ] || fail guide "§$n: '### Rules' has no badge line"
+      # A rule that names a stack type carries a [reactive] or [servlet] tag after its badge.
+      local rl tag
+      while IFS= read -r rl; do
+        printf '%s\n' "$rl" | grep -qE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*' || continue
+        tag=$(printf '%s\n' "$rl" | sed -nE 's/^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\* \[([^]]*)\].*/\2/p')
+        if [ -n "$tag" ]; then
+          [ "$tag" = reactive ] || [ "$tag" = servlet ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
+        elif printf '%s\n' "$rl" | grep -qE 'Mono|Flux|R2dbc|R2DBC|WebFlux|WebClient|ServerHttpSecurity|StepVerifier|WebTestClient|reactive chain|JdbcClient|JdbcAggregateTemplate|RestClient|HikariCP|MockMvc|virtual thread'; then
+          fail guide "§$n rule names a stack type but has no [reactive]/[servlet] tag: ${rl:0:60}"
+        fi
+      done <<< "$rules"
     fi
     IFS='|' read -r -a phrases <<< "$(guide_phrases "$n")"
     for phrase in "${phrases[@]}"; do
@@ -152,12 +163,27 @@ check_guide() {
   guide_section "$f" 13 | grep -q '^12\. ' || fail guide "§13: the 12 numbered steps are missing (no '12. ' line)"
   # The §2 code blocks are the kit's build files, verbatim: a sample that drifts from the kit
   # teaches a build that is not the one proven by build-sample.sh.
-  for pair in 'Root build file|gradle/build.gradle' 'Service build file|gradle/service.build.gradle' \
-              'Version catalog|gradle/libs.versions.toml' 'The integrationTest suite|gradle/integration-test-suite.gradle'; do
-    heading=${pair%%|*}; kitfile=$S/kit/${pair#*|}
-    block=$(awk -v h="### $heading" '$0 == h { on = 1; next } on && /^```/ { if (inb) exit; inb = 1; next } on && inb { print }' "$f")
-    [ "$block" = "$(cat "$kitfile")" ] || fail guide "§2 '$heading' block differs from kit/${pair#*|}"
+  # Shared blocks sit under their own heading; stack blocks under `#### <name>` inside `### <Stack>`.
+  # The servlet half is skipped while kit/servlet does not exist.
+  gradle_pairs='Root build file||common/gradle/build.gradle
+Version catalog||common/gradle/libs.versions.toml'
+  for stack in reactive servlet; do
+    [ -d "$S/kit/$stack" ] || continue
+    sec="### $(printf '%s' "$stack" | awk '{ print toupper(substr($0,1,1)) substr($0,2) }')"
+    gradle_pairs="$gradle_pairs
+#### Service build file|$sec|$stack/gradle/service.build.gradle
+#### The integrationTest suite|$sec|$stack/gradle/integration-test-suite.gradle"
   done
+  while IFS='|' read -r heading sec rel; do
+    [ -n "$heading" ] || continue
+    [ "${heading#\#}" = "$heading" ] && heading="### $heading"
+    block=$(awk -v sec="$sec" -v h="$heading" '
+      /^### / { insec = (sec == "" || $0 == sec) }
+      insec && $0 == h { on = 1; next }
+      on && /^```/ { if (inb) exit; inb = 1; next }
+      on && inb { print }' "$f")
+    [ -n "$block" ] && [ "$block" = "$(cat "$S/kit/$rel")" ] || fail guide "§2 '$heading' block differs from kit/$rel"
+  done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
   rm -f "$f"
@@ -165,30 +191,49 @@ check_guide() {
 }
 
 # --- templates ---------------------------------------------------------------
-TEMPLATE_FILES='README.md
-main/domain/{{Feature}}.java
+# Paths relative to templates/common, templates/reactive and templates/servlet (README.md stays at
+# templates/). common/ holds what compiles against neither stack; each stack's folder the rest (spec §5.6).
+TEMPLATE_COMMON_FILES='main/domain/{{Feature}}.java
 main/domain/{{Feature}}Type.java
-main/application/port/in/{{Feature}}UseCase.java
 main/application/port/in/dto/request/Create{{Feature}}RequestDto.java
 main/application/port/in/dto/response/{{Feature}}ResponseDto.java
+main/adapter/out/persistence/entity/{{Feature}}Entity.java
+main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java
+main/application/mapper/{{Feature}}ResponseMapper.java
+resources/db/changelog/create-{{table-kebab}}-table.sql
+resources/db/changelog/master-include.yaml
+test/domain/{{Feature}}Test.java
+test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java'
+
+TEMPLATE_REACTIVE_FILES='main/application/port/in/{{Feature}}UseCase.java
 main/application/port/out/{{Feature}}PersistencePort.java
 main/application/service/{{Feature}}Service.java
 main/adapter/in/controller/{{Feature}}Controller.java
 main/adapter/out/persistence/{{Feature}}PersistenceAdapter.java
-main/adapter/out/persistence/entity/{{Feature}}Entity.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java
 main/adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java
-main/adapter/out/persistence/mapper/{{Feature}}EntityMapper.java
-main/application/mapper/{{Feature}}ResponseMapper.java
 main/adapter/out/api/{{Remote}}ClientAdapter.java
 functional/adapter/in/router/{{Feature}}Router.java
 functional/adapter/in/handler/{{Feature}}Handler.java
-resources/db/changelog/create-{{table-kebab}}-table.sql
-resources/db/changelog/master-include.yaml
-test/domain/{{Feature}}Test.java
-test/adapter/out/persistence/mapper/{{Feature}}EntityMapperTest.java
 test/application/service/{{Feature}}ServiceTest.java
 test/adapter/in/controller/{{Feature}}ControllerTest.java
+integrationTest/{{Feature}}ApiIntegrationTest.java
+integrationTest/{{Feature}}AuditingIntegrationTest.java
+integrationTest/{{Feature}}PersistenceIntegrationTest.java'
+
+# The servlet set: the reactive one in synchronous form, without functional files, plus the
+# outbound adapter's WireMock test (spec §5.6).
+TEMPLATE_SERVLET_FILES='main/application/port/in/{{Feature}}UseCase.java
+main/application/port/out/{{Feature}}PersistencePort.java
+main/application/service/{{Feature}}Service.java
+main/adapter/in/controller/{{Feature}}Controller.java
+main/adapter/out/persistence/{{Feature}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Feature}}JdbcRepository.java
+main/adapter/out/persistence/repository/{{Feature}}JdbcRepositoryImpl.java
+main/adapter/out/api/{{Remote}}ClientAdapter.java
+test/application/service/{{Feature}}ServiceTest.java
+test/adapter/in/controller/{{Feature}}ControllerTest.java
+test/adapter/out/api/{{Remote}}ClientAdapterTest.java
 integrationTest/{{Feature}}ApiIntegrationTest.java
 integrationTest/{{Feature}}AuditingIntegrationTest.java
 integrationTest/{{Feature}}PersistenceIntegrationTest.java'
@@ -196,9 +241,17 @@ integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
+  [ -f "$d/README.md" ] || fail templates "missing README.md"
   while IFS= read -r rel; do
-    [ -f "$d/$rel" ] || fail templates "missing $rel"
-  done <<< "$TEMPLATE_FILES"
+    [ -f "$d/common/$rel" ] || fail templates "missing common/$rel"
+  done <<< "$TEMPLATE_COMMON_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/$rel" ] || fail templates "missing reactive/$rel"
+  done <<< "$TEMPLATE_REACTIVE_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/$rel" ] || fail templates "missing servlet/$rel"
+  done <<< "$TEMPLATE_SERVLET_FILES"
+  [ ! -d "$d/servlet/functional" ] || fail templates "servlet/functional exists: the servlet stack has no functional router (GUIDE §6)"
   hits=$(grep -rlE 'VitalSign|vitalsign|healthrecord' "$d" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail templates "example name left in $h"; done <<< "$hits"
   while IFS= read -r j; do
@@ -211,24 +264,25 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/src/main/resources/db" -name '*.sql')
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" -name '*.sql')
   [ $FAILS -eq $before ] && ok templates
 }
 
 # --- kit ---------------------------------------------------------------------
-KIT_FILES='README.md
-gradle/settings.gradle
-gradle/wrapper/gradle-wrapper.properties
-src/main/java/{{rootPath}}/{{Application}}.java
+# Paths relative to kit/common, kit/reactive and kit/servlet (README.md stays at kit/). common/
+# holds only what compiles against neither WebFlux nor servlet APIs (spec §5.3); each stack's
+# folder the rest.
+KIT_COMMON_FILES='gradle/settings.gradle
 gradle/build.gradle
-gradle/service.build.gradle
+gradle/wrapper/gradle-wrapper.properties
 gradle/libs.versions.toml
-gradle/integration-test-suite.gradle
 gradle/spotless.gradle
-config/checkstyle/checkstyle.xml
 config/checkstyle/domain-checkstyle.xml
+src/main/java/{{rootPath}}/{{Application}}.java
 src/main/resources/logback-spring.xml
-src/main/resources/application.properties
+src/main/resources/application-local.properties
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
 src/main/java/{{rootPath}}/core/response/ApiResponse.java
 src/main/java/{{rootPath}}/core/response/ApiMeta.java
 src/main/java/{{rootPath}}/core/response/ProblemDetail.java
@@ -237,74 +291,145 @@ src/main/java/{{rootPath}}/core/validation/ErrorCode.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
-src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
-src/main/java/{{rootPath}}/core/filters/IWebFilter.java
+src/main/java/{{rootPath}}/core/util/Ids.java
 src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
-src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
-src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
-src/main/java/{{rootPath}}/core/config/AuditingConfig.java
-src/main/java/{{rootPath}}/core/util/Ids.java
-src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
-src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
-src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
-src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
-src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
-src/main/resources/application-local.properties
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
+src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
+src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
+src/test/resources/archunit.properties
+.github/workflows/ci-cd.yml
+Dockerfile'
+
+KIT_REACTIVE_FILES='gradle/service.build.gradle
+gradle/integration-test-suite.gradle
+config/checkstyle/checkstyle.xml
+src/main/resources/application.properties
+src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
+src/main/java/{{rootPath}}/core/filters/IWebFilter.java
+src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
+src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/security/SecurityConfig.java
+src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
-src/test/resources/archunit.properties
-src/main/resources/db/changelog/db.changelog-master.yaml
-src/main/resources/db/changelog/create-schema.sql
-.github/workflows/ci-cd.yml
-Dockerfile
 docker-compose.yml'
 
+KIT_SERVLET_FILES='gradle/service.build.gradle
+gradle/integration-test-suite.gradle
+config/checkstyle/checkstyle.xml
+src/main/resources/application.properties
+src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
+src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
+src/main/java/{{rootPath}}/core/filters/IWebFilter.java
+src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/security/SecurityConfig.java
+src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
+src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
+src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
+src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
+src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
+src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
+src/main/java/{{rootPath}}/core/base/GenericRepository.java
+src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
+src/main/java/{{rootPath}}/core/base/OwnedRepository.java
+src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustom.java
+src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
+src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustomImpl.java
+src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
+src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
+src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/test/java/{{rootPath}}/ArchitectureTest.java
+src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+docker-compose.yml'
+
+# A stack type in common/ means a file that one stack cannot compile.
+STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
+
 check_kit() {
-  local before=$FAILS d=$S/kit rel base hits
+  local before=$FAILS d=$S/kit c=$S/kit/common r=$S/kit/reactive sv=$S/kit/servlet rel base hits stack
   [ -d "$d" ] || { fail kit "$d missing"; return; }
+  [ -f "$d/README.md" ] || fail kit "missing README.md"
   while IFS= read -r rel; do
-    [ -f "$d/$rel" ] || fail kit "missing $rel"
-  done <<< "$KIT_FILES"
-  base="$d/src/main/java/{{rootPath}}/core/base"
-  if [ -d "$base" ]; then
+    [ -f "$c/$rel" ] || fail kit "missing common/$rel"
+  done <<< "$KIT_COMMON_FILES"
+  while IFS= read -r rel; do
+    [ -f "$r/$rel" ] || fail kit "missing reactive/$rel"
+  done <<< "$KIT_REACTIVE_FILES"
+  while IFS= read -r rel; do
+    [ -f "$sv/$rel" ] || fail kit "missing servlet/$rel"
+  done <<< "$KIT_SERVLET_FILES"
+  # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
+  # (*.toml) names libraries, not code, and READMEs may name the stacks.
+  hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
+           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
+  for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
+    [ -d "$base" ] || continue
     hits=$(grep -rnE 'updateByFilter|BaseService|BaseController|BasePersistenceAdapter|BaseUseCase|BasePersistencePort' "$base")
     [ -z "$hits" ] || while IFS= read -r h; do fail kit "banned base type/method: $h"; done <<< "$hits"
-    grep -q 'findLiveById' "$base/BaseRepositoryCustomImpl.java" 2>/dev/null \
-      || fail kit "BaseRepositoryCustomImpl.java does not define findLiveById"
-  fi
-  grep -q '^archRule.failOnEmptyShould=false' "$d/src/test/resources/archunit.properties" 2>/dev/null \
+  done
+  for stack in reactive servlet; do
+    grep -q 'findLiveById' "$d/$stack/src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java" 2>/dev/null \
+      || fail kit "$stack BaseRepositoryCustomImpl.java does not define findLiveById"
+  done
+  grep -q '^archRule.failOnEmptyShould=false' "$c/src/test/resources/archunit.properties" 2>/dev/null \
     || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
-  grep -q 'CREATE SCHEMA IF NOT EXISTS' "$d/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
+  grep -q 'CREATE SCHEMA IF NOT EXISTS' "$c/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
     || fail kit "create-schema.sql does not create the schema"
-  grep -q 'create-schema.sql' "$d/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
+  grep -q 'create-schema.sql' "$c/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
     || fail kit "db.changelog-master.yaml does not include create-schema.sql"
-  grep -q 'integrationTestImplementation.extendsFrom implementation' "$d/gradle/integration-test-suite.gradle" 2>/dev/null \
-    || fail kit "integrationTest suite does not see the service's implementation dependencies"
-  grep -q 'jacocoExcludes' "$d/gradle/service.build.gradle" 2>/dev/null \
-    || fail kit "JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
-  ! grep -q 'basePackages' "$d/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
-    || fail kit "GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
-  hits=$(grep -rn 'getDeclaredField' "$d/src/main/java" 2>/dev/null)
+  for stack in reactive servlet; do
+    grep -q 'integrationTestImplementation.extendsFrom implementation' "$d/$stack/gradle/integration-test-suite.gradle" 2>/dev/null \
+      || fail kit "$stack integrationTest suite does not see the service's implementation dependencies"
+    grep -q 'jacocoExcludes' "$d/$stack/gradle/service.build.gradle" 2>/dev/null \
+      || fail kit "$stack JaCoCo has no exclusions (config, dto, entity, core/base, core/util)"
+  done
+  for stack in reactive servlet; do
+    ! grep -q 'basePackages' "$d/$stack/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
+      || fail kit "$stack GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
+  done
+  hits=$(grep -rn 'getDeclaredField' "$c/src/main/java" "$r/src/main/java" "$sv/src/main/java" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
-  ! grep -qE "^include 'shared:" "$d/gradle/settings.gradle" 2>/dev/null \
+  ! grep -qE "^include 'shared:" "$c/gradle/settings.gradle" 2>/dev/null \
     || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"
   # No default profile (decided: D4): a production start that forgets SPRING_PROFILES_ACTIVE would
   # load application-local.properties, whose mock audience quietly satisfies the startup check.
-  ! grep -qE '^spring\.profiles\.active=' "$d/src/main/resources/application.properties" 2>/dev/null \
-    || fail kit "application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
-  # Every kit file is named by a row of kit/README.md "What goes where": a file the table misses
-  # is never copied, and a new project is red on day one (archunit.properties, the core/ tests).
+  for stack in reactive servlet; do
+    ! grep -qE '^spring\.profiles\.active=' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
+  done
+  # Servlet (spec §5.4, §5.4a): requests on virtual threads; every pool sized on purpose.
+  grep -qx 'spring.threads.virtual.enabled=true' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.threads.virtual.enabled=true"
+  grep -qE '^spring\.datasource\.hikari\.maximum-pool-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.datasource.hikari.maximum-pool-size from DB_POOL_MAX_SIZE with a default"
+  local prop
+  for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
+    grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+  done
+  # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
+  # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
+  # red on day one (archunit.properties, the core/ tests).
   uncovered=$(python3 - "$d" <<'PYEOF'
 import os, re, sys
 d = sys.argv[1]
@@ -327,6 +452,28 @@ for root, dirs, files in os.walk(d):
 PYEOF
 )
   [ -z "$uncovered" ] || while IFS= read -r u; do fail kit "kit/README.md 'What goes where' has no row for $u"; done <<< "$uncovered"
+  # Every placeholder a kit file carries is one SKILL.md's Kit section says to replace: a new
+  # project copied by that list must not keep one (elioo.security.roles={{role}}, a changeset id
+  # elioo:{{date}}-create-schema).
+  unnamed=$(python3 - "$d" "$S/SKILL.md" <<'PYEOF'
+import os, re, sys
+d, skill = sys.argv[1], sys.argv[2]
+kit_section = open(skill).read().split("\n## Kit", 1)[1].split("\n## ", 1)[0]
+named = set(re.findall(r"\{\{[A-Za-z][A-Za-z_-]*\}\}", kit_section))
+used = {}
+for root, dirs, files in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in ("build", ".gradle", "bin")]
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), d)
+        if rel == "README.md":
+            continue
+        for token in re.findall(r"\{\{[A-Za-z][A-Za-z_-]*\}\}", rel + "\n" + open(os.path.join(root, f), errors="replace").read()):
+            used.setdefault(token, rel)
+for token in sorted(set(used) - named):
+    print(token + " (" + used[token] + ")")
+PYEOF
+)
+  [ -z "$unnamed" ] || while IFS= read -r u; do fail kit "SKILL.md's Kit section does not name the placeholder $u"; done <<< "$unnamed"
   [ $FAILS -eq $before ] && ok kit
 }
 
@@ -339,7 +486,8 @@ check_skill() {
   grep -q '^description: ' "$f" || fail skill "no 'description:' line"
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
-  for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20'; do
+  for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

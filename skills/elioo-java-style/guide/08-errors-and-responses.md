@@ -62,34 +62,13 @@ own enum (§3).
 ### Handle
 
 One `GlobalExceptionHandler` (`@RestControllerAdvice`, with no package restriction, so routing
-errors with no handler reach it too) in `core/adapter/in/web/`. It maps `AppException`, `WebExchangeBindException` (Bean
-Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
-`ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
-a 500), and a last-resort `Exception` → `INTERNAL_ERROR`. It logs WARN for 4xx and ERROR for 5xx with status, code and
+errors with no handler reach it too) in `core/adapter/in/web/`. The exception types it maps are
+each stack's own (`### Reactive`, `### Servlet` below). It logs WARN for 4xx and ERROR for 5xx with status, code and
 path, never the message and never the stack trace (the cause was logged where it was caught).
 The one exception is the last-resort `Exception` handler: an exception that reaches it was
 caught and logged nowhere, so it logs ERROR with the exception there; the fix is to catch it
-where it starts.
-
-```java
-@ExceptionHandler(AppException.class)
-public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException ex, ServerHttpRequest request) {
-    ErrorCode errorCode = ex.getErrorCode();
-    int httpStatus = errorCode.getHttpStatus();
-
-    if (httpStatus >= 500) {
-        log.error("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
-    } else {
-        log.warn("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
-    }
-
-    ProblemDetail problem = buildProblemDetail(errorCode, ex.getDetails(), request);
-    return Mono.just(ResponseEntity.status(httpStatus).body(ApiResponse.error(problem)));
-}
-```
-
-A functional repo uses the same `GlobalExceptionHandler`, as long as its handlers signal errors in the `Mono` (§6). An error raised in a filter, outside every handler, reaches the kit's `LastResortErrorHandler` (a `WebExceptionHandler` ahead of Boot's): the envelope, and a log line with the path only, never the query.
-Kit: `kit/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
+where it starts. An error raised in a filter, outside every handler, reaches the kit's
+`LastResortErrorHandler` instead, with the same envelope and the same log rules.
 
 ### The envelope
 
@@ -125,10 +104,12 @@ The problem stays **inside** the envelope, with `Content-Type: application/json`
 Clients parse one shape and branch on `success` or the HTTP status. Spring's own errors (no
 route 404, wrong method 405, unsupported media type 415, unreadable input 400) keep their status
 and come back in the same envelope: `GlobalExceptionHandler` answers them, and
-`spring.webflux.problemdetails.enabled=false` keeps Spring's plain problem+json bodies off.
+`spring.webflux.problemdetails.enabled=false` (reactive) or `spring.mvc.problemdetails.enabled=false`
+(servlet) keeps Spring's plain problem+json bodies off.
 Neither `detail` nor any other member ever echoes a value the client sent.
 
-Kit: `ErrorResponseIntegrationTest` (404 and 405 in the envelope, nothing echoed) and
+Kit: `ErrorResponseIntegrationTest` (404 and 405 in the envelope, nothing echoed; the servlet one
+also 415, malformed JSON, an invalid field, an `AppException` and errors raised in a filter) and
 `GlobalExceptionHandlerTest`.
 
 ```json
@@ -159,7 +140,36 @@ Kit: `ErrorResponseIntegrationTest` (404 and 405 in the envelope, nothing echoed
 }
 ```
 
-### Compensation: Mono.usingWhen, not onErrorResume
+### Reactive
+
+#### Handler types
+
+`GlobalExceptionHandler` maps `AppException`, `WebExchangeBindException` (Bean
+Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
+`ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
+a 500), and a last-resort `Exception` → `INTERNAL_ERROR`.
+
+```java
+@ExceptionHandler(AppException.class)
+public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException ex, ServerHttpRequest request) {
+    ErrorCode errorCode = ex.getErrorCode();
+    int httpStatus = errorCode.getHttpStatus();
+
+    if (httpStatus >= 500) {
+        log.error("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+    } else {
+        log.warn("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+    }
+
+    ProblemDetail problem = buildProblemDetail(errorCode, ex.getDetails(), request);
+    return Mono.just(ResponseEntity.status(httpStatus).body(ApiResponse.error(problem)));
+}
+```
+
+A functional repo uses the same `GlobalExceptionHandler`, as long as its handlers signal errors in the `Mono` (§6). An error raised in a filter, outside every handler, reaches the kit's `LastResortErrorHandler` (a `WebExceptionHandler` ahead of Boot's): the envelope, and a log line with the path only, never the query.
+Kit: `kit/reactive/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
+
+#### Compensation: Mono.usingWhen, not onErrorResume
 
 When a step has an outside side effect (an account created at the identity provider, an
 uploaded file) and a later step fails, undo it with `Mono.usingWhen(resource, use,
@@ -175,6 +185,76 @@ return Mono.usingWhen(
         account -> identityPort.deleteAccount(account.id()));      // cancelled: undo
 ```
 
+### Servlet
+
+#### Handler types
+
+`GlobalExceptionHandler` returns `ResponseEntity<ApiResponse<Void>>` and takes the
+`HttpServletRequest`; the path it logs and puts in `instance` is `request.getRequestURI()`, never
+the query. It maps:
+
+| Exception | Answer |
+|---|---|
+| `AppException` | its code's status and name |
+| `MethodArgumentNotValidException` (a `@Valid` body), `ConstraintViolationException` | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
+| `HttpMessageNotReadableException` (malformed JSON), `MethodArgumentTypeMismatchException`, `ServletRequestBindingException` (missing header or parameter), `MissingServletRequestPartException` | 400 `REQUEST_INVALID`; a 5xx binding error (a path variable missing from its route) keeps its status, `HTTP_500`, as on the reactive stack |
+| `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included, and `HandlerMethodValidationException`, a constrained handler parameter: 400 `HTTP_400` as on the reactive stack; P37 proposes `FIELD_INVALID` on both) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
+| any other `Exception` | a Spring `ErrorResponse` with a 4xx status keeps it, as above; everything else is 500 `INTERNAL_ERROR`, logged here with its stack trace |
+
+```java
+@ExceptionHandler(AppException.class)
+public ResponseEntity<ApiResponse<Void>> handleAppException(AppException ex, HttpServletRequest request) {
+    return respond(ex.getErrorCode(), ex.getDetails(), request);
+}
+```
+
+Every answer sets `Content-Type: application/json` itself, so it is JSON whatever the request's
+`Accept` says. Left to content negotiation, a client asking for HTML would get no body Spring can
+write, and Spring would forward the error to `/error`, which the security chain denies (§6): 401
+or 403 instead of the real status. `ErrorResponseIntegrationTest` pins 404 and 405 asked for as HTML.
+`spring.mvc.problemdetails.enabled=false` (the kit's `application.properties`) keeps Spring's own
+problem+json bodies off.
+Kit: `kit/servlet/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
+
+#### Errors raised in filters
+
+An exception thrown in a servlet filter never reaches a `@RestControllerAdvice`. Left alone, it
+reaches the servlet container, which logs it a second time and forwards to Boot's error page, with
+Boot's own body. The kit's `LastResortErrorHandler` is a `OncePerRequestFilter` ordered right after
+`IWebFilter` (`Ordered.HIGHEST_PRECEDENCE + 3`), around every other filter, security included. It
+catches what the chain throws and, unless the response is already committed, answers in the
+envelope: an `AppException` with its code, a Spring `ErrorResponse` (`ResponseStatusException`)
+with its status as `HTTP_<status>`, anything else as 500 `INTERNAL_ERROR`, logged there with its
+stack trace. Its log line carries the request's MDC, and `IWebFilter`'s response line shows the
+status it wrote.
+Kit: `kit/servlet/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java`.
+
+#### Compensation: try/finally or a compensating call
+
+When a step has an outside side effect (an account created at the identity provider, an uploaded
+file) and a later step fails, undo it with an explicit compensating call, then let the failure
+go on. A blocking request has no cancellation signal to miss: a client that disconnects does not
+stop the thread, so `catch` (or `finally` on a success flag) runs. Never swallow the failure:
+the compensation runs, the original exception still reaches the handler.
+
+```java
+Account account = identityPort.createAccount(request);              // the side effect
+try {
+    return persistencePort.create(toDomain(request, account));
+} catch (RuntimeException e) {
+    try {
+        identityPort.deleteAccount(account.id());                   // failure: undo
+    } catch (RuntimeException undo) {
+        e.addSuppressed(undo);                                      // a failed undo rides along
+    }
+    throw e;                                                        // and never swallow it
+}
+```
+
+If the compensating call fails too, its adapter logs that failure where it is caught, and it is
+added to the original exception as a suppressed one: the original is still the one rethrown, and
+its stack trace shows both.
+
 ### Rules
 
 - **Convention** Business errors are thrown as `AppException(ErrorCode[, detail[, cause]])` only.
@@ -185,4 +265,6 @@ return Mono.usingWhen(
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
-- **Convention** Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+- **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
+- **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
+- **Enforced (kit)** [servlet] An error raised in a filter answers in the envelope through `LastResortErrorHandler`, a filter around every other filter, never Boot's error page; a stack trace never reaches a body (`ErrorResponseIntegrationTest`). (decided: D1)

@@ -31,7 +31,7 @@ subprojects {
 
     java {
         toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
+            languageVersion = JavaLanguageVersion.of(25)
         }
     }
 
@@ -57,7 +57,6 @@ subprojects {
         testAnnotationProcessor 'org.projectlombok:lombok'
 
         testImplementation 'org.springframework.boot:spring-boot-starter-test'
-        testImplementation 'io.projectreactor:reactor-test'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
 
@@ -96,7 +95,7 @@ subprojects {
 
 What each block is for:
 
-- **Toolchain** `JavaLanguageVersion.of(21)`: every module compiles with Java 21 whatever
+- **Toolchain** `JavaLanguageVersion.of(25)`: every module compiles with Java 25 whatever
   JDK runs Gradle.
 - **Boot BOM** through `dependencyManagement`: library versions Spring Boot manages are never
   written by hand.
@@ -111,7 +110,70 @@ What each block is for:
 - **`LOG_DIR` system property in tests**: `logback-spring.xml` (§7) writes files under
   `LOG_DIR`; tests point it into `build/` so they never need the production path.
 
-### Service build file
+Kit: `kit/common/gradle/build.gradle`, `kit/common/gradle/spotless.gradle`.
+
+### Version catalog
+
+Every version that the Boot BOM does not manage lives in `gradle/libs.versions.toml`. Build
+files never type a version; they say `libs.testcontainers.postgres`.
+
+```toml
+# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
+# New services start on these (decided: D15); bump them here only. Each version was the latest
+# release on Maven Central / the Gradle plugin portal on 2026-11-21, except Spring Boot, held at
+# the newest 4.1 patch, and springdoc, held at the 3.1 line that targets Boot 4.1.
+[versions]
+spring-boot                 = "4.1.3"
+spring-dependency-management = "1.1.7"
+spotless                    = "8.12.0"
+sonarqube                   = "7.6.0.18749"
+checkstyle                  = "14.4.0"
+testcontainers              = "2.0.5"
+mapstruct                   = "1.6.3"
+lombok-mapstruct-binding    = "0.2.0"
+springdoc                   = "3.1.1"
+archunit                    = "1.5.1"
+wiremock                    = "3.13.2"
+logstash                    = "9.0"
+resilience4j                = "2.4.0"
+java-uuid-generator         = "5.2.0"
+
+[libraries]
+# Both stacks
+mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
+mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
+lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
+logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
+testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
+testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
+archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
+wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
+java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
+
+# Reactive stack
+springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
+resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
+testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
+
+# Servlet stack
+springdoc-webmvc            = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui",   version.ref = "springdoc" }
+
+[plugins]
+spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
+spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
+spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
+sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }
+```
+
+An old repo with typed versions migrates to the catalog when its build is next touched.
+
+Kit: `kit/common/gradle/libs.versions.toml`. One catalog serves both stacks; each stack takes only
+its own entries (P4: one version per library).
+
+### Reactive
+
+#### Service build file
 
 ```groovy
 // services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
@@ -149,6 +211,7 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'io.projectreactor:reactor-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'
@@ -230,7 +293,7 @@ tasks.named('check') {
 }
 ```
 
-New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 21 (decided: D15); existing
+New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 25 (decided: D15, P34); existing
 services stay on the version they run until they are migrated on purpose. Boot 4 splits its
 auto-configuration into modules, so each technology has its own starter:
 `spring-boot-starter-liquibase` (Liquibase runs over its own JDBC connection beside R2DBC),
@@ -248,57 +311,7 @@ The Gradle version is pinned by the wrapper (`gradle/wrapper/gradle-wrapper.prop
 In a single-module repo the root `build.gradle` holds both halves: the `subprojects {}`
 content at top level plus the service's dependencies.
 
-### Version catalog
-
-Every version that the Boot BOM does not manage lives in `gradle/libs.versions.toml`. Build
-files never type a version; they say `libs.testcontainers.postgres`.
-
-```toml
-# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
-# New services start on these (decided: D15); bump them here only. Each version was the latest
-# release on Maven Central / the Gradle plugin portal on 2026-11-21, except Spring Boot, held at
-# the newest 4.1 patch, and springdoc, held at the 3.1 line that targets Boot 4.1.
-[versions]
-spring-boot                 = "4.1.3"
-spring-dependency-management = "1.1.7"
-spotless                    = "8.12.0"
-sonarqube                   = "7.6.0.18749"
-checkstyle                  = "14.4.0"
-testcontainers              = "2.0.5"
-mapstruct                   = "1.6.3"
-lombok-mapstruct-binding    = "0.2.0"
-springdoc                   = "3.1.1"
-archunit                    = "1.5.1"
-wiremock                    = "3.13.2"
-logstash                    = "9.0"
-resilience4j                = "2.4.0"
-java-uuid-generator         = "5.2.0"
-
-[libraries]
-mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
-mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
-lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
-springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
-resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
-resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
-logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
-testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
-testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
-testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
-archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
-wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
-java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
-
-[plugins]
-spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
-spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
-spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
-sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }
-```
-
-An old repo with typed versions migrates to the catalog when its build is next touched.
-
-### The integrationTest suite
+#### The integrationTest suite
 
 Unit tests and integration tests are separate suites. `./gradlew test` is fast and needs no
 Docker; `./gradlew check` (and so `./gradlew build`) runs both.
@@ -363,17 +376,205 @@ dependencies (WebFlux, R2DBC); `implementation project()` alone does not pass th
 Sources live in `src/integrationTest/java` and `src/integrationTest/resources` (§4, §11).
 The suite is never removed from `check`.
 
-Kit: `kit/gradle/build.gradle`, `kit/gradle/service.build.gradle`,
-`kit/gradle/libs.versions.toml`, `kit/gradle/integration-test-suite.gradle`,
-`kit/gradle/spotless.gradle`.
+Kit: `kit/reactive/gradle/service.build.gradle`, `kit/reactive/gradle/integration-test-suite.gradle`.
+
+### Servlet
+
+#### Service build file
+
+```groovy
+// services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
+plugins {
+    id 'org.springframework.boot'
+}
+
+bootJar {
+    archiveFileName = '{{service}}.jar'
+}
+
+dependencies {
+    // Shared starters, once they exist (GUIDE §3). Until then the service has core/ from the kit.
+    // implementation project(':shared:web-starter')
+    // implementation project(':shared:observability-starter')
+    // implementation project(':shared:db-starter')
+
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // Spring MVC on Tomcat; requests on virtual threads
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // outbound HTTP adapters (§9)
+    implementation 'io.projectreactor.netty:reactor-netty-http'               // the RestClient engine, never the JDK HttpClient (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
+    implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs on the app's DataSource
+    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation libs.mapstruct
+    annotationProcessor libs.mapstruct.processor
+    annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
+    testAnnotationProcessor libs.mapstruct.processor
+    implementation libs.springdoc.webmvc
+    implementation libs.resilience4j.circuitbreaker
+    implementation libs.logstash.encoder
+    implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    runtimeOnly 'org.postgresql:postgresql'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // jwt() in @WebMvcTest
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation libs.archunit
+    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9)
+}
+
+// MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll([
+        '-Amapstruct.unmappedTargetPolicy=ERROR',
+        '-Amapstruct.defaultComponentModel=spring'
+    ])
+}
+
+apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+// Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
+tasks.register('checkstyleDomain', Checkstyle) {
+    description = 'Checks domain/ and dto/ sources against config/checkstyle/domain-checkstyle.xml.'
+    configFile = rootProject.file('config/checkstyle/domain-checkstyle.xml')
+    source = sourceSets.main.allJava.matching { include '**/domain/**', '**/dto/**' }
+    classpath = files()
+    checkstyleClasspath = configurations.checkstyle
+    maxWarnings = 0
+    ignoreFailures = false
+    reports {
+        xml.required = false
+        html.required = false
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkstyleDomain'
+}
+
+// Excluded from coverage, as in the source repos: wiring, data shapes and the shared base layer.
+def jacocoExcludes = [
+    '**/config/**',
+    '**/dto/**',
+    '**/entity/**',
+    '**/*Application.class',
+    '**/exception/**',
+    '**/core/base/**',
+    '**/core/util/**'
+]
+
+// Coverage counts every suite the build runs: persistence adapters are proved by the
+// integrationTest suite, so a unit-only count reads them as 0% however well they are tested.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect { fileTree(dir: it, exclude: jacocoExcludes) }))
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(jacocoTestReport.classDirectories)
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}
+```
+
+The same file as the reactive one, with the servlet starters: `spring-boot-starter-webmvc`
+(Spring MVC on Tomcat; `spring.threads.virtual.enabled=true` puts each request on its own virtual
+thread), `spring-boot-starter-restclient` with `reactor-netty-http` as its engine (outbound HTTP,
+§9; never the JDK `HttpClient`), `spring-boot-starter-data-jdbc` (Spring Data JDBC, `JdbcClient`
+and HikariCP; no JPA), and `spring-boot-starter-liquibase`, which runs on the app's own
+`DataSource`. `spring-boot-starter-webmvc-test` gives `@WebMvcTest` and `MockMvcTester`;
+`reactor-test` and `resilience4j-reactor` are not needed. MapStruct, `checkstyleDomain` and JaCoCo
+are unchanged.
+
+#### The integrationTest suite
+
+```groovy
+// The integrationTest suite (GUIDE §2, §11; P3). Unit tests stay fast and Docker-free;
+// `check` (and so `build`) runs both. Sources: src/integrationTest/java, src/integrationTest/resources.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+testing {
+    suites {
+        test {
+            useJUnitJupiter()
+        }
+        integrationTest(JvmTestSuite) {
+            dependencies {
+                implementation project()
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webmvc-test'   // RestTestClient, @AutoConfigureRestTestClient
+                implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.liquibase:liquibase-core'
+                implementation 'org.postgresql:postgresql'
+                implementation catalog.findLibrary('testcontainers-postgres').get()
+                implementation catalog.findLibrary('testcontainers-junit').get()
+                implementation catalog.findLibrary('wiremock').get()
+                compileOnly 'org.projectlombok:lombok'
+                annotationProcessor 'org.projectlombok:lombok'
+            }
+            targets {
+                all {
+                    testTask.configure {
+                        shouldRunAfter(test)
+                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The suite compiles against the service itself (project()) and must also see the service's own
+// dependencies (Spring MVC, Spring Data JDBC, validation), which `implementation project()` does not pass on.
+// Declared after the suite: the suite creates these configurations (Gradle 9 refuses them earlier).
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+
+tasks.named('check') {
+    dependsOn testing.suites.integrationTest   // never removed from check
+}
+```
+
+The reactive suite without `webflux-test`, `reactor-test` or `testcontainers-r2dbc`.
+`spring-boot-starter-webmvc-test` brings `spring-boot-resttestclient`: integration tests call the
+running service through `RestTestClient` (`@AutoConfigureRestTestClient`) and clean the database
+with `JdbcClient`.
+
+Kit: `kit/servlet/gradle/service.build.gradle`, `kit/servlet/gradle/integration-test-suite.gradle`.
 
 ### Rules
 
-- **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(21)`.
+- **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(25)`.
 - **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
 - **Convention** Every `JavaCompile` task passes `-parameters`.
 - **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
 - **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).
-- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 21. (decided: D15)
+- **Convention** New services use the versions in the kit's catalog: Spring Boot 4.1.3, Gradle 9.9.2 through the wrapper, Java 25. (decided: D15, P34)

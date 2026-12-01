@@ -7,7 +7,20 @@ code the way Tanvir does, and change that way only through proposals he accepts.
 
 | Skill | Path | What it does |
 |---|---|---|
-| `elioo-java-style` | [skills/elioo-java-style/](skills/elioo-java-style/) | Writes, changes and reviews Java / Spring Boot (WebFlux, R2DBC, hexagonal) code by one complete guide; anything beyond the guide is proposed, never applied. |
+| `elioo-java-style` | [skills/elioo-java-style/](skills/elioo-java-style/) | Writes, changes and reviews Java / Spring Boot code (hexagonal slices) by one complete guide on one of two stacks, reactive or servlet; anything beyond the guide is proposed, never applied. |
+
+### Two stacks, one per repository
+
+| Stack | What it is |
+|---|---|
+| reactive | Spring WebFlux, R2DBC, `WebClient`, Java 25 |
+| servlet | Spring MVC on Tomcat with virtual threads, Spring Data JDBC + `JdbcClient` (no JPA), `RestClient` on Reactor Netty, Java 25 |
+
+A repository (a single service or a whole multi-module platform) has one stack, recorded in its
+root `CLAUDE.md` as `elioo stack: reactive` or `elioo stack: servlet`. For a new service the skill
+asks which stack before it writes anything; an existing repo's stack is read from that line or
+detected from its build (a repo with JPA, or a mixed build, stays under the stack guard). Why
+two: the benchmark in [docs/evidence/2026-11-30-reactive-vs-virtual-threads/](docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md).
 
 ## Layout
 
@@ -17,16 +30,18 @@ hello-java-spring-skills/
 ├── scripts/check-skill.sh             content check: the test suite for the skill's files
 ├── skills/
 │   └── elioo-java-style/
-│       ├── SKILL.md                   what Claude loads: first steps, the four jobs, the proposal protocol
+│       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
-│       ├── guide/                     the guide, one file per section, §0–§14
-│       ├── decisions.md               every proposal and verdict (P1–P17)
-│       ├── templates/                 one file per kind of file the skill writes ({{placeholders}})
-│       └── kit/                       files a new project copies on day one
+│       ├── guide/                     the guide, one file per section, §0–§14; per-stack parts under ### Reactive / ### Servlet
+│       ├── decisions.md               every proposal and verdict (P1–P37)
+│       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
+│       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
-│   └── fixtures/                      the small repos those runs work in
+│   ├── fixtures/                      the small repos those runs work in
+│   └── sample/                        inputs of the proof harness, per stack
 └── docs/
+    ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
     ├── page/house-java-style.html     source of the visual page
     └── superpowers/                   the design (specs/) and the build plan (plans/)
 ```
@@ -64,20 +79,23 @@ Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/
 ```bash
 bash scripts/build-sample.sh                  # kit + one slice: unit, ArchUnit, integration (Testcontainers), coverage, Checkstyle, Spotless
 bash scripts/build-sample.sh --kit-only       # a new project on day one
-bash scripts/build-sample.sh --functional     # the slice in router + handler style
+bash scripts/build-sample.sh --functional     # the slice in router + handler style (reactive only)
 bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes only if the build fails on that rule
 bash scripts/build-sample.sh --up             # image, compose stack, real token, create and list, logs on the volume
+bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
-Inputs live in [tests/sample/](tests/sample/); the rendered project goes to `build/sample/`.
-Needs Java 21, Docker and a Gradle 9 distribution in `~/.gradle/wrapper/dists` (used once, to
-make the wrapper).
+Inputs live in [tests/sample/](tests/sample/) (fixtures and violations per stack); the rendered
+project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distribution in
+`~/.gradle/wrapper/dists` (used once, to make the wrapper).
 
 ## Status
 
 - Guide, skill, decisions, templates and kit follow the team's decisions of 2026-11-21 (D1–D20,
   [the record](docs/superpowers/specs/2026-11-21-team-review-decisions.md)).
-- Kit and templates are compiled, tested and run by `scripts/build-sample.sh` on Spring Boot
-  4.1.3, Gradle 9.9.2 and Java 21; every Enforced rule added in the review has a violation
-  fixture that fails the build.
+- Kit and templates are compiled and tested by `scripts/build-sample.sh` on Spring Boot 4.1.3,
+  Gradle 9.9.2 and Java 25, for both stacks (`--stack reactive|servlet`); every Enforced rule
+  added in the review has a violation fixture that fails the build.
+- The servlet stack (P35) and the reactive kit on Java 25 (P34) were accepted on 2026-12-01; the
+  design is [docs/superpowers/specs/2026-12-01-servlet-stack-design.md](docs/superpowers/specs/2026-12-01-servlet-stack-design.md).
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.

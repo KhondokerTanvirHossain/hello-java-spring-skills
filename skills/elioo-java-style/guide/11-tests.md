@@ -7,12 +7,12 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 
 | Kind | Where | Tools | Runs in |
 |---|---|---|---|
-| Unit: service | `src/test/java/<root>/<slice>/application/service/*ServiceTest` | `MockitoExtension`, `@Mock` ports, `@InjectMocks`, StepVerifier, AssertJ, `ArgumentCaptor` | `./gradlew test` (no Docker) |
-| Unit: controller | `src/test/java/<root>/<slice>/adapter/in/controller/*ControllerTest` | Mocked use case; asserts status and envelope | `test` |
+| Unit: service | `src/test/java/<root>/<slice>/application/service/*ServiceTest` | `MockitoExtension`, `@Mock` ports, `@InjectMocks`, AssertJ, `ArgumentCaptor`; `StepVerifier` for a `Mono`/`Flux` | `./gradlew test` (no Docker) |
+| Unit: controller | `src/test/java/<root>/<slice>/adapter/in/controller/*ControllerTest` | The real security chain and error handler, a mock JWT, a mocked use case; asserts status and envelope (`@WebFluxTest` or `@WebMvcTest`, below) | `test` |
 | Architecture | `src/test/java/<root>/ArchitectureTest` | ArchUnit: layers, suffix → package | `test` |
-| Integration | `src/integrationTest/java/<root>/integration/<slice>/*ApiIntegrationTest` | `AbstractIntegrationTest`: one Postgres container for the whole run, `WebTestClient`, `DatabaseClient` | `integrationTest`, part of `check` (needs Docker) |
+| Integration | `src/integrationTest/java/<root>/integration/<slice>/*ApiIntegrationTest` | `AbstractIntegrationTest`: one Postgres container for the whole run, the stack's HTTP test client and database client (below) | `integrationTest`, part of `check` (needs Docker) |
 | Schema | `src/integrationTest/java/<root>/integration/LiquibaseMigrationTest` | Applies the changelog to an empty Postgres, asserts the schema, applies it again as a no-op | `integrationTest` |
-| Outbound HTTP | integration tests | WireMock on a dynamic port; base URL injected with `@DynamicPropertySource`; stubs in `*WireMockStubs` | `integrationTest` |
+| Outbound HTTP | `*ClientAdapterTest` (the servlet template's, a unit test on the kit's HTTP client) or integration tests | WireMock on a dynamic port; base URL injected (`@DynamicPropertySource` in an integration test); stubs in `*WireMockStubs`; the timeout and open-circuit paths (accepted: P6) | `test` or `integrationTest` |
 | Paid or real cloud APIs | anywhere | `@EnabledIfEnvironmentVariable(named = "RUN_EXTERNAL_TESTS", matches = "true")` | by hand only |
 
 ### Shape of every test class
@@ -21,11 +21,61 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
   test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
 - Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
   builder helpers.
-- Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- Values are asserted with AssertJ; every `Mono`/`Flux` (reactive) with `StepVerifier`; a thrown
+  error (servlet) with `assertThatThrownBy`.
 - Unhappy paths assert the `ErrorCode` and `verify(port, never())` on what must not happen.
 - `ArgumentCaptor` checks what the service passed to a port.
 - `// Given`, `// When & Then` comments mark the parts when a test has more than a few lines.
 - Never mutate a mock's argument inside `thenAnswer`; build a new object.
+
+The service test per stack is under `### Reactive` and `### Servlet` below. Templates:
+`templates/<stack>/test/application/service/{{Feature}}ServiceTest.java`,
+`templates/<stack>/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
+
+### Integration tests
+
+`AbstractIntegrationTest` (kit) is the base of every integration test:
+
+- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the stack's HTTP test client
+  (`@AutoConfigureWebTestClient` or `@AutoConfigureRestTestClient`),
+  `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
+  services (identity provider, notification sender).
+- One `PostgreSQLContainer` started once in a static block and shared by every subclass
+  (singleton), wired in with `@DynamicPropertySource`.
+- `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
+  asserts the list is not empty, and truncates them all with `CASCADE`. A table added by a
+  later changeset is cleaned without anyone remembering it, and an empty list fails instead
+  of passing vacuously.
+
+An integration test checks the status, the envelope, the row in the table, and every
+database constraint on its own (insert past the service and assert the constraint's name in
+the error). The cleanup and the constraint test per stack are under `### Reactive` and
+`### Servlet` below.
+
+Template: `templates/<stack>/integrationTest/{{Feature}}ApiIntegrationTest.java`.
+Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, and the stack's
+`kit/<stack>/src/integrationTest/java/{{rootPath}}/integration/`.
+
+### Guards that must fail for the right reason
+
+- **A regression test is replayed against the old code** before it counts. It must fail
+  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
+  but was: …`), not a `NullPointerException` in the test's own setup.
+- **For a rule with two directions** (accept X, still reject Y), write both tests before the
+  implementation. A one-directional fix passes the safe case and hides the dangerous one.
+- **A path with a database constraint is tested on real Postgres**, never only with a mock:
+  a mock cannot fail the way the database fails.
+- **A check derived from the system** (tables from `information_schema`) guards itself
+  against an empty result.
+- **Match the field, not the document**: assert on `$.error.code`, not on a substring of the
+  whole body.
+
+### Reactive
+
+- `AbstractIntegrationTest` has `WebTestClient` and `DatabaseClient`; the container is wired in for
+  both R2DBC and Liquibase's JDBC URL.
+- Controller tests: `@WebFluxTest` with `mockJwt()` (§6) and `@Import` of the kit's security chain,
+  error handler and the beans they need, as the template does.
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -78,23 +128,6 @@ class VitalSignServiceTest {
 }
 ```
 
-Templates: `templates/test/application/service/{{Feature}}ServiceTest.java`,
-`templates/test/adapter/in/controller/{{Feature}}ControllerTest.java`.
-
-### Integration tests
-
-`AbstractIntegrationTest` (kit) is the base of every integration test:
-
-- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `@AutoConfigureWebTestClient`,
-  `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
-  services (identity provider, notification sender).
-- One `PostgreSQLContainer` started once in a static block and shared by every subclass
-  (singleton), wired in with `@DynamicPropertySource` for both R2DBC and Liquibase.
-- `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
-  asserts the list is not empty, and truncates them all with `CASCADE`. A table added by a
-  later changeset is cleaned without anyone remembering it, and an empty list fails instead
-  of passing vacuously.
-
 ```java
 @BeforeEach
 void cleanDatabase() {
@@ -110,10 +143,6 @@ void cleanDatabase() {
             tables.stream().map(t -> "health_record." + t).toList()) + " CASCADE").then().block();
 }
 ```
-
-An integration test checks the status, the envelope, the row in the table, and every
-database constraint on its own (insert past the service and assert the constraint's name in
-the error):
 
 ```java
 @Test
@@ -132,32 +161,131 @@ void databaseRefusesWrongShape() {
 }
 ```
 
-Template: `templates/integrationTest/{{Feature}}ApiIntegrationTest.java`.
-Kit: `kit/src/integrationTest/java/{{rootPath}}/integration/`.
+Kit: `kit/reactive/src/integrationTest/java/{{rootPath}}/integration/`.
 
-### Guards that must fail for the right reason
+### Servlet
 
-- **A regression test is replayed against the old code** before it counts. It must fail
-  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
-  but was: …`), not a `NullPointerException` in the test's own setup.
-- **For a rule with two directions** (accept X, still reject Y), write both tests before the
-  implementation. A one-directional fix passes the safe case and hides the dangerous one.
-- **A path with a database constraint is tested on real Postgres**, never only with a mock:
-  a mock cannot fail the way the database fails.
-- **A check derived from the system** (tables from `information_schema`) guards itself
-  against an empty result.
-- **Match the field, not the document**: assert on `$.error.code`, not on a substring of the
-  whole body.
+Same kinds, same shape and the same cases as on the reactive stack; the values are plain, so
+nothing needs `StepVerifier`.
+
+- **Service tests** call the service and assert its return value with AssertJ; a rejection with
+  `assertThatThrownBy(…)` and its `ErrorCode`, then `verify(port, never())`.
+- **Controller tests** are `@WebMvcTest` with `MockMvcTester`, the caller a mock JWT through the
+  `jwt()` post-processor (`spring-boot-starter-security-test`). `@WebMvcTest` loads controllers,
+  advice, filters and MVC configurers only, so the kit's security chain is imported by hand:
+  `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class,
+  GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (`ClockConfig` and
+  `LoggingConfig` for the kit's request filter and error writers), with
+  `spring.security.oauth2.resourceserver.jwt.audiences` set and a `@MockitoBean JwtDecoder`. Without
+  the import the test runs Boot's default chain and proves nothing about the service's: no
+  role rule, no envelope on a refusal.
+- **Integration tests** extend `AbstractIntegrationTest`: `RestTestClient` on the random port and
+  `JdbcClient` for the rows; the container is the app's one JDBC `DataSource`, Liquibase's too.
+- **Outbound adapters** (`{{Remote}}ClientAdapterTest`): WireMock behind the kit's
+  `RestClient.Builder`, the adapter built with a short timeout and a small circuit breaker. A reply
+  that trickles in past the adapter's timeout fails at the timeout, though no gap between reads
+  reaches the pool's response timeout; after failed calls the circuit opens and the next call
+  never reaches WireMock; each failure is `DOWNSTREAM_UNAVAILABLE`, logged once at ERROR with its
+  exception.
+
+```java
+@ExtendWith(MockitoExtension.class)
+@DisplayName("VitalSignService")
+class VitalSignServiceTest {
+
+    private static final Caller CALLER = new Caller("user-a", Set.of());
+    private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
+
+    @Mock private PatientUseCase patientUseCase;
+    @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
+    @InjectMocks private VitalSignService service;
+
+    @Nested
+    @DisplayName("recordOwn()")
+    class RecordOwn {
+
+        @Test
+        @DisplayName("rejects blood pressure without a diastolic value")
+        void rejectsBloodPressureWithOneValue() {
+            when(patientUseCase.findByIdentity(CALLER.userId()))
+                    .thenReturn(new PatientRefDto(PATIENT_ID));   // plain: no Mono to unwrap
+
+            assertThatThrownBy(() -> service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
+
+            verify(vitalSignPersistencePort, never()).create(any());
+        }
+    }
+}
+```
+
+```java
+@WebMvcTest(controllers = VitalSignController.class,
+        properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
+@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
+        ClockConfig.class, LoggingConfig.class})
+class VitalSignControllerTest {
+
+    @Autowired private MockMvcTester mvc;
+    @MockitoBean private VitalSignUseCase useCase;
+    @MockitoBean private JwtDecoder jwtDecoder;
+
+    @Test
+    @DisplayName("a body that breaks its shape is 400 FIELD_INVALID and never reaches the use case")
+    void invalidBodyIs400() {
+        MvcTestResult result = mvc.post().uri("/api/v2/health-record/patient/vitals")
+                .with(jwt().jwt(token -> token.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        { "type": "PULSE", "value": -1 }
+                        """)
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
+        verify(useCase, never()).recordOwn(any(), any());
+    }
+}
+```
+
+The constraint, past the service:
+
+```java
+@Test
+@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
+void databaseRefusesWrongShape() {
+    UUID patientId = givenPatient("PT123456789");
+
+    assertThatThrownBy(() -> jdbcClient.sql("""
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
+                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now())
+                    """)
+                    .param("id", UUID.randomUUID())
+                    .param("p", patientId)
+                    .update())
+            .hasMessageContaining("vital_sign_shape_chk");
+}
+```
+
+Kit: `kit/servlet/src/integrationTest/java/{{rootPath}}/integration/` (its cleanup is the reactive
+one on `JdbcClient`). Templates: `templates/servlet/test/…`, including
+`test/adapter/out/api/{{Remote}}ClientAdapterTest.java`, and `templates/servlet/integrationTest/…`.
 
 ### Rules
 
 - **Convention** Unit tests use `MockitoExtension`, `@Mock` ports and `@InjectMocks`; no Spring context.
 - **Convention** One `@Nested` class per method under test; `@DisplayName` on the class, every nested class and every test.
-- **Convention** Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
+- **Convention** [reactive] Every `Mono`/`Flux` is asserted with `StepVerifier`; values with AssertJ.
 - **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
 - **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
 - **Enforced** `ArchitectureTest` runs in every build.
-- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container for the whole run, wired in with `@DynamicPropertySource`. (accepted: P3)
+- **Convention** [reactive] `AbstractIntegrationTest` gives each test `WebTestClient` and `DatabaseClient`. (accepted: P3)
+- **Convention** [servlet] `AbstractIntegrationTest` gives each test `RestTestClient` and `JdbcClient`. (accepted: P3)
+- **Convention** [servlet] Controller tests are `@WebMvcTest` with `MockMvcTester` and the `jwt()` post-processor, and `@Import` the kit's security chain (`SecurityConfig`, `SecurityErrorWriter`, `CallerWebConfig`, `GlobalExceptionHandler`, `ClockConfig`, `LoggingConfig`): without it they run Boot's default chain.
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)

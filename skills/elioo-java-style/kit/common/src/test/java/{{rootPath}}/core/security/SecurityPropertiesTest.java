@@ -1,0 +1,55 @@
+package {{root}}.core.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** {@code elioo.security.*} (GUIDE §6, accepted: P20): the role segments a service lists. */
+@DisplayName("SecurityProperties")
+class SecurityPropertiesTest {
+
+    private static SecurityProperties withRoles(List<String> roles) {
+        return new SecurityProperties(SecurityMode.STANDARD, "x-identity", "roles", roles, "x-roles");
+    }
+
+    @Test
+    @DisplayName("roles are stripped, blanks dropped and duplicates removed")
+    void rolesAreNormalised() {
+        assertThat(withRoles(List.of(" patient", "doctor ", "", "patient")).roles())
+                .containsExactly("patient", "doctor");
+    }
+
+    @Test
+    @DisplayName("no roles listed is an empty list, not null")
+    void noRolesIsEmpty() {
+        assertThat(withRoles(null).roles()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("'public' is reserved: its routes need no token, so it cannot be a role")
+    void publicIsReserved() {
+        assertThatThrownBy(() -> withRoles(List.of("public")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'public'");
+    }
+
+    @Test
+    @DisplayName("a segment with capitals or other characters is refused")
+    void badSegmentIsRefused() {
+        assertThatThrownBy(() -> withRoles(List.of("Doctor")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'Doctor' is not a role segment");
+        assertThatThrownBy(() -> withRoles(List.of("night_nurse")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("a role segment needs the upper-case authority of the same name")
+    void authorityIsUpperCase() {
+        assertThat(SecurityProperties.authorityOf("night-nurse")).isEqualTo("NIGHT-NURSE");
+    }
+}

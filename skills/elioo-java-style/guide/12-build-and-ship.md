@@ -20,7 +20,7 @@ moves, not the rule.
 
 Fixed shape (decided: D14):
 
-- Two stages. The builder runs the project's own Gradle wrapper on `eclipse-temurin:21-jdk`, so
+- Two stages. The builder runs the project's own Gradle wrapper on `eclipse-temurin:25-jdk`, so
   the Gradle version lives in one place (`gradle-wrapper.properties`) and no image tag can
   disagree with it.
 - Build files are copied and dependencies resolved **before** the source: a source change does
@@ -41,7 +41,7 @@ Fixed shape (decided: D14):
 # --- build ---------------------------------------------------------------------------------
 # The project's own wrapper picks the Gradle version (gradle/wrapper/gradle-wrapper.properties),
 # so the image and the build never disagree about it.
-FROM eclipse-temurin:21-jdk AS builder
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /workspace
 
 # Build files first: dependency resolution is cached until one of them changes.
@@ -60,7 +60,7 @@ RUN --mount=type=cache,target=/root/.gradle \
 RUN java -Djarmode=tools -jar services/health-record/build/libs/health-record.jar extract --layers --destination extracted
 
 # --- run -----------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 # A non-root user. The log directory belongs to it, so a volume mounted there is writable.
@@ -141,6 +141,22 @@ volumes:
   health-record-logs:
 ```
 
+On the servlet stack the file is the same without `DB_R2DBC_URL`: the app and Liquibase share one
+JDBC `DataSource`, and the pool sizes keep the defaults stated in `application.properties` (§9).
+The service's environment is then:
+
+```yaml
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
+      DB_USERNAME: elioo
+      DB_PASSWORD: elioo
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+```
+
+Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.
+
 Kit check: `scripts/build-sample.sh --up` builds the image, checks it runs as uid 10001, starts
 this stack, fetches a token from the mock issuer, creates and lists a record through the API, and
 finds the request lines, with the caller's `userId`, in the log file on the volume.
@@ -162,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
+        with: { distribution: temurin, java-version: '25' }
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew clean check
       - run: ./gradlew sonar -Dsonar.qualitygate.wait=true
@@ -175,7 +191,7 @@ jobs:
     # docker login ghcr.io, build, push ghcr.io/<repo>:<sha>
 ```
 
-Kit: `kit/.github/workflows/ci-cd.yml`, `kit/Dockerfile`.
+Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
 
 ### Configuration
 
@@ -186,7 +202,9 @@ Kit: `kit/.github/workflows/ci-cd.yml`, `kit/Dockerfile`.
   forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
   audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
   in the IDE run configuration; `docker-compose.yml` sets it for the app.
-- R2DBC for the app and JDBC for Liquibase, both from the environment.
+- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment. Servlet: one
+  JDBC `DataSource` (HikariCP) for the app and Liquibase, from the environment, with every pool
+  size set on purpose (§9), and requests on virtual threads.
 - Log levels per package from the environment (§7).
 
 ```properties
@@ -202,7 +220,23 @@ logging.level.root=INFO
 logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
 ```
 
-Kit: `kit/src/main/resources/application.properties`.
+Servlet:
+
+```properties
+spring.application.name=health-record
+spring.threads.virtual.enabled=true
+spring.datasource.url=${DB_JDBC_URL}
+spring.datasource.username=${DB_USERNAME}
+spring.datasource.password=${DB_PASSWORD}
+spring.datasource.hikari.maximum-pool-size=${DB_POOL_MAX_SIZE:20}
+spring.datasource.hikari.connection-timeout=${DB_POOL_CONNECTION_TIMEOUT:3000}
+spring.liquibase.change-log=classpath:db/changelog/db.changelog-master.yaml
+logging.level.root=INFO
+logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
+```
+
+Kit: `kit/reactive/src/main/resources/application.properties`,
+`kit/servlet/src/main/resources/application.properties`.
 
 ### rest.http
 
@@ -229,7 +263,8 @@ Trace-Id: local-{{$uuid}}
 ### Rules
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
-- **Enforced** Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
+- **Enforced** Checkstyle: no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
+- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`).
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).

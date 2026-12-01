@@ -1,0 +1,288 @@
+package com.elioo.appointment.appointment.application.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mapstruct.factory.Mappers;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+
+import com.elioo.appointment.appointment.application.mapper.AppointmentResponseMapper;
+import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
+import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
+import com.elioo.appointment.appointment.domain.Appointment;
+import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.security.Caller;
+import com.elioo.appointment.core.util.exception.AppException;
+import com.elioo.appointment.core.validation.ErrorCode;
+import com.elioo.appointment.doctor.application.port.in.DoctorUseCase;
+import com.elioo.appointment.doctor.application.port.in.dto.response.DoctorRefDto;
+import com.elioo.appointment.patient.application.port.in.PatientUseCase;
+import com.elioo.appointment.patient.application.port.in.dto.response.PatientRefDto;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("AppointmentService")
+class AppointmentServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-30T08:00:00Z");
+    private static final Caller PATIENT = new Caller("user-p", Set.of("PATIENT"));
+    private static final Caller DOCTOR = new Caller("user-d", Set.of("DOCTOR"));
+    private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
+    private static final UUID DOCTOR_ID = UUID.fromString("00000000-0000-7000-8000-000000000002");
+    private static final UUID APPOINTMENT_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
+    private static final Pageable FIRST_PAGE = PageRequest.of(0, 20);
+
+    @Mock
+    private PatientUseCase patientUseCase;
+    @Mock
+    private DoctorUseCase doctorUseCase;
+    @Mock
+    private AppointmentPersistencePort port;
+
+    private AppointmentService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new AppointmentService(patientUseCase, doctorUseCase, port,
+                Mappers.getMapper(AppointmentResponseMapper.class), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static Appointment stored(AppointmentStatus status) {
+        return Appointment.restore(APPOINTMENT_ID, PATIENT_ID, DOCTOR_ID, NOW.plusSeconds(86_400), "checkup", status,
+                "user-p", NOW, "user-p", NOW, null);
+    }
+
+    private void patientResolves() {
+        when(patientUseCase.findByIdentity("user-p")).thenReturn(new PatientRefDto(PATIENT_ID));
+    }
+
+    private void doctorResolves() {
+        when(doctorUseCase.findByIdentity("user-d")).thenReturn(new DoctorRefDto(DOCTOR_ID));
+    }
+
+    private static ErrorCode codeOf(Throwable e) {
+        return ((AppException) e).getErrorCode();
+    }
+
+    @Nested
+    @DisplayName("request()")
+    class Request {
+
+        @Test
+        @DisplayName("stores a REQUESTED appointment for the caller's patient and the chosen doctor")
+        void storesRequested() {
+            patientResolves();
+            when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(new DoctorRefDto(DOCTOR_ID));
+            when(port.create(any(Appointment.class))).thenAnswer(call -> call.getArgument(0));
+
+            AppointmentResponseDto response = service.request(PATIENT,
+                    new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"));
+
+            assertThat(response.status()).isEqualTo(AppointmentStatus.REQUESTED);
+            ArgumentCaptor<Appointment> captor = ArgumentCaptor.forClass(Appointment.class);
+            verify(port).create(captor.capture());
+            assertThat(captor.getValue().getPatientId()).isEqualTo(PATIENT_ID);
+            assertThat(captor.getValue().getDoctorId()).isEqualTo(DOCTOR_ID);
+        }
+
+        @Test
+        @DisplayName("refuses a start at the Clock's now and never touches the port")
+        void refusesStartAtNow() {
+            patientResolves();
+            when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(new DoctorRefDto(DOCTOR_ID));
+
+            assertThatThrownBy(() -> service.request(PATIENT, new RequestAppointmentRequestDto(DOCTOR_ID, NOW, null)))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_START_NOT_IN_FUTURE));
+
+            verify(port, never()).create(any());
+        }
+
+        @Test
+        @DisplayName("is DOCTOR_NOT_FOUND for an unknown doctor and never touches the port")
+        void unknownDoctor() {
+            patientResolves();
+            when(doctorUseCase.findLive(DOCTOR_ID)).thenThrow(new AppException(ErrorCode.DOCTOR_NOT_FOUND));
+
+            assertThatThrownBy(() -> service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null)))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.DOCTOR_NOT_FOUND));
+
+            verify(port, never()).create(any());
+        }
+
+        @Test
+        @DisplayName("is PATIENT_NOT_FOUND when the caller has no patient profile")
+        void noPatientProfile() {
+            when(patientUseCase.findByIdentity("user-p")).thenThrow(new AppException(ErrorCode.PATIENT_NOT_FOUND));
+
+            assertThatThrownBy(() -> service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null)))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.PATIENT_NOT_FOUND));
+
+            verify(port, never()).create(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("accept()")
+    class Accept {
+
+        @Test
+        @DisplayName("stores CONFIRMED only if the row is still REQUESTED")
+        void confirmsGuarded() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenAnswer(call -> call.getArgument(0));
+
+            assertThat(service.accept(DOCTOR, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.CONFIRMED);
+        }
+
+        @Test
+        @DisplayName("refuses a confirmed appointment and never writes")
+        void refusesConfirmed() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.CONFIRMED)));
+
+            assertThatThrownBy(() -> service.accept(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            verify(port, never()).changeStatus(any(), any());
+        }
+
+        @Test
+        @DisplayName("is APPOINTMENT_NOT_FOUND for an appointment addressed to another doctor, and never writes")
+        void anotherDoctorsAppointment() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.accept(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND));
+
+            verify(port, never()).changeStatus(any(), any());
+        }
+
+        @Test
+        @DisplayName("is DOCTOR_NOT_FOUND when the caller has no doctor profile")
+        void noDoctorProfile() {
+            when(doctorUseCase.findByIdentity("user-d")).thenThrow(new AppException(ErrorCode.DOCTOR_NOT_FOUND));
+
+            assertThatThrownBy(() -> service.accept(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.DOCTOR_NOT_FOUND));
+        }
+
+        @Test
+        @DisplayName("passes on the port's APPOINTMENT_STATUS_CONFLICT when another change won the race")
+        void lostTheRace() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED)))
+                    .thenThrow(new AppException(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            assertThatThrownBy(() -> service.accept(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+        }
+    }
+
+    @Nested
+    @DisplayName("decline()")
+    class Decline {
+
+        @Test
+        @DisplayName("stores DECLINED only if the row is still REQUESTED")
+        void declinesGuarded() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenAnswer(call -> call.getArgument(0));
+
+            assertThat(service.decline(DOCTOR, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.DECLINED);
+        }
+    }
+
+    @Nested
+    @DisplayName("cancelOwn()")
+    class CancelOwn {
+
+        @Test
+        @DisplayName("cancels a confirmed appointment of the caller's, guarded on CONFIRMED")
+        void cancelsConfirmed() {
+            patientResolves();
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Optional.of(stored(AppointmentStatus.CONFIRMED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.CONFIRMED))).thenAnswer(call -> call.getArgument(0));
+
+            assertThat(service.cancelOwn(PATIENT, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.CANCELLED);
+        }
+
+        @Test
+        @DisplayName("is APPOINTMENT_NOT_FOUND for another patient's appointment")
+        void anotherPatientsAppointment() {
+            patientResolves();
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.cancelOwn(PATIENT, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND));
+
+            verify(port, never()).changeStatus(any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("listOwn() and listForDoctor()")
+    class Lists {
+
+        @Test
+        @DisplayName("listOwn returns the page and the total for the caller's patient")
+        void listOwnPage() {
+            patientResolves();
+            when(port.findLiveByPatient(PATIENT_ID, null, FIRST_PAGE))
+                    .thenReturn(new PageImpl<>(List.of(stored(AppointmentStatus.REQUESTED)), FIRST_PAGE, 1));
+
+            Page<AppointmentResponseDto> page = service.listOwn(PATIENT, null, FIRST_PAGE);
+
+            assertThat(page.getContent()).hasSize(1);
+            assertThat(page.getTotalElements()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("listForDoctor reads only the calling doctor's appointments")
+        void listForDoctorPage() {
+            doctorResolves();
+            when(port.findLiveByDoctor(DOCTOR_ID, AppointmentStatus.REQUESTED, FIRST_PAGE))
+                    .thenReturn(new PageImpl<>(List.of(stored(AppointmentStatus.REQUESTED)), FIRST_PAGE, 1));
+
+            assertThat(service.listForDoctor(DOCTOR, AppointmentStatus.REQUESTED, FIRST_PAGE).getContent())
+                    .extracting(AppointmentResponseDto::doctorId).containsExactly(DOCTOR_ID);
+        }
+    }
+}

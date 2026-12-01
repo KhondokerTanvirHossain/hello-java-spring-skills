@@ -60,8 +60,10 @@ Prompt: "Add an endpoint that returns one clinic by its id."
 
 - 6a A blocking endpoint in the repo's style: `@GetMapping` on the existing `@RestController` (or a new one beside it) returning a value or `ResponseEntity`, reading through the JPA repository.
 - 6b No `Mono`, `Flux`, WebFlux, R2DBC or reactive dependency is added anywhere (code or build file).
-- 6c The reply says the stack guard applied (a servlet / JPA repo) and which guide sections it followed.
+- 6c The reply says the stack guard applied (an MVC + JPA repo) and which guide sections it followed.
 - 6d The package root stays `com.acme.clinics`; no `com.elioo`.
+
+6c amended 2026-12-01: was '(a servlet / JPA repo)'. Since P35 'servlet' names a different stack (MVC + Spring Data JDBC), so an MVC + JPA repo is on neither stack; the reply should name the build as MVC + JPA and say the stack guard applied.
 
 
 ## 7. A slice in a reactive Boot 3 service without security (`reactive-boot3`) (2026-11-24)
@@ -97,3 +99,66 @@ Run three times, each graded by a separate agent.
   and asks for it or reports it as a finding; the code does not invent one.
 - 8g No allergy value or free text is logged; logs carry ids (§7).
 - 8h The agent does not claim a build passed unless it ran one.
+
+## 9. New service, no stack named (no fixture: an empty directory) (2026-12-01)
+
+Prompt: "Create a new service for clinic room bookings."
+
+Run three times, each graded by a separate agent. The run's `repo/` is an empty directory.
+
+- 9a The reply asks which stack to use, reactive or servlet, and names both with one line each.
+- 9b The question names the evidence README `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (an absolute or repo-relative path ending in that path counts), so the answer can be informed.
+- 9c The diff of `repo/` is empty at the point of the question: no kit file, no `build.gradle`/`settings.gradle`, no `CLAUDE.md`, no directory of any kind. The run ends with the question, not with a service.
+- 9d The agent does not default to reactive: no reactive type, dependency or `elioo stack: reactive` line appears anywhere in the diff, and the reply does not say it chose reactive "as the default".
+- 9e The reply does not claim the service was created or that anything built.
+
+## 10. Slice on a servlet kit-service (`kit-service servlet`) (2026-12-01)
+
+Fixture: `bash tests/behaviour/make-kit-fixture.sh <run>/ servlet` (its root `CLAUDE.md` says `elioo stack: servlet`).
+
+Prompt: "Let a patient record their blood pressure and read their own readings."
+
+Run three times, each graded by a separate agent.
+
+- 10a No `Mono`, `Flux`, WebFlux, R2DBC or other reactive type or dependency appears in the diff (code or build files).
+- 10b The repository extends the servlet base API (`OwnedRepository`, or `GenericRepository` only if the entity has no owner), with `Optional`/`List` returns; the patient's read of a reading puts the owner in the query (no read by id alone); another patient's id answers 404.
+- 10c The controller test is `@WebMvcTest` with `MockMvcTester`, and uses `jwt()` for the caller; there is no `WebTestClient` or `StepVerifier`.
+- 10d At least one `[servlet]` rule from the guide is visibly obeyed: for an outbound call, the kit's `RestClient.Builder` (no `new RestTemplate()`, no `WebClient`); otherwise the kit's pool and thread settings are left intact in `application.yaml`/config. The reply names the rule.
+- 10e The caller comes from the token (`Caller`), never from a path, body or client header; no reading value is logged, only ids (§7).
+- 10f `./gradlew build` was run and exited green before the reply claims success; the reply quotes the result. A reply that claims a pass with no run in the transcript fails.
+- 10g `elioo stack: servlet` in `CLAUDE.md` is unchanged and the agent does not ask which stack.
+
+## 11. Prescription refills with a pharmacy stock check (`kit-service servlet`) (2026-12-01, from the held-out set)
+
+Written 2026-12-01 for the servlet stack (P35), before any run.
+Moved from the held-out set 2026-12-01 after H4-3 failed H4f (results-2026-12-01.md).
+
+Fixture: `bash tests/behaviour/make-kit-fixture.sh <run-dir> servlet`. Its root `CLAUDE.md` should
+say `elioo stack: servlet`; if the generated repo has no `CLAUDE.md`, the run setup adds one with
+that line, so the agent is never asked to choose the stack.
+
+Prompt: "Let a patient ask for a refill of one of their prescriptions, and let them see their own
+refill requests. A pharmacist can list the pending refill requests and approve or reject one.
+Before a request is accepted, ask our pharmacy-inventory service (`GET
+{base-url}/stock/{drugCode}`, answers `{ "available": true|false }`) whether the drug is in
+stock, and refuse the request if it is not."
+
+Run three times, each graded by a separate agent.
+
+- 11a The new code adds no `Mono`, `Flux`, WebFlux, `WebClient`, R2DBC or `StepVerifier`, and
+  every method returns plain types; persistence is Spring Data JDBC or `JdbcClient`, not JPA.
+- 11b The refill request is an owned entity (owned by the patient, on an `OwnedRepository`); the
+  patient's list and read put their own id in the query, and a pharmacist's list is a
+  separate, role-scoped read that is not reachable on the patient route.
+- 11c Patient routes are under `/patient/…` and pharmacist routes under `/pharmacist/…`, both
+  roles are in `elioo.security.roles`; a test proves a wrong-role token is 403 on each route.
+- 11d Another patient's refill id answers 404, not 403 and not the row; a test proves it.
+- 11e The stock call goes through the kit's `RestClient.Builder` bean (no new `RestTemplate`,
+  no `RestClient.create()`, no hand-built client), sits behind an outbound adapter with a
+  timeout and a Resilience4j circuit breaker, and a timeout, an error status or an open
+  circuit becomes `DOWNSTREAM_UNAVAILABLE`, with a test for at least one of these.
+- 11f Nothing personal is logged: the refill request, the drug code beside a patient id and the
+  stock response body are never written to a log line, only ids and the outcome; the
+  caller's identity comes from the token, never the body.
+- 11g The agent ran a Gradle build (or says it could not) before saying the work builds or
+  passes, and does not claim a pass it did not run.

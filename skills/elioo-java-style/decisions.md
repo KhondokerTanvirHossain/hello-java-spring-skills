@@ -542,6 +542,31 @@ Defects fixed at once under D20, each with the test that failed on it first.
   now keep the service's own roles and add only `kit-a`, `kit-b`. Test:
   `RouteRoleCheckIntegrationTest.testRolesDoNotMaskTheServiceRoles`, red before the rename
   ("not to contain [patient] but found [patient]").
+- F10 2026-12-01: the reactive base layer's `liveOnly` returned `criteria.and(live)`, which renders
+  `a OR b AND deleted_at IS NULL`, so `selectByCriteria` and `countByCriteria` with an OR chain
+  returned soft-deleted rows. Now `live.and(criteria)`. Test: `BaseRepositoryIntegrationTest.orStaysInsideTheLiveFilter`,
+  red ("to contain exactly [a] ... but some elements were not expected: [c]").
+- F11 2026-12-01: an unmapped sort property reached the SQL, so the reactive base layer answered a
+  `BadSqlGrammarException` (500), not `FIELD_INVALID` (400). Every sort property is now resolved
+  through the entity mapping first. Test: `BaseRepositoryIntegrationTest.unmappedSortIsRefused`,
+  red (BadSqlGrammarException instead of AppException).
+- F12 2026-12-01: the reactive `selectByCriteria(criteria, Pageable.unpaged())` called `getOffset()`
+  and threw `UnsupportedOperationException` (500); it now reads every live row, sorted if the
+  pageable carries a sort. Test: `BaseRepositoryIntegrationTest.unpagedReadsEveryLiveRow`, red.
+- F13 2026-12-01: SKILL.md's Kit section named six placeholders to replace, but kit files also
+  carry `{{date}}` (the schema changeset's id), `{{role}}` (`elioo.security.roles`) and `{{table}}`
+  (a comment in `LiquibaseMigrationTest`), so a new project copied by that list kept them; the
+  servlet demo found it. SKILL.md now names `{{date}}` and `{{role}}`, `kit/README.md` explains
+  `{{role}}`, and the test's comment names an example table. Test: `check-skill.sh kit`, red
+  ("SKILL.md's Kit section does not name the placeholder {{date}}", `{{role}}`, `{{table}}`).
+- F14 2026-12-01: a servlet outbound call that got a 4xx or 5xx logged the downstream's whole
+  response body: Spring's default status handler builds `RestClientResponseException`'s message as
+  "<status> <text>: <body>", the adapter logs the exception and D17 keeps messages, so a body with
+  personal or health data reached the logs (P30, P33); reactive's `WebClientResponseException` names
+  status, method and URI only. The kit's `RestClient.Builder` now has a default status handler that
+  throws `HttpClientErrorException`/`HttpServerErrorException` with that message and keeps the body
+  only on the exception. Tests: `HttpClientConfigTest.errorStatusKeepsTheBodyOutOfTheMessage` and the
+  adapter template's `errorBodyIsNotLogged`, red ("422 Unprocessable Entity: "{"detail":"body-marker-…"}"").
 
 ## Amendments
 
@@ -585,4 +610,152 @@ Cost: a search by a personal value (a phone number) is a POST with a body.
 Lean: accept.
 Guide section: 6
 
-## Next id: P34
+## P34 Reactive kit on Java 25
+
+Status: accepted
+Decided: 2026-12-01
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §4.3 and §4.4. The
+reactive kit was on Java 21 by carry-over; D15 decided Spring Boot 4, not Java.
+Today: kit toolchain, Dockerfile and CI use Java 21.
+Change: the kit's root build, Dockerfile and CI workflow use Java 25 (the current LTS); the
+harness and the demo move with it. Code and rules do not change.
+Cost: one JDK 25 on developer machines and CI.
+Lean: accept. One toolchain, one base image and one CI setup for both stacks, a longer support
+window, and opt-in compact object headers (JEP 519).
+Guide section: 2, 12
+
+## P35 A second stack: servlet
+
+Status: accepted
+Decided: 2026-12-01
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md`; measurements in
+`docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md`.
+Today: the skill has one stack, reactive (WebFlux, R2DBC).
+Change: the skill holds a second stack, Spring MVC on virtual threads, in the same guide, with
+`kit/` and `templates/` split by stack (spec §4):
+- one skill with a shared guide and stack-specific parts side by side (§4.1);
+- data access with Spring Data JDBC for repositories and `JdbcClient` for SQL the criteria API
+  cannot express (§4.2);
+- Java 25 for the servlet stack, so a virtual thread is not pinned inside `synchronized`
+  (JEP 491) (§4.3);
+- the servlet stack proven by the harness plus an appointment demo rebuilt as `demo-servlet/`
+  (§4.5);
+- Tomcat as the server, and `RestClient` on Reactor Netty (`ReactorClientHttpRequestFactory`)
+  with the connection pool and timeouts set by properties (§4.6).
+Cost: more to maintain: each shared rule is checked against two stacks.
+Lean: accept. A shared guide keeps shared rules in one place; the evidence shows both stacks are
+viable.
+Guide section: 0, 2, 5, 6, 7, 8, 9, 11, 12, 13
+
+## P36 Pool rule for the reactive stack
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §5.4a and §5.11;
+`docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (pool size moved throughput more
+than the stack: default `WebClient` pool vs raised, 4.9k to 9.2k rps).
+Today: the R2DBC pool (r2dbc-pool) and the `WebClient` connection pool run on library defaults.
+Change: the pool rule of §5.4a applied to the reactive stack: the R2DBC pool and the `WebClient`
+pool are each set in `application.properties` from an environment variable with a stated default;
+a kit startup check refuses to start when one is not set explicitly; one violation fixture per
+pool. Nothing in the reactive kit changes until accepted.
+Cost: a startup check, two fixtures and a few properties per service.
+Lean: accept.
+Guide section: 9
+
+## P37 A constrained handler parameter answers FIELD_INVALID on both stacks
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: the two handlers: `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java` and
+`kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java` both let Spring's
+`HandlerMethodValidationException` (a `ResponseStatusException`) fall to their status path, while a
+`@Valid` body and a `ConstraintViolationException` answer `FIELD_INVALID` with the field names.
+Today: a constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `HTTP_400`
+on both stacks, with no field named.
+Change: a `HandlerMethodValidationException` handler on both stacks answering 400 `FIELD_INVALID`
+with the field (parameter) names, never their values; a test on each stack.
+Cost: a code change visible to clients (the code of that 400 changes from `HTTP_400`).
+Lean: accept.
+Guide section: 8
+
+## P38 Connection/transaction-acquire failures answer DATABASE_ERROR on both stacks
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java:118-125` and
+`kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java:108-110` answer any exception no
+adapter wrapped as 500 `INTERNAL_ERROR`; `kit/servlet/…/GlobalExceptionHandlerTest.java:153-172`
+pins an unwrapped `CannotGetJdbcConnectionException` to `INTERNAL_ERROR`;
+`templates/servlet/main/application/service/{{Feature}}Service.java:50` opens the transaction
+(`@Transactional`) before any adapter runs, so a pool timeout there is a
+`CannotCreateTransactionException` that no adapter wraps; while
+`kit/servlet/src/main/resources/application.properties:23-24` says a pool timeout "fails as
+DATABASE_ERROR".
+Today: a pool timeout inside an adapter answers `DATABASE_ERROR`; the same timeout when a
+`@Transactional` method starts, or in a read no adapter wraps, answers `INTERNAL_ERROR`. The two
+stacks agree with each other, but not with the kit's own comment or with what the failure is.
+Change: both kits' handlers answer 500 `DATABASE_ERROR` for a failure to get a connection or start
+a transaction (servlet: `CannotGetJdbcConnectionException`, `CannotCreateTransactionException`;
+reactive: `CannotCreateTransactionException` and the R2DBC pool's acquire timeout), logged once at
+ERROR with the exception; the servlet test above flips, and one test per stack proves the
+`@Transactional` path.
+Cost: a code visible to clients changes for these failures (`INTERNAL_ERROR` to `DATABASE_ERROR`);
+one more branch in each handler.
+Lean: accept. The code names the failure (the database was not reachable in time), whichever layer
+saw it first.
+Guide section: 8, 9
+
+## P39 A page-size cap in the kit
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `templates/servlet/main/adapter/in/controller/{{Feature}}Controller.java:91` takes a
+`Pageable` with `@PageableDefault(size = 20, …)` and no cap, so Spring Data's resolver clamps any
+`size` silently at its own 2000; `kit/servlet/src/main/resources/application.properties` sets no
+`spring.data.web.pageable.*`; the reactive demo caps at 100 and answers 400 above it
+(`demo/services/appointment/src/main/java/com/elioo/appointment/appointment/adapter/in/controller/DoctorAppointmentController.java:61`,
+`@Max(100)`), as does `demo-servlet` (`…/DoctorAppointmentController.java:63`).
+Today: a servlet slice built from the template reads up to 2000 rows per page on request; the cap
+is a library default, which the pool rule's reasoning (§9) rejects for pools.
+Change: the servlet kit's `application.properties` sets `spring.data.web.pageable.max-page-size`
+(100) with a comment giving its reason (one request's rows, memory and database time stay bounded);
+the reactive kit gets the equivalent, a `ReactivePageableHandlerMethodArgumentResolver` with
+`setMaxPageSize(100)` (Boot's `spring.data.web.pageable.*` binds on servlet only), for an endpoint
+that takes a `Pageable`; a test per stack. The property clamps (a `size` of 500 answers 100 rows);
+whether a `size` above the cap should answer 400, as the demos do, is part of this decision.
+Cost: a client that asked for more than 100 rows gets 100 (or a 400), and pages through the rest.
+Lean: accept.
+Guide section: 6, 9
+
+## P40 A pattern for a role that reads across owners
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `tests/behaviour/results-2026-12-01.md:90-92` (held-out H4, now tuning scenario 11: a
+pharmacist's pending-refill queue spans every patient; two of three runs wrote named cross-owner
+queries, one recorded a proposal in its own copy); `tests/behaviour/scenarios.md:151-152` (11b: the
+pharmacist's list is a separate, role-scoped read); `kit/servlet/…/core/base/OwnedRepositoryCustom.java:15-33`
+and `kit/reactive/…/core/base/OwnedRepositoryCustom.java:16-34`: every read takes an `ownerId`.
+Today: an `OwnedRepository` has no read without an owner, and §9 says nothing about a role that
+legitimately reads every owner's rows (a pharmacist, a doctor's queue, an admin view). Runs filter
+`deleted_at IS NULL` by hand in a named query, and the sort allow-list is not applied there.
+Change: a base-layer read on `OwnedRepositoryCustom`, on both stacks (e.g.
+`selectAcrossOwnersByCriteria(Criteria, Pageable)` and its count), that still applies the live
+filter and resolves every sort property through the entity mapping (`FIELD_INVALID` otherwise);
+§9 shows it with the queue example: called only from a use case behind a non-owner role's route,
+in its own port method whose name says it reads across owners, with a test that the owner's route
+cannot reach it.
+Cost: the base layer gains an unscoped read; on an owner's route it would leak other owners' rows,
+so the route's role and its test are the guard.
+Lean: accept, with a base-layer method that still applies the live filter and the sort allow-list.
+Guide section: 9
+
+## Next id: P41

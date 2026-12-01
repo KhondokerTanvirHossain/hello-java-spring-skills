@@ -1,0 +1,167 @@
+package {{root}}.core.adapter.in.web;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.stream.Collectors;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import {{root}}.core.response.ApiResponse;
+import {{root}}.core.response.ProblemDetail;
+import {{root}}.core.util.exception.AppException;
+import {{root}}.core.util.exception.ErrorCodes;
+import {{root}}.core.validation.ErrorCode;
+
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * The one exception handler for the whole root package (GUIDE §8).
+ *
+ * <p>No package restriction on the advice: a routing error (no route, wrong method) has no handler, and an
+ * advice restricted to packages is skipped for it, so Spring's default body would answer.
+ *
+ * <p>Logs WARN for 4xx and ERROR for 5xx with path, status and code only: never the exception
+ * message (P2) and never the stack trace, which was logged once where the cause was caught (P9).
+ * Details in the response carry field names and ids, never submitted values. An error raised in a
+ * filter never reaches this advice: {@link LastResortErrorHandler} answers it.
+ */
+@RestControllerAdvice
+@Slf4j
+public class GlobalExceptionHandler {
+
+    private final Clock clock;
+    private final String problemBaseUri;
+
+    public GlobalExceptionHandler(Clock clock,
+            @Value("${elioo.web.problem-base-uri:https://api.eliooo.org/errors/}") String problemBaseUri) {
+        this.clock = clock;
+        this.problemBaseUri = problemBaseUri;
+    }
+
+    @ExceptionHandler(AppException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAppException(AppException ex, HttpServletRequest request) {
+        return respond(ex.getErrorCode(), ex.getDetails(), request);
+    }
+
+    /** Bean Validation on a {@code @Valid} body: the detail lists the fields, never their values. */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBindException(MethodArgumentNotValidException ex,
+                                                                HttpServletRequest request) {
+        String fields = ex.getFieldErrors().stream()
+            .map(FieldError::getField)
+            .distinct()
+            .collect(Collectors.joining(", "));
+        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(ConstraintViolationException ex,
+                                                                      HttpServletRequest request) {
+        String fields = ex.getConstraintViolations().stream()
+            .map(violation -> violation.getPropertyPath().toString())
+            .distinct()
+            .collect(Collectors.joining(", "));
+        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
+    }
+
+    /**
+     * Unreadable body, wrong parameter type, missing header, parameter or part. A 5xx binding error
+     * (a missing path variable: the route and the method disagree) is not the client's fault and
+     * keeps its status, as {@code HTTP_500}.
+     */
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+        ServletRequestBindingException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<ApiResponse<Void>> handleInput(Exception ex, HttpServletRequest request) {
+        if (ex instanceof ErrorResponse errorResponse && errorResponse.getStatusCode().is5xxServerError()) {
+            return respondStatus(errorResponse, request);
+        }
+        return respond(ErrorCode.REQUEST_INVALID, null, request);
+    }
+
+    /**
+     * Spring's own status errors (no route: 404, wrong method: 405, unsupported media type: 415,
+     * a {@code ResponseStatusException}, a constrained handler parameter: 400) keep their status,
+     * and their headers ({@code Allow}, {@code Accept}).
+     */
+    @ExceptionHandler({NoResourceFoundException.class, HttpRequestMethodNotSupportedException.class,
+        HttpMediaTypeNotSupportedException.class, ErrorResponseException.class})
+    public ResponseEntity<ApiResponse<Void>> handleStatus(Exception ex, HttpServletRequest request) {
+        return respondStatus((ErrorResponse) ex, request);
+    }
+
+    /**
+     * Last resort: an exception no layer caught or wrapped. Nothing else logged it, so this is
+     * the one place that logs it with its stack trace; the fix is to catch it where it starts.
+     * Any other Spring client error (4xx) keeps its status, as above.
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception ex, HttpServletRequest request) {
+        if (ex instanceof ErrorResponse errorResponse && errorResponse.getStatusCode().is4xxClientError()) {
+            return respondStatus(errorResponse, request);
+        }
+        log.error("Unhandled error at {}: {}", request.getRequestURI(), ErrorCodes.of(ex), ex);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getRequestURI(), problemBaseUri,
+            Instant.now(clock));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
+    }
+
+    private ResponseEntity<ApiResponse<Void>> respondStatus(ErrorResponse errorResponse, HttpServletRequest request) {
+        HttpStatusCode statusCode = errorResponse.getStatusCode();
+        int status = statusCode.value();
+        String path = request.getRequestURI();
+        log.warn("Request refused at {}: {}", path, status);
+        ProblemDetail problem = ProblemDetail.builder()
+            .type(problemBaseUri + "http-" + status)
+            .title(statusCode.toString())
+            .status(status)
+            .instance(path)
+            .code("HTTP_" + status)
+            .timestamp(Instant.now(clock))
+            .build();
+        // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
+        HttpHeaders responseHeaders = errorResponse.getHeaders();
+        return json(ResponseEntity.status(status).headers(responseHeaders), problem);
+    }
+
+    private ResponseEntity<ApiResponse<Void>> respond(ErrorCode errorCode, String detail, HttpServletRequest request) {
+        String path = request.getRequestURI();
+        int status = errorCode.getHttpStatus();
+        if (status >= 500) {
+            log.error("Application error at {}: {} {}", path, status, errorCode.name());
+        } else {
+            log.warn("Application error at {}: {} {}", path, status, errorCode.name());
+        }
+        ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
+        return json(ResponseEntity.status(status), problem);
+    }
+
+    /**
+     * The envelope is JSON whatever the request's {@code Accept} says. Without the content type set
+     * here, a client asking for HTML gets no error body Spring can write; Spring then sends the
+     * error to {@code /error}, which the security chain denies, so the client would get 401 or 403
+     * instead of the real status.
+     */
+    private static ResponseEntity<ApiResponse<Void>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+        return response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem));
+    }
+}

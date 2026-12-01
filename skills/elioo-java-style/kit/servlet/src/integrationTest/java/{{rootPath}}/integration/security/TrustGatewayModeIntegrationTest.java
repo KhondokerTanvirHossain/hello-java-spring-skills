@@ -1,0 +1,52 @@
+package {{root}}.integration.security;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
+
+import {{root}}.integration.AbstractIntegrationTest;
+
+/** trust-gateway mode (demos, PoCs): identity is read from a header the gateway sets (decided: D4). */
+@DisplayName("Security, trust-gateway mode")
+@Import(WhoAmIRoute.class)
+@TestPropertySource(properties = "elioo.security.mode=trust-gateway")
+class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
+
+    @Test
+    @DisplayName("the identity header becomes the caller")
+    void headerIsTheCaller() {
+        restTestClient.get().uri(WhoAmIRoute.PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "KIT-A")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.userId").isEqualTo("user-a");
+    }
+
+    @Test
+    @DisplayName("no header is 401")
+    void noHeaderIs401() {
+        restTestClient.get().uri(WhoAmIRoute.PATH)
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    @DisplayName("the roles header carries the caller's roles; another role's route is 403 (accepted: P20)")
+    void rolesHeaderIsChecked() {
+        restTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "KIT-A")
+                .exchange()
+                .expectStatus().isForbidden();
+        restTestClient.get().uri(WhoAmIRoute.DOCTOR_PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "KIT-A, KIT-B")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.roles.length()").isEqualTo(2);
+    }
+}

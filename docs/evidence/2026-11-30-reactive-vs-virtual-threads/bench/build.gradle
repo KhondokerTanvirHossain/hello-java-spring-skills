@@ -1,0 +1,15 @@
+plugins {
+    id 'org.springframework.boot' version '4.1.3' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
+}
+subprojects {
+    apply plugin: 'java'
+    repositories { mavenCentral() }
+    tasks.withType(JavaCompile).configureEach { options.compilerArgs.add('-parameters') }
+}
+configure([project(':reactive'), project(':mvc'), project(':stub')]) {
+    apply plugin: 'org.springframework.boot'
+    apply plugin: 'io.spring.dependency-management'
+    // Compiled for Java 17 so the reactive service can also run on a Java 17 JVM.
+    tasks.withType(JavaCompile).configureEach { options.release = 17 }
+}
