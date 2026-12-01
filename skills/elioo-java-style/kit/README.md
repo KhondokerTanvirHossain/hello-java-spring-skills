@@ -63,6 +63,10 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `UPDATE` built with `JdbcClient` from the entity mapping, and every sort property checked
   against the mapping (Spring Data JDBC writes an unmapped one into `ORDER BY` unquoted,
   behind a character check only).
+- On the servlet stack, `core/config/HttpClientConfig` gives every outbound adapter one
+  `RestClient.Builder` on Reactor Netty with a named pool sized by `elioo.http-client.*`, and
+  `PoolSettingsCheck` refuses to start when that pool or the database pool is not set on purpose
+  (§9 pool rule).
 - `IWebFilter` logs header names, never values (P1). `GlobalExceptionHandler` logs status,
   code and path, never the message or stack (P2, P9); only the last-resort handler for an
   exception nothing caught logs the stack trace.

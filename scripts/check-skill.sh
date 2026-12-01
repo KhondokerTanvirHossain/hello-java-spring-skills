@@ -321,6 +321,11 @@ src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
+src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
+src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
+src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/OwnedRepository.java
@@ -391,11 +396,16 @@ check_kit() {
     ! grep -qE '^spring\.profiles\.active=' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties sets a default active profile; profiles come only from SPRING_PROFILES_ACTIVE"
   done
-  # Servlet (spec §5.4, §5.4a): requests on virtual threads; the database pool sized on purpose.
+  # Servlet (spec §5.4, §5.4a): requests on virtual threads; every pool sized on purpose.
   grep -qx 'spring.threads.virtual.enabled=true' "$sv/src/main/resources/application.properties" 2>/dev/null \
     || fail kit "servlet application.properties does not set spring.threads.virtual.enabled=true"
   grep -qE '^spring\.datasource\.hikari\.maximum-pool-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$sv/src/main/resources/application.properties" 2>/dev/null \
     || fail kit "servlet application.properties does not set spring.datasource.hikari.maximum-pool-size from DB_POOL_MAX_SIZE with a default"
+  local prop
+  for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
+    grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+  done
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
   # red on day one (archunit.properties, the core/ tests).

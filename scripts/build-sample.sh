@@ -226,7 +226,9 @@ case $MODE in
     # For a rule that is a test (ArchUnit), those lines must appear inside THAT test's <failure>:
     # every @ArchTest field is a <testcase> in the report, passing ones included, so finding the
     # rule's name anywhere proves nothing. Other rules (Checkstyle, the compiler) must print every
-    # line in the build output.
+    # line in the build output. A startup check (the pool rule) fails the tests whose context it
+    # refuses, and Gradle prints only the exception's class: there, one test's <failure> must name
+    # every line.
     python3 - "$V/EXPECT" "$LOG" services/*/build/test-results <<'PYEOF' || fail "violation $RULE: the build failed, but not on this rule with this class (read the log)"
 import glob, os, re, sys
 expect = [l.strip() for l in open(sys.argv[1]) if l.strip()]
@@ -245,6 +247,12 @@ if cases:
     print(("rule test failed naming " + ", ".join(names)) if ok else "rule test did not fail on " + ", ".join(names))
     sys.exit(0 if ok else 1)
 ok = rule in log and all(n in log for n in names)
+if not ok:
+    failures = [m.group(1) for f in reports
+                for m in re.finditer(r'<failure\b[^>]*>(.*?)</failure>', open(f, errors="replace").read(), re.S)]
+    if any(all(n in c for n in [rule] + names) for c in failures):
+        print("a test failure names " + ", ".join([rule] + names))
+        sys.exit(0)
 print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
 sys.exit(0 if ok else 1)
 PYEOF
