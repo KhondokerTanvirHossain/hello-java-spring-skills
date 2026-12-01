@@ -27,13 +27,18 @@ two: the benchmark in [docs/evidence/2026-11-30-reactive-vs-virtual-threads/](do
 ```
 hello-java-spring-skills/
 ├── README.md
-├── scripts/check-skill.sh             content check: the test suite for the skill's files
+├── scripts/
+│   ├── check-skill.sh                 content check: the test suite for the skill's files
+│   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
+│   └── rules-index.py                 generates RULES.md from the guide
+├── demo/                              the appointment service built with the skill, reactive stack
+├── demo-servlet/                      the same service on the servlet stack (same endpoints, codes, tests)
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
 │       ├── guide/                     the guide, one file per section, §0–§14; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P37)
+│       ├── decisions.md               every proposal and verdict (P1–P40), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
 ├── tests/
@@ -62,7 +67,10 @@ bash scripts/check-skill.sh all          # or one part: names | decisions | guid
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,
 the decisions log, that templates and kit exist and do not log `e.getMessage()` or header
-values or call `findById`/`findAll`, and that no employer platform name appears anywhere.
+values or call `findById`/`findAll`, and that no employer platform name appears anywhere. It also
+checks that every stack-specific rule carries a `[reactive]` or `[servlet]` tag, that `common/`
+holds nothing stack-specific, that the §2 build blocks match the kit files, and that `SKILL.md`
+names every kit placeholder.
 
 Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/README.md).
 
@@ -73,6 +81,10 @@ Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/
 - Visual page: https://claude.ai/artifact/9KxgLNvEkKF6bm1VpbY1q4
 - Design: [docs/superpowers/specs/2026-11-18-elioo-java-style-design.md](docs/superpowers/specs/2026-11-18-elioo-java-style-design.md)
 - Plan: [docs/superpowers/plans/2026-11-18-elioo-java-style.md](docs/superpowers/plans/2026-11-18-elioo-java-style.md)
+- Servlet stack design: [docs/superpowers/specs/2026-12-01-servlet-stack-design.md](docs/superpowers/specs/2026-12-01-servlet-stack-design.md),
+  plan: [docs/superpowers/plans/2026-12-01-servlet-stack.md](docs/superpowers/plans/2026-12-01-servlet-stack.md)
+- Why two stacks: [docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md](docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md)
+- Latest behaviour results: [tests/behaviour/results-2026-12-01.md](tests/behaviour/results-2026-12-01.md)
 
 ## Prove the kit and templates
 
@@ -98,4 +110,10 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   added in the review has a violation fixture that fails the build.
 - The servlet stack (P35) and the reactive kit on Java 25 (P34) were accepted on 2026-12-01; the
   design is [docs/superpowers/specs/2026-12-01-servlet-stack-design.md](docs/superpowers/specs/2026-12-01-servlet-stack-design.md).
+- Defects found while building it are fixed under D20 (F10–F14 in `decisions.md`): three in the
+  reactive base layer and one servlet outbound-error leak among them.
+- Waiting for a decision: P36 (pool rule for reactive), P37 (`FIELD_INVALID` for a constrained
+  parameter), P38 (`DATABASE_ERROR` when no connection can be had), P39 (a page-size cap), P40
+  (a role that reads across owners).
+- `demo/` and `demo-servlet/` build green with `./gradlew build` in each.
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.
