@@ -1,0 +1,2 @@
+the startup route check read the live routes (a check that read none would pass for nothing)
+/api/v1/meds/nurse/readings

@@ -76,6 +76,10 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        // Each test context the run caches (one per distinct configuration) keeps its own pool, and
+        // the one container takes 100 connections in all: a context opens only the connections it
+        // uses. The pool's maximum stays the service's own.
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
         registry.add("management.tracing.enabled", () -> "false");
         registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestJwts.AUDIENCE);
         // The service's own roles, from application.properties, plus two roles only the kit's own

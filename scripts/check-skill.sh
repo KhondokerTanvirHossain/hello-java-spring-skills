@@ -315,6 +315,11 @@ src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/security/SecurityConfig.java
+src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
+src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java

@@ -28,7 +28,7 @@ file is in one folder only.
 | `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
 | `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
 | `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
-| `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §7, §8, §9 |
+| `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9 |
 | `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |

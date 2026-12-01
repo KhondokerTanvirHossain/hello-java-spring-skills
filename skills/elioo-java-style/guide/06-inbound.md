@@ -145,7 +145,7 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Activity | How | Needs a server? |
 |---|---|---|
 | Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
-| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Controller tests | a mock JWT on the request, no issuer; how, per stack: `### Reactive`, `### Servlet` below | no |
 | Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
 | Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
 | Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
@@ -156,7 +156,7 @@ curl -s -X POST localhost:8090/default/token \
   | jq -r .access_token      # role= puts "roles": ["PATIENT"] in the token (the compose file's JSON_CONFIG)
 ```
 
-Kit: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
+Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
 `TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
 `RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
@@ -187,6 +187,69 @@ controller:
 Templates: `templates/reactive/functional/adapter/in/router/{{Feature}}Router.java`,
 `templates/reactive/functional/adapter/in/handler/{{Feature}}Handler.java`.
 
+### Reactive
+
+`SecurityConfig` builds a `SecurityWebFilterChain` on `ServerHttpSecurity`. A functional handler
+takes its caller from `CallerArgumentResolver.from(request)`. `TokenRevocationCheck.isRevoked`
+returns `Mono<Boolean>`.
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+
+Kit: `kit/reactive/src/main/java/{{rootPath}}/core/security/`.
+
+### Servlet
+
+`SecurityConfig` is a `SecurityFilterChain` bean on `HttpSecurity`, with the same three modes, the
+same open paths and the same route rule: one matcher per configured role, `public` open, and
+everything else denied.
+
+```java
+http.authorizeHttpRequests(requests -> {
+    requests.requestMatchers(OPEN_PATHS).permitAll();
+    requests.requestMatchers(rolePath(SecurityProperties.PUBLIC_SEGMENT)).permitAll();   // /api/*/*/public/**
+    for (String role : properties.roles()) {
+        requests.requestMatchers(rolePath(role)).hasRole(SecurityProperties.authorityOf(role));   // /api/*/*/doctor/** needs DOCTOR
+    }
+    // Deny by default: a route whose role segment is no configured role is refused.
+    requests.anyRequest().denyAll();
+});
+```
+
+`standard` and `strict` refuse to start without an audience, and `strict` without a
+`TokenRevocationCheck` bean, as on the reactive stack. A refusal answers the same status and code
+as there. Where the servlet chain differs:
+
+- **Stateless.** `SessionCreationPolicy.STATELESS`: no session and no saved request; every request
+  authenticates itself.
+- **Its own filters are not beans.** `CallerContextFilter` (§7) is added right after the
+  authentication filter (`BearerTokenAuthenticationFilter`, or trust-gateway's
+  `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and strict mode's revocation
+  check right after it, so the refusals' log lines carry `userId` too. As beans, the servlet
+  container would run them a second time, outside the chain.
+- **An anonymous caller is no caller.** The servlet chain marks a request without a token as
+  anonymous, and Spring counts that as authenticated. `CallerArgumentResolver`, a
+  `HandlerMethodArgumentResolver` that reads `SecurityContextHolder` (registered by
+  `CallerWebConfig`), answers it 401 `AUTH_REQUIRED`, never a `Caller` named `anonymousUser`.
+- **The issuer unreachable is still 503.** Spring's servlet resource server rethrows an
+  `AuthenticationServiceException` (keys that cannot be fetched), and Boot's issuer-uri decoder
+  wraps a failed issuer lookup in an exception nothing translates; either would leave the chain as
+  a 500. `SecurityConfig` answers both 503 `DOWNSTREAM_UNAVAILABLE`.
+- **Revocation is blocking.** `TokenRevocationCheck.isRevoked(Jwt)` returns `boolean`; a failure
+  is thrown, logged once with its stack trace, and answered 503.
+- **Controllers only.** `RouteRoleCheck` reads the `RequestMappingHandlerMapping` patterns,
+  class-level prefixes included. The servlet stack has no functional router.
+- `SecurityErrorWriter` writes the envelope to the `HttpServletResponse`; the last-resort handler
+  for filter errors (§8) writes through it too.
+
+| Activity | How | Needs a server? |
+|---|---|---|
+| Controller tests | `@WebMvcTest` + `MockMvcTester`, the request built with the `jwt()` post-processor: `mvc.get().uri(…).with(jwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+
+Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `WhoAmIRoute` a
+`@RestController`, and `CallerArgumentResolverTest` (the anonymous caller).
+
 ### Rules
 
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
@@ -202,4 +265,6 @@ Templates: `templates/reactive/functional/adapter/in/router/{{Feature}}Router.ja
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
+- **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500, and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
+- **Convention** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads.
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.

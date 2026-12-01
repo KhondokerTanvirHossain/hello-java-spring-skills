@@ -16,17 +16,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.Ordered;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import {{root}}.core.filters.HeaderNames;
-import {{root}}.core.security.CallerContextFilter;
 import {{root}}.integration.security.TestJwts;
 
 import tools.jackson.databind.JsonNode;
@@ -38,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * under concurrency too, nothing is left for the next request, and a stack trace keeps its message.
  */
 @DisplayName("Log context and content, read from the log files")
-@Import({LogContextIntegrationTest.Routes.class, LogContextIntegrationTest.CallerContext.class})
+@Import(LogContextIntegrationTest.Routes.class)
 class LogContextIntegrationTest extends AbstractIntegrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(LogContextIntegrationTest.class);
@@ -63,21 +58,6 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         @GetMapping("/api/v1/test/kit-a/boom")
         String boom() {
             throw new IllegalStateException("boom-detail-" + RUN);
-        }
-    }
-
-    /**
-     * Puts {@link CallerContextFilter} after the security filter, as the service's security chain
-     * does once it adds it after authentication.
-     */
-    @TestConfiguration
-    static class CallerContext {
-
-        @Bean
-        FilterRegistrationBean<CallerContextFilter> callerContextFilter() {
-            FilterRegistrationBean<CallerContextFilter> registration = new FilterRegistrationBean<>(new CallerContextFilter());
-            registration.setOrder(Ordered.LOWEST_PRECEDENCE);
-            return registration;
         }
     }
 
