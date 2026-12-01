@@ -452,6 +452,28 @@ for root, dirs, files in os.walk(d):
 PYEOF
 )
   [ -z "$uncovered" ] || while IFS= read -r u; do fail kit "kit/README.md 'What goes where' has no row for $u"; done <<< "$uncovered"
+  # Every placeholder a kit file carries is one SKILL.md's Kit section says to replace: a new
+  # project copied by that list must not keep one (elioo.security.roles={{role}}, a changeset id
+  # elioo:{{date}}-create-schema).
+  unnamed=$(python3 - "$d" "$S/SKILL.md" <<'PYEOF'
+import os, re, sys
+d, skill = sys.argv[1], sys.argv[2]
+kit_section = open(skill).read().split("\n## Kit", 1)[1].split("\n## ", 1)[0]
+named = set(re.findall(r"\{\{[A-Za-z][A-Za-z_-]*\}\}", kit_section))
+used = {}
+for root, dirs, files in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in ("build", ".gradle", "bin")]
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), d)
+        if rel == "README.md":
+            continue
+        for token in re.findall(r"\{\{[A-Za-z][A-Za-z_-]*\}\}", rel + "\n" + open(os.path.join(root, f), errors="replace").read()):
+            used.setdefault(token, rel)
+for token in sorted(set(used) - named):
+    print(token + " (" + used[token] + ")")
+PYEOF
+)
+  [ -z "$unnamed" ] || while IFS= read -r u; do fail kit "SKILL.md's Kit section does not name the placeholder $u"; done <<< "$unnamed"
   [ $FAILS -eq $before ] && ok kit
 }
 

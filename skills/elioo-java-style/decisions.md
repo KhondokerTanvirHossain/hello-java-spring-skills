@@ -553,6 +553,12 @@ Defects fixed at once under D20, each with the test that failed on it first.
 - F12 2026-12-01: the reactive `selectByCriteria(criteria, Pageable.unpaged())` called `getOffset()`
   and threw `UnsupportedOperationException` (500); it now reads every live row, sorted if the
   pageable carries a sort. Test: `BaseRepositoryIntegrationTest.unpagedReadsEveryLiveRow`, red.
+- F13 2026-12-01: SKILL.md's Kit section named six placeholders to replace, but kit files also
+  carry `{{date}}` (the schema changeset's id), `{{role}}` (`elioo.security.roles`) and `{{table}}`
+  (a comment in `LiquibaseMigrationTest`), so a new project copied by that list kept them; the
+  servlet demo found it. SKILL.md now names `{{date}}` and `{{role}}`, `kit/README.md` explains
+  `{{role}}`, and the test's comment names an example table. Test: `check-skill.sh kit`, red
+  ("SKILL.md's Kit section does not name the placeholder {{date}}", `{{role}}`, `{{table}}`).
 
 ## Amendments
 

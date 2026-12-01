@@ -100,7 +100,7 @@ class LiquibaseMigrationTest {
             // On day one the changelog only creates the schema; a table appears with the first slice.
             assertThat(schemaExists(connection)).as("schema " + SCHEMA + " exists").isTrue();
             // FILL: assert the tables each changeset adds, e.g.
-            // assertThat(tablesInSchema(connection)).contains("{{table}}");
+            // assertThat(tablesInSchema(connection)).contains("vital_sign");
         }
     }
 

@@ -180,9 +180,10 @@ An existing repo keeps its own `core/`. One with no `core/` gets only the kit pi
 needs (from `kit/common/` and its stack's folder), listed in your reply, and only on Spring Boot 4
 with Spring Security in place (see the version and security guard); otherwise none. Copy all of
 `kit/common/` and `kit/<stack>/` only for a new project, replacing `{{root}}`, `{{rootPath}}`,
-`{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`; never over an existing build or
-`core/`. Both stacks are proven by `scripts/build-sample.sh --stack reactive|servlet` in the skill's
-repo (Spring Boot 4.1.3, Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
+`{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`, `{{date}}` and `{{role}}` (every role
+segment the routes use, comma-separated); never over an existing build or `core/`. Both stacks are
+proven by `scripts/build-sample.sh --stack reactive|servlet` in the skill's repo (Spring Boot 4.1.3,
+Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 
 ## Never (untagged lines hold on both stacks)
 

@@ -47,6 +47,7 @@ Same as `templates/README.md`, plus:
 | `{{platform}}` | Root project name of a multi-module repo | `elioo-platform` |
 | `{{Application}}` | The `@SpringBootApplication` class | `MedsApplication` |
 | `{{date}}` | The day the project starts, in the schema changeset's id | `2026-11-21` |
+| `{{role}}` | In `application.properties`: every role segment the service's routes use, comma-separated (`elioo.security.roles`, GUIDE §6) | `patient,doctor` |
 
 `{{root}}` also appears inside `checkstyle.xml` (the inline fully-qualified type rule, with
 dots escaped as `\.`) and `ArchitectureTest.java`.
