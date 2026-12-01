@@ -294,6 +294,11 @@ src/main/java/{{rootPath}}/core/flags/FlagEngine.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
+src/main/java/{{rootPath}}/core/flags/Ff4jFlagProvider.java
+src/main/java/{{rootPath}}/core/flags/FeatureSwitches.java
+src/main/java/{{rootPath}}/core/flags/RouteDecision.java
+src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
+src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -310,6 +315,10 @@ src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
+src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
+src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
+src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
 src/test/resources/archunit.properties
 src/test/resources/flags/features.json
 src/test/resources/flags/features-group.json
