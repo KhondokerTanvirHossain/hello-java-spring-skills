@@ -1,0 +1,12 @@
+approach,workload,concurrency,requests,errors,rps,p50_ms,p90_ms,p99_ms,max_ms,cpu_cores_avg,rss_mb_max
+mvc-virtual-java21-netty-client,db,50,708590,0,23619,2.0,2.9,4.2,21.6,2.08,900
+mvc-virtual-java21-netty-client,db,500,535348,0,17843,26.9,43.2,73.6,188.4,1.74,1158
+mvc-virtual-java21-netty-client,db,2000,242519,0,8080,225.3,420.6,722.7,2401.3,1.57,1263
+mvc-virtual-java21-netty-client,remote,100,28945,0,965,102.6,105.8,122.1,179.7,0.56,852
+mvc-virtual-java21-netty-client,remote,1000,295009,0,9832,101.3,102.8,109.1,134.0,1.20,1231
+mvc-virtual-java21-netty-client,remote,4000,458402,0,15279,225.6,407.0,701.3,1657.8,2.81,1307
+mvc-virtual-java21,db,50,514705,0,17156,2.8,4.0,6.0,25.7,1.97,903
+mvc-virtual-java21,db,500,466735,0,15556,31.0,51.1,88.7,247.5,2.06,1080
+mvc-virtual-java21,db,2000,438834,0,14626,133.5,247.0,421.4,1072.3,2.12,1275
+mvc-virtual-java21,remote,100,29029,0,967,102.9,105.7,112.2,172.9,0.44,895
+mvc-virtual-java21,remote,1000,294118,0,9802,101.2,104.1,113.8,136.3,2.49,1289

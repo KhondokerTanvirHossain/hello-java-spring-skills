@@ -1,0 +1,442 @@
+<title>Reactive vs Virtual Threads</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column (~70ch) with full-width chart bands; a lab-report treatment. */
+:root {
+  --bg: #f7f7f4;
+  --surface: #fcfcfb;
+  --ink: #141413;
+  --ink-2: #52514e;
+  --muted: #66655f;
+  --rule: #e1e0d9;
+  --axis: #c3c2b7;
+  --accent: #2a5bd7;
+  --good: #006300;
+  --warn-bg: #fff6df;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4;
+  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111110; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --rule: #2c2c2a; --axis: #383835; --accent: #7da2f5; --good: #0ca30c; --warn-bg: #2b2414;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111110; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --rule: #2c2c2a; --axis: #383835; --accent: #7da2f5; --good: #0ca30c; --warn-bg: #2b2414;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 56px; }
+.prose { max-width: 70ch; }
+h1, h2, h3 { line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2rem, 4.5vw, 2.9rem); font-weight: 600; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 600; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; }
+section { display: flex; flex-direction: column; gap: 16px; }
+.eyebrow { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.lede { font-size: 1.15rem; color: var(--ink-2); max-width: 62ch; }
+.mono, td.num, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul, ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+
+.verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.verdict .cell { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.verdict .k { font-size: 0.8rem; color: var(--muted); font-family: var(--mono); letter-spacing: 0.04em; text-transform: uppercase; }
+.verdict .v { font-size: 1.05rem; font-weight: 600; }
+.verdict .d { font-size: 0.92rem; color: var(--ink-2); }
+
+.callout { background: var(--warn-bg); border-radius: 6px; padding: 14px 16px; font-size: 0.95rem; color: var(--ink); max-width: 80ch; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 10px 20px; font-size: 0.9rem; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+.chart { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 14px 8px; min-width: 0; position: relative; }
+.chart h4 { margin: 0 0 2px; font-size: 0.95rem; font-weight: 600; }
+.chart .sub { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
+.chart .grid { stroke: var(--rule); stroke-width: 1; }
+.chart .base { stroke: var(--axis); stroke-width: 1; }
+.chart .range { stroke: var(--ink-2); stroke-width: 1.5; opacity: 0.7; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font-family: var(--mono); font-size: 12px; line-height: 1.45; padding: 10px 14px; border-radius: 4px; white-space: nowrap; z-index: 5; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th { font-weight: 600; color: var(--ink-2); font-size: 0.78rem; letter-spacing: 0.03em; }
+td.num, th.num { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+.win { color: var(--good); font-weight: 600; }
+details { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 16px; }
+details summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: 12px; }
+.sources li { font-size: 0.92rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:14px">
+    <div class="eyebrow">Performance only · Spring Boot 4.1 · measured 30 Nov 2026</div>
+    <h1>Reactive vs Virtual Threads</h1>
+    <p class="lede">Is Spring WebFlux (Project Reactor, the way your skill is built) faster than plain Spring MVC on Java 21 virtual threads? This page answers with performance only: throughput, latency, CPU and memory. Ease of writing and library support are left out on purpose.</p>
+  </header>
+
+  <section aria-labelledby="verdict">
+    <h2 id="verdict">The short answer</h2>
+    <div class="verdict" id="verdict-cells">
+<div class="cell"><div class="k">Reading from the database</div><div class="v">Virtual threads equal or faster</div><div class="d">MVC + JDBC on virtual threads did 1.1 to 1.6 times the requests of WebFlux + R2DBC at every load level, in both runs, using about the same CPU.</div></div>
+<div class="cell"><div class="k">Waiting on another service</div><div class="v">A tie at normal load</div><div class="d">Same throughput up to 1,000 concurrent calls. At 4,000 on a saturated laptop, WebFlux did about 30% more requests with a third less CPU, with both on the same HTTP client.</div></div>
+<div class="cell"><div class="k">Memory</div><div class="v">WebFlux is leaner</div><div class="d">About 0.9 GB against 1.2 to 1.3 GB peak at high concurrency, both with the same 1 GB heap. Repeated in both runs.</div></div>
+<div class="cell"><div class="k">Java 17 vs Java 21 for reactive</div><div class="v">No consistent difference</div><div class="d">Java 17 was faster in run 1 and Java 21 in run 2. The gap is noise, not the JDK.</div></div>
+<div class="cell"><div class="k">Old MVC, platform threads</div><div class="v">Collapses past 200 waiting requests</div><div class="d">About 1,950 requests/s at 1,000 concurrent calls, against about 9,800 for the other two. This is the problem reactive was invented for, and virtual threads remove it.</div></div>
+</div>
+    <p class="prose">For request-response services that wait on a database or another service, the two models deliver the same throughput and latency within measurement noise. The differences that do show up come from the <b>libraries</b> underneath (which HTTP client, which database driver, which server) more than from reactive versus virtual threads. At extreme connection counts each model wins some cases. Neither is a clear performance winner for the services this skill builds.</p>
+  </section>
+
+  <section aria-labelledby="java">
+    <h2 id="java">Why "Java 18 vs Java 21" is really "reactive vs virtual threads"</h2>
+    <div class="prose" style="display:flex;flex-direction:column;gap:12px">
+      <p>Reactive code doesn't get faster from a newer JDK in any way that matters here: it runs on a few event-loop threads on any Java 17+. What Java 21 adds is <b>virtual threads</b> (JEP 444), which let ordinary blocking code wait for I/O without holding an operating-system thread. So the real comparison is the programming model. Java 18 isn't a long-term-support release, so the reactive service was measured on <b>Java 17</b> (the LTS before 21) and on Java 21.</p>
+      <p>One Java 21 detail: a virtual thread inside a <code>synchronized</code> block can get "pinned" to its carrier thread. Java 24 removed that (JEP 491), and Java 25 is the first long-term-support release with the fix. In the independent benchmark below, the results on Java 21 and Java 25 were nearly identical, so pinning shows up as a rare stall risk in code that locks a lot, not as everyday slowness.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="ours">
+    <h2 id="ours">Measured on your stack</h2>
+    <div class="prose" style="display:flex;flex-direction:column;gap:12px">
+      <p>No public benchmark compares exactly what your skill uses, <b>WebFlux + R2DBC</b> against <b>MVC + JDBC</b>, so I built one service four ways and measured it. Same machine, same PostgreSQL, same connection-pool size (20), same 1 GB heap, same load generator, a fresh JVM per scenario, 10 s warm-up, then 30 s measured. The whole set was run twice. Run 1 measured four versions on a normal power setting. Run 2 measured all five versions in one sitting, in reverse order, on battery with macOS Low Power Mode on, which caps the CPU. Because the two runs had different power settings, they are not averaged: the charts show run 2, where every version had the same conditions, and the table after the charts checks whether each difference showed up in both runs.</p>
+    </div>
+    <div class="legend" id="legend"></div>
+    <h3>Workload 1: read one row from PostgreSQL by primary key</h3>
+    <div class="charts" id="charts-db"></div>
+    <h3>Workload 2: call a downstream service that answers after 100 ms</h3>
+    <div class="charts" id="charts-remote"></div>
+    <div class="callout" id="client-note"><b>The HTTP client mattered more than the model.</b> With the JDK <code>HttpClient</code>, virtual threads used 2.2 to 2.5 CPU cores for 1,000 concurrent calls against 0.8 for WebFlux. With Reactor Netty, the client WebFlux itself uses, they used 1.1 cores. At 4,000 concurrent calls the switch lifted throughput from about 11,000 to about 19,000 requests/s. The independent benchmark found the same: the JDK client was its most CPU-hungry option. The yellow bars use the JDK client; the pink bars use Reactor Netty.</div>
+    <h3>Did it repeat? Virtual threads compared with WebFlux on Java 21, in each run</h3>
+    <p class="prose">Each cell is virtual threads (JDK HttpClient) divided by WebFlux + R2DBC, both on Java 21. Above 1.00 means virtual threads did more requests or used more CPU; a difference counts only if both runs point the same way.</p>
+    <div class="table-wrap"><table id="repeat"></table></div>
+    <details>
+      <summary>All measured numbers (both runs)</summary>
+      <div class="table-wrap"><table id="raw"></table></div>
+    </details>
+    <details>
+      <summary>How it was measured, and its limits</summary>
+      <ul>
+        <li>Apple M4 (10 cores), 24 GB, macOS; PostgreSQL 17 in Docker with 10,000 rows. Spring Boot 4.1.3. Reactive on GraalVM CE 17.0.9 and Oracle GraalVM 21.0.7; MVC on Oracle GraalVM 21.0.7.</li>
+        <li>Services: WebFlux + R2DBC (<code>DatabaseClient</code>), and MVC + JDBC (<code>JdbcClient</code>, HikariCP) with platform threads (Tomcat's default 200) or virtual threads (<code>spring.threads.virtual.enabled=true</code>). Downstream calls: <code>WebClient</code> on Reactor Netty; <code>RestClient</code> on the JDK <code>HttpClient</code>, or on Reactor Netty with the same pool limit as WebClient.</li>
+        <li>Load: a closed loop of N concurrent clients, each sending the next request as soon as the last answers (no think time). The downstream service answers after 100 ms without using a thread.</li>
+        <li>CPU is the server's average cores used during the 30 s window; memory is its peak resident size. The load generator, the downstream service and PostgreSQL ran on the same laptop and compete for the same 10 cores, so the highest-concurrency results are partly limited by the machine itself. Read the numbers as a comparison between the services, not as absolute capacity.</li>
+        <li>This is a throwaway measurement, not a lab benchmark; the independent benchmark below is the more rigorous one.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section aria-labelledby="parts">
+    <h2 id="parts">What actually sets the speed</h2>
+    <p class="prose">A service is four separate parts. "Reactive vs virtual threads" is only part 2; the server, the HTTP client and the database pool are separate choices, and the measurements show they matter as much or more.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Part</th><th>What it does</th><th>Options</th></tr></thead>
+        <tbody>
+          <tr><td>1. Server</td><td>Accepts incoming connections</td><td>Tomcat, Netty</td></tr>
+          <tr><td>2. Who waits</td><td>Who sits idle while a request waits on the database or an API</td><td>Platform threads (old MVC), virtual threads, reactive</td></tr>
+          <tr><td>3. HTTP client</td><td>Makes your calls to other services, over a pool of connections</td><td>JDK HttpClient, Reactor Netty, Apache HttpClient 5</td></tr>
+          <tr><td>4. Database driver + pool</td><td>Talks to PostgreSQL over a fixed number of connections</td><td>JDBC + HikariCP, R2DBC + r2dbc-pool</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>What each measured version used</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Version</th><th>Server</th><th>Who waits</th><th>HTTP client</th><th>Database</th></tr></thead>
+        <tbody>
+          <tr><td>WebFlux + R2DBC (blue, orange)</td><td>Netty</td><td>reactive</td><td>WebClient on Reactor Netty</td><td>R2DBC, pool 20</td></tr>
+          <tr><td>MVC, platform threads (green)</td><td>Tomcat</td><td>200 platform threads</td><td>RestClient on JDK HttpClient</td><td>JDBC + Hikari, pool 20</td></tr>
+          <tr><td>MVC, virtual threads (yellow)</td><td>Tomcat</td><td>virtual threads</td><td>RestClient on JDK HttpClient</td><td>JDBC + Hikari, pool 20</td></tr>
+          <tr><td>MVC, virtual threads (pink)</td><td>Tomcat</td><td>virtual threads</td><td>RestClient on Reactor Netty</td><td>JDBC + Hikari, pool 20</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>One rule explains most of the numbers</h3>
+    <div class="callout"><b>Requests per second = how many can wait at once ÷ how long each one waits.</b> Every call to the downstream service waits 0.1 s.</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Version, 1,000 users</th><th class="num">Can wait at once</th><th class="num">The rule predicts</th><th class="num">Measured (run 1, run 2)</th></tr></thead>
+        <tbody>
+          <tr><td>MVC, platform threads</td><td class="num">200 (Tomcat's thread limit)</td><td class="num">200 ÷ 0.1 = 2,000/s</td><td class="num">1,952 and 1,958/s</td></tr>
+          <tr><td>MVC, virtual threads</td><td class="num">1,000 (no limit)</td><td class="num">1,000 ÷ 0.1 = 10,000/s</td><td class="num">9,791 and 9,751/s</td></tr>
+          <tr><td>WebFlux</td><td class="num">1,000 (no limit)</td><td class="num">10,000/s</td><td class="num">9,784 and 9,855/s</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="prose">That's the whole reason reactive exists: old MVC can only have 200 requests waiting, so the other 800 queue and typical latency rose to about 513 ms. Reactive removed that cap, and virtual threads remove it too. At 4,000 users the rule predicts 40,000/s; the laptop ran out of CPU long before that, which is where an efficient HTTP client starts to matter.</p>
+
+    <h3>Database: the pool sets the ceiling</h3>
+    <p class="prose">With 20 connections and a query of about 1 ms, the rule caps throughput near 20 × 1,000 = 20,000/s however many users arrive. In the main run, more users barely changed throughput; they only waited longer:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Users at once (virtual threads, pool 20)</th><th class="num">Requests/s, run 1 and run 2</th><th class="num">Typical wait (p50), run 1 and run 2</th></tr></thead>
+        <tbody>
+          <tr><td>50</td><td class="num">24,456 and 24,479</td><td class="num">2.0 and 2.0 ms</td></tr>
+          <tr><td>500</td><td class="num">22,573 and 21,548</td><td class="num">21.8 and 22.3 ms</td></tr>
+          <tr><td>2,000</td><td class="num">19,849 and 17,362</td><td class="num">98.8 and 108.1 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    
+    <h3>Pool test 1: the HTTP client's connection limit</h3>
+    <p class="prose">The HTTP client keeps a pool of open connections to the other service, and only that many calls can be in flight. Same WebFlux service, 1,000 users calling the 100 ms service, measured in one sitting:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>WebClient connection pool</th><th class="num">Requests/s</th><th class="num">Typical wait (p50)</th><th class="num">Slowest 1% (p99)</th></tr></thead>
+        <tbody>
+          <tr><td>Library default</td><td class="num">4,926</td><td class="num">202 ms</td><td class="num">212 ms</td></tr>
+          <tr><td>Raised to 20,000 connections</td><td class="num win">9,221</td><td class="num win">102 ms</td><td class="num win">191 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="prose">The rule explains it: 4,926 requests/s × 0.1 s means about <b>500 connections</b> were in use, which is Reactor Netty's default limit. The other 500 users queued for a connection, so every call took two rounds of 100 ms. Nothing failed and nothing was logged; the service just ran at half speed. Virtual threads have exactly the same limit when they use this client. Size the client pool to what the other service can take, on purpose.</p>
+
+    <h3>Pool test 2: the database connection pool</h3>
+    <p class="prose">500 users reading one row each, with the pool set to 5, 20 and 80 connections, measured in one sitting:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Database pool</th><th class="num">JDBC, virtual threads: req/s</th><th class="num">p50</th><th class="num">CPU cores</th><th class="num">R2DBC, WebFlux: req/s</th><th class="num">p50</th><th class="num">CPU cores</th></tr></thead>
+        <tbody>
+          <tr><td>5 connections</td><td class="num">8,919</td><td class="num">52.9 ms</td><td class="num">1.96</td><td class="num">6,785</td><td class="num">65.5 ms</td><td class="num">2.27</td></tr>
+          <tr><td>20 connections</td><td class="num win">11,905</td><td class="num win">40.9 ms</td><td class="num">2.14</td><td class="num">9,255</td><td class="num">50.0 ms</td><td class="num">2.45</td></tr>
+          <tr><td>80 connections</td><td class="num">11,551</td><td class="num">41.2 ms</td><td class="num">1.84</td><td class="num">10,356</td><td class="num">40.3 ms</td><td class="num">2.72</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="prose">
+      <li><b>Too small hurts:</b> going from 20 to 5 connections cut throughput by about a quarter for both.</li>
+      <li><b>Bigger stops helping:</b> for JDBC, 80 connections gave nothing over 20; the database and the CPU were now the limit, not the pool. Past that point a bigger pool only adds load on PostgreSQL, where every connection is its own process.</li>
+      <li><b>Same pool, different driver:</b> at every size, JDBC on virtual threads served more requests than R2DBC, and used less CPU.</li>
+      <li>This sitting ran on battery with Low Power Mode on, so its absolute numbers are lower than the main runs. Compare the rows with each other, not with the charts above.</li>
+    </ul>
+
+    <h3>For services that read the database and call APIs</h3>
+    <ol class="prose">
+      <li><b>Database pool and database speed</b> set the ceiling for database work. Start near the database server's CPU cores × 2 (HikariCP's guide), then measure.</li>
+      <li><b>The HTTP client and its pool</b> set the ceiling for API calls: use Reactor Netty or Apache HttpClient 5 over the JDK client when you make many calls, size the pool to the downstream service, and always set timeouts.</li>
+      <li><b>Who waits</b>, reactive or virtual threads: both remove old MVC's 200-request cap; for this workload their performance is equal.</li>
+      <li><b>The server</b> matters only if tens of thousands of connections arrive at the same moment.</li>
+    </ol>
+    <p class="prose">With virtual threads there is no 200-thread cap to accidentally protect the database, so the pools become the only brakes. That's a reason to set them deliberately, not a reason to avoid virtual threads.</p>
+
+  </section>
+
+  <section aria-labelledby="independent">
+    <h2 id="independent">The independent benchmark</h2>
+    <p class="prose"><a href="https://github.com/chrisgleissner/loom-webflux-benchmarks">loom-webflux-benchmarks</a> is the most systematic public comparison. It runs on a dedicated bare-metal machine (Intel i5-14600K, Ubuntu 24.04) with Java 25 and Spring Boot 4.1, uses k6 for load, and publishes raw data. Its approaches: virtual threads on Netty, virtual threads on Tomcat, and WebFlux on Netty. It does not use R2DBC: its database calls go through JPA, which the WebFlux version runs on a blocking thread pool.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Scenario (from the published results)</th><th class="num">Virtual threads (Netty)</th><th class="num">WebFlux (Netty)</th><th>Reading</th></tr></thead>
+        <tbody>
+          <tr><td>11 standard scenarios, every metric counted</td><td class="num win">won ~50%</td><td class="num">won ~26%</td><td>~25% no clear winner</td></tr>
+          <tr><td>10k requests/s, 100 ms wait: p99 latency</td><td class="num">104 ms</td><td class="num">104 ms</td><td>tie</td></tr>
+          <tr><td>10k requests/s, 100 ms wait: average CPU</td><td class="num">33.0%</td><td class="num">31.5%</td><td>near tie</td></tr>
+          <tr><td>10k requests/s through one extra HTTP hop: average CPU</td><td class="num">48.0%</td><td class="num win">38.3%</td><td>WebFlux uses less CPU</td></tr>
+          <tr><td>60k connections, light endpoint: p99 latency</td><td class="num">734 ms</td><td class="num win">613 ms</td><td>WebFlux slightly better</td></tr>
+          <tr><td>60k connections, JSON endpoint: requests served</td><td class="num win">~60,000/s, p99 757 ms</td><td class="num">~43,000/s, p99 3.3 s</td><td>WebFlux degrades (heap ~99%, 108 s of GC)</td></tr>
+          <tr><td>Same suite on Java 21 vs Java 25 (CI runners)</td><td class="num">won 52% / 53%</td><td class="num">won 28% / 24%</td><td>Java version barely matters</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="prose">One server-specific result: virtual threads on <b>Tomcat</b> refused most connections once 20,000 or more opened at the same moment (connection acceptance, not request processing), while both Netty-based versions served them. With realistic pacing, Tomcat handled 60,000 users cleanly.</p>
+  </section>
+
+  <section aria-labelledby="other">
+    <h2 id="other">Other evidence</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Question</th><th>What was found</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td>Is R2DBC faster than JDBC as a driver?</td><td>No, for one statement at a time: JDBC 15.3k vs R2DBC 12.4k ops/s (simple), 24.0k vs 15.7k (extended). R2DBC wins only with pipelining (39.0k), which ordinary request-response code doesn't use. Measured in 2019 on older drivers.</td><td><a href="https://gist.github.com/mp911de/c9c739bee64c40f666f44c302d75f7d5">Spring Data R2DBC lead's driver benchmark</a></td></tr>
+          <tr><td>Are virtual threads always faster than a thread pool?</td><td>No. For some CPU-heavy configurations IBM measured 10–40% lower throughput than Open Liberty's self-tuning thread pool, and saw no clear memory saving. Virtual threads reached peak throughput faster under heavy load.</td><td><a href="https://www.infoq.com/articles/java-virtual-threads-a-case-study/">InfoQ / IBM case study, 2024</a></td></tr>
+          <tr><td>Can pinning hurt in production?</td><td>Yes, on Java 21: Netflix hit a stall where virtual threads pinned inside <code>synchronized</code> left no carrier thread free. Fixed for <code>synchronized</code> in Java 24 (JEP 491); native frames can still pin.</td><td><a href="https://openjdk.org/jeps/491">JEP 491</a>, <a href="https://www.infoq.com/news/2024/08/netflix-performance-case-study">InfoQ on Netflix</a></td></tr>
+          <tr><td>Do other studies agree?</td><td>Mostly: virtual threads match reactive on throughput and latency for I/O-bound services, while reactive often uses somewhat less CPU per request. Results flip with workload, client library and pool settings.</td><td><a href="https://ieeexplore.ieee.org/abstract/document/11652941/">IEEE study</a>, <a href="https://lup.lub.lu.se/student-papers/record/9166685/file/9166687.pdf">Lund thesis 2024</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="decide">
+    <h2 id="decide">What this means for the decision, on performance alone</h2>
+    <div class="prose" id="decide-body">
+<ul>
+<li><b>For services that mostly talk to the database</b> (patient, appointment, prescription), virtual threads with JDBC are at least as fast as WebFlux with R2DBC, in this measurement and in the driver benchmark. Performance gives no reason to stay reactive here.</li>
+<li><b>For services that mostly wait on other services</b>, the two are equal at normal load. At thousands of requests in flight per instance, WebFlux kept about 25 to 30% more throughput per CPU and about 30% less memory. That matters only if one instance really carries that many concurrent waits; scaling out removes it.</li>
+<li><b>At extreme connection counts</b> (tens of thousands), the independent benchmark found each model winning some scenarios, and Tomcat rejecting sudden bursts of 20,000+ connections where Netty didn't. That's a server choice as much as a model choice.</li>
+<li><b>What decides performance in practice</b> is the libraries: the HTTP client, the database driver, the connection-pool size and the server. Picking those well moved the numbers more than switching models.</li>
+<li><b>Java version:</b> virtual threads need Java 21; Java 25, the current long-term-support release, also removes the <code>synchronized</code> pinning risk. Reactive gains nothing measurable from Java 17 to 21.</li>
+</ul>
+<p style="margin-top:12px">On performance alone: <b>neither is the clear winner for the services this skill builds.</b> Virtual threads win on database work, reactive wins on CPU and memory when thousands of downstream calls are in flight at once. So the decision can rest on the other factors, which this page leaves out on purpose.</p>
+</div>
+  </section>
+
+  <section aria-labelledby="sources">
+    <h2 id="sources">Sources</h2>
+    <ul class="sources prose">
+      <li><a href="https://github.com/chrisgleissner/loom-webflux-benchmarks">chrisgleissner/loom-webflux-benchmarks</a>, results of June 2026 (bare metal, Java 25, Spring Boot 4.1.0) and monthly CI on Java 21 and 25</li>
+      <li><a href="https://gist.github.com/mp911de/c9c739bee64c40f666f44c302d75f7d5">R2DBC Postgres benchmarks</a>, Mark Paluch, 2019</li>
+      <li><a href="https://www.infoq.com/articles/java-virtual-threads-a-case-study/">Java Virtual Threads: a Case Study</a>, InfoQ, July 2024</li>
+      <li><a href="https://openjdk.org/jeps/444">JEP 444: Virtual Threads</a> and <a href="https://openjdk.org/jeps/491">JEP 491: Synchronize Virtual Threads without Pinning</a></li>
+      <li><a href="https://www.infoq.com/news/2024/08/netflix-performance-case-study">InfoQ on Netflix's virtual-thread pinning stall</a>, August 2024</li>
+      <li><a href="https://www.infoq.com/articles/virtual-threads-after-jdk24/">Virtual Threads after JDK 24</a>, InfoQ</li>
+      <li><a href="https://ieeexplore.ieee.org/abstract/document/11652941/">Performance and Security Tradeoffs in Microservices Communication: Reactive vs Virtual-Thread Architectures</a>, IEEE</li>
+      <li><a href="https://lup.lub.lu.se/student-papers/record/9166685/file/9166687.pdf">Comparison of Concurrency Technologies in Java</a>, Lund University master's thesis, 2024</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+const DATA = {"runs":[[{"approach":"reactive-java17","workload":"db","concurrency":"50","requests":"703413","errors":"0","rps":"23445","p50_ms":"2.1","p90_ms":"2.7","p99_ms":"3.7","max_ms":"43.5","cpu_cores_avg":"2.53","rss_mb_max":"900"},{"approach":"reactive-java17","workload":"db","concurrency":"500","requests":"681325","errors":"0","rps":"22711","p50_ms":"21.0","p90_ms":"27.5","p99_ms":"51.8","max_ms":"112.7","cpu_cores_avg":"2.39","rss_mb_max":"900"},{"approach":"reactive-java17","workload":"db","concurrency":"2000","requests":"585089","errors":"0","rps":"19503","p50_ms":"100.5","p90_ms":"123.0","p99_ms":"295.4","max_ms":"489.1","cpu_cores_avg":"2.25","rss_mb_max":"929"},{"approach":"reactive-java17","workload":"remote","concurrency":"100","requests":"29122","errors":"0","rps":"970","p50_ms":"102.7","p90_ms":"104.8","p99_ms":"108.0","max_ms":"119.4","cpu_cores_avg":"0.24","rss_mb_max":"880"},{"approach":"reactive-java17","workload":"remote","concurrency":"1000","requests":"294698","errors":"0","rps":"9822","p50_ms":"101.4","p90_ms":"102.6","p99_ms":"112.4","max_ms":"137.7","cpu_cores_avg":"0.86","rss_mb_max":"902"},{"approach":"reactive-java17","workload":"remote","concurrency":"4000","requests":"705910","errors":"0","rps":"23529","p50_ms":"155.8","p90_ms":"227.6","p99_ms":"366.9","max_ms":"932.6","cpu_cores_avg":"1.87","rss_mb_max":"945"},{"approach":"reactive-java21","workload":"db","concurrency":"50","requests":"596518","errors":"0","rps":"19884","p50_ms":"2.4","p90_ms":"3.2","p99_ms":"4.4","max_ms":"56.0","cpu_cores_avg":"2.30","rss_mb_max":"916"},{"approach":"reactive-java21","workload":"db","concurrency":"500","requests":"430280","errors":"0","rps":"14342","p50_ms":"33.9","p90_ms":"45.0","p99_ms":"68.5","max_ms":"153.7","cpu_cores_avg":"2.13","rss_mb_max":"926"},{"approach":"reactive-java21","workload":"db","concurrency":"2000","requests":"397806","errors":"0","rps":"13260","p50_ms":"145.1","p90_ms":"203.2","p99_ms":"399.0","max_ms":"968.8","cpu_cores_avg":"2.17","rss_mb_max":"951"},{"approach":"reactive-java21","workload":"remote","concurrency":"100","requests":"28823","errors":"0","rps":"960","p50_ms":"103.7","p90_ms":"106.3","p99_ms":"110.2","max_ms":"121.0","cpu_cores_avg":"0.27","rss_mb_max":"893"},{"approach":"reactive-java21","workload":"remote","concurrency":"1000","requests":"293629","errors":"0","rps":"9784","p50_ms":"101.9","p90_ms":"103.7","p99_ms":"108.4","max_ms":"126.1","cpu_cores_avg":"0.83","rss_mb_max":"917"},{"approach":"reactive-java21","workload":"remote","concurrency":"4000","requests":"682388","errors":"0","rps":"22743","p50_ms":"158.5","p90_ms":"237.0","p99_ms":"387.3","max_ms":"1319.2","cpu_cores_avg":"1.65","rss_mb_max":"922"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"50","requests":"712810","errors":"0","rps":"23759","p50_ms":"2.0","p90_ms":"3.0","p99_ms":"4.8","max_ms":"24.2","cpu_cores_avg":"1.96","rss_mb_max":"901"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"500","requests":"653539","errors":"0","rps":"21784","p50_ms":"17.6","p90_ms":"37.1","p99_ms":"98.0","max_ms":"364.4","cpu_cores_avg":"1.95","rss_mb_max":"946"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"2000","requests":"553282","errors":"0","rps":"18442","p50_ms":"101.0","p90_ms":"144.6","p99_ms":"260.4","max_ms":"690.5","cpu_cores_avg":"1.88","rss_mb_max":"998"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"100","requests":"29040","errors":"0","rps":"968","p50_ms":"103.0","p90_ms":"105.6","p99_ms":"108.7","max_ms":"124.6","cpu_cores_avg":"0.47","rss_mb_max":"899"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"1000","requests":"58563","errors":"0","rps":"1952","p50_ms":"513.0","p90_ms":"519.1","p99_ms":"542.9","max_ms":"598.3","cpu_cores_avg":"0.75","rss_mb_max":"967"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"4000","requests":"58092","errors":"0","rps":"1936","p50_ms":"2067.0","p90_ms":"2079.8","p99_ms":"2087.9","max_ms":"2102.3","cpu_cores_avg":"0.77","rss_mb_max":"1029"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"50","requests":"733676","errors":"0","rps":"24456","p50_ms":"2.0","p90_ms":"2.7","p99_ms":"4.0","max_ms":"18.1","cpu_cores_avg":"2.09","rss_mb_max":"907"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"500","requests":"677192","errors":"0","rps":"22573","p50_ms":"21.8","p90_ms":"33.0","p99_ms":"59.4","max_ms":"138.4","cpu_cores_avg":"2.09","rss_mb_max":"1246"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"2000","requests":"595467","errors":"0","rps":"19849","p50_ms":"98.8","p90_ms":"185.8","p99_ms":"307.9","max_ms":"874.1","cpu_cores_avg":"2.14","rss_mb_max":"1273"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"100","requests":"28948","errors":"0","rps":"965","p50_ms":"103.2","p90_ms":"106.0","p99_ms":"110.3","max_ms":"115.6","cpu_cores_avg":"0.42","rss_mb_max":"906"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"1000","requests":"293752","errors":"0","rps":"9791","p50_ms":"101.2","p90_ms":"104.2","p99_ms":"115.7","max_ms":"195.1","cpu_cores_avg":"2.45","rss_mb_max":"1305"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"4000","requests":"315420","errors":"0","rps":"10512","p50_ms":"329.8","p90_ms":"678.4","p99_ms":"999.5","max_ms":"2109.9","cpu_cores_avg":"5.28","rss_mb_max":"1361"}],[{"approach":"mvc-virtual-java21-netty-client","workload":"db","concurrency":"50","requests":"540483","errors":"0","rps":"18015","p50_ms":"2.3","p90_ms":"4.6","p99_ms":"7.7","max_ms":"58.9","cpu_cores_avg":"1.98","rss_mb_max":"877"},{"approach":"mvc-virtual-java21-netty-client","workload":"db","concurrency":"500","requests":"705109","errors":"0","rps":"23501","p50_ms":"20.8","p90_ms":"31.8","p99_ms":"55.9","max_ms":"150.2","cpu_cores_avg":"2.06","rss_mb_max":"1238"},{"approach":"mvc-virtual-java21-netty-client","workload":"db","concurrency":"2000","requests":"693517","errors":"0","rps":"23116","p50_ms":"81.5","p90_ms":"165.1","p99_ms":"282.3","max_ms":"706.5","cpu_cores_avg":"2.21","rss_mb_max":"1268"},{"approach":"mvc-virtual-java21-netty-client","workload":"remote","concurrency":"100","requests":"29111","errors":"0","rps":"970","p50_ms":"102.7","p90_ms":"105.5","p99_ms":"110.4","max_ms":"118.1","cpu_cores_avg":"0.26","rss_mb_max":"891"},{"approach":"mvc-virtual-java21-netty-client","workload":"remote","concurrency":"1000","requests":"295267","errors":"0","rps":"9841","p50_ms":"101.4","p90_ms":"102.7","p99_ms":"106.4","max_ms":"129.4","cpu_cores_avg":"1.08","rss_mb_max":"1283"},{"approach":"mvc-virtual-java21-netty-client","workload":"remote","concurrency":"4000","requests":"568589","errors":"0","rps":"18952","p50_ms":"188.3","p90_ms":"303.7","p99_ms":"458.3","max_ms":"1099.5","cpu_cores_avg":"2.68","rss_mb_max":"1316"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"50","requests":"734387","errors":"0","rps":"24479","p50_ms":"2.0","p90_ms":"2.7","p99_ms":"3.9","max_ms":"31.3","cpu_cores_avg":"2.11","rss_mb_max":"913"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"500","requests":"646624","errors":"0","rps":"21548","p50_ms":"22.3","p90_ms":"36.3","p99_ms":"61.4","max_ms":"153.6","cpu_cores_avg":"1.95","rss_mb_max":"1216"},{"approach":"mvc-virtual-java21","workload":"db","concurrency":"2000","requests":"520879","errors":"0","rps":"17362","p50_ms":"108.1","p90_ms":"216.5","p99_ms":"406.1","max_ms":"1191.7","cpu_cores_avg":"1.95","rss_mb_max":"1291"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"100","requests":"28731","errors":"0","rps":"957","p50_ms":"104.0","p90_ms":"107.2","p99_ms":"110.9","max_ms":"122.4","cpu_cores_avg":"0.42","rss_mb_max":"903"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"1000","requests":"292544","errors":"0","rps":"9751","p50_ms":"101.9","p90_ms":"104.3","p99_ms":"115.2","max_ms":"134.8","cpu_cores_avg":"2.19","rss_mb_max":"1291"},{"approach":"mvc-virtual-java21","workload":"remote","concurrency":"4000","requests":"331132","errors":"0","rps":"11037","p50_ms":"320.4","p90_ms":"596.7","p99_ms":"946.3","max_ms":"1711.4","cpu_cores_avg":"5.21","rss_mb_max":"1336"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"50","requests":"666577","errors":"0","rps":"22217","p50_ms":"2.2","p90_ms":"3.2","p99_ms":"5.1","max_ms":"32.0","cpu_cores_avg":"1.97","rss_mb_max":"893"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"500","requests":"515444","errors":"0","rps":"17181","p50_ms":"21.0","p90_ms":"51.7","p99_ms":"125.2","max_ms":"483.3","cpu_cores_avg":"1.89","rss_mb_max":"919"},{"approach":"mvc-platform-java21","workload":"db","concurrency":"2000","requests":"257080","errors":"0","rps":"8569","p50_ms":"187.8","p90_ms":"462.0","p99_ms":"780.2","max_ms":"1773.6","cpu_cores_avg":"1.02","rss_mb_max":"953"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"100","requests":"28959","errors":"0","rps":"965","p50_ms":"103.0","p90_ms":"106.1","p99_ms":"109.3","max_ms":"118.9","cpu_cores_avg":"0.42","rss_mb_max":"888"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"1000","requests":"58755","errors":"0","rps":"1958","p50_ms":"510.5","p90_ms":"517.1","p99_ms":"525.3","max_ms":"574.3","cpu_cores_avg":"0.73","rss_mb_max":"962"},{"approach":"mvc-platform-java21","workload":"remote","concurrency":"4000","requests":"58367","errors":"0","rps":"1945","p50_ms":"2053.6","p90_ms":"2082.1","p99_ms":"2100.9","max_ms":"2127.0","cpu_cores_avg":"0.75","rss_mb_max":"1005"},{"approach":"reactive-java21","workload":"db","concurrency":"50","requests":"672906","errors":"0","rps":"22429","p50_ms":"2.1","p90_ms":"3.0","p99_ms":"4.3","max_ms":"44.9","cpu_cores_avg":"2.34","rss_mb_max":"914"},{"approach":"reactive-java21","workload":"db","concurrency":"500","requests":"515989","errors":"0","rps":"17199","p50_ms":"28.2","p90_ms":"35.4","p99_ms":"68.9","max_ms":"235.9","cpu_cores_avg":"2.09","rss_mb_max":"922"},{"approach":"reactive-java21","workload":"db","concurrency":"2000","requests":"426725","errors":"0","rps":"14223","p50_ms":"137.1","p90_ms":"180.0","p99_ms":"337.5","max_ms":"769.8","cpu_cores_avg":"2.01","rss_mb_max":"942"},{"approach":"reactive-java21","workload":"remote","concurrency":"100","requests":"29127","errors":"0","rps":"971","p50_ms":"102.7","p90_ms":"104.9","p99_ms":"108.5","max_ms":"119.0","cpu_cores_avg":"0.26","rss_mb_max":"896"},{"approach":"reactive-java21","workload":"remote","concurrency":"1000","requests":"295678","errors":"0","rps":"9855","p50_ms":"101.3","p90_ms":"102.3","p99_ms":"106.0","max_ms":"124.1","cpu_cores_avg":"0.82","rss_mb_max":"906"},{"approach":"reactive-java21","workload":"remote","concurrency":"4000","requests":"748850","errors":"0","rps":"24961","p50_ms":"146.7","p90_ms":"208.8","p99_ms":"314.9","max_ms":"630.1","cpu_cores_avg":"1.81","rss_mb_max":"928"},{"approach":"reactive-java17","workload":"db","concurrency":"50","requests":"553990","errors":"0","rps":"18466","p50_ms":"2.6","p90_ms":"3.5","p99_ms":"4.7","max_ms":"37.7","cpu_cores_avg":"2.31","rss_mb_max":"894"},{"approach":"reactive-java17","workload":"db","concurrency":"500","requests":"452538","errors":"0","rps":"15084","p50_ms":"32.2","p90_ms":"42.3","p99_ms":"69.1","max_ms":"135.8","cpu_cores_avg":"2.10","rss_mb_max":"901"},{"approach":"reactive-java17","workload":"db","concurrency":"2000","requests":"433548","errors":"0","rps":"14452","p50_ms":"135.8","p90_ms":"177.6","p99_ms":"357.2","max_ms":"720.3","cpu_cores_avg":"2.00","rss_mb_max":"921"},{"approach":"reactive-java17","workload":"remote","concurrency":"100","requests":"29113","errors":"0","rps":"970","p50_ms":"102.9","p90_ms":"104.9","p99_ms":"107.2","max_ms":"118.6","cpu_cores_avg":"0.28","rss_mb_max":"889"},{"approach":"reactive-java17","workload":"remote","concurrency":"1000","requests":"293411","errors":"0","rps":"9780","p50_ms":"101.4","p90_ms":"103.2","p99_ms":"124.3","max_ms":"251.0","cpu_cores_avg":"0.82","rss_mb_max":"902"},{"approach":"reactive-java17","workload":"remote","concurrency":"4000","requests":"646951","errors":"0","rps":"21565","p50_ms":"168.5","p90_ms":"256.9","p99_ms":"382.5","max_ms":"672.3","cpu_cores_avg":"1.81","rss_mb_max":"942"}]],"chartRun":1,"concurrency":{"db":[50,500,2000],"remote":[100,1000,4000]}};
+const SERIES = [
+  { key: "reactive-java17", label: "WebFlux + R2DBC, Java 17", color: "var(--s1)" },
+  { key: "reactive-java21", label: "WebFlux + R2DBC, Java 21", color: "var(--s2)" },
+  { key: "mvc-platform-java21", label: "MVC + JDBC, platform threads, Java 21", color: "var(--s3)" },
+  { key: "mvc-virtual-java21", label: "MVC + JDBC, virtual threads, Java 21 (JDK HttpClient)", color: "var(--s4)" },
+  { key: "mvc-virtual-java21-netty-client", label: "MVC + JDBC, virtual threads, Java 21 (Netty HttpClient)", color: "var(--s5)" },
+];
+const METRICS = [
+  { key: "rps", title: "Throughput", unit: "requests per second", better: "higher is better", fmt: v => Math.round(v).toLocaleString("en-US") },
+  { key: "p99_ms", title: "Slowest 1% (p99 latency)", unit: "milliseconds", better: "lower is better", fmt: v => v >= 100 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1) },
+  { key: "cpu_cores_avg", title: "Server CPU", unit: "cores used on average", better: "lower is better", fmt: v => v.toFixed(2) },
+  { key: "rss_mb_max", title: "Server memory", unit: "peak resident MB", better: "lower is better", fmt: v => Math.round(v).toLocaleString("en-US") },
+];
+
+function stats(workload, conc, approach, metric) {
+  const vals = [DATA.runs[DATA.chartRun]].map(run => run.find(r => r.approach === approach && r.workload === workload && +r.concurrency === conc)).filter(Boolean).map(r => +r[metric]);
+  if (!vals.length) return null;
+  return { mean: vals.reduce((a, b) => a + b, 0) / vals.length, min: Math.min(...vals), max: Math.max(...vals), n: vals.length };
+}
+
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function chart(container, workload, metric) {
+  const concs = DATA.concurrency[workload];
+  const series = SERIES.filter(s => concs.some(c => stats(workload, c, s.key, metric.key)));
+  const W = 320, H = 190, L = 44, R = 6, T = 8, B = 28;
+  let max = 0;
+  concs.forEach(c => series.forEach(s => { const st = stats(workload, c, s.key, metric.key); if (st) max = Math.max(max, st.max); }));
+  max = niceMax(max * 1.05);
+  const y = v => T + (H - T - B) * (1 - v / max);
+  const groupW = (W - L - R) / concs.length;
+  const barW = Math.max(6, Math.min(14, (groupW - 12) / series.length - 2));
+  const div = document.createElement("div");
+  div.className = "chart";
+  div.innerHTML = `<h4>${metric.title}</h4><div class="sub">${metric.unit} · ${metric.better}</div>`;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${metric.title} for ${workload}, by concurrency`);
+  for (let i = 0; i <= 4; i++) {
+    const v = max * i / 4, yy = y(v);
+    const g = document.createElementNS(ns, "line");
+    g.setAttribute("x1", L); g.setAttribute("x2", W - R); g.setAttribute("y1", yy); g.setAttribute("y2", yy);
+    g.setAttribute("class", i === 0 ? "base" : "grid"); svg.appendChild(g);
+    const t = document.createElementNS(ns, "text");
+    t.setAttribute("x", L - 6); t.setAttribute("y", yy + 3); t.setAttribute("text-anchor", "end");
+    t.textContent = v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "k" : (Number.isInteger(v) ? v : v.toFixed(1));
+    svg.appendChild(t);
+  }
+  const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true;
+  concs.forEach((c, gi) => {
+    const gx = L + gi * groupW + (groupW - series.length * (barW + 2)) / 2;
+    const lab = document.createElementNS(ns, "text");
+    lab.setAttribute("x", L + gi * groupW + groupW / 2); lab.setAttribute("y", H - 10); lab.setAttribute("text-anchor", "middle");
+    lab.textContent = c.toLocaleString("en-US") + " concurrent"; svg.appendChild(lab);
+    series.forEach((s, si) => {
+      const st = stats(workload, c, s.key, metric.key);
+      if (!st) return;
+      const x = gx + si * (barW + 2), top = y(st.mean), h = Math.max(1, y(0) - top);
+      const r = Math.min(4, barW / 2, h);
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", `M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${y(0)} Z`);
+      path.setAttribute("fill", s.color);
+      svg.appendChild(path);
+      if (st.n > 1 && st.max - st.min > 0) {
+        const rl = document.createElementNS(ns, "line");
+        rl.setAttribute("x1", x + barW / 2); rl.setAttribute("x2", x + barW / 2);
+        rl.setAttribute("y1", y(st.min)); rl.setAttribute("y2", y(st.max)); rl.setAttribute("class", "range");
+        svg.appendChild(rl);
+      }
+      const hit = document.createElementNS(ns, "rect");
+      hit.setAttribute("x", x - 1); hit.setAttribute("width", barW + 2); hit.setAttribute("y", T); hit.setAttribute("height", H - T - B);
+      hit.setAttribute("fill", "transparent");
+      hit.addEventListener("mouseenter", () => {
+        tip.innerHTML = `${s.label}<br>${c.toLocaleString("en-US")} concurrent<br><b>${metric.fmt(st.mean)}</b> ${metric.unit}` + (st.n > 1 ? `<br>runs: ${metric.fmt(st.min)} to ${metric.fmt(st.max)}` : `<br>one run`);
+        tip.hidden = false;
+      });
+      hit.addEventListener("mousemove", ev => {
+        const box = div.getBoundingClientRect();
+        let left = ev.clientX - box.left + 12; const w = tip.offsetWidth;
+        if (left + w > box.width) left = ev.clientX - box.left - w - 12;
+        tip.style.left = Math.max(0, left) + "px"; tip.style.top = (ev.clientY - box.top + 12) + "px";
+      });
+      hit.addEventListener("mouseleave", () => { tip.hidden = true; });
+      svg.appendChild(hit);
+    });
+  });
+  div.appendChild(svg); div.appendChild(tip);
+  container.appendChild(div);
+}
+
+function render() {
+  if (!DATA) return;
+  const legend = document.getElementById("legend");
+  SERIES.forEach(s => { legend.insertAdjacentHTML("beforeend", `<span><i style="background:${s.color}"></i>${s.label}</span>`); });
+  ["db", "remote"].forEach(w => METRICS.forEach(m => chart(document.getElementById("charts-" + w), w, m)));
+  const t = document.getElementById("raw");
+  const head = ["Version", "Workload", "Concurrent", "Run", "Requests/s", "p50 ms", "p99 ms", "Errors", "CPU cores", "Peak MB"];
+  t.innerHTML = "<thead><tr>" + head.map((h, i) => `<th${i > 3 ? ' class="num"' : ""}>${h}</th>`).join("") + "</tr></thead>";
+  const body = document.createElement("tbody");
+  SERIES.forEach(s => ["db", "remote"].forEach(w => DATA.concurrency[w].forEach(c => DATA.runs.forEach((run, ri) => {
+    const r = run.find(x => x.approach === s.key && x.workload === w && +x.concurrency === c);
+    if (!r) return;
+    body.insertAdjacentHTML("beforeend", `<tr><td>${s.label}</td><td>${w === "db" ? "DB read" : "100 ms call"}</td><td class="num">${c.toLocaleString("en-US")}</td><td class="num">${ri + 1}</td><td class="num">${Math.round(+r.rps).toLocaleString("en-US")}</td><td class="num">${(+r.p50_ms).toFixed(1)}</td><td class="num">${(+r.p99_ms).toFixed(1)}</td><td class="num">${r.errors}</td><td class="num">${(+r.cpu_cores_avg).toFixed(2)}</td><td class="num">${r.rss_mb_max}</td></tr>`);
+  }))));
+  t.appendChild(body);
+  const rt = document.getElementById("repeat");
+  rt.innerHTML = '<thead><tr><th>Workload</th><th class="num">Concurrent</th><th class="num">Requests/s, run 1</th><th class="num">Requests/s, run 2</th><th class="num">CPU, run 1</th><th class="num">CPU, run 2</th></tr></thead>';
+  const rb = document.createElement("tbody");
+  const ratio = (run, w, c, m) => {
+    const a = run.find(x => x.approach === "mvc-virtual-java21" && x.workload === w && +x.concurrency === c);
+    const b = run.find(x => x.approach === "reactive-java21" && x.workload === w && +x.concurrency === c);
+    return a && b ? (+a[m] / +b[m]) : null;
+  };
+  const cell = v => v === null ? '<td class="num">-</td>' : `<td class="num">${v.toFixed(2)}</td>`;
+  ["db", "remote"].forEach(w => DATA.concurrency[w].forEach(c => {
+    rb.insertAdjacentHTML("beforeend", `<tr><td>${w === "db" ? "DB read" : "100 ms call"}</td><td class="num">${c.toLocaleString("en-US")}</td>` +
+      cell(ratio(DATA.runs[0], w, c, "rps")) + cell(ratio(DATA.runs[1], w, c, "rps")) +
+      cell(ratio(DATA.runs[0], w, c, "cpu_cores_avg")) + cell(ratio(DATA.runs[1], w, c, "cpu_cores_avg")) + "</tr>");
+  }));
+  rt.appendChild(rb);
+}
+render();
+</script>

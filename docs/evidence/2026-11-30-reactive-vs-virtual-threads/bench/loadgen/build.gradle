@@ -1,0 +1,2 @@
+tasks.withType(JavaCompile).configureEach { options.release = 21 }
+jar { manifest { attributes 'Main-Class': 'bench.LoadGen' } }

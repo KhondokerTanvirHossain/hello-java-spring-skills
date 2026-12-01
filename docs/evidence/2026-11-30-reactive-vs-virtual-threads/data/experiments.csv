@@ -1,0 +1,9 @@
+experiment,workload,concurrency,requests,errors,rps,p50_ms,p90_ms,p99_ms,max_ms,cpu_cores_avg
+"E1 WebClient pool raised to 20,000",remote,1000,184452,0,9221,101.5,126.4,191.2,347.4,1.72
+E1 WebClient library default pool,remote,1000,98548,0,4926,202.4,205.5,211.7,222.8,0.81
+"E2 JDBC virtual threads, pool 5",db,500,178408,0,8919,52.9,79.6,142.0,322.7,1.96
+"E2 JDBC virtual threads, pool 20",db,500,238102,0,11905,40.9,67.2,115.3,292.3,2.14
+"E2 JDBC virtual threads, pool 80",db,500,231052,0,11551,41.2,65.3,105.4,235.0,1.84
+"E2 R2DBC WebFlux, pool 5",db,500,135711,0,6785,65.5,105.6,155.0,233.0,2.27
+"E2 R2DBC WebFlux, pool 20",db,500,185115,0,9255,50.0,74.8,145.1,324.6,2.45
+"E2 R2DBC WebFlux, pool 80",db,500,207129,0,10356,40.3,85.2,164.9,367.5,2.72
