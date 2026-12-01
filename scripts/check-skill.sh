@@ -163,12 +163,27 @@ check_guide() {
   guide_section "$f" 13 | grep -q '^12\. ' || fail guide "§13: the 12 numbered steps are missing (no '12. ' line)"
   # The §2 code blocks are the kit's build files, verbatim: a sample that drifts from the kit
   # teaches a build that is not the one proven by build-sample.sh.
-  for pair in 'Root build file|reactive/gradle/build.gradle' 'Service build file|reactive/gradle/service.build.gradle' \
-              'Version catalog|common/gradle/libs.versions.toml' 'The integrationTest suite|reactive/gradle/integration-test-suite.gradle'; do
-    heading=${pair%%|*}; kitfile=$S/kit/${pair#*|}
-    block=$(awk -v h="### $heading" '$0 == h { on = 1; next } on && /^```/ { if (inb) exit; inb = 1; next } on && inb { print }' "$f")
-    [ "$block" = "$(cat "$kitfile")" ] || fail guide "§2 '$heading' block differs from kit/${pair#*|}"
+  # Shared blocks sit under their own heading; stack blocks under `#### <name>` inside `### <Stack>`.
+  # The servlet half is skipped while kit/servlet does not exist.
+  gradle_pairs='Root build file||common/gradle/build.gradle
+Version catalog||common/gradle/libs.versions.toml'
+  for stack in reactive servlet; do
+    [ -d "$S/kit/$stack" ] || continue
+    sec="### $(printf '%s' "$stack" | awk '{ print toupper(substr($0,1,1)) substr($0,2) }')"
+    gradle_pairs="$gradle_pairs
+#### Service build file|$sec|$stack/gradle/service.build.gradle
+#### The integrationTest suite|$sec|$stack/gradle/integration-test-suite.gradle"
   done
+  while IFS='|' read -r heading sec rel; do
+    [ -n "$heading" ] || continue
+    [ "${heading#\#}" = "$heading" ] && heading="### $heading"
+    block=$(awk -v sec="$sec" -v h="$heading" '
+      /^### / { insec = (sec == "" || $0 == sec) }
+      insec && $0 == h { on = 1; next }
+      on && /^```/ { if (inb) exit; inb = 1; next }
+      on && inb { print }' "$f")
+    [ -n "$block" ] && [ "$block" = "$(cat "$S/kit/$rel")" ] || fail guide "§2 '$heading' block differs from kit/$rel"
+  done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
   rm -f "$f"
@@ -236,6 +251,7 @@ check_templates() {
 # Paths relative to kit/common and kit/reactive (README.md stays at kit/). common/ holds only
 # what compiles against neither WebFlux nor servlet APIs (spec §5.3); reactive/ the rest.
 KIT_COMMON_FILES='gradle/settings.gradle
+gradle/build.gradle
 gradle/wrapper/gradle-wrapper.properties
 gradle/libs.versions.toml
 gradle/spotless.gradle
@@ -266,8 +282,7 @@ src/test/resources/archunit.properties
 .github/workflows/ci-cd.yml
 Dockerfile'
 
-KIT_REACTIVE_FILES='gradle/build.gradle
-gradle/service.build.gradle
+KIT_REACTIVE_FILES='gradle/service.build.gradle
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties

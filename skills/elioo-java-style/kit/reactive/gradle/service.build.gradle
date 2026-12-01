@@ -33,6 +33,7 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'io.projectreactor:reactor-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'

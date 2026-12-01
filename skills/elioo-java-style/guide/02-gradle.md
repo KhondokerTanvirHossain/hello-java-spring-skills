@@ -57,7 +57,6 @@ subprojects {
         testAnnotationProcessor 'org.projectlombok:lombok'
 
         testImplementation 'org.springframework.boot:spring-boot-starter-test'
-        testImplementation 'io.projectreactor:reactor-test'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
 
@@ -111,7 +110,70 @@ What each block is for:
 - **`LOG_DIR` system property in tests**: `logback-spring.xml` (§7) writes files under
   `LOG_DIR`; tests point it into `build/` so they never need the production path.
 
-### Service build file
+Kit: `kit/common/gradle/build.gradle`, `kit/common/gradle/spotless.gradle`.
+
+### Version catalog
+
+Every version that the Boot BOM does not manage lives in `gradle/libs.versions.toml`. Build
+files never type a version; they say `libs.testcontainers.postgres`.
+
+```toml
+# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
+# New services start on these (decided: D15); bump them here only. Each version was the latest
+# release on Maven Central / the Gradle plugin portal on 2026-11-21, except Spring Boot, held at
+# the newest 4.1 patch, and springdoc, held at the 3.1 line that targets Boot 4.1.
+[versions]
+spring-boot                 = "4.1.3"
+spring-dependency-management = "1.1.7"
+spotless                    = "8.12.0"
+sonarqube                   = "7.6.0.18749"
+checkstyle                  = "14.4.0"
+testcontainers              = "2.0.5"
+mapstruct                   = "1.6.3"
+lombok-mapstruct-binding    = "0.2.0"
+springdoc                   = "3.1.1"
+archunit                    = "1.5.1"
+wiremock                    = "3.13.2"
+logstash                    = "9.0"
+resilience4j                = "2.4.0"
+java-uuid-generator         = "5.2.0"
+
+[libraries]
+# Both stacks
+mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
+mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
+lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
+logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
+testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
+testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
+archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
+wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
+java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
+
+# Reactive stack
+springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
+resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
+testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
+
+# Servlet stack
+springdoc-webmvc            = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui",   version.ref = "springdoc" }
+
+[plugins]
+spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
+spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
+spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
+sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }
+```
+
+An old repo with typed versions migrates to the catalog when its build is next touched.
+
+Kit: `kit/common/gradle/libs.versions.toml`. One catalog serves both stacks; each stack takes only
+its own entries (P4: one version per library).
+
+### Reactive
+
+#### Service build file
 
 ```groovy
 // services/{{service}}/build.gradle. GUIDE §2. Every non-BOM version comes from the catalog.
@@ -149,6 +211,7 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'io.projectreactor:reactor-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'
@@ -248,57 +311,7 @@ The Gradle version is pinned by the wrapper (`gradle/wrapper/gradle-wrapper.prop
 In a single-module repo the root `build.gradle` holds both halves: the `subprojects {}`
 content at top level plus the service's dependencies.
 
-### Version catalog
-
-Every version that the Boot BOM does not manage lives in `gradle/libs.versions.toml`. Build
-files never type a version; they say `libs.testcontainers.postgres`.
-
-```toml
-# gradle/libs.versions.toml: one version per library, every repo (GUIDE §2, P4).
-# New services start on these (decided: D15); bump them here only. Each version was the latest
-# release on Maven Central / the Gradle plugin portal on 2026-11-21, except Spring Boot, held at
-# the newest 4.1 patch, and springdoc, held at the 3.1 line that targets Boot 4.1.
-[versions]
-spring-boot                 = "4.1.3"
-spring-dependency-management = "1.1.7"
-spotless                    = "8.12.0"
-sonarqube                   = "7.6.0.18749"
-checkstyle                  = "14.4.0"
-testcontainers              = "2.0.5"
-mapstruct                   = "1.6.3"
-lombok-mapstruct-binding    = "0.2.0"
-springdoc                   = "3.1.1"
-archunit                    = "1.5.1"
-wiremock                    = "3.13.2"
-logstash                    = "9.0"
-resilience4j                = "2.4.0"
-java-uuid-generator         = "5.2.0"
-
-[libraries]
-mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
-mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
-lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
-springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
-resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
-resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
-logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
-testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
-testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
-testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
-archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
-wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
-java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
-
-[plugins]
-spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }
-spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
-spotless                     = { id = "com.diffplug.spotless",           version.ref = "spotless" }
-sonarqube                    = { id = "org.sonarqube",                   version.ref = "sonarqube" }
-```
-
-An old repo with typed versions migrates to the catalog when its build is next touched.
-
-### The integrationTest suite
+#### The integrationTest suite
 
 Unit tests and integration tests are separate suites. `./gradlew test` is fast and needs no
 Docker; `./gradlew check` (and so `./gradlew build`) runs both.
@@ -363,9 +376,11 @@ dependencies (WebFlux, R2DBC); `implementation project()` alone does not pass th
 Sources live in `src/integrationTest/java` and `src/integrationTest/resources` (§4, §11).
 The suite is never removed from `check`.
 
-Kit: `kit/reactive/gradle/build.gradle`, `kit/reactive/gradle/service.build.gradle`,
-`kit/common/gradle/libs.versions.toml`, `kit/reactive/gradle/integration-test-suite.gradle`,
-`kit/common/gradle/spotless.gradle`.
+Kit: `kit/reactive/gradle/service.build.gradle`, `kit/reactive/gradle/integration-test-suite.gradle`.
+
+### Servlet
+
+See Task 6.
 
 ### Rules
 

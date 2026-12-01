@@ -18,7 +18,7 @@ one folder only.
 | Kit file | Copy to | Guide |
 |---|---|---|
 | `common/gradle/settings.gradle` | `settings.gradle` | §1 |
-| `reactive/gradle/build.gradle` | `build.gradle` (root) | §2 |
+| `common/gradle/build.gradle` | `build.gradle` (root) | §2 |
 | `reactive/gradle/service.build.gradle` | `services/<service>/build.gradle` (single module: merge into the root build) | §2 |
 | `common/gradle/libs.versions.toml` | `gradle/libs.versions.toml` | §2 |
 | `reactive/gradle/integration-test-suite.gradle` | `gradle/integration-test-suite.gradle` (applied by the service build) | §2, §11 |
