@@ -91,7 +91,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
-- **Convention** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads.
+- **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 
 ## §7 Logging (`guide/07-logging.md`)
@@ -153,7 +153,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
-- **Convention** [reactive] No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
 - **Convention** [servlet] Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
@@ -182,7 +182,10 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Rejections assert the `ErrorCode` and `verify(…, never())` on the port.
 - **Convention** Every rule is tested in both directions (accepts what it should, rejects what it should), and both tests are written before the code.
 - **Enforced** `ArchitectureTest` runs in every build.
-- **Convention** [reactive] Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container, `WebTestClient`, `DatabaseClient`, `@DynamicPropertySource`. (accepted: P3)
+- **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container for the whole run, wired in with `@DynamicPropertySource`. (accepted: P3)
+- **Convention** [reactive] `AbstractIntegrationTest` gives each test `WebTestClient` and `DatabaseClient`. (accepted: P3)
+- **Convention** [servlet] `AbstractIntegrationTest` gives each test `RestTestClient` and `JdbcClient`. (accepted: P3)
+- **Convention** [servlet] Controller tests are `@WebMvcTest` with `MockMvcTester` and the `jwt()` post-processor, and `@Import` the kit's security chain (`SecurityConfig`, `SecurityErrorWriter`, `CallerWebConfig`, `GlobalExceptionHandler`, `ClockConfig`, `LoggingConfig`): without it they run Boot's default chain.
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)

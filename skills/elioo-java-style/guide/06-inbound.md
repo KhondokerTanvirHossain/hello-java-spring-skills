@@ -23,13 +23,16 @@
 - `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
   strings).
 - The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
-  lists) and returned as `Mono<ResponseEntity<ApiResponse<T>>>` (§8).
+  lists) and returned as `ResponseEntity<ApiResponse<T>>` (§8): inside a `Mono` on the reactive
+  stack, plain on the servlet stack.
 - `@Tag` on the class, `@Operation` on every method, `@Parameter` on headers, `@Schema` on
   DTO record components.
 - Class Javadoc lists the endpoints and says the caller is the verified token's subject.
 - Log: entry at DEBUG, outcome at DEBUG, failure at DEBUG with `ErrorCodes.of(e)`. The
   request filter already logs every request at INFO (§7).
 - No business rule, no repository, no entity.
+
+On the reactive stack (the servlet controller is under `### Servlet` below):
 
 ```java
 @RestController
@@ -78,7 +81,7 @@ public class VitalSignController {
 }
 ```
 
-Template: `templates/reactive/main/adapter/in/controller/{{Feature}}Controller.java`.
+Template: `templates/<stack>/main/adapter/in/controller/{{Feature}}Controller.java`.
 
 ### Security
 
@@ -245,13 +248,57 @@ as there. Where the servlet chain differs:
 - **Revocation is blocking.** `TokenRevocationCheck.isRevoked(Jwt)` returns `boolean`; a failure
   is thrown, logged once with its stack trace, and answered 503.
 - **Controllers only.** `RouteRoleCheck` reads the `RequestMappingHandlerMapping` patterns,
-  class-level prefixes included. The servlet stack has no functional router.
+  class-level prefixes included. The servlet stack has no functional router, and `RouteRoleCheck`
+  refuses to start a service that declares one (a `RouterFunction` bean puts its routes in a
+  `RouterFunctionMapping`, which the check cannot read): `A functional router is registered: …
+  (GUIDE §6: no functional router on the servlet stack)`.
 - `SecurityErrorWriter` writes the envelope to the `HttpServletResponse`; the last-resort handler
   for filter errors (§8) writes through it too.
 
+A controller, with plain return types: the request runs on its own virtual thread, and a failure
+is thrown to `GlobalExceptionHandler`. A list takes Spring Data's `Pageable` (`page`, `size`,
+`sort` from the query; `@PageableDefault` for the defaults) and answers one page with
+`PaginationMeta.of(page, size, total)`; a sort property the record does not map is 400
+`FIELD_INVALID` (§9). The DEBUG lines are the same as on the reactive stack (§7).
+
+```java
+@PostMapping
+public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
+        @Parameter(hidden = true) Caller caller,
+        @Valid @RequestBody RecordVitalSignRequestDto request) {
+
+    log.debug("POST /patient/vitals");
+
+    try {
+        ResponseEntity<ApiResponse<VitalSignResponseDto>> response = ResponseEntity
+            .status(HttpStatus.CREATED)
+            .body(ApiResponse.created(useCase.recordOwn(caller, request), "Vital sign recorded successfully"));
+        log.debug("POST /patient/vitals done: status={}", response.getStatusCode());
+        return response;
+    } catch (RuntimeException e) {
+        log.debug("POST /patient/vitals failed: error={}", ErrorCodes.of(e));
+        throw e;
+    }
+}
+
+@GetMapping
+public ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> listOwn(
+        @Parameter(hidden = true) Caller caller,
+        @RequestParam("type") VitalType type,
+        @PageableDefault(size = 20, sort = "measuredAt", direction = Sort.Direction.DESC) Pageable pageable) {
+
+    log.debug("GET /patient/vitals");
+
+    Page<VitalSignResponseDto> page = useCase.listOwn(caller, type, pageable);
+    return ResponseEntity.ok(ApiResponse.ok(page.getContent(), "Vital signs retrieved successfully",
+        PaginationMeta.of(page.getNumber(), page.getSize(), page.getTotalElements())));
+}
+```
+
+
 | Activity | How | Needs a server? |
 |---|---|---|
-| Controller tests | `@WebMvcTest` + `MockMvcTester`, the request built with the `jwt()` post-processor: `mvc.get().uri(…).with(jwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Controller tests | `@WebMvcTest` + `MockMvcTester`, the request built with the `jwt()` post-processor: `mvc.get().uri(…).with(jwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`). `@WebMvcTest` does not load the kit's security chain: the test imports it, `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (§11) | no |
 
 Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `WhoAmIRoute` a
 `@RestController`, and `CallerArgumentResolverTest` (the anonymous caller).
@@ -272,5 +319,5 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
-- **Convention** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads.
+- **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.

@@ -122,6 +122,8 @@ The repository, its `{Name}Impl` fragment and a filtered, paged read for each st
 - Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never
   the object.
 
+On the reactive stack (the servlet adapter is under `### Servlet` below):
+
 ```java
 @Override
 public Mono<VitalSign> create(VitalSign vitalSign) {
@@ -177,7 +179,8 @@ public interface VitalSignResponseMapper {
 
 A write the database refuses by a constraint is a conflict, not a fault (accepted: P17): the
 adapter maps `DataIntegrityViolationException` to `AppException(ErrorCode.CONFLICT)` (409) and
-logs WARN with the constraint's name and ids only:
+logs WARN with the constraint's name and ids only. On the reactive stack (the servlet form is under
+`### Servlet` below):
 
 ```java
 .onErrorMap(DataIntegrityViolationException.class, e -> refused(vitalSign, e))
@@ -194,8 +197,9 @@ The driver's exception is dropped, not wrapped: PostgreSQL's message carries the
 
 ### N+1
 
-Never call a repository inside `flatMap` over a list of rows. Collect the ids and read once
-with `selectByCriteria(Criteria.where("patientId").in(ids))`, then join in memory.
+Never call a repository once per row of a list: not inside a `flatMap` over the rows (reactive),
+not in a loop or a `stream().map(…)` over them (servlet). Collect the ids and read once with
+`selectByCriteria(Criteria.where("patientId").in(ids))`, then join in memory.
 
 ### Outbound HTTP adapters
 
@@ -215,7 +219,7 @@ return client.readings(patientId, since)
         .onErrorMap(e -> new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e));
 ```
 
-Templates: `templates/reactive/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/reactive/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
+Templates: `templates/<stack>/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/<stack>/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
 Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`, `kit/servlet/src/main/java/{{rootPath}}/core/base/`.
 
 ### Reactive
@@ -443,6 +447,64 @@ return repository.selectOwnedByCriteria(patient.id(), criteria,
         PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
 
+#### Port and adapter
+
+The port speaks plain values: the created `VitalSign`, an `Optional` for a read that may miss, a
+`Page` for a list read by the caller's `Pageable`. The adapter catches Spring's
+`DataAccessException` (every JDBC failure, a pool with no free connection included) where the
+repository call fails, logs it once at ERROR with the exception, and throws
+`AppException(DATABASE_ERROR, detail, cause)`. The base layer's own `AppException` (a sort property
+the entity does not map, `FIELD_INVALID`) is the caller's error and passes through unchanged.
+
+```java
+@Override
+public VitalSign create(VitalSign vitalSign) {
+    try {
+        VitalSign saved = mapper.toDomain(repository.save(mapper.toEntity(vitalSign)));
+        log.debug("Vital sign persisted: id={}", saved.getId());
+        return saved;
+    } catch (DataAccessException e) {
+        // Spring Data JDBC wraps a failed statement in DbActionExecutionException: the
+        // constraint violation is its cause.
+        if (e.contains(DataIntegrityViolationException.class)) {
+            throw refused(vitalSign, e);
+        }
+        log.error("Vital sign insert failed: patientId={}", vitalSign.getPatientId(), e);
+        throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e);
+    }
+}
+
+@Override
+public Page<VitalSign> findLiveByPatientIdAndType(UUID patientId, VitalType type, Pageable pageable) {
+    Criteria ofType = Criteria.where("type").is(type.name());
+    try {
+        List<VitalSign> rows = repository.selectOwnedByCriteria(patientId, ofType, pageable).stream()
+                .map(mapper::toDomain)
+                .toList();
+        return PageableExecutionUtils.getPage(rows, pageable, () -> repository.countOwnedByCriteria(patientId, ofType));
+    } catch (DataAccessException e) {
+        log.error("Vital sign read failed: patientId={}", patientId, e);
+        throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to list vital signs", e);
+    }
+}
+```
+
+#### Constraint violations
+
+`repository.save(…)` reports a refused statement as Spring Data JDBC's
+`DbActionExecutionException`, with the `DataIntegrityViolationException` as its cause, so the
+adapter asks `e.contains(DataIntegrityViolationException.class)` instead of catching the type. The
+mapping is the same as on the reactive stack: WARN with the constraint's name and ids, `CONFLICT`,
+the driver's exception dropped (accepted: P17).
+
+```java
+private AppException refused(VitalSign vitalSign, DataAccessException e) {
+    log.warn("Vital sign insert refused: constraint={}, id={}, patientId={}",
+            ErrorCodes.constraintName(e), vitalSign.getId(), vitalSign.getPatientId());
+    return new AppException(ErrorCode.CONFLICT);
+}
+```
+
 #### Transactions
 
 On a plain method, Spring runs `@Transactional` through the `DataSource` transaction manager Boot
@@ -496,12 +558,13 @@ closes a connection idle for 30 s (below the 60 s idle timeout of Tomcat and com
 so a call never gets one the other side has closed or dropped) or open for 5 min (so calls spread
 over new pods behind a Kubernetes Service), and the pool's gauges
 (`reactor.netty.connection.provider.*`, tag `name=elioo-http-client`) are on. The adapter wraps the
-call in its Resilience4j circuit breaker and maps every failure to `DOWNSTREAM_UNAVAILABLE`
-(accepted: P6), in the synchronous form:
+call in its own timeout and its Resilience4j circuit breaker and maps every failure to
+`DOWNSTREAM_UNAVAILABLE` (accepted: P6), in the synchronous form:
 
 ```java
 try {
-    List<DeviceReadingDto> readings = deviceHubCircuitBreaker.executeSupplier(() -> client.readings(patientId, since));
+    List<DeviceReadingDto> readings = deviceHubCircuitBreaker
+            .executeSupplier(() -> withinTimeout(() -> client.readings(patientId, since)));
     log.debug("Device readings fetched: patientId={}", patientId);
     return readings.stream().map(DeviceReadingDto::toDomain).toList();
 } catch (RestClientException | CallNotPermittedException e) {
@@ -509,6 +572,15 @@ try {
     throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e);
 }
 ```
+
+`withinTimeout` bounds the whole call. A blocking call cannot time itself out, so it runs on its
+own virtual thread (a `SimpleAsyncTaskExecutor` with virtual threads and Spring's
+`ContextPropagatingTaskDecorator`, so the outbound request carries the trace), with the request's
+MDC copied in (§7); the adapter waits `Future.get(timeout)`, and past it cancels the call with an
+interrupt, which cancels the exchange, and throws `ResourceAccessException`, so the breaker counts
+it and the `catch` above maps it like any transport failure. The template is
+`templates/servlet/main/adapter/out/api/{{Remote}}ClientAdapter.java`; its WireMock test proves the
+whole-call bound against a reply that trickles in, and the open circuit (§11).
 
 - **A full pool, a queue that waited too long, a downstream silent too long** all reach the
   adapter as Spring's `ResourceAccessException` (a `RestClientException`); the cause is Reactor
@@ -544,7 +616,7 @@ try {
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
-- **Convention** [reactive] No repository call inside a per-row `flatMap`; batch by ids.
+- **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
 - **Convention** [servlet] Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.

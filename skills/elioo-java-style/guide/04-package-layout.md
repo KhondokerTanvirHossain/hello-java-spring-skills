@@ -93,7 +93,8 @@ instead (§3). Until the shared starters exist, a new project copies it from
 ### A slice
 
 One package per feature, hexagonal inside. Each file's template is under
-`templates/common/main/` or `templates/reactive/main/` with the same relative path.
+`templates/common/main/` or the stack's folder (`templates/reactive/main/`,
+`templates/servlet/main/`) with the same relative path.
 
 | Path in the slice | Holds | Rules |
 |---|---|---|
