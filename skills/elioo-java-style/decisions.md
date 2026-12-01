@@ -683,4 +683,79 @@ Cost: a code change visible to clients (the code of that 400 changes from `HTTP_
 Lean: accept.
 Guide section: 8
 
-## Next id: P38
+## P38 Connection/transaction-acquire failures answer DATABASE_ERROR on both stacks
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java:118-125` and
+`kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java:108-110` answer any exception no
+adapter wrapped as 500 `INTERNAL_ERROR`; `kit/servlet/…/GlobalExceptionHandlerTest.java:153-172`
+pins an unwrapped `CannotGetJdbcConnectionException` to `INTERNAL_ERROR`;
+`templates/servlet/main/application/service/{{Feature}}Service.java:50` opens the transaction
+(`@Transactional`) before any adapter runs, so a pool timeout there is a
+`CannotCreateTransactionException` that no adapter wraps; while
+`kit/servlet/src/main/resources/application.properties:23-24` says a pool timeout "fails as
+DATABASE_ERROR".
+Today: a pool timeout inside an adapter answers `DATABASE_ERROR`; the same timeout when a
+`@Transactional` method starts, or in a read no adapter wraps, answers `INTERNAL_ERROR`. The two
+stacks agree with each other, but not with the kit's own comment or with what the failure is.
+Change: both kits' handlers answer 500 `DATABASE_ERROR` for a failure to get a connection or start
+a transaction (servlet: `CannotGetJdbcConnectionException`, `CannotCreateTransactionException`;
+reactive: `CannotCreateTransactionException` and the R2DBC pool's acquire timeout), logged once at
+ERROR with the exception; the servlet test above flips, and one test per stack proves the
+`@Transactional` path.
+Cost: a code visible to clients changes for these failures (`INTERNAL_ERROR` to `DATABASE_ERROR`);
+one more branch in each handler.
+Lean: accept. The code names the failure (the database was not reachable in time), whichever layer
+saw it first.
+Guide section: 8, 9
+
+## P39 A page-size cap in the kit
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `templates/servlet/main/adapter/in/controller/{{Feature}}Controller.java:91` takes a
+`Pageable` with `@PageableDefault(size = 20, …)` and no cap, so Spring Data's resolver clamps any
+`size` silently at its own 2000; `kit/servlet/src/main/resources/application.properties` sets no
+`spring.data.web.pageable.*`; the reactive demo caps at 100 and answers 400 above it
+(`demo/services/appointment/src/main/java/com/elioo/appointment/appointment/adapter/in/controller/DoctorAppointmentController.java:61`,
+`@Max(100)`), as does `demo-servlet` (`…/DoctorAppointmentController.java:63`).
+Today: a servlet slice built from the template reads up to 2000 rows per page on request; the cap
+is a library default, which the pool rule's reasoning (§9) rejects for pools.
+Change: the servlet kit's `application.properties` sets `spring.data.web.pageable.max-page-size`
+(100) with a comment giving its reason (one request's rows, memory and database time stay bounded);
+the reactive kit gets the equivalent, a `ReactivePageableHandlerMethodArgumentResolver` with
+`setMaxPageSize(100)` (Boot's `spring.data.web.pageable.*` binds on servlet only), for an endpoint
+that takes a `Pageable`; a test per stack. The property clamps (a `size` of 500 answers 100 rows);
+whether a `size` above the cap should answer 400, as the demos do, is part of this decision.
+Cost: a client that asked for more than 100 rows gets 100 (or a 400), and pages through the rest.
+Lean: accept.
+Guide section: 6, 9
+
+## P40 A pattern for a role that reads across owners
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-01
+Evidence: `tests/behaviour/results-2026-12-01.md:90-92` (held-out H4, now tuning scenario 11: a
+pharmacist's pending-refill queue spans every patient; two of three runs wrote named cross-owner
+queries, one recorded a proposal in its own copy); `tests/behaviour/scenarios.md:151-152` (11b: the
+pharmacist's list is a separate, role-scoped read); `kit/servlet/…/core/base/OwnedRepositoryCustom.java:15-33`
+and `kit/reactive/…/core/base/OwnedRepositoryCustom.java:16-34`: every read takes an `ownerId`.
+Today: an `OwnedRepository` has no read without an owner, and §9 says nothing about a role that
+legitimately reads every owner's rows (a pharmacist, a doctor's queue, an admin view). Runs filter
+`deleted_at IS NULL` by hand in a named query, and the sort allow-list is not applied there.
+Change: a base-layer read on `OwnedRepositoryCustom`, on both stacks (e.g.
+`selectAcrossOwnersByCriteria(Criteria, Pageable)` and its count), that still applies the live
+filter and resolves every sort property through the entity mapping (`FIELD_INVALID` otherwise);
+§9 shows it with the queue example: called only from a use case behind a non-owner role's route,
+in its own port method whose name says it reads across owners, with a test that the owner's route
+cannot reach it.
+Cost: the base layer gains an unscoped read; on an owner's route it would leak other owners' rows,
+so the route's role and its test are the guard.
+Lean: accept, with a base-layer method that still applies the live filter and the sort allow-list.
+Guide section: 9
+
+## Next id: P41
