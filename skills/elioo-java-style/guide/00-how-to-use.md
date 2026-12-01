@@ -47,6 +47,36 @@ guards routes".
   around you disagrees with the guide, follow the guide in the code you write and report the
   difference.
 
+### Stacks
+
+The guide holds two stacks (accepted: P35). Everything outside a stack's subsection is the same
+on both.
+
+- **reactive**: Spring WebFlux on Netty, R2DBC, `WebClient`, Java 25 (accepted: P34). Every
+  layer returns `Mono`/`Flux`; nothing blocks outside tests.
+- **servlet**: Spring MVC on Tomcat with virtual threads (`spring.threads.virtual.enabled=true`),
+  Spring Data JDBC + `JdbcClient` (no JPA), `RestClient` on Reactor Netty, Java 25. Plain blocking
+  code, one virtual thread per request.
+
+One stack per repository: a single service or a whole multi-module platform picks one, and its
+root `CLAUDE.md` records it as `elioo stack: reactive` or `elioo stack: servlet`. A new service
+asks the user which stack and never picks silently; a service added to a platform reads the line
+and does not ask again; an existing repo without the line is detected from its build (`SKILL.md`
+has the question and the detection table). Mixing stacks in one repository is not supported.
+
+Why there are two, and what each costs: the benchmark in
+`docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` in the skill's repository. In
+short: JDBC on virtual threads was never worse than R2DBC on database reads at the same pool size;
+the two tied on API calls at normal load; reactive kept lower CPU and memory with thousands of calls
+in flight; and the HTTP client and the pool sizes moved the numbers more than the concurrency model
+did.
+
+A section whose content differs per stack keeps its shared part first, then a `### Reactive` and
+a `### Servlet` subsection: read the shared part and your stack's. A rule in a `### Rules` list
+that holds on one stack only carries a tag right after its badge, `**Enforced** [reactive]` or
+`**Convention** [servlet]`; an untagged rule holds on both. `kit/` and `templates/` are split the
+same way: `common/` plus `reactive/` or `servlet/`.
+
 ### Badges
 
 Every rule in a `### Rules` list carries one badge:
@@ -68,8 +98,9 @@ The samples use one service, `health-record` (package `com.elioo.healthrecord`),
 slice, `vitalsign` (a patient records a blood pressure or a pulse). `templates/` holds the
 same files with placeholders (`{{root}}`, `{{Feature}}`, `{{feature}}`, …; see
 `templates/README.md`). `kit/` holds the files a new project copies on day one. Both are
-proven: `scripts/build-sample.sh` in the skill's repo renders them into a sample service and
-runs the full build, a compose smoke test, and one deliberate violation per Enforced rule.
+proven: `scripts/build-sample.sh --stack reactive|servlet` in the skill's repo renders them into
+a sample service of that stack and runs the full build, a compose smoke test, and one deliberate
+violation per Enforced rule.
 
 Rules decided by the team on 2026-11-21 say `(decided: D<n>)`; see `decisions.md`, "Team
 review 2026-11-21".
