@@ -32,7 +32,7 @@ file is in one folder only.
 | `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
-| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests) | §6, §10, §11 |
+| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
@@ -58,6 +58,11 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `findLiveById` replaces the id lookup.
 - `update(id, fields)` resolves every key through the entity mapping and updates live rows
   only; the filter-based mass update is gone (P10).
+- On the servlet stack the same base layer runs on Spring Data JDBC: reads through
+  `JdbcAggregateTemplate` with the same live-row `Criteria`, `update(id, fields)` as one
+  `UPDATE` built with `JdbcClient` from the entity mapping, and every sort property checked
+  against the mapping (Spring Data JDBC writes an unmapped one into `ORDER BY` unquoted,
+  behind a character check only).
 - `IWebFilter` logs header names, never values (P1). `GlobalExceptionHandler` logs status,
   code and path, never the message or stack (P2, P9); only the last-resort handler for an
   exception nothing caught logs the stack trace.

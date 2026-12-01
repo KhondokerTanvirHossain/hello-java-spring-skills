@@ -2,6 +2,7 @@ package {{root}}.core.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.validation.BeanPropertyBindingResult;
@@ -28,6 +30,8 @@ import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.ProblemDetail;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
+
+import tools.jackson.databind.json.JsonMapper;
 
 /** The one exception handler (GUIDE §8): status, code and a body that never echoes input. */
 @DisplayName("GlobalExceptionHandler")
@@ -144,6 +148,27 @@ class GlobalExceptionHandlerTest {
             ProblemDetail problem = problemOf(response);
             assertThat(problem.getCode()).isEqualTo("INTERNAL_ERROR");
             assertThat(problem.getDetail()).doesNotContain("01700000001");
+        }
+
+        /**
+         * The database pool gave no connection in time (GUIDE §9 pool rule) and no adapter wrapped
+         * it: 500 INTERNAL_ERROR, the reactive stack's answer for its pool's equivalent failure. In
+         * a slice the adapter wraps it first, as DATABASE_ERROR, on both stacks.
+         */
+        @Test
+        @DisplayName("a pool timeout no adapter wrapped is 500 INTERNAL_ERROR, as on the reactive stack, with no stack trace in the body")
+        void poolTimeoutIs500WithoutItsTrace() {
+            CannotGetJdbcConnectionException ex = new CannotGetJdbcConnectionException("Failed to obtain JDBC Connection",
+                    new SQLTransientConnectionException("HikariPool-1 - Connection is not available, request timed out after 1000ms"));
+
+            ResponseEntity<ApiResponse<Void>> response = handler.handleUnexpected(ex, request);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(problemOf(response).getCode()).isEqualTo("INTERNAL_ERROR");
+            assertThat(problemOf(response).getDetail()).as("the code's own text").isEqualTo("Unexpected error");
+            String body = JsonMapper.builder().build().writeValueAsString(response.getBody());
+            assertThat(body).contains("\"code\":\"INTERNAL_ERROR\"")
+                    .doesNotContain("CannotGetJdbcConnection", "Failed to obtain", "HikariPool", "SQLTransient", "\tat ", "at org.");
         }
     }
 }

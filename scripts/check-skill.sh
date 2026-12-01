@@ -320,6 +320,16 @@ src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
+src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/base/GenericRepository.java
+src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
+src/main/java/{{rootPath}}/core/base/OwnedRepository.java
+src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustom.java
+src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
+src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustomImpl.java
+src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
+src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
+src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
@@ -346,13 +356,15 @@ check_kit() {
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
            ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
-  for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base"; do
+  for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
     [ -d "$base" ] || continue
     hits=$(grep -rnE 'updateByFilter|BaseService|BaseController|BasePersistenceAdapter|BaseUseCase|BasePersistencePort' "$base")
     [ -z "$hits" ] || while IFS= read -r h; do fail kit "banned base type/method: $h"; done <<< "$hits"
   done
-  grep -q 'findLiveById' "$r/src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java" 2>/dev/null \
-    || fail kit "BaseRepositoryCustomImpl.java does not define findLiveById"
+  for stack in reactive servlet; do
+    grep -q 'findLiveById' "$d/$stack/src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java" 2>/dev/null \
+      || fail kit "$stack BaseRepositoryCustomImpl.java does not define findLiveById"
+  done
   grep -q '^archRule.failOnEmptyShould=false' "$c/src/test/resources/archunit.properties" 2>/dev/null \
     || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
   grep -q 'CREATE SCHEMA IF NOT EXISTS' "$c/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
@@ -369,7 +381,7 @@ check_kit() {
     ! grep -q 'basePackages' "$d/$stack/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java" 2>/dev/null \
       || fail kit "$stack GlobalExceptionHandler sets basePackages: routing errors (no handler) never reach it"
   done
-  hits=$(grep -rn 'getDeclaredField' "$c/src/main/java" "$r/src/main/java" 2>/dev/null)
+  hits=$(grep -rn 'getDeclaredField' "$c/src/main/java" "$r/src/main/java" "$sv/src/main/java" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "getDeclaredField misses inherited fields: $h"; done <<< "$hits"
   ! grep -qE "^include 'shared:" "$c/gradle/settings.gradle" 2>/dev/null \
     || fail kit "settings.gradle includes shared: modules that a new project does not have (Gradle 9 refuses)"

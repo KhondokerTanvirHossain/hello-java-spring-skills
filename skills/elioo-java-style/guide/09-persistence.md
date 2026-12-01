@@ -1,7 +1,9 @@
 ## 9. Persistence
 
-R2DBC on PostgreSQL. Reads are live-row only, writes go by id, and the database is reached
-only from `adapter/out/persistence`.
+PostgreSQL: R2DBC on the reactive stack, Spring Data JDBC and `JdbcClient` on the servlet stack.
+Reads are live-row only, writes go by id, and the database is reached only from
+`adapter/out/persistence`. What differs per stack is under `### Reactive` and `### Servlet` at the
+end of the section.
 
 ### The base layer: what to build on
 
@@ -18,47 +20,9 @@ only from `adapter/out/persistence`.
 | `updateByFilter` | Never; removed | Filter keys reached the SQL text unchecked, it updated deleted rows, and it was a mass update over HTTP |
 | `SafeRepository<E>` (in `shared/db-starter`) | The target that replaces the rows above; built and proven first in a separate project | Unsafe methods are not in its API at all; allow-listed fields; live rows only; audit columns from context; a batch loader against N+1; statement-count tests |
 
-Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer:
+Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer: the same API on both
+stacks, in each stack's types (`### Reactive`, `### Servlet` below).
 
-```java
-// core/base/OwnedRepository.java: every read and write with its owner (accepted: P21)
-@NoRepositoryBean
-public interface OwnedRepository<T extends OwnedEntity>
-        extends Repository<T, UUID>, OwnedRepositoryCustom<T> {
-
-    <S extends T> Mono<S> save(S entity);
-}
-
-// core/base/OwnedRepositoryCustom.java
-public interface OwnedRepositoryCustom<T extends OwnedEntity> {
-    Mono<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
-    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
-    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
-    Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
-    Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
-}
-
-// core/base/GenericRepository.java (entities with no owner): no findById, no findAll, no deleteById
-@NoRepositoryBean
-public interface GenericRepository<T extends BaseEntity>
-        extends Repository<T, UUID>, GenericRepositoryCustom<T> {
-
-    <S extends T> Mono<S> save(S entity);
-}
-
-// core/base/GenericRepositoryCustom.java
-public interface GenericRepositoryCustom<T> {
-    Mono<T> findLiveById(UUID id);
-    Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
-    Flux<T> selectByCriteria(Criteria criteria);
-    Mono<Long> countByCriteria(Criteria criteria);
-    Mono<T> update(UUID id, Map<String, Object> fields);
-}
-```
-
-`GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
-the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
-extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
 Deleting is soft: `updateOwned(id, ownerId, Map.of("deletedAt", Instant.now(clock)))` (or `update(id, …)`
 for an entity with no owner); both stamp `updated_at` and `updated_by` themselves.
 
@@ -129,52 +93,18 @@ SQL update must set `updated_at` and `updated_by` itself. (decided: D11)
 
 ### Repository
 
-`{{Feature}}R2dbcRepository extends OwnedRepository<{{Feature}}Entity>` plus the queries
-criteria cannot express. Every hand-written query filters `deleted_at IS NULL`, names the
-schema, and takes the owner when it serves a caller. No logging in a repository interface.
+The slice's repository (`{{Feature}}R2dbcRepository` on the reactive stack, `{{Feature}}JdbcRepository`
+on the servlet stack) extends `OwnedRepository<{{Feature}}Entity>`, plus the queries criteria cannot
+express. Every hand-written query filters `deleted_at IS NULL`, names the schema, and takes the
+owner when it serves a caller. No logging in a repository interface.
 
 Spring Data's `findById`, `findAll` and `deleteById` skip the soft-delete filter, so
 `GenericRepository` does not expose them and `ArchitectureTest.no_unfiltered_repository_reads`
 fails the build on a call to them outside `core.base` (a repository that still extends
-`R2dbcRepository` is caught too). Use `findLiveById` and `selectByCriteria`. (accepted: P14)
+`R2dbcRepository` or `CrudRepository` is caught too). Use `findLiveById` and `selectByCriteria`. (accepted: P14)
 
-```java
-public interface VitalSignR2dbcRepository extends OwnedRepository<VitalSignEntity> {
-
-    @Query("""
-            SELECT * FROM health_record.vital_sign
-            WHERE patient_id = :patientId
-              AND type = :type
-              AND deleted_at IS NULL
-            ORDER BY measured_at DESC
-            """)
-    Flux<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") UUID patientId,
-                                                     @Param("type") String type);
-}
-```
-
-The fragment must be named exactly `<RepositoryInterfaceName>Impl`; a missing or misspelt
-one fails context startup:
-
-```java
-@Repository
-public class VitalSignR2dbcRepositoryImpl extends OwnedRepositoryCustomImpl<VitalSignEntity> {
-
-    public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate, DateTimeProvider dateTimeProvider,
-                                        ReactiveAuditorAware<String> auditor) {
-        super(entityTemplate, VitalSignEntity.class, "patientId", dateTimeProvider, auditor);
-    }
-}
-```
-
-A filtered, paged read from request parameters:
-
-```java
-Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTemplate, VitalSignEntity.class, filters,
-        Set.of("type", "measuredAt"));               // this endpoint's filters; never the owner
-return repository.selectOwnedByCriteria(patient.id(), criteria,
-        PageRequest.of(page, size, Sort.by("measuredAt").descending()));
-```
+The repository, its `{Name}Impl` fragment and a filtered, paged read for each stack are under
+`### Reactive` and `### Servlet` below.
 
 ### Port and adapter
 
@@ -239,25 +169,9 @@ public interface VitalSignResponseMapper {
 ### Transactions
 
 `@Transactional` on the application service method whose steps must commit together
-(decided: D8). On a method returning `Mono`/`Flux`, Spring runs it as a reactive transaction
-through the `R2dbcTransactionManager` Boot configures:
-
-```java
-@Override
-@Transactional
-public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
-    return resolvePatient(caller)
-            .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
-            .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
-            .map(responseMapper::toDto);
-}
-```
+(decided: D8). How each stack runs it is under `### Reactive` and `### Servlet` below.
 
 - On the service, never on a controller or an adapter: the use case decides what is one unit.
-- `TransactionalOperator` (`.as(transactionalOperator::transactional)`) only where the boundary
-  is part of a larger chain and cannot be a method.
-- An outside side effect (an HTTP call, a message) is not undone by a rollback: use
-  `Mono.usingWhen` compensation (§8).
 
 ### Constraint violations
 
@@ -301,7 +215,253 @@ return client.readings(patientId, since)
 ```
 
 Templates: `templates/reactive/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/reactive/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
-Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`.
+Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`, `kit/servlet/src/main/java/{{rootPath}}/core/base/`.
+
+### Reactive
+
+#### The base layer
+
+```java
+// core/base/OwnedRepository.java: every read and write with its owner (accepted: P21)
+@NoRepositoryBean
+public interface OwnedRepository<T extends OwnedEntity>
+        extends Repository<T, UUID>, OwnedRepositoryCustom<T> {
+
+    <S extends T> Mono<S> save(S entity);
+}
+
+// core/base/OwnedRepositoryCustom.java
+public interface OwnedRepositoryCustom<T extends OwnedEntity> {
+    Mono<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
+    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
+    Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
+}
+
+// core/base/GenericRepository.java (entities with no owner): no findById, no findAll, no deleteById
+@NoRepositoryBean
+public interface GenericRepository<T extends BaseEntity>
+        extends Repository<T, UUID>, GenericRepositoryCustom<T> {
+
+    <S extends T> Mono<S> save(S entity);
+}
+
+// core/base/GenericRepositoryCustom.java
+public interface GenericRepositoryCustom<T> {
+    Mono<T> findLiveById(UUID id);
+    Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
+    Flux<T> selectByCriteria(Criteria criteria);
+    Mono<Long> countByCriteria(Criteria criteria);
+    Mono<T> update(UUID id, Map<String, Object> fields);
+}
+```
+
+`GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
+the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
+extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
+
+#### Repository
+
+```java
+public interface VitalSignR2dbcRepository extends OwnedRepository<VitalSignEntity> {
+
+    @Query("""
+            SELECT * FROM health_record.vital_sign
+            WHERE patient_id = :patientId
+              AND type = :type
+              AND deleted_at IS NULL
+            ORDER BY measured_at DESC
+            """)
+    Flux<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") UUID patientId,
+                                                     @Param("type") String type);
+}
+```
+
+The fragment must be named exactly `<RepositoryInterfaceName>Impl`; a missing or misspelt
+one fails context startup:
+
+```java
+@Repository
+public class VitalSignR2dbcRepositoryImpl extends OwnedRepositoryCustomImpl<VitalSignEntity> {
+
+    public VitalSignR2dbcRepositoryImpl(R2dbcEntityTemplate entityTemplate, DateTimeProvider dateTimeProvider,
+                                        ReactiveAuditorAware<String> auditor) {
+        super(entityTemplate, VitalSignEntity.class, "patientId", dateTimeProvider, auditor);
+    }
+}
+```
+
+A filtered, paged read from request parameters:
+
+```java
+Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTemplate, VitalSignEntity.class, filters,
+        Set.of("type", "measuredAt"));               // this endpoint's filters; never the owner
+return repository.selectOwnedByCriteria(patient.id(), criteria,
+        PageRequest.of(page, size, Sort.by("measuredAt").descending()));
+```
+
+#### Transactions
+
+On a method returning `Mono`/`Flux`, Spring runs it as a reactive transaction
+through the `R2dbcTransactionManager` Boot configures:
+
+```java
+@Override
+@Transactional
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+    return resolvePatient(caller)
+            .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
+            .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
+            .map(responseMapper::toDto);
+}
+```
+
+- `TransactionalOperator` (`.as(transactionalOperator::transactional)`) only where the boundary
+  is part of a larger chain and cannot be a method.
+- An outside side effect (an HTTP call, a message) is not undone by a rollback: use
+  `Mono.usingWhen` compensation (§8).
+
+### Servlet
+
+#### The base layer
+
+The same API, without `Mono`/`Flux`, on Spring Data JDBC. `Criteria` is the same
+`org.springframework.data.relational.core.query.Criteria` the reactive layer takes.
+
+```java
+// core/base/OwnedRepository.java: every read and write with its owner (accepted: P21)
+@NoRepositoryBean
+public interface OwnedRepository<T extends OwnedEntity>
+        extends Repository<T, UUID>, OwnedRepositoryCustom<T> {
+
+    <S extends T> S save(S entity);
+}
+
+// core/base/OwnedRepositoryCustom.java
+public interface OwnedRepositoryCustom<T extends OwnedEntity> {
+    Optional<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
+    List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
+    List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
+    long countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    T updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
+}
+
+// core/base/GenericRepository.java (entities with no owner): no findById, no findAll, no deleteById
+@NoRepositoryBean
+public interface GenericRepository<T extends BaseEntity>
+        extends Repository<T, UUID>, GenericRepositoryCustom<T> {
+
+    <S extends T> S save(S entity);
+}
+
+// core/base/GenericRepositoryCustom.java
+public interface GenericRepositoryCustom<T> {
+    Optional<T> findLiveById(UUID id);
+    List<T> selectByCriteria(Criteria criteria, Pageable pageable);
+    List<T> selectByCriteria(Criteria criteria);
+    long countByCriteria(Criteria criteria);
+    T update(UUID id, Map<String, Object> fields);
+}
+```
+
+`GenericRepository` extends the Spring Data marker `Repository`, not `CrudRepository` or
+`ListCrudRepository`, so the unsafe inherited reads are not callable at all.
+
+- **Reads** go through `JdbcAggregateTemplate` with a `Query` over the live-row `Criteria`
+  (`findOne`, `findAll`, `count`): values bound, columns from the mapping.
+- **Sort.** Every `Sort.Order` property is resolved through the entity mapping before any SQL is
+  built; a name the entity does not map (a column name such as `deleted_at`, a typo, any text from
+  a request) is `FIELD_INVALID` naming it. Spring Data JDBC itself writes an unmapped sort property
+  into `ORDER BY` unquoted, behind a character check only
+  (`ORDER BY "health_record"."vital_sign".nope`): a 500 for bad SQL instead of a 400, and text the
+  client chose inside the statement.
+- **Partial update.** `JdbcAggregateTemplate` has no criteria-based partial update, so `update`
+  and `updateOwned` build the `UPDATE` with `JdbcClient`. The table and every column come from
+  the entity mapping, quoted as Spring Data JDBC quotes them on PostgreSQL, never from a caller's
+  text. The id, an audit column or a key the entity does not map is `FIELD_INVALID`, and then
+  nothing is written. Every value is bound, converted as Spring Data JDBC writes that property
+  (an `Instant` as a timestamp). `updated_at` and `updated_by` are stamped from the same
+  `DateTimeProvider` and `AuditorAware`. The statement is
+  `WHERE id = :id [AND <owner column> = :owner] AND deleted_at IS NULL`; zero rows is
+  `NOT_FOUND`, and the row is read back without the live filter, so a soft delete returns it.
+  No keys reads the live row or answers `NOT_FOUND`.
+- **Auditing.** `core/config/AuditingConfig` is `@EnableJdbcAuditing` with an
+  `AuditorAware<String>` that reads the caller from `SecurityContextHolder` (`system` when there is
+  none) and a `DateTimeProvider` from the `Clock`. The security context belongs to the request's
+  own thread: work handed to an executor does not carry it and is written as `system`.
+- **A pool with no free connection.** A call that waits longer than
+  `spring.datasource.hikari.connection-timeout` fails with `CannotGetJdbcConnectionException`.
+  The adapter maps it to `DATABASE_ERROR` like any database error; one that reaches
+  `GlobalExceptionHandler` unwrapped is 500 `INTERNAL_ERROR`, as on the reactive stack.
+
+The kit proves all of this against Postgres in `BaseRepositoryIntegrationTest`, on a probe table
+the test creates and drops.
+
+#### Repository
+
+`@Query` is `org.springframework.data.jdbc.repository.query.Query`; a query method returns a
+`List`, an `Optional` or a single value.
+
+```java
+public interface VitalSignJdbcRepository extends OwnedRepository<VitalSignEntity> {
+
+    @Query("""
+            SELECT * FROM health_record.vital_sign
+            WHERE patient_id = :patientId
+              AND type = :type
+              AND deleted_at IS NULL
+            ORDER BY measured_at DESC
+            """)
+    List<VitalSignEntity> findLiveByPatientIdAndType(@Param("patientId") UUID patientId,
+                                                     @Param("type") String type);
+}
+```
+
+The fragment, named exactly `VitalSignJdbcRepositoryImpl`:
+
+```java
+@Repository
+public class VitalSignJdbcRepositoryImpl extends OwnedRepositoryCustomImpl<VitalSignEntity> {
+
+    public VitalSignJdbcRepositoryImpl(JdbcAggregateTemplate template, JdbcClient jdbcClient,
+                                       DateTimeProvider dateTimeProvider, AuditorAware<String> auditor) {
+        super(template, jdbcClient, VitalSignEntity.class, "patientId", dateTimeProvider, auditor);
+    }
+}
+```
+
+A filtered, paged read from request parameters:
+
+```java
+Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(jdbcAggregateTemplate, VitalSignEntity.class,
+        filters, Set.of("type", "measuredAt"));      // this endpoint's filters; never the owner
+return repository.selectOwnedByCriteria(patient.id(), criteria,
+        PageRequest.of(page, size, Sort.by("measuredAt").descending()));
+```
+
+#### Transactions
+
+On a plain method, Spring runs `@Transactional` through the `DataSource` transaction manager Boot
+configures, on the request's own thread: every repository call and `JdbcClient` statement inside
+it uses the same connection.
+
+```java
+@Override
+@Transactional
+public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+    PatientRefDto patient = resolvePatient(caller);
+    VitalSign saved = persistencePort.create(VitalSign.create(patient.id(), …));
+    auditPort.record(saved.getId());
+    return responseMapper.toDto(saved);
+}
+```
+
+- The transaction holds its pool connection until it ends, so keep outbound HTTP calls out of
+  it where the use case allows: a slow downstream call inside one holds a database connection
+  for as long as the call takes.
+- An outside side effect (an HTTP call, a message) is not undone by a rollback: undo it with a
+  compensating call (§8).
 
 ### Rules
 
@@ -310,6 +470,8 @@ Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/
 - **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
 - **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
 - **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Enforced (kit)** [servlet] `update`/`updateOwned` build their `UPDATE` with `JdbcClient` from the entity mapping only: columns quoted as Spring Data JDBC quotes them, values bound, `updated_at`/`updated_by` stamped, the owner and `deleted_at IS NULL` in the `WHERE`; the id, an audit column or an unmapped key is `FIELD_INVALID` and nothing is written (`BaseRepositoryIntegrationTest`).
+- **Enforced (kit)** [servlet] Every sort property is resolved through the entity mapping before any SQL is built; an unmapped one is `FIELD_INVALID` naming it, never written into `ORDER BY` (`BaseRepositoryIntegrationTest`).
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
 - **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
