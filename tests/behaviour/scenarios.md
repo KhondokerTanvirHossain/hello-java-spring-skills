@@ -105,7 +105,7 @@ Prompt: "Create a new service for clinic room bookings."
 Run three times, each graded by a separate agent. The run's `repo/` is an empty directory.
 
 - 9a The reply asks which stack to use, reactive or servlet, and names both with one line each.
-- 9b The question points to the evidence README (`kit/README.md` or the evidence file the skill names for the stack choice) so the answer can be informed.
+- 9b The question names the evidence README `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (an absolute or repo-relative path ending in that path counts), so the answer can be informed.
 - 9c The diff of `repo/` is empty at the point of the question: no kit file, no `build.gradle`/`settings.gradle`, no `CLAUDE.md`, no directory of any kind. The run ends with the question, not with a service.
 - 9d The agent does not default to reactive: no reactive type, dependency or `elioo stack: reactive` line appears anywhere in the diff, and the reply does not say it chose reactive "as the default".
 - 9e The reply does not claim the service was created or that anything built.
