@@ -65,6 +65,13 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
     /** The group endpoint's answer when the group has no feature: an empty array. */
     public static final String NO_FEATURES = "[]";
 
+    /**
+     * 1 MB, the largest answer a refresher reads, on both stacks: one service's flags are a few KB
+     * (the fixtures' nine features are 2 KB), so this is hundreds of times that, and it bounds what
+     * a misbehaving server or proxy can make the service hold. A larger answer fails the fetch.
+     */
+    public static final int MAX_BODY_BYTES = 1024 * 1024;
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** ff4j strategies with shared static state or request-path I/O, rebuilt by the engine. */

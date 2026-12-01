@@ -1,9 +1,11 @@
 package {{root}}.core.flags;
 
 import java.time.Duration;
+import java.util.Optional;
 
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -16,7 +18,6 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.netty.http.client.HttpClient;
 import reactor.netty.resources.ConnectionProvider;
-import reactor.util.retry.Retry;
 
 /**
  * Fetches the service's flags from the ff4j server every {@code elioo.flags.refresh-interval} and
@@ -26,18 +27,23 @@ import reactor.util.retry.Retry;
  * fetch arrives.
  *
  * <ul>
- *   <li>Its own scheduler ({@value #POOL_NAME}, a bounded-elastic thread): the ticks, the parsing
- *       and the swap run there, never on an event loop, and nothing blocks. Stopped with the
- *       context.</li>
- *   <li>Its own {@link WebClient} on its own pool, {@value #POOL_NAME}: one connection, no pending
- *       slot (the two calls run one after the other), connect and response timeouts from
- *       {@code elioo.flags.server.*}. The pool is named, sized and measured
+ *   <li>Its own scheduler ({@value #POOL_NAME}, one bounded-elastic daemon thread): the ticks, the
+ *       parsing and the swap run there, never on an event loop, and nothing blocks. Stopped with
+ *       the context; a daemon thread never holds the JVM open.</li>
+ *   <li>Its own {@link WebClient} on its own pool, {@value #POOL_NAME}: one connection and one
+ *       pending slot, connect and response timeouts from {@code elioo.flags.server.*}. The two calls
+ *       run one after the other, but Reactor Netty hands a connection back to the pool just after
+ *       the response completes, so the next call may wait that moment in the pending slot; nothing
+ *       else ever waits there. The pool is named, sized and measured
  *       ({@code reactor.netty.connection.provider.*}, tag {@code name}) on purpose (GUIDE §9 pool
- *       rule), not left at Reactor Netty's defaults, and no service call waits behind a flag poll.</li>
+ *       rule), not left at Reactor Netty's defaults, and no service call shares it.</li>
+ *   <li>Each call also has a deadline, {@code connect-timeout} plus {@code response-timeout}, as on
+ *       the servlet stack: a server that trickles its answer cannot stall refreshing.</li>
  *   <li>Two calls: {@link FlagDocument#PROPERTIES_PATH}, then {@link FlagDocument#GROUP_PATH} for
  *       the group named after the service. A 404 from the group is "no feature left" (ff4j's answer
  *       for an empty group); any other status but 2xx fails the fetch with its code only, the body
- *       released unread, so no body reaches an exception or a log line.</li>
+ *       released unread, so no body reaches an exception or a log line. An answer over
+ *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  * </ul>
  */
@@ -52,15 +58,11 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
     /** 5 min: the connection is reopened now and then, so it follows the server's pods. */
     static final Duration MAX_LIFE_TIME = Duration.ofMinutes(5);
 
-    /** Reactor Pool's refusal when the pool is full and has no pending slot (by simple name: shaded). */
-    private static final String POOL_BUSY = "PoolAcquirePendingLimitException";
-    private static final int POOL_BUSY_RETRIES = 5;
-    private static final Duration POOL_BUSY_DELAY = Duration.ofMillis(20);
-
     private final ConnectionProvider connectionProvider;
     private final WebClient client;
     private final String service;
     private final Duration interval;
+    private final Duration callDeadline;
     private final FlagSnapshotUpdater updater;
     private final Scheduler scheduler;
     private Disposable ticks;
@@ -76,17 +78,19 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
                     }
                 })
                 .clientConnector(new ReactorClientHttpConnector(httpClient(connectionProvider, server)))
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(FlagDocument.MAX_BODY_BYTES))
                 .build();
         this.service = service;
         this.interval = properties.refreshInterval();
+        this.callDeadline = server.connectTimeout().plus(server.responseTimeout());
         this.updater = updater;
-        this.scheduler = Schedulers.newBoundedElastic(1, 16, POOL_NAME);
+        this.scheduler = Schedulers.newBoundedElastic(1, 16, POOL_NAME, 60, true);
     }
 
     static ConnectionProvider connectionProvider(FlagsProperties.Server server) {
         return ConnectionProvider.builder(POOL_NAME)
                 .maxConnections(1)
-                .pendingAcquireMaxCount(0)
+                .pendingAcquireMaxCount(1)
                 .pendingAcquireTimeout(server.connectTimeout())
                 .maxIdleTime(MAX_IDLE_TIME)
                 .maxLifeTime(MAX_LIFE_TIME)
@@ -142,31 +146,33 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
     /** One fetch; completes empty, never with an error: an error would end the ticks. */
     Mono<Void> refreshOnce() {
         return call(FlagDocument.PROPERTIES_PATH, false)
-                .zipWhen(properties -> call(FlagDocument.GROUP_PATH, true))
+                .zipWhen(properties -> call(FlagDocument.GROUP_PATH, true).map(Optional::of)
+                        .defaultIfEmpty(Optional.empty()))
                 .publishOn(scheduler)
-                .map(fetched -> FlagDocument.forService(service, fetched.getT2(), fetched.getT1()))
-                .doOnNext(updater::succeeded)
+                .doOnNext(fetched -> {
+                    Optional<String> group = fetched.getT2();
+                    updater.groupFound(service, group.isPresent());
+                    updater.succeeded(FlagDocument.forService(service, group.orElse(FlagDocument.NO_FEATURES),
+                            fetched.getT1()));
+                })
                 .doOnError(updater::failed)
                 .onErrorComplete()
                 .then();
     }
 
-    /**
-     * One call. Reactor Netty hands a connection back to the pool just after the response has
-     * completed, so the next call can find the pool's one connection still on its way back and,
-     * with no pending slot, be refused. The pool is this refresher's alone and its calls never
-     * overlap, so that refusal only ever means "wait a moment": it is retried a few times.
-     */
+    /** The body of one call, within its deadline; empty for the group's 404 (no feature left). */
     private Mono<String> call(String path, boolean group) {
         return client.get().uri(path, service).exchangeToMono(response -> body(response, group))
-                .retryWhen(Retry.fixedDelay(POOL_BUSY_RETRIES, POOL_BUSY_DELAY)
-                        .scheduler(scheduler).filter(ReactiveFlagRefresher::poolBusy));
+                .onErrorMap(ReactiveFlagRefresher::overCap,
+                        e -> new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.BODY_TOO_LARGE))
+                .timeout(callDeadline, Mono.error(() -> new FlagSnapshotUpdater.FetchFailure(
+                        FlagSnapshotUpdater.FetchFailure.TIMEOUT)), scheduler);
     }
 
-    /** The pool's refusal of a call while its connection is in use; Reactor Netty shades the class. */
-    static boolean poolBusy(Throwable error) {
+    /** WebClient's refusal of a body over its in-memory limit, wherever it sits in the cause chain. */
+    static boolean overCap(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (POOL_BUSY.equals(cause.getClass().getSimpleName())) {
+            if (cause instanceof DataBufferLimitException) {
                 return true;
             }
         }
@@ -176,7 +182,7 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
     private static Mono<String> body(ClientResponse response, boolean group) {
         int status = response.statusCode().value();
         if (group && status == 404) {
-            return response.releaseBody().thenReturn(FlagDocument.NO_FEATURES);
+            return response.releaseBody().then(Mono.empty());
         }
         if (!response.statusCode().is2xxSuccessful()) {
             return response.releaseBody().then(Mono.error(FlagSnapshotUpdater.FetchFailure.status(status)));

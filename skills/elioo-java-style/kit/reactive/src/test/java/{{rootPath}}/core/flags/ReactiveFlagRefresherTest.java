@@ -146,6 +146,17 @@ class ReactiveFlagRefresherTest {
         }
     }
 
+    /** An updater that records the thread of every successful refresh. */
+    private static FlagSnapshotUpdater recording(FlagEngine engine, List<Thread> threads) {
+        return new FlagSnapshotUpdater(engine) {
+            @Override
+            public void succeeded(FlagDocument document) {
+                threads.add(Thread.currentThread());
+                super.succeeded(document);
+            }
+        };
+    }
+
     private List<ILoggingEvent> events(Level level) {
         return logged.list.stream().filter(event -> event.getLevel() == level).toList();
     }
@@ -198,8 +209,14 @@ class ReactiveFlagRefresherTest {
                             .withHeader("Content-Type", "text/plain").withBody("Group meds does not exist")));
                     FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson("[]")));
                     refresh(refresher);
+                    refresh(refresher);
 
                     assertThat(engine.isOn("meds.a", null)).isEmpty();
+                    assertThat(events(Level.INFO)).extracting(ILoggingEvent::getFormattedMessage)
+                            .filteredOn(line -> line.startsWith("Flag group"))
+                            .containsExactly("Flag group not on the server, read as no features: group=meds");
+                    assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
+                            .noneMatch(line -> line.contains("does not exist"));
                     assertThat(engine.property(SWITCH)).isEmpty();
                     assertThat(events(Level.WARN)).isEmpty();
                 });
@@ -258,7 +275,7 @@ class ReactiveFlagRefresherTest {
                     logged.list.clear();
 
                     serve(fixture("features-group.json").replace("{\"uid\":\"meds.dark\",\"enable\":false",
-                            "{\"uid\":\"meds.dark\",\"enable\":true"),
+                            "{\"uid\":\"meds.dark\",\"enable\":true").replace("\"weight\":\"0.5\"", "\"weight\":\"0.75\""),
                             fixture("properties.json").replace("\"value\" : \"refund\"", "\"value\" : \"plain\""));
                     refresh(refresher);
                     refresh(refresher);
@@ -267,7 +284,10 @@ class ReactiveFlagRefresherTest {
                     assertThat(engine.isOn("meds.dark", null)).contains(true);
                     assertThat(events(Level.INFO)).extracting(ILoggingEvent::getFormattedMessage).containsExactlyInAnyOrder(
                             "Flag changed: flag=" + SWITCH + ", refund -> plain",
-                            "Flag changed: flag=meds.dark, off -> on");
+                            "Flag changed: flag=meds.dark, off -> on",
+                            "Flag changed: flag=meds.rollout, on (PonderationStrategy) -> on (PonderationStrategy, params changed)");
+                    assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
+                            .noneMatch(line -> line.contains("0.75"));
                 });
     }
 
@@ -331,7 +351,7 @@ class ReactiveFlagRefresherTest {
     }
 
     @Test
-    @DisplayName("its own pool is named elioo-flags, with one connection and no pending slot")
+    @DisplayName("its own pool is named elioo-flags, with one connection and one pending slot")
     void poolIsNamedAndSized() throws Exception {
         serveFixtures();
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -350,11 +370,87 @@ class ReactiveFlagRefresherTest {
                         assertThat(max).isNotNull();
                         assertThat(max.value()).isEqualTo(1.0);
                         assertThat(pending).isNotNull();
-                        assertThat(pending.value()).isEqualTo(0.0);
+                        assertThat(pending.value()).isEqualTo(1.0);
                     });
         } finally {
             Metrics.removeRegistry(registry);
         }
+    }
+
+    @Test
+    @DisplayName("a 404 from the properties (a wrong base URL) fails the fetch: one WARN HTTP_404, nothing loaded")
+    void wrongBaseUrlFailsWithHttp404() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        FlagsProperties wrong = new FlagsProperties(true, new FlagsProperties.Server(FF4J.baseUrl() + "/wrong", null,
+                Duration.ofMillis(200), Duration.ofSeconds(1)), Duration.ofHours(1), Map.of());
+        withRefresher(wrong, new FlagSnapshotUpdater(engine), refresher -> {
+            refresh(refresher);
+
+            assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                    assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_404"));
+            assertThat(engine.isOn("meds.a", null)).isEmpty();
+            FF4J.verify(0, getRequestedFor(urlEqualTo("/wrong" + GROUP)));
+        });
+    }
+
+    @Test
+    @DisplayName("a server that trickles its answer hits the call's deadline: one WARN TIMEOUT, the snapshot kept")
+    void tricklingServerHitsTheDeadline() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), new FlagSnapshotUpdater(engine),
+                refresher -> {
+                    serveFixtures();
+                    refresh(refresher);
+
+                    // 40 chunks over 4 s: each gap (100 ms) is under the response timeout (1 s), the whole
+                    // answer is far past the deadline (connect 200 ms + response 1 s).
+                    FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson(fixture("properties.json"))
+                            .withChunkedDribbleDelay(40, 4000)));
+                    long start = System.nanoTime();
+                    refresh(refresher);
+
+                    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(3000));
+                    assertThat(engine.property(SWITCH)).contains("refund");
+                    assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                            assertThat(warn.getFormattedMessage()).endsWith("error=TIMEOUT"));
+                });
+    }
+
+    @Test
+    @DisplayName("an answer over 1 MB fails the fetch: one WARN BODY_TOO_LARGE, the snapshot kept")
+    void oversizedBodyFailsAndKeepsSnapshot() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        withRefresher(properties(null, Duration.ofSeconds(2), Duration.ofHours(1)), new FlagSnapshotUpdater(engine),
+                refresher -> {
+                    serveFixtures();
+                    refresh(refresher);
+
+                    FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson("[ { \"name\" : \"meds.big\", \"value\" : \""
+                            + "x".repeat(FlagDocument.MAX_BODY_BYTES) + "\" } ]")));
+                    refresh(refresher);
+
+                    assertThat(engine.property(SWITCH)).contains("refund");
+                    assertThat(engine.property("meds.big")).isEmpty();
+                    assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                            assertThat(warn.getFormattedMessage()).endsWith("error=BODY_TOO_LARGE"));
+                });
+    }
+
+    @Test
+    @DisplayName("closing the context stops the refresher: no elioo-flags thread is left")
+    void contextCloseLeavesNoRefresherThreads() throws Exception {
+        serveFixtures();
+        List<Thread> threads = new CopyOnWriteArrayList<>();
+        runner.withAllowBeanDefinitionOverriding(true)
+                .withBean("flagSnapshotUpdater", FlagSnapshotUpdater.class,
+                        () -> recording(new FlagEngine(Clock.systemUTC()), threads))
+                .withPropertyValues("elioo.flags.enabled=true", "elioo.flags.server.base-url=" + FF4J.baseUrl(),
+                        "elioo.flags.refresh-interval=50ms")
+                .run(context -> await(() -> threads.size() >= 2));
+
+        await(() -> threads.stream().noneMatch(Thread::isAlive));
+        await(() -> Thread.getAllStackTraces().keySet().stream()
+                .noneMatch(thread -> thread.getName().startsWith("elioo-flags")));
     }
 
     @Test

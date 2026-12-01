@@ -32,7 +32,8 @@ import io.micrometer.observation.ObservationRegistry;
  *   <li>Two calls, one after the other: {@link FlagDocument#PROPERTIES_PATH}, then
  *       {@link FlagDocument#GROUP_PATH} for the group named after the service. A 404 from the group is
  *       "no feature left" (ff4j's answer for an empty group); any other status but 2xx fails the
- *       fetch with its code only, so no body reaches an exception or a log line.</li>
+ *       fetch with its code only, so no body reaches an exception or a log line. An answer over
+ *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>No trace per poll: the client records no observations.</li>
  * </ul>
@@ -79,12 +80,18 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         scheduler.scheduleWithFixedDelay(this::refreshOnce, 0, interval.toMillis(), TimeUnit.MILLISECONDS);
     }
 
+    /** Interrupts a running fetch and waits for the refresher's thread to end, at most one call deadline. */
     @Override
     public synchronized void stop() {
         if (scheduler == null) {
             return;
         }
         scheduler.shutdownNow();
+        try {
+            scheduler.awaitTermination(callDeadline.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         scheduler = null;
     }
 
@@ -93,27 +100,26 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         return scheduler != null;
     }
 
-    /** One fetch. Never throws: an exception would end the schedule. */
+    /**
+     * One fetch. Never throws, not even an {@link Error}: anything thrown would end the schedule
+     * without a word, and the service would keep its last flags for good. Every failure is reported
+     * instead, and the next interval tries again.
+     */
     void refreshOnce() {
-        FlagDocument document;
         try {
             String properties = call(FlagDocument.PROPERTIES_PATH, false);
             String group = call(FlagDocument.GROUP_PATH, true);
-            document = FlagDocument.forService(service, group, properties);
+            updater.groupFound(service, group != null);
+            updater.succeeded(FlagDocument.forService(service, group == null ? FlagDocument.NO_FEATURES : group,
+                    properties));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return;
-        } catch (Exception e) {
-            updater.failed(e);
-            return;
-        }
-        try {
-            updater.succeeded(document);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             updater.failed(e);
         }
     }
 
+    /** The body of one call; {@code null} for the group's 404 (no feature left). */
     private String call(String path, boolean group) throws Exception {
         FutureTask<String> call = new FutureTask<>(() -> client.get().uri(path, service)
                 .exchange((request, response) -> body(response, group)));
@@ -126,7 +132,7 @@ public final class ServletFlagRefresher implements SmartLifecycle {
             }
             throw e;
         } catch (TimeoutException e) {
-            throw new FlagSnapshotUpdater.FetchFailure("TIMEOUT");
+            throw new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.TIMEOUT);
         } finally {
             call.cancel(true);
         }
@@ -135,11 +141,15 @@ public final class ServletFlagRefresher implements SmartLifecycle {
     private static String body(ClientHttpResponse response, boolean group) throws IOException {
         int status = response.getStatusCode().value();
         if (group && status == 404) {
-            return FlagDocument.NO_FEATURES;
+            return null;
         }
         if (!response.getStatusCode().is2xxSuccessful()) {
             throw FlagSnapshotUpdater.FetchFailure.status(status);
         }
-        return new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+        byte[] body = response.getBody().readNBytes(FlagDocument.MAX_BODY_BYTES + 1);
+        if (body.length > FlagDocument.MAX_BODY_BYTES) {
+            throw new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.BODY_TOO_LARGE);
+        }
+        return new String(body, StandardCharsets.UTF_8);
     }
 }
