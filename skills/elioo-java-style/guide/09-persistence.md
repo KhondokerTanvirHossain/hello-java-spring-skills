@@ -542,6 +542,13 @@ never the JDK `HttpClient`, and never a `RestClient.create()` or a request facto
 which would run on a pool nobody sized. The builder takes Boot's `RestClientCustomizer`s
 (message converters, observation), as Boot's own builder would.
 
+The sized pool is that `RestClient.Builder` bean and nothing else. These leave it, so never use
+them: `RestClientSsl.fromBundle(…)` (it sets Boot's own request factory), calling
+`.requestFactory(…)` on the injected builder, `RestClient.create()` or `RestClient.builder()`, Boot's
+HTTP service clients (`@ImportHttpServices`), and the `spring.http.clients.*` properties (they set
+Boot's request factory, which this builder does not use). A downstream that needs a TLS bundle or
+other client settings of its own is a proposal, not a second client.
+
 ```java
 public DeviceHubClient(RestClient.Builder restClientBuilder, DeviceHubProperties properties) {
     this.restClient = restClientBuilder.baseUrl(properties.baseUrl()).build();
@@ -573,7 +580,9 @@ try {
             .executeSupplier(() -> withinTimeout(() -> client.readings(patientId, since)));
     log.debug("Device readings fetched: patientId={}", patientId);
     return readings.stream().map(DeviceReadingDto::toDomain).toList();
-} catch (RestClientException | CallNotPermittedException e) {
+} catch (RuntimeException e) {
+    // A transport failure, an error status or the timeout (RestClientException), an open circuit
+    // (CallNotPermittedException) or a reply toDomain refuses: the remote is not usable.
     log.error("Device hub call failed: patientId={}", patientId, e);
     throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e);
 }

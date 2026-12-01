@@ -148,7 +148,7 @@ caught (once), DEBUG for entries and for lines that pass an outcome along. A pas
 `ErrorCodes.of(e)`, never `e.getMessage()`. Never log PHI, personal data in clear, tokens, header
 values or whole objects: log ids (`userId` and the trace ids are already on every line);
 `piiMasker.mask(…)` when a value must appear. Reactive: every chain keeps `doOnSuccess`/`doOnError`.
-Servlet: work handed to another thread loses the MDC; keep it on the request's virtual thread.
+Servlet: work handed to another thread loses the MDC unless you copy it in, as the adapter template does.
 
 ## Proposals: where the line is
 
@@ -196,4 +196,5 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 - Never claim a build passed without running it.
 - `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
-  router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default.
+  router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default; never an
+  outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).
