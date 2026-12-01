@@ -488,10 +488,16 @@ host, set by four properties in `application.properties` (the pool rule, below):
 | `elioo.http-client.max-connections` | 50 | connections per downstream host |
 | `elioo.http-client.pending-acquire-max-count` | 100 | calls that may queue for a connection; one more fails at once |
 | `elioo.http-client.connect-timeout` | 2s | to open a connection, and the longest a queued call waits for one |
-| `elioo.http-client.response-timeout` | 5s | the longest a downstream may take to answer |
+| `elioo.http-client.response-timeout` | 5s | the longest a downstream may stay silent (between reads, not the whole call) |
 
-Every call is bounded by the two timeouts. The adapter wraps it in its Resilience4j circuit
-breaker and maps every failure to `DOWNSTREAM_UNAVAILABLE` (accepted: P6), in the synchronous form:
+The two timeouts bound connecting and each silence, not the whole call: a downstream that
+trickles bytes keeps the call going, so the total-time bound is the adapter's own timeout. The kit
+closes a connection idle for 30 s (below the 60 s idle timeout of Tomcat and common load balancers,
+so a call never gets one the other side has closed or dropped) or open for 5 min (so calls spread
+over new pods behind a Kubernetes Service), and the pool's gauges
+(`reactor.netty.connection.provider.*`, tag `name=elioo-http-client`) are on. The adapter wraps the
+call in its Resilience4j circuit breaker and maps every failure to `DOWNSTREAM_UNAVAILABLE`
+(accepted: P6), in the synchronous form:
 
 ```java
 try {
@@ -504,7 +510,7 @@ try {
 }
 ```
 
-- **A full pool, a queue that waited too long, a downstream that did not answer** all reach the
+- **A full pool, a queue that waited too long, a downstream silent too long** all reach the
   adapter as Spring's `ResourceAccessException` (a `RestClientException`); the cause is Reactor
   Netty's `PoolAcquirePendingLimitException`, `PoolAcquireTimeoutException` or Netty's
   `ReadTimeoutException`. The kit proves each one against WireMock in `HttpClientConfigTest`.

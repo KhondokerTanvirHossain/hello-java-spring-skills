@@ -12,23 +12,28 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.http.client.ReactorClientHttpRequestFactory;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
+import io.micrometer.core.instrument.Metrics;
 import io.netty.handler.timeout.ReadTimeoutException;
+import reactor.netty.resources.ConnectionProvider;
 
 /**
  * The kit's {@code RestClient.Builder} (GUIDE §9 pool rule): a pool that is full refuses at once
- * instead of queueing forever, and a hung downstream fails at the response timeout. Every failure
+ * instead of queueing forever, a silent downstream fails at the response timeout, and an idle or old
+ * connection is closed instead of reused. Every failure
  * reaches the adapter as Spring's {@link ResourceAccessException}, which it maps to
  * {@code AppException(DOWNSTREAM_UNAVAILABLE)} (accepted: P6). Upper bounds are generous; lower
  * bounds only where they prove the timeout, not an early failure, did the work.
@@ -125,7 +130,7 @@ class HttpClientConfigTest {
     }
 
     @Test
-    @DisplayName("a downstream that does not answer fails at the response timeout (about 1 s for a 3 s delay), as ResourceAccessException")
+    @DisplayName("a downstream silent past the response timeout fails at about 1 s (3 s delay), as ResourceAccessException")
     void hungDownstreamFailsAtTheResponseTimeout() {
         runner.withPropertyValues(pool(5, 10, "2s", "1s")).run(context -> {
             RestClient client = context.getBean(RestClient.Builder.class).baseUrl(DOWNSTREAM.baseUrl()).build();
@@ -140,12 +145,63 @@ class HttpClientConfigTest {
     }
 
     @Test
-    @DisplayName("a call within the limits answers")
+    @DisplayName("a call within the limits answers, and the named pool's gauges exist (measure, then adjust)")
     void callAnswers() {
         runner.withPropertyValues(pool(5, 10, "2s", "5s")).run(context -> {
             RestClient client = context.getBean(RestClient.Builder.class).baseUrl(DOWNSTREAM.baseUrl()).build();
             assertThat(call(client, "/quick")).isEqualTo("quick");
+            assertThat(Metrics.globalRegistry.find("reactor.netty.connection.provider.max.connections")
+                    .tag("name", HttpClientConfig.POOL_NAME).gauge())
+                    .as("the pool's max-connections gauge").isNotNull();
         });
+    }
+
+    @Test
+    @DisplayName("the kit closes idle connections before the 60 s idle timeout of Tomcat and load balancers")
+    void idleAndLifeTimesAreBelowTheOtherSide() {
+        assertThat(HttpClientConfig.MAX_IDLE_TIME).isLessThan(Duration.ofSeconds(60));
+        assertThat(HttpClientConfig.EVICTION_INTERVAL).isLessThanOrEqualTo(HttpClientConfig.MAX_IDLE_TIME);
+        assertThat(HttpClientConfig.MAX_LIFE_TIME).isGreaterThan(HttpClientConfig.MAX_IDLE_TIME);
+    }
+
+    /** Calls through the kit's own pool and client, with idle and life times short enough to watch; counts channels opened. */
+    private static int connectionsOpened(Duration maxIdleTime, Duration maxLifeTime, Duration pause, int calls)
+            throws InterruptedException {
+        HttpClientProperties properties = new HttpClientProperties(5, 10, Duration.ofSeconds(2), Duration.ofSeconds(5));
+        ConnectionProvider provider = HttpClientConfig.connectionProvider(properties, maxIdleTime, maxLifeTime);
+        AtomicInteger opened = new AtomicInteger();
+        try {
+            RestClient client = RestClient.builder()
+                    .requestFactory(new ReactorClientHttpRequestFactory(HttpClientConfig.httpClient(provider, properties)
+                            .doOnChannelInit((observer, channel, remoteAddress) -> opened.incrementAndGet())))
+                    .baseUrl(DOWNSTREAM.baseUrl())
+                    .build();
+            for (int i = 0; i < calls; i++) {
+                if (i > 0) {
+                    Thread.sleep(pause.toMillis());
+                }
+                assertThat(call(client, "/quick")).isEqualTo("quick");
+            }
+            return opened.get();
+        } finally {
+            provider.dispose();
+        }
+    }
+
+    @Test
+    @DisplayName("back-to-back calls share one connection; a call after the max idle time opens a new one")
+    void idleConnectionIsNotReused() throws InterruptedException {
+        assertThat(connectionsOpened(Duration.ofSeconds(30), Duration.ofMinutes(5), Duration.ofMillis(50), 3))
+                .as("back-to-back calls share one connection").isEqualTo(1);
+        assertThat(connectionsOpened(Duration.ofMillis(200), Duration.ofMinutes(5), Duration.ofMillis(600), 2))
+                .as("a call after the idle time opens a new connection").isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a connection open past the max life time is closed, even when it is never idle for long")
+    void oldConnectionIsNotReused() throws InterruptedException {
+        assertThat(connectionsOpened(Duration.ofSeconds(30), Duration.ofMillis(300), Duration.ofMillis(100), 8))
+                .isGreaterThan(1);
     }
 
     @Test
@@ -156,8 +212,14 @@ class HttpClientConfigTest {
     }
 
     @Test
-    @DisplayName("a zero timeout refuses to start: Netty reads 0 as no timeout at all")
+    @DisplayName("a timeout under 1 ms refuses to start: Netty takes whole milliseconds and reads 0 as no timeout at all")
     void zeroTimeoutRefusesToStart() {
+        runner.withPropertyValues(pool(5, 10, "500us", "5s"))
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().rootCause().hasMessageContaining("connect-timeout must be at least 1ms"));
+        runner.withPropertyValues(pool(5, 10, "2s", "500us"))
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().rootCause().hasMessageContaining("response-timeout must be at least 1ms"));
         runner.withPropertyValues(pool(5, 10, "0s", "5s"))
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure().rootCause().hasMessageContaining("connect-timeout"));

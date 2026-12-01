@@ -18,7 +18,8 @@ import org.springframework.validation.annotation.Validated;
  * @param pendingAcquireMaxCount calls that may queue for a connection; one more fails at once, 0 queues none
  * @param connectTimeout         how long a connection may take to open, and how long a queued call
  *                               waits for one
- * @param responseTimeout        how long a downstream may take to answer
+ * @param responseTimeout        the longest a downstream may stay silent (the gap between reads, not
+ *                               the whole call)
  */
 @ConfigurationProperties("elioo.http-client")
 @Validated
@@ -29,14 +30,14 @@ public record HttpClientProperties(
         @NotNull Duration responseTimeout) {
 
     public HttpClientProperties {
-        // Netty reads a connect timeout of 0 as none at all: the call would wait forever.
-        requirePositive("elioo.http-client.connect-timeout", connectTimeout);
-        requirePositive("elioo.http-client.response-timeout", responseTimeout);
+        // Netty takes whole milliseconds and reads 0 as no timeout at all: 500us would wait forever.
+        requireAtLeastOneMilli("elioo.http-client.connect-timeout", connectTimeout);
+        requireAtLeastOneMilli("elioo.http-client.response-timeout", responseTimeout);
     }
 
-    private static void requirePositive(String property, Duration value) {
-        if (value != null && (value.isNegative() || value.isZero())) {
-            throw new IllegalArgumentException(property + " must be positive, was " + value);
+    private static void requireAtLeastOneMilli(String property, Duration value) {
+        if (value != null && value.toMillis() < 1) {
+            throw new IllegalArgumentException(property + " must be at least 1ms, was " + value);
         }
     }
 }
