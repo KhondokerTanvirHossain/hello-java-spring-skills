@@ -13,7 +13,8 @@ import dev.openfeature.sdk.OpenFeatureAPI;
 
 /**
  * Feature flags, wired (P41, spec §5.1): the service's local ff4j ({@link FlagEngine}), the
- * OpenFeature provider over it, the OpenFeature {@link Client} and {@link FeatureSwitches}.
+ * OpenFeature provider over it, the OpenFeature {@link Client}, {@link FeatureSwitches} and the
+ * route gate ({@link FeatureGate}, on every controller method and functional route).
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ReactiveFlagRefresher} fetches the service's flags
@@ -65,6 +66,11 @@ public class FeatureFlagsConfig {
     @Bean
     public FeatureSwitches featureSwitches(Client flagsClient, @Value("${spring.application.name}") String service) {
         return new FeatureSwitches(flagsClient, service);
+    }
+
+    @Bean
+    public FeatureGate featureGate(Client flagsClient) {
+        return new FeatureGate(flagsClient);
     }
 
     @Bean

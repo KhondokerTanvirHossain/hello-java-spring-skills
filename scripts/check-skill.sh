@@ -341,7 +341,9 @@ src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
+src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
+src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
@@ -372,7 +374,9 @@ src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
+src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/OwnedRepository.java

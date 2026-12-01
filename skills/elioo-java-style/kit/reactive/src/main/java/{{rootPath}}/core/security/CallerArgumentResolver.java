@@ -4,6 +4,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.core.MethodParameter;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -41,6 +42,19 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
                 .map(CallerArgumentResolver::toCaller)
                 .switchIfEmpty(Mono.error(() -> new AppException(ErrorCode.AUTH_REQUIRED)))
                 .cast(Object.class);
+    }
+
+    /**
+     * The caller of the current request, from the Reactor context; empty when there is none (no
+     * token, or an anonymous authentication). For kit code that runs before the handler, such as
+     * the route gate; a handler uses its parameter or {@link #from(ServerRequest)} instead.
+     */
+    public static Mono<Caller> current() {
+        return ReactiveSecurityContextHolder.getContext()
+                .mapNotNull(SecurityContext::getAuthentication)
+                .filter(authentication -> authentication.isAuthenticated()
+                        && !(authentication instanceof AnonymousAuthenticationToken))
+                .map(CallerArgumentResolver::toCaller);
     }
 
     /** The caller of a functional request. */

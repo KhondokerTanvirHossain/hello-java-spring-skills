@@ -45,6 +45,7 @@ public final class RouteGateRule {
     public static RouteDecision decide(Client client, String flag, boolean unreleased, Caller caller) {
         FlagEvaluationDetails<Boolean> details = client.getBooleanDetails(flag, Boolean.FALSE,
                 Ff4jFlagProvider.contextOf(caller));
+        // Reason DEFAULT reads as "no flag" only because Ff4jFlagProvider never answers DEFAULT.
         boolean noFlag = details.getErrorCode() != null || Reason.DEFAULT.name().equals(details.getReason());
         if (noFlag) {
             return unreleased ? RouteDecision.UNRELEASED : RouteDecision.ALLOW;

@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 import org.ff4j.core.Feature;
 import org.junit.jupiter.api.AfterEach;
@@ -18,7 +19,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import {{root}}.core.security.Caller;
 
 import dev.openfeature.sdk.Client;
+import dev.openfeature.sdk.EvaluationContext;
+import dev.openfeature.sdk.FeatureProvider;
+import dev.openfeature.sdk.Metadata;
 import dev.openfeature.sdk.OpenFeatureAPI;
+import dev.openfeature.sdk.ProviderEvaluation;
+import dev.openfeature.sdk.Value;
+import dev.openfeature.sdk.exceptions.GeneralError;
 
 /**
  * The route decision (P41, spec §4): default on; only an existing flag switches a released route
@@ -92,5 +99,76 @@ class RouteGateRuleTest {
 
         assertThat(RouteGateRule.decide(unbound, FLAG, false, A_PATIENT)).isEqualTo(RouteDecision.ALLOW);
         assertThat(RouteGateRule.decide(unbound, FLAG, true, A_PATIENT)).isEqualTo(RouteDecision.UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("a provider that is not ready yet reads as no flag")
+    void notReadyProviderIsNoFlag() throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        api.setProvider("starting", new StubProvider() {
+            @Override
+            public void initialize(EvaluationContext context) throws Exception {
+                release.await();
+            }
+        });
+        Client starting = api.getClient("starting");
+        try {
+            assertThat(RouteGateRule.decide(starting, FLAG, false, A_PATIENT)).isEqualTo(RouteDecision.ALLOW);
+            assertThat(RouteGateRule.decide(starting, FLAG, true, A_PATIENT)).isEqualTo(RouteDecision.UNRELEASED);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("a provider that throws (GENERAL) reads as no flag, never as the flag off")
+    void throwingProviderIsNoFlag() {
+        api.setProviderAndWait("broken", new StubProvider() {
+            @Override
+            public ProviderEvaluation<Boolean> getBooleanEvaluation(String key, Boolean defaultValue,
+                                                                    EvaluationContext ctx) {
+                throw new GeneralError("broken on purpose");
+            }
+        });
+        Client broken = api.getClient("broken");
+
+        assertThat(RouteGateRule.decide(broken, FLAG, false, A_PATIENT)).isEqualTo(RouteDecision.ALLOW);
+        assertThat(RouteGateRule.decide(broken, FLAG, true, A_PATIENT)).isEqualTo(RouteDecision.UNRELEASED);
+    }
+
+    /** A provider that answers nothing useful: each test overrides the one method it needs. */
+    private static class StubProvider implements FeatureProvider {
+
+        @Override
+        public Metadata getMetadata() {
+            return () -> "stub";
+        }
+
+        @Override
+        public ProviderEvaluation<Boolean> getBooleanEvaluation(String key, Boolean defaultValue,
+                                                                EvaluationContext ctx) {
+            return ProviderEvaluation.<Boolean>builder().value(true).build();
+        }
+
+        @Override
+        public ProviderEvaluation<String> getStringEvaluation(String key, String defaultValue, EvaluationContext ctx) {
+            return ProviderEvaluation.<String>builder().value(defaultValue).build();
+        }
+
+        @Override
+        public ProviderEvaluation<Integer> getIntegerEvaluation(String key, Integer defaultValue,
+                                                                EvaluationContext ctx) {
+            return ProviderEvaluation.<Integer>builder().value(defaultValue).build();
+        }
+
+        @Override
+        public ProviderEvaluation<Double> getDoubleEvaluation(String key, Double defaultValue, EvaluationContext ctx) {
+            return ProviderEvaluation.<Double>builder().value(defaultValue).build();
+        }
+
+        @Override
+        public ProviderEvaluation<Value> getObjectEvaluation(String key, Value defaultValue, EvaluationContext ctx) {
+            return ProviderEvaluation.<Value>builder().value(defaultValue).build();
+        }
     }
 }

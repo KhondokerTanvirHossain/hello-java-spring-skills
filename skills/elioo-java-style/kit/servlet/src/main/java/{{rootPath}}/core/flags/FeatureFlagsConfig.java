@@ -8,13 +8,16 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import dev.openfeature.sdk.Client;
 import dev.openfeature.sdk.OpenFeatureAPI;
 
 /**
  * Feature flags, wired (P41, spec §5.1): the service's local ff4j ({@link FlagEngine}), the
- * OpenFeature provider over it, the OpenFeature {@link Client} and {@link FeatureSwitches}.
+ * OpenFeature provider over it, the OpenFeature {@link Client}, {@link FeatureSwitches} and the
+ * route gate ({@link FeatureGateInterceptor}, on every controller route).
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ServletFlagRefresher} fetches the service's flags
@@ -66,6 +69,22 @@ public class FeatureFlagsConfig {
     @Bean
     public FeatureSwitches featureSwitches(Client flagsClient, @Value("${spring.application.name}") String service) {
         return new FeatureSwitches(flagsClient, service);
+    }
+
+    @Bean
+    public FeatureGateInterceptor featureGateInterceptor(Client flagsClient) {
+        return new FeatureGateInterceptor(flagsClient);
+    }
+
+    /** Puts the route gate on every controller route, after handler mapping. */
+    @Bean
+    public WebMvcConfigurer featureGateConfigurer(FeatureGateInterceptor featureGateInterceptor) {
+        return new WebMvcConfigurer() {
+            @Override
+            public void addInterceptors(InterceptorRegistry registry) {
+                registry.addInterceptor(featureGateInterceptor);
+            }
+        };
     }
 
     @Bean
