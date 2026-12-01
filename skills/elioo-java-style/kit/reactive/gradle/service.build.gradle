@@ -30,6 +30,8 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 

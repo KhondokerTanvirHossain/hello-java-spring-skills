@@ -758,4 +758,26 @@ so the route's role and its test are the guard.
 Lean: accept, with a base-layer method that still applies the live filter and the sort allow-list.
 Guide section: 9
 
-## Next id: P41
+## P41 Feature flags for every API (client side)
+
+Status: accepted
+Decided: 2026-12-02
+Proposed: 2026-12-02
+Evidence: `docs/superpowers/specs/2026-12-02-feature-flags-client-design.md` (approved 2026-12-02);
+no kit file reads a flag today, so an unfinished or misbehaving API changes only by a deploy.
+Today: hiding an unfinished API, switching one off during an incident, or choosing between two
+implementations at runtime each need a code change and a deploy.
+Change: every service reads its flags from a central ff4j server through an in-memory ff4j
+snapshot, refreshed in the background and evaluated through OpenFeature; a route gate after the
+security chain answers an `@Unreleased` route off with the no-route 404 `HTTP_404`, and a released
+route switched off with 503 `FEATURE_DISABLED`; a route with no flag answers normally. This first
+step adds the catalog entries (`ff4j` 3.0.0, `openfeature` 1.23.0), `@Unreleased`,
+`ErrorCode.FEATURE_DISABLED` and the ArchUnit rule `domain_and_application_are_free_of_flags` on
+both stacks; the gate, refresher and switches follow in the same plan.
+Cost: two more libraries per service; a flag outage cannot take an API down, because every read is
+in memory and the default is on.
+Lean: accept.
+Guide section: 2, 5, 8
+Spec: `docs/superpowers/specs/2026-12-02-feature-flags-client-design.md`
+
+## Next id: P42

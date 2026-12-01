@@ -198,6 +198,7 @@ wired on Reactor Netty (§9). On this stack `application_is_free_of_web_types` a
 - **Enforced** `domain` depends on no Spring, Jakarta, database-driver, MapStruct or `adapter` type (ArchitectureTest).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
 - **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
+- **Enforced** `domain` and `application` depend on no `dev.openfeature`, `org.ff4j` or `core.flags` type (`domain_and_application_are_free_of_flags`). (accepted: P41)
 - **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
 - **Enforced** Every non-static domain field is `final` (`domain_fields_are_final`). (accepted: P22)
 - **Enforced** Only `..adapter.out.persistence..` calls a domain `restore(…)` (`domain_restore_only_from_persistence`). (accepted: P22)

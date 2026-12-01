@@ -137,6 +137,8 @@ wiremock                    = "3.13.2"
 logstash                    = "9.0"
 resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
+ff4j                        = "3.0.0"
+openfeature                 = "1.23.0"
 
 [libraries]
 # Both stacks
@@ -150,6 +152,8 @@ testcontainers-junit        = { module = "org.testcontainers:testcontainers-juni
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
+ff4j-core                   = { module = "org.ff4j:ff4j-core",                                  version.ref = "ff4j" }
+openfeature-sdk             = { module = "dev.openfeature:sdk",                                 version.ref = "openfeature" }
 
 # Reactive stack
 springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
@@ -208,6 +212,8 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
@@ -415,6 +421,8 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'

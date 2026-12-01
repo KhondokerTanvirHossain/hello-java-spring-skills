@@ -288,6 +288,7 @@ src/main/java/{{rootPath}}/core/response/ApiMeta.java
 src/main/java/{{rootPath}}/core/response/ProblemDetail.java
 src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java

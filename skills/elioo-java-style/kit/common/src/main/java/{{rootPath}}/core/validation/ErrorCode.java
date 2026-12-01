@@ -30,6 +30,8 @@ public enum ErrorCode {
     // Domain codes go here, one block per slice
 
     // Infrastructure
+    // A released route switched off by its feature flag (P41); an unreleased one answers HTTP_404
+    FEATURE_DISABLED(503, "Temporarily unavailable"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
     DATABASE_ERROR(500, "Database operation failed"),
     INTERNAL_ERROR(500, "Unexpected error");
