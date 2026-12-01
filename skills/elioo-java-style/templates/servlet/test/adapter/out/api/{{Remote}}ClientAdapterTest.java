@@ -37,6 +37,7 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -197,6 +198,34 @@ class {{Remote}}ClientAdapterTest {
                 .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE)));
 
         assertThat(errors()).singleElement().satisfies(event -> assertThat(event.getThrowableProxy()).isNotNull());
+    }
+
+    @Test
+    @DisplayName("an error body never reaches a log line: it may carry personal or health data (P30, F14)")
+    void errorBodyIsNotLogged() {
+        String marker = "body-marker-patient-diagnosis";
+        REMOTE.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(422)
+                .withHeader("Content-Type", "application/json").withBody("{\"detail\":\"" + marker + "\"}")));
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> everything = new ListAppender<>();
+        everything.start();
+        root.addAppender(everything);
+        try {
+            withAdapter(adapter -> assertThatThrownBy(() -> adapter.fetchSince("owner-1", Instant.EPOCH))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE)));
+        } finally {
+            root.detachAppender(everything);
+        }
+
+        assertThat(errors()).as("the failure is still logged once, with its exception").singleElement()
+                .satisfies(event -> assertThat(event.getThrowableProxy()).isNotNull());
+        assertThat(everything.list).isNotEmpty().allSatisfy(event -> {
+            assertThat(event.getFormattedMessage()).doesNotContain(marker);
+            if (event.getThrowableProxy() != null) {
+                assertThat(ThrowableProxyUtil.asString(event.getThrowableProxy())).doesNotContain(marker);
+            }
+        });
     }
 
     @Test

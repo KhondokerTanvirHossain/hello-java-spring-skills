@@ -20,12 +20,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.client.ReactorClientHttpRequestFactory;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import io.micrometer.core.instrument.Metrics;
 import io.netty.handler.timeout.ReadTimeoutException;
 import reactor.netty.resources.ConnectionProvider;
@@ -45,6 +50,9 @@ class HttpClientConfigTest {
     private static final String POOL_FULL = "PoolAcquirePendingLimitException";
     private static final String POOL_WAIT_TIMED_OUT = "PoolAcquireTimeoutException";
 
+    /** Stands for the personal or health data a downstream's error body may carry (P30, P33). */
+    private static final String BODY_MARKER = "body-marker-patient-diagnosis";
+
     private static final WireMockServer DOWNSTREAM = new WireMockServer(WireMockConfiguration.options().dynamicPort());
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
@@ -56,6 +64,10 @@ class HttpClientConfigTest {
         DOWNSTREAM.stubFor(get(urlEqualTo("/held")).willReturn(aResponse().withBody("held").withFixedDelay(2000)));
         DOWNSTREAM.stubFor(get(urlEqualTo("/hung")).willReturn(aResponse().withBody("hung").withFixedDelay(3000)));
         DOWNSTREAM.stubFor(get(urlEqualTo("/quick")).willReturn(aResponse().withBody("quick")));
+        DOWNSTREAM.stubFor(get(urlEqualTo("/refused")).willReturn(aResponse().withStatus(422)
+                .withHeader("Content-Type", "application/json").withBody("{\"detail\":\"" + BODY_MARKER + "\"}")));
+        DOWNSTREAM.stubFor(get(urlEqualTo("/broken")).willReturn(aResponse().withStatus(503)
+                .withHeader("Content-Type", "text/plain").withBody(BODY_MARKER)));
     }
 
     @AfterAll
@@ -154,6 +166,30 @@ class HttpClientConfigTest {
                     .tag("name", HttpClientConfig.POOL_NAME).gauge())
                     .as("the pool's max-connections gauge").isNotNull();
         });
+    }
+
+    @Test
+    @DisplayName("an error status names status, method and URI only: the downstream's body stays out of the message and the logged trace (F14)")
+    void errorStatusKeepsTheBodyOutOfTheMessage() {
+        runner.withPropertyValues(pool(5, 10, "2s", "5s")).run(context -> {
+            RestClient client = context.getBean(RestClient.Builder.class).baseUrl(DOWNSTREAM.baseUrl()).build();
+
+            assertThatThrownBy(() -> call(client, "/refused"))
+                    .isInstanceOf(HttpClientErrorException.class)
+                    .hasMessageStartingWith("422 ").hasMessageEndingWith(" from GET " + DOWNSTREAM.baseUrl() + "/refused")
+                    .satisfies(e -> assertBodyKeptOutOfTheLogs((RestClientResponseException) e, 422));
+            assertThatThrownBy(() -> call(client, "/broken"))
+                    .isInstanceOf(HttpServerErrorException.class)
+                    .hasMessage("503 Service Unavailable from GET " + DOWNSTREAM.baseUrl() + "/broken")
+                    .satisfies(e -> assertBodyKeptOutOfTheLogs((RestClientResponseException) e, 503));
+        });
+    }
+
+    /** What a {@code log.error(…, e)} prints (D17 keeps messages) holds no body; the caller can still read it. */
+    private static void assertBodyKeptOutOfTheLogs(RestClientResponseException e, int status) {
+        assertThat(ThrowableProxyUtil.asString(new ThrowableProxy(e))).as("the logged trace").doesNotContain(BODY_MARKER);
+        assertThat(e.getStatusCode().value()).isEqualTo(status);
+        assertThat(e.getResponseBodyAsString()).as("the body, for a caller that gives a status a meaning").contains(BODY_MARKER);
     }
 
     @Test

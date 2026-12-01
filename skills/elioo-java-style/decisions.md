@@ -559,6 +559,14 @@ Defects fixed at once under D20, each with the test that failed on it first.
   servlet demo found it. SKILL.md now names `{{date}}` and `{{role}}`, `kit/README.md` explains
   `{{role}}`, and the test's comment names an example table. Test: `check-skill.sh kit`, red
   ("SKILL.md's Kit section does not name the placeholder {{date}}", `{{role}}`, `{{table}}`).
+- F14 2026-12-01: a servlet outbound call that got a 4xx or 5xx logged the downstream's whole
+  response body: Spring's default status handler builds `RestClientResponseException`'s message as
+  "<status> <text>: <body>", the adapter logs the exception and D17 keeps messages, so a body with
+  personal or health data reached the logs (P30, P33); reactive's `WebClientResponseException` names
+  status, method and URI only. The kit's `RestClient.Builder` now has a default status handler that
+  throws `HttpClientErrorException`/`HttpServerErrorException` with that message and keeps the body
+  only on the exception. Tests: `HttpClientConfigTest.errorStatusKeepsTheBodyOutOfTheMessage` and the
+  adapter template's `errorBodyIsNotLogged`, red ("422 Unprocessable Entity: "{"detail":"body-marker-…"}"").
 
 ## Amendments
 

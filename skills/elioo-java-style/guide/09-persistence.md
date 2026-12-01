@@ -592,8 +592,13 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
   adapter as Spring's `ResourceAccessException` (a `RestClientException`); the cause is Reactor
   Netty's `PoolAcquirePendingLimitException`, `PoolAcquireTimeoutException` or Netty's
   `ReadTimeoutException`. The kit proves each one against WireMock in `HttpClientConfigTest`.
-- **An error status** from the downstream is a `RestClientResponseException`, also a
-  `RestClientException`: map it the same way unless the port gives that status a meaning.
+- **An error status** from the downstream is a `RestClientResponseException`
+  (`HttpClientErrorException` or `HttpServerErrorException`), also a `RestClientException`: map it
+  the same way unless the port gives that status a meaning. The kit's status handler gives it the
+  message `<status> <reason> from <method> <uri>`, as `WebClientResponseException` on the reactive
+  stack, not Spring's default `<status> <reason>: <body>`: the adapter logs the exception with its
+  message (D17), and a downstream's error body may carry personal or health data (F14). A port that
+  gives a status a meaning reads the body with `getResponseBodyAsString()` and never logs it.
 - **Startup.** `core/config/PoolSettingsCheck` refuses to start when one of the four, or the
   database pool's `spring.datasource.hikari.maximum-pool-size`, is not set:
   `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.

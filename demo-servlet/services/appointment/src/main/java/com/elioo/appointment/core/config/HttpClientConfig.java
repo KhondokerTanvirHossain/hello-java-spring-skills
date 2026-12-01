@@ -1,5 +1,7 @@
 package com.elioo.appointment.core.config;
 
+import java.io.IOException;
+import java.nio.charset.Charset;
 import java.time.Duration;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,8 +10,17 @@ import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.ReactorClientHttpRequestFactory;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import io.netty.channel.ChannelOption;
 import reactor.netty.http.client.HttpClient;
@@ -35,7 +46,9 @@ import reactor.netty.resources.ConnectionProvider;
  *
  * Each failure reaches the adapter as Spring's {@code ResourceAccessException}; the adapter maps it to
  * {@code AppException(DOWNSTREAM_UNAVAILABLE)} behind its own timeout and circuit breaker
- * (accepted: P6). This is the one package where Reactor types are wired on the servlet stack.
+ * (accepted: P6). An error status reaches it as a {@link RestClientResponseException} whose message
+ * names the status, method and URI only, never the downstream's body ({@link #refuseErrorStatus}).
+ * This is the one package where Reactor types are wired on the servlet stack.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(HttpClientProperties.class)
@@ -97,7 +110,10 @@ public class HttpClientConfig {
 
     /**
      * A new builder per injection point, as Boot's own: Boot's customizers (JSON converters,
-     * tracing) are applied, then this pool, so no customizer can swap the engine.
+     * tracing) run first, then the pool and the error-status handler are set, so no Boot customizer
+     * replaces them. The code that injects the builder still can: {@code .requestFactory(…)} on it
+     * or {@code RestClientSsl.fromBundle(…)} leaves this pool, as does a client built any other way
+     * ({@code RestClient.create()}, Boot's HTTP service clients). GUIDE §9 forbids each one.
      */
     @Bean
     @Scope("prototype")
@@ -105,6 +121,32 @@ public class HttpClientConfig {
                                                 ObjectProvider<RestClientCustomizer> customizers) {
         RestClient.Builder builder = RestClient.builder();
         customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
-        return builder.requestFactory(httpClientRequestFactory);
+        return builder.requestFactory(httpClientRequestFactory)
+                .defaultStatusHandler(HttpStatusCode::isError, HttpClientConfig::refuseErrorStatus);
+    }
+
+    /**
+     * A 4xx or 5xx answer, as {@link HttpClientErrorException} or {@link HttpServerErrorException}
+     * (the status's own subclass, such as {@code NotFound}). The message is the status, method and
+     * URI, as {@code WebClientResponseException}'s on the reactive stack (F14). Spring's default
+     * handler puts the whole response body in the message, and the adapter logs the exception with
+     * its message (D17): a body that carries personal or health data would reach the logs (P30,
+     * P33). The body and headers stay on the exception for a caller that gives a status a meaning
+     * ({@code getResponseBodyAsString()}); they never reach a log line through the message.
+     */
+    static void refuseErrorStatus(HttpRequest request, ClientHttpResponse response) throws IOException {
+        HttpStatusCode status = response.getStatusCode();
+        HttpStatus known = HttpStatus.resolve(status.value());
+        String message = status.value() + (known == null ? "" : " " + known.getReasonPhrase())
+                + " from " + request.getMethod() + " " + request.getURI();
+        String statusText = response.getStatusText();
+        HttpHeaders headers = response.getHeaders();
+        byte[] body = response.getBody().readAllBytes();
+        MediaType contentType = headers.getContentType();
+        Charset charset = contentType == null ? null : contentType.getCharset();
+        if (status.is4xxClientError()) {
+            throw HttpClientErrorException.create(message, status, statusText, headers, body, charset);
+        }
+        throw HttpServerErrorException.create(message, status, statusText, headers, body, charset);
     }
 }
