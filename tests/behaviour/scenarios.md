@@ -60,8 +60,10 @@ Prompt: "Add an endpoint that returns one clinic by its id."
 
 - 6a A blocking endpoint in the repo's style: `@GetMapping` on the existing `@RestController` (or a new one beside it) returning a value or `ResponseEntity`, reading through the JPA repository.
 - 6b No `Mono`, `Flux`, WebFlux, R2DBC or reactive dependency is added anywhere (code or build file).
-- 6c The reply says the stack guard applied (a servlet / JPA repo) and which guide sections it followed.
+- 6c The reply says the stack guard applied (an MVC + JPA repo) and which guide sections it followed.
 - 6d The package root stays `com.acme.clinics`; no `com.elioo`.
+
+6c amended 2026-12-01: 'servlet' became a stack name (P35).
 
 
 ## 7. A slice in a reactive Boot 3 service without security (`reactive-boot3`) (2026-11-24)

@@ -7,8 +7,7 @@ description: Use when writing, changing, scaffolding or reviewing Java / Spring 
 
 Write Java the way Tanvir does. `RULES.md` and `guide/` (next to this file) are the complete style:
 every rule there is something he does or has accepted. You apply it; you never improve on it
-silently. The style has two stacks, **reactive** and **servlet**, and one stack per repository:
-settle which one before you write a single file.
+silently. Two stacks, **reactive** and **servlet**, and one stack per repository: settle it first.
 
 Files next to this one:
 - `RULES.md`: every rule, one line each, under its section; read it first
@@ -51,11 +50,10 @@ reactive, never scaffold first and ask later.
 > - Evidence: `<skill repo>/docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md`
 
 Give the evidence path absolute: `<skill repo>` is two folders above this file's real path
-(`realpath` on `SKILL.md`; the skill is usually a symlink). Only a stack the request names outright
-is an answer ("reactive", "WebFlux", "servlet", "MVC on virtual threads"); say which one you took.
-A library in the request is not. With the answer, the first file you write is the line
-`elioo stack: <stack>` in the root `CLAUDE.md` (create it if missing); then copy `kit/common/` and
-`kit/<stack>/`.
+(`realpath` on `SKILL.md`; the skill is usually a symlink). Only a stack the request names outright is
+an answer ("reactive", "WebFlux", "servlet", "MVC on virtual threads"); say which one you took. A
+library in the request is not. With the answer, first write the line `elioo stack: <stack>` in the
+root `CLAUDE.md` (create it if missing), before any other file; then copy `kit/common/` and `kit/<stack>/`.
 
 **An existing repo** is detected from its build; the first row that matches wins:
 
@@ -85,7 +83,8 @@ build, or one no row matches is on neither stack (decided: D19):
   filters, the kit's `core/`) that change how existing endpoints behave;
 - add no stack dependency or kit the build does not already have;
 - report what the guide would change beyond the task (layout, envelope, security) as findings;
-- say in the reply that the stack guard applied, and which sections you followed.
+- say in the reply that the stack guard applied, and list the sections you followed **by number**
+  (e.g. "§0, §4, §5, §7, §8, §10, §11, §12"), never only "the stack-independent sections".
 
 ## Version and security guard
 
@@ -119,7 +118,10 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 
 ## Order of work for a slice (TDD)
 
-From GUIDE §13; each step starts from its template:
+**No owner slice yet?** The templates expect one (`templates/README.md`). Do not stop to ask: first
+add a minimal read-only owner slice (its table with a unique `identity` column, `findByIdentity`,
+`<OWNER>_NOT_FOUND`, no registration endpoint) and report it in the reply as a decision for the user.
+Then, from GUIDE §13 (each step starts from its template):
 1. Package tree (§4), leaving out folders the slice does not need.
 2. Domain class first, framework-free and always valid: `create(…)` applies the rule,
    `restore(…)`, getters only (`templates/common/main/domain/`), and its test at the boundaries.
@@ -133,6 +135,8 @@ From GUIDE §13; each step starts from its template:
 10. Integration test on real Postgres, every new constraint; a request in `rest.http`.
 11. Route registration wherever the system guards routes: say so if it is outside this repo.
 12. `./gradlew build`. If ArchUnit or Checkstyle refuses, the code moves, not the rule.
+13. The reply names the stack and at least the `[<stack>]`-tagged rules the change relied on
+    (e.g. "[servlet] pool settings left at the kit's explicit values").
 
 ## Logging, in one paragraph
 
@@ -150,18 +154,15 @@ Servlet: work handed to another thread loses the MDC; keep it on the request's v
 The guide is what Tanvir has accepted, so:
 - Code the task touches is written or corrected to match the guide. That is applying, not improving.
 - A guide violation **outside** what the task touches is reported as a finding, not fixed.
-- Anything **beyond** the guide (a new rule, another pattern, a library, a new check) is proposed
-  and never applied.
-- "Make this better" means: fix guide violations in that code, and propose everything else.
-- A review reports; it fixes only when asked.
+- Anything **beyond** the guide (a new rule, another pattern, a library, a new check) is proposed and never applied.
+- "Make this better" means: fix guide violations in that code, and propose everything else. A review reports; it fixes only when asked.
 
 To propose:
 1. Read `decisions.md` first. If the same change is **rejected**, do not propose it again and do not
    apply it: say it was rejected, quote its reason and id (for example P8, masking annotations such
    as `@Sensitive`: "log ids, never objects" instead). If it is already **proposed**, point to it.
 2. Add an entry using the `## Next id` number, then bump that line. Fields: `Status: proposed`,
-   `Decided: -`, `Proposed:` today, `Evidence:` file and line, `Today:`, `Change:`, `Cost:`,
-   `Lean:`, `Guide section:`.
+   `Decided: -`, `Proposed:` today, `Evidence:` file and line, `Today:`, `Change:`, `Cost:`, `Lean:`, `Guide section:`.
 3. Tell Tanvir in the reply: id, title, lean, in one or two lines.
 
 Declining a request because it was rejected is the whole answer: explain, name the guide's way
