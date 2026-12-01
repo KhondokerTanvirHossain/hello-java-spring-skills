@@ -32,6 +32,7 @@ file is in one folder only.
 | `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
+| `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` | §11 |
 | `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 

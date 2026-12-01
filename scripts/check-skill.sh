@@ -289,6 +289,8 @@ src/main/java/{{rootPath}}/core/response/ProblemDetail.java
 src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
+src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/flags/FlagEngine.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -304,7 +306,11 @@ src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
+src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
 src/test/resources/archunit.properties
+src/test/resources/flags/features.json
+src/test/resources/flags/features-group.json
+src/test/resources/flags/properties.json
 .github/workflows/ci-cd.yml
 Dockerfile'
 

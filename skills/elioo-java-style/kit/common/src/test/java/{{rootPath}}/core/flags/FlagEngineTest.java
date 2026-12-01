@@ -1,0 +1,299 @@
+package {{root}}.core.flags;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.ff4j.core.Feature;
+import org.ff4j.core.FeatureStore;
+import org.ff4j.core.FlippingExecutionContext;
+import org.ff4j.strategy.AbstractFlipStrategy;
+import org.ff4j.strategy.WhiteListStrategy;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+
+import {{root}}.core.security.Caller;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
+/**
+ * The local ff4j instance (P41, spec §5.2): ff4j's own rules, evaluated in memory with the
+ * caller's id and roles, swapped whole on every refresh.
+ */
+@DisplayName("FlagEngine")
+class FlagEngineTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-02T08:00:00Z"), ZoneOffset.UTC);
+    private static final Caller U1 = new Caller("u1", Set.of());
+    private static final Caller U2 = new Caller("u2", Set.of());
+    private static final Caller A_DOCTOR = new Caller("d1", Set.of("DOCTOR"));
+    private static final Caller A_PATIENT = new Caller("p1", Set.of("PATIENT"));
+    private static final Caller ANONYMOUS = null;
+
+    private final FlagEngine engine = new FlagEngine(CLOCK);
+    private final Logger engineLog = (Logger) LoggerFactory.getLogger(FlagEngine.class);
+    private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
+
+    @BeforeEach
+    void capture() {
+        logged.start();
+        engineLog.addAppender(logged);
+    }
+
+    @AfterEach
+    void release() {
+        engineLog.detachAppender(logged);
+    }
+
+    private static FlagDocument doc(Feature... features) {
+        Map<String, Feature> byUid = new LinkedHashMap<>();
+        for (Feature feature : features) {
+            byUid.put(feature.getUid(), feature);
+        }
+        return new FlagDocument(byUid, Map.of());
+    }
+
+    private static String fixture(String name) {
+        try (InputStream in = FlagEngineTest.class.getResourceAsStream("/flags/" + name)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static FlagDocument fixtureDocument() {
+        return FlagDocument.parse(fixture("features.json"), fixture("properties.json"));
+    }
+
+    private List<ILoggingEvent> warnings() {
+        return logged.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
+    }
+
+    @Nested
+    @DisplayName("lookup")
+    class Lookup {
+
+        @Test
+        @DisplayName("a feature or property that does not exist is empty, so the caller's default applies")
+        void missingFeatureIsEmpty() {
+            engine.replace(doc(new Feature("other", true)));
+
+            assertThat(engine.isOn("x", U1)).isEmpty();
+            assertThat(engine.property("p")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("a feature with no strategy and no permission is its enable value")
+        void enableDecides() {
+            engine.replace(doc(new Feature("on", true), new Feature("off", false)));
+
+            assertThat(engine.isOn("on", U1)).contains(true);
+            assertThat(engine.isOn("off", U1)).contains(false);
+            assertThat(engine.isOn("on", ANONYMOUS)).contains(true);
+        }
+    }
+
+    @Nested
+    @DisplayName("strategies")
+    class Strategies {
+
+        @Test
+        @DisplayName("a whitelist matches the caller's id; an anonymous caller is not on it")
+        void whitelistStrategyUsesCallerId() {
+            engine.replace(doc(new Feature("beta", true, null, null, null, new WhiteListStrategy("u1"))));
+
+            assertThat(engine.isOn("beta", U1)).contains(true);
+            assertThat(engine.isOn("beta", U2)).contains(false);
+            assertThat(engine.isOn("beta", ANONYMOUS)).contains(false);
+        }
+
+        @Test
+        @DisplayName("an expression over other features reads only the local snapshot, with no network")
+        void expressionReadsOnlyTheLocalSnapshot() {
+            FlagDocument fromServer = fixtureDocument();
+            Map<String, Feature> bOff = new LinkedHashMap<>(fromServer.features());
+            bOff.put("meds.b", new Feature("meds.b", false, null, "meds"));
+            RefusingProxySelector network = new RefusingProxySelector();
+
+            ProxySelector original = ProxySelector.getDefault();
+            ProxySelector.setDefault(network);
+            try {
+                // Given: meds.a and meds.b both on, as fetched
+                engine.replace(fromServer);
+                // When & Then
+                assertThat(engine.isOn("meds.a-and-b", U1)).contains(true);
+
+                engine.replace(new FlagDocument(bOff, fromServer.properties()));
+                assertThat(engine.isOn("meds.a-and-b", U1)).contains(false);
+            } finally {
+                ProxySelector.setDefault(original);
+            }
+
+            assertThat(network.attempts).hasValue(0);
+        }
+
+        @Test
+        @DisplayName("a strategy class the service lacks falls back to enable, with one WARN naming the class")
+        void missingCustomStrategyFallsBackToEnable() {
+            engine.replace(fixtureDocument());
+            engine.replace(fixtureDocument());
+
+            assertThat(engine.isOn("meds.custom", U1)).contains(true);
+            assertThat(warnings()).singleElement().satisfies(event -> assertThat(event.getFormattedMessage())
+                    .contains("com.example.Nope").contains("meds.custom").doesNotContain("search"));
+        }
+    }
+
+    @Nested
+    @DisplayName("permissions")
+    class Permissions {
+
+        @Test
+        @DisplayName("a permission narrows the feature to callers with that role; anonymous is off")
+        void permissionNarrowsByRole() {
+            engine.replace(doc(new Feature("notes", true, null, null, List.of("DOCTOR"))));
+
+            assertThat(engine.isOn("notes", A_DOCTOR)).contains(true);
+            assertThat(engine.isOn("notes", A_PATIENT)).contains(false);
+            assertThat(engine.isOn("notes", ANONYMOUS)).contains(false);
+        }
+    }
+
+    @Nested
+    @DisplayName("replace()")
+    class Replace {
+
+        @AfterEach
+        void forget() {
+            ReplacingStrategy.engine = null;
+            ReplacingStrategy.next = null;
+            ReplacingStrategy.seenInside = null;
+        }
+
+        @Test
+        @DisplayName("swaps the whole snapshot: a call in flight ends on the old one, every later read sees the new")
+        void replaceIsAtomic() {
+            // Given: doc1 has the marker on and a feature whose strategy swaps in doc2 mid-evaluation
+            FlagDocument doc2 = doc(new Feature("marker", false));
+            FlagDocument doc1 = doc(new Feature("marker", true),
+                    new Feature("trigger", true, null, null, null, new ReplacingStrategy()));
+            ReplacingStrategy.engine = engine;
+            ReplacingStrategy.next = doc2;
+            engine.replace(doc1);
+
+            // When & Then: the call in flight reads the marker from doc1
+            assertThat(engine.isOn("trigger", U1)).contains(true);
+            assertThat(ReplacingStrategy.seenInside).contains(false);
+            assertThat(engine.isOn("marker", U1)).contains(false);
+            assertThat(engine.isOn("trigger", U1)).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("parse()")
+    class Parse {
+
+        @Test
+        @DisplayName("reads /ff4j/store/features and /ff4j/propertyStore/properties as ff4j-webapi 3.0.0 writes them")
+        void parseReadsFf4jWebapiJson() {
+            FlagDocument document = fixtureDocument();
+
+            assertThat(document.features()).containsOnlyKeys(
+                    "route.GET./api/v1/meds/patient/readings", "route.POST./api/v1/meds/doctor/notes",
+                    "meds.beta", "meds.rollout", "meds.a", "meds.b", "meds.a-and-b", "meds.custom", "meds.dark");
+            Feature notes = document.features().get("route.POST./api/v1/meds/doctor/notes");
+            assertThat(notes.isEnable()).isTrue();
+            assertThat(notes.getGroup()).isEqualTo("meds");
+            assertThat(notes.getPermissions()).containsExactly("DOCTOR");
+            Feature beta = document.features().get("meds.beta");
+            assertThat(beta.getFlippingStrategy()).isInstanceOf(WhiteListStrategy.class);
+            assertThat(beta.getFlippingStrategy().getInitParams()).containsEntry("grantedClients", "u1");
+            assertThat(document.features().get("meds.dark").isEnable()).isFalse();
+            assertThat(document.properties()).containsExactly(
+                    Map.entry("meds.appointment.cancellation", "refund"), Map.entry("meds.page-size", "20"));
+        }
+
+        @Test
+        @DisplayName("reads GET /ff4j/store/groups/{group}, which writes nulls and escaped slashes")
+        void parseReadsGroupEndpointJson() {
+            FlagDocument document = FlagDocument.parse(fixture("features-group.json"), "[]");
+
+            assertThat(document.features()).hasSize(9).containsKey("route.GET./api/v1/meds/patient/readings");
+            assertThat(document.features().get("meds.a").getFlippingStrategy()).isNull();
+            assertThat(document.properties()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("an empty document has no features and no properties")
+        void emptyHasNothing() {
+            engine.replace(FlagDocument.empty());
+
+            assertThat(engine.isOn("route.GET./x", U1)).isEmpty();
+            assertThat(engine.property("meds.appointment.cancellation")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("a property is read back as its string value")
+        void propertyReadsTheValue() {
+            engine.replace(fixtureDocument());
+
+            assertThat(engine.property("meds.appointment.cancellation")).contains("refund");
+            assertThat(engine.property("meds.page-size")).contains("20");
+        }
+    }
+
+    /** Swaps in the next document while a check is running, then reads the marker both ways. */
+    public static class ReplacingStrategy extends AbstractFlipStrategy {
+
+        static FlagEngine engine;
+        static FlagDocument next;
+        static Optional<Boolean> seenInside;
+
+        @Override
+        public boolean evaluate(String featureName, FeatureStore store, FlippingExecutionContext context) {
+            engine.replace(next);
+            seenInside = engine.isOn("marker", U1);
+            return store.read("marker").isEnable();
+        }
+    }
+
+    /** Networking unavailable: every connection java.net would open asks here first, and fails. */
+    private static final class RefusingProxySelector extends ProxySelector {
+
+        private final AtomicInteger attempts = new AtomicInteger();
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            attempts.incrementAndGet();
+            throw new UncheckedIOException(new IOException("networking is unavailable in this test"));
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress address, IOException e) {
+            attempts.incrementAndGet();
+        }
+    }
+}
