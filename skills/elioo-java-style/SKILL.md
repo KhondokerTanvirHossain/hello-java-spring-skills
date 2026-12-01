@@ -83,7 +83,8 @@ build, or one no row matches is on neither stack (decided: D19):
   filters, the kit's `core/`) that change how existing endpoints behave;
 - add no stack dependency or kit the build does not already have;
 - report what the guide would change beyond the task (layout, envelope, security) as findings;
-- say in the reply that the stack guard applied, and list the sections you followed **by number**
+- say in the reply that the stack guard applied, naming the build that triggered it
+  (e.g. "Spring MVC + JPA", "WebFlux + MVC"), and list the sections you followed **by number**
   (e.g. "§0, §4, §5, §7, §8, §10, §11, §12"), never only "the stack-independent sections".
 
 ## Version and security guard
@@ -194,7 +195,6 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
   hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
 - Never two stacks in one repository, and never a new service's stack picked silently.
 - Never claim a build passed without running it.
-- `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC
-  or `RestClient` calls in a reactive repo.
+- `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
   router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default.
