@@ -12,6 +12,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.ReactiveAuditorAware;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 import org.springframework.data.relational.core.mapping.RelationalPersistentProperty;
@@ -33,7 +34,8 @@ import reactor.core.publisher.Mono;
  * resolve each key through the entity mapping, so no caller-supplied text reaches the SQL, and
  * only a live row is updated. An update goes around Spring Data's auditing, so it stamps the
  * {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same providers,
- * and refuses an audit column as a key (decided: D11). Queries go through
+ * and refuses an audit column as a key (decided: D11). A sort property is resolved through the
+ * entity mapping before any SQL is built. Queries go through
  * {@link R2dbcEntityTemplate} with bound values.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
@@ -71,11 +73,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
 
     @Override
     public Flux<T> selectByCriteria(Criteria criteria, Pageable pageable) {
-        Query query = Query.query(liveOnly(criteria))
-            .sort(pageable.getSort())
-            .offset(pageable.getOffset())
-            .limit(pageable.getPageSize());
-        return entityTemplate.select(query, entityClass);
+        return Mono.fromCallable(() -> Query.query(liveOnly(criteria)).sort(mapped(pageable.getSort())))
+            .map(query -> pageable.isPaged() ? query.offset(pageable.getOffset()).limit(pageable.getPageSize()) : query)
+            .flatMapMany(query -> entityTemplate.select(query, entityClass));
     }
 
     @Override
@@ -143,6 +143,20 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return result;
     }
 
+    /**
+     * {@code sort} with every property checked against the entity mapping: a name the entity does
+     * not map (a column name, a typo, any text from a request) is {@code FIELD_INVALID} naming it,
+     * before any SQL is built.
+     */
+    private Sort mapped(Sort sort) {
+        for (Sort.Order order : sort) {
+            if (mapping.getPersistentProperty(order.getProperty()) == null) {
+                throw new AppException(ErrorCode.FIELD_INVALID, order.getProperty());
+            }
+        }
+        return sort;
+    }
+
     private Instant now() {
         TemporalAccessor now = dateTimeProvider.getNow()
             .orElseThrow(() -> new IllegalStateException("DateTimeProvider gave no time"));
@@ -165,6 +179,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             return criteria;
         }
         Criteria live = Criteria.where(SOFT_DELETE_FIELD).isNull();
-        return criteria == null || criteria.isEmpty() ? live : criteria.and(live);
+        // Live first: and(criteria) nests the caller's whole chain as one group, so an OR inside it
+        // cannot escape the filter. criteria.and(live) would render "a OR b AND deleted_at IS NULL".
+        return criteria == null || criteria.isEmpty() ? live : live.and(criteria);
     }
 }

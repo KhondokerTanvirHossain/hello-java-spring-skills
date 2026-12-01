@@ -542,6 +542,17 @@ Defects fixed at once under D20, each with the test that failed on it first.
   now keep the service's own roles and add only `kit-a`, `kit-b`. Test:
   `RouteRoleCheckIntegrationTest.testRolesDoNotMaskTheServiceRoles`, red before the rename
   ("not to contain [patient] but found [patient]").
+- F10 2026-12-01: the reactive base layer's `liveOnly` returned `criteria.and(live)`, which renders
+  `a OR b AND deleted_at IS NULL`, so `selectByCriteria` and `countByCriteria` with an OR chain
+  returned soft-deleted rows. Now `live.and(criteria)`. Test: `BaseRepositoryIntegrationTest.orStaysInsideTheLiveFilter`,
+  red ("to contain exactly [a] ... but some elements were not expected: [c]").
+- F11 2026-12-01: an unmapped sort property reached the SQL, so the reactive base layer answered a
+  `BadSqlGrammarException` (500), not `FIELD_INVALID` (400). Every sort property is now resolved
+  through the entity mapping first. Test: `BaseRepositoryIntegrationTest.unmappedSortIsRefused`,
+  red (BadSqlGrammarException instead of AppException).
+- F12 2026-12-01: the reactive `selectByCriteria(criteria, Pageable.unpaged())` called `getOffset()`
+  and threw `UnsupportedOperationException` (500); it now reads every live row, sorted if the
+  pageable carries a sort. Test: `BaseRepositoryIntegrationTest.unpagedReadsEveryLiveRow`, red.
 
 ## Amendments
 
