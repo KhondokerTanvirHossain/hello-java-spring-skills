@@ -859,4 +859,44 @@ Cost: one table and a kit filter or aspect per service that uses it.
 Lean: accept, design later.
 Guide section: 6, 9
 
-## Next id: P45
+## P45 Caching and read models for data many services need
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-03
+Evidence: discussion 2026-12-03: user profile data is read by every service on most requests and
+changes rarely; calling the user service each time couples every service's latency and uptime to
+it; a Redis every service reads directly is a shared database with a shared schema.
+Today: the guide has no caching section; nothing stops a service from reading another's Redis.
+Change: to be designed after messaging. A guide section on caching with two patterns, chosen by
+one rule: where the service consumes events, a read model (the owner publishes change events, each
+consumer keeps its own table of only the fields it uses); where it does not, a cached client (an
+in-process cache with a stated expiry and size limit in front of the outbound adapter). Small,
+stable fields that decide access may travel as token claims. A Redis cache is private to the
+service that owns it; no service reads another service's Redis or database.
+Cost: a kit cached-client pattern, and a read-model pattern once messaging exists.
+Lean: accept, design after messaging.
+Guide section: 9
+
+## P46 An audit trail and activity records outside the request path
+
+Status: proposed
+Decided: -
+Proposed: 2026-12-03
+Evidence: discussion 2026-12-03: audit columns (`AuditStamp`) keep only the last change, record no
+reads, and can be edited with the row; logs are sampled, expire and are not an audit trail; a
+synchronous write to an audit store would put its latency and uptime on every request.
+Today: audit columns per row only.
+Change: to be designed after messaging. Two streams. Activity records: the gateway emits one event
+per request (user, route, status, duration, `traceId`, time) asynchronously through a bounded
+buffer, never blocking the request; a consumer stores them in a database (a time-partitioned
+Postgres table by default, a columnar store when volume calls for it); a lost event is counted, not
+retried forever. Audit trail: each service writes an audit event (who, which record, which action,
+before and after, reads of sensitive records included) to an outbox table in the same transaction
+as the business change; a relay publishes it; an audit service keeps it append-only, editable by
+nobody, with its own retention. Audit columns stay.
+Cost: an outbox table and relay per service, an audit service, an activity consumer and store.
+Lean: accept, design after messaging.
+Guide section: 7, 9
+
+## Next id: P47
