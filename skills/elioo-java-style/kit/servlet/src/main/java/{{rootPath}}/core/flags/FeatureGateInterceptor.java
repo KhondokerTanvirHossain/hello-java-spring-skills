@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.http.HttpMethod;
+import org.springframework.web.cors.CorsUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
@@ -27,7 +28,7 @@ import lombok.extern.slf4j.Slf4j;
  *   <li>Switched off (a released route, its flag off for the caller): answered here, 503
  *       {@code FEATURE_DISABLED} in the envelope, naming neither the flag nor the route, with one
  *       WARN line (decision, flag, pattern, trace id; never a request value) and nothing else
- *       logged.</li>
+ *       logged. A CORS preflight to it is answered as usual.</li>
  *   <li>Unreleased and not on: {@link FeatureGateMapping} normally never matches such a route.
  *       If one gets here anyway (its flag changed since matching, or an {@code @Unreleased} method
  *       matched by another mapping, without {@link FeatureGateMapping}'s record of it in this
@@ -56,6 +57,12 @@ public class FeatureGateInterceptor implements HandlerInterceptor {
             throws IOException, NoResourceFoundException {
         // An async re-dispatch continues a request the gate already let through.
         if (request.getDispatcherType() == DispatcherType.ASYNC) {
+            return true;
+        }
+        // A CORS preflight is answered as usual (the reactive gate's rule): a switched-off route
+        // refuses the request itself, in the envelope, not the browser's question about it. An
+        // unreleased route never gets here: FeatureGateMapping does not match it for a preflight.
+        if (CorsUtils.isPreFlightRequest(request)) {
             return true;
         }
         String flag = FeatureGateMapping.routeFlagFor(request, handler);

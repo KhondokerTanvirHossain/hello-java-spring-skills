@@ -19,6 +19,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.flags.FlagDocument;
@@ -51,7 +54,7 @@ import tools.jackson.databind.json.JsonMapper;
  * same answers.
  */
 @DisplayName("Route gate")
-@Import(FeatureGateIntegrationTest.Routes.class)
+@Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.CorsPolicy.class})
 class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     private static final String BASE = "/api/v1/test/kit-a/flags";
@@ -63,10 +66,15 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String RELEASED_BODY = BASE + "/released-body";
     private static final String DOCTOR_ROUTE = "/api/v1/test/kit-b/flags/doctor";
     private static final String MISSING = BASE + "/missing";
+    private static final String PUBLIC_RELEASED = "/api/v1/test/public/flags/released";
+    private static final String PUBLIC_UNRELEASED = "/api/v1/test/public/flags/unreleased";
+    private static final String PUBLIC_MISSING = "/api/v1/test/public/flags/missing";
     /** Headers that differ between any two responses: never compared. */
     private static final List<String> PER_RESPONSE_HEADERS = List.of(HeaderNames.TRACE_ID, HttpHeaders.DATE,
             HttpHeaders.CONTENT_LENGTH);
     private static final JsonMapper JSON = new JsonMapper();
+    /** The one origin the test CORS policy allows. */
+    static final String ALLOWED_ORIGIN = "https://app.example.org";
 
     @Autowired
     private FlagEngine flagEngine;
@@ -85,7 +93,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     /**
      * Test-only routes: released, unreleased, unreleased with a path variable, a path with a released
      * GET and an unreleased POST (with its own body and tag), a route for any method, a released POST
-     * with a body, and one for the kit-b role.
+     * with a body, one for the kit-b role, and a released and an unreleased public route.
      */
     @RestController
     static class Routes {
@@ -132,6 +140,30 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(DOCTOR_ROUTE)
         String doctor() {
             return "doctor";
+        }
+
+        @GetMapping(PUBLIC_RELEASED)
+        String publicReleased() {
+            return "public-released";
+        }
+
+        @Unreleased
+        @GetMapping(PUBLIC_UNRELEASED)
+        String publicUnreleased() {
+            return "public-unreleased";
+        }
+    }
+
+    /**
+     * A CORS policy on the test routes, as a service would configure one: every handler mapping
+     * applies it, so a preflight is answered by whichever mapping matches.
+     */
+    @TestConfiguration
+    static class CorsPolicy implements WebMvcConfigurer {
+
+        @Override
+        public void addCorsMappings(CorsRegistry registry) {
+            registry.addMapping("/api/v1/test/**").allowedOrigins(ALLOWED_ORIGIN).allowedMethods("GET", "POST");
         }
     }
 
@@ -290,6 +322,29 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     void optionsOnUnreleasedLikeMissing() {
         assertSameAnswer(send(HttpMethod.OPTIONS, UNRELEASED, patient("u1"), null),
                 send(HttpMethod.OPTIONS, MISSING, patient("u1"), null), UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("with a CORS policy, a preflight to a switched-off route is answered as usual; to an unreleased one, like one to a missing route")
+    void preflightToSwitchedOffAnsweredAsUsualToUnreleasedLikeMissing() {
+        EntityExchangeResult<String> released = preflight(PUBLIC_RELEASED);
+        assertThat(released.getStatus().value()).isEqualTo(200);
+        assertThat(released.getResponseHeaders().getAccessControlAllowOrigin()).isEqualTo(ALLOWED_ORIGIN);
+
+        flags(new Feature(flagOf(PUBLIC_RELEASED), false));
+        assertThat(get(PUBLIC_RELEASED, null).getStatus().value()).as("the route is switched off").isEqualTo(503);
+        assertSameAnswer(preflight(PUBLIC_RELEASED), released, PUBLIC_RELEASED);
+
+        assertSameAnswer(preflight(PUBLIC_UNRELEASED), preflight(PUBLIC_MISSING), PUBLIC_UNRELEASED);
+    }
+
+    private EntityExchangeResult<String> preflight(String uri) {
+        return restTestClient.options().uri(uri)
+                .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .exchange()
+                .expectBody(String.class)
+                .returnResult();
     }
 
     @Test
