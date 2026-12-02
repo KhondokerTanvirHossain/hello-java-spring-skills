@@ -10,8 +10,11 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.beans.factory.BeanFactoryUtils;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -20,6 +23,7 @@ import org.springframework.context.ApplicationContextAware;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.web.cors.reactive.CorsUtils;
@@ -49,10 +53,11 @@ import reactor.core.publisher.Mono;
 
 /**
  * The route gate, reactive stack (P41, spec §4): decides a route by its flag
- * {@code route.<METHOD>.<pattern>} through {@link RouteGateRule}. It gates only the handlers of
- * {@link FeatureGateMapping} (annotated controllers) and of {@link RouterFunctionMapping}
- * (functional routes); actuator's, static resources' and every other mapping's handlers pass, as
- * do CORS preflights and a functional route without a path pattern.
+ * {@code route.<METHOD>.<pattern>} through {@link RouteGateRule}. It gates the handlers of
+ * {@link FeatureGateMapping} (every controller it serves, libraries' own included: they answer
+ * normally while no flag names them) and of {@link RouterFunctionMapping} (functional routes).
+ * Actuator's, static resources' and every other mapping's handlers pass, as does a functional
+ * route without a path pattern.
  *
  * <p>A {@link HandlerMapping} placed first, in front of all the others: it asks them, in their own
  * order, for the request's handler (what the {@code DispatcherHandler} would do next), then
@@ -64,12 +69,14 @@ import reactor.core.publisher.Mono;
  *   <li>Switched off (a released route, its flag off for the caller): answered here, 503
  *       {@code FEATURE_DISABLED} in the envelope, naming neither the flag nor the route, with one
  *       WARN line (decision, flag, pattern, trace id; never a request value) and nothing else
- *       logged.</li>
- *   <li>Unreleased, annotated: {@link FeatureGateMapping} never matches the route, so nothing
- *       reaches this gate.</li>
- *   <li>Unreleased, functional: the {@link NoResourceFoundException} a route that does not exist
- *       raises, so the same handler writes the same 404 {@code HTTP_404} and the same WARN; the
- *       gate's own line is DEBUG.</li>
+ *       logged. A CORS preflight to it is answered as usual.</li>
+ *   <li>Unreleased, annotated: {@link FeatureGateMapping} never matches the route while it is not
+ *       on. One that gets here anyway (its flag changed since matching, or an {@code @Unreleased}
+ *       method matched by another mapping) raises the {@link NoResourceFoundException} a route that
+ *       does not exist raises.</li>
+ *   <li>Unreleased, functional, not on (a CORS preflight included): the match is passed over, so
+ *       the next mappings answer exactly as for a route that does not exist; the gate's own line is
+ *       DEBUG.</li>
  * </ul>
  *
  * <p>A functional route is unreleased when it carries the route attribute
@@ -90,6 +97,11 @@ import reactor.core.publisher.Mono;
 public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextAware, SmartInitializingSingleton {
 
     private static final String ANY_METHOD = "*";
+
+    /** What a functional match leaves on the exchange; removed when the route is passed over. */
+    private static final List<String> FUNCTIONAL_MATCH_ATTRIBUTES = List.of(BEST_MATCHING_HANDLER_ATTRIBUTE,
+            BEST_MATCHING_PATTERN_ATTRIBUTE, URI_TEMPLATE_VARIABLES_ATTRIBUTE, RouterFunctions.REQUEST_ATTRIBUTE,
+            RouterFunctions.MATCHING_PATTERN_ATTRIBUTE, RouterFunctions.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
 
     private final Client flags;
     private final SecurityErrorWriter errorWriter;
@@ -121,78 +133,111 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
                 BeanFactoryUtils.beansOfTypeIncludingAncestors(context, HandlerMapping.class, true, false).values());
         found.remove(this);
         AnnotationAwareOrderComparator.sort(found);
-        FunctionalRoutes routes = FunctionalRoutes.NONE;
-        for (HandlerMapping mapping : found) {
-            if (mapping instanceof RouterFunctionMapping functional && functional.getRouterFunction() != null) {
-                routes = routes.and(FunctionalRoutes.scan(functional.getRouterFunction()));
-            }
-        }
         mappings = List.copyOf(found);
-        functionalRoutes = routes;
-    }
-
-    /** The functional routes as read at startup; empty before. */
-    FunctionalRoutes functionalRoutes() {
-        return functionalRoutes;
+        functionalRoutes = FunctionalRoutes.of(found.stream()
+                .filter(RouterFunctionMapping.class::isInstance).map(RouterFunctionMapping.class::cast));
     }
 
     @Override
     public Mono<Object> getHandler(ServerWebExchange exchange) {
-        Mono<Match> match = Flux.fromIterable(mappings)
-                .concatMap(mapping -> mapping.getHandler(exchange).map(handler -> new Match(mapping, handler)))
+        boolean preflight = CorsUtils.isPreFlightRequest(exchange.getRequest());
+        return Flux.fromIterable(mappings)
+                .concatMap(mapping -> mapping.getHandler(exchange)
+                        .flatMap(handler -> mapping instanceof RouterFunctionMapping
+                                ? gateFunctional(exchange, handler, preflight)
+                                : gateController(exchange, handler, preflight)))
                 .next();
-        if (CorsUtils.isPreFlightRequest(exchange.getRequest())) {
-            return match.map(Match::handler);
-        }
-        return match.flatMap(found -> gate(exchange, found));
-    }
-
-    private Mono<Object> gate(ServerWebExchange exchange, Match match) {
-        Object handler = match.handler();
-        if (handler instanceof HandlerMethod && exchange.getAttribute(FeatureGateMapping.ROUTE_FLAG) instanceof String flag) {
-            return decide(exchange, handler, flag, false);
-        }
-        if (!(match.mapping() instanceof RouterFunctionMapping) || !(handler instanceof HandlerFunction<?>)) {
-            return Mono.just(handler);
-        }
-        Object matched = exchange.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE);
-        if (matched == null) {
-            return Mono.just(handler);
-        }
-        String pattern = matched.toString();
-        String method = functionalRoutes.flagMethod(exchange.getRequest().getMethod().name(), pattern);
-        return decide(exchange, handler, RouteGateRule.routeFlag(method, pattern),
-                functionalRoutes.isUnreleased(method, pattern));
-    }
-
-    private Mono<Object> decide(ServerWebExchange exchange, Object handler, String flag, boolean unreleased) {
-        RouteDecision decision = RouteGateRule.decide(flags, flag, unreleased, CallerContextFilter.callerOf(exchange));
-        Object pattern = exchange.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE);
-        String traceId = exchange.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID);
-        return switch (decision) {
-            case ALLOW -> Mono.just(handler);
-            case UNRELEASED -> {
-                log.debug("Unreleased route hidden: flag={}, pattern={}, traceId={}", flag, pattern, traceId);
-                yield Mono.error(new NoResourceFoundException(exchange.getRequest().getURI(),
-                        exchange.getRequest().getPath().value()));
-            }
-            case DISABLED -> {
-                log.warn("Route refused: decision={}, flag={}, pattern={}, traceId={}", decision, flag, pattern, traceId);
-                yield Mono.just(switchedOff);
-            }
-        };
-    }
-
-    private record Match(HandlerMapping mapping, Object handler) {
     }
 
     /**
-     * The functional routes, read at startup: every route as {@code "<METHOD> <pattern>"} (method
-     * {@code *} when the route takes any), and which of them are unreleased.
+     * A controller route, by the flag {@link FeatureGateMapping} recorded. An {@code @Unreleased}
+     * method that comes without it (matched by another mapping) answers as a missing route.
      */
-    record FunctionalRoutes(Set<String> all, Set<String> unreleased) {
+    private Mono<Object> gateController(ServerWebExchange exchange, Object handler, boolean preflight) {
+        if (preflight || !(handler instanceof HandlerMethod method)) {
+            return Mono.just(handler);
+        }
+        if (!(exchange.getAttribute(FeatureGateMapping.ROUTE_FLAG) instanceof String flag)) {
+            if (method.hasMethodAnnotation(Unreleased.class)) {
+                log.debug("Unreleased route matched without the gate's mapping, hidden: handler={}", method);
+                return Mono.error(missing(exchange));
+            }
+            return Mono.just(handler);
+        }
+        boolean unreleased = Boolean.TRUE.equals(exchange.getAttribute(FeatureGateMapping.ROUTE_UNRELEASED));
+        return switch (decide(exchange, flag, unreleased)) {
+            case ALLOW -> Mono.just(handler);
+            case UNRELEASED -> Mono.error(missing(exchange));
+            case DISABLED -> Mono.just(switchedOff);
+        };
+    }
 
-        static final FunctionalRoutes NONE = new FunctionalRoutes(Set.of(), Set.of());
+    /**
+     * A functional route, by its method and matched pattern. An unreleased one that is not on is
+     * passed over, so the next mappings answer as for a route that does not exist; for a CORS
+     * preflight too.
+     */
+    private Mono<Object> gateFunctional(ServerWebExchange exchange, Object handler, boolean preflight) {
+        Object matched = exchange.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (matched == null || (!preflight && !(handler instanceof HandlerFunction<?>))) {
+            return Mono.just(handler);
+        }
+        String pattern = matched.toString();
+        String requestMethod = exchange.getRequest().getMethod().name();
+        String asked = exchange.getRequest().getHeaders().getFirst(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD);
+        if (preflight && asked != null) {
+            requestMethod = asked;
+        }
+        FunctionalRoutes routes = functionalRoutes;
+        String method = routes.flagMethod(requestMethod, pattern);
+        boolean unreleased = routes.isUnreleased(method, pattern);
+        if (preflight && !unreleased) {
+            return Mono.just(handler);
+        }
+        return switch (decide(exchange, RouteGateRule.routeFlag(method, pattern), unreleased)) {
+            case ALLOW -> Mono.just(handler);
+            case UNRELEASED -> {
+                FUNCTIONAL_MATCH_ATTRIBUTES.forEach(exchange.getAttributes()::remove);
+                yield Mono.empty();
+            }
+            case DISABLED -> Mono.just(preflight ? handler : switchedOff);
+        };
+    }
+
+    /** The decision, logged: a refusal of a released route at WARN, an unreleased route at DEBUG. */
+    private RouteDecision decide(ServerWebExchange exchange, String flag, boolean unreleased) {
+        RouteDecision decision = RouteGateRule.decide(flags, flag, unreleased, CallerContextFilter.callerOf(exchange));
+        Object pattern = exchange.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE);
+        String traceId = exchange.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID);
+        if (decision == RouteDecision.UNRELEASED) {
+            log.debug("Unreleased route hidden: flag={}, pattern={}, traceId={}", flag, pattern, traceId);
+        } else if (decision == RouteDecision.DISABLED) {
+            log.warn("Route refused: decision={}, flag={}, pattern={}, traceId={}", decision, flag, pattern, traceId);
+        }
+        return decision;
+    }
+
+    /** What a route that does not exist raises. */
+    private static NoResourceFoundException missing(ServerWebExchange exchange) {
+        return new NoResourceFoundException(exchange.getRequest().getURI(), exchange.getRequest().getPath().value());
+    }
+
+    /**
+     * The functional routes, read from the router functions: every route as
+     * {@code "<METHOD> <pattern>"} (method {@code *} when the route takes any), which of them are
+     * unreleased, and the unreleased ones by shape, for documented paths written another way.
+     */
+    record FunctionalRoutes(Set<String> all, Set<String> unreleased, Set<String> unreleasedShapes) {
+
+        static final FunctionalRoutes NONE = new FunctionalRoutes(Set.of(), Set.of(), Set.of());
+
+        /** Reads the routes of every router function mapping. */
+        static FunctionalRoutes of(Stream<RouterFunctionMapping> mappings) {
+            return mappings.map(RouterFunctionMapping::getRouterFunction)
+                    .filter(Objects::nonNull)
+                    .map(FunctionalRoutes::scan)
+                    .reduce(NONE, FunctionalRoutes::and);
+        }
 
         /**
          * Reads {@code routerFunction}'s routes.
@@ -206,19 +251,27 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
             if (scan.markers > 0) {
                 MarkerCheck.check(routerFunction);
             }
-            return new FunctionalRoutes(Set.copyOf(scan.all), Set.copyOf(scan.unreleased));
+            Set<String> shapes = scan.unreleased.stream().map(FunctionalRoutes::shapeOfKey).collect(Collectors.toSet());
+            return new FunctionalRoutes(Set.copyOf(scan.all), Set.copyOf(scan.unreleased), Set.copyOf(shapes));
         }
 
         FunctionalRoutes and(FunctionalRoutes other) {
-            Set<String> allRoutes = new HashSet<>(all);
-            allRoutes.addAll(other.all);
-            Set<String> unreleasedRoutes = new HashSet<>(unreleased);
-            unreleasedRoutes.addAll(other.unreleased);
-            return new FunctionalRoutes(Set.copyOf(allRoutes), Set.copyOf(unreleasedRoutes));
+            return new FunctionalRoutes(union(all, other.all), union(unreleased, other.unreleased),
+                    union(unreleasedShapes, other.unreleasedShapes));
         }
 
         boolean isUnreleased(String method, String pattern) {
             return unreleased.contains(key(method, pattern)) || unreleased.contains(key(ANY_METHOD, pattern));
+        }
+
+        /**
+         * Whether a documented operation is an unreleased route's, compared by shape: variable
+         * names and regexes, and a trailing slash, do not count, so a path written another way
+         * than the route's pattern is still found (an over-match only hides more).
+         */
+        boolean isUnreleasedDocPath(String method, String path) {
+            String shape = shape(path);
+            return unreleasedShapes.contains(key(method, shape)) || unreleasedShapes.contains(key(ANY_METHOD, shape));
         }
 
         /** The flag's method: the request's, except a {@code HEAD} with no {@code HEAD} route of its own, which is {@code GET}. */
@@ -229,6 +282,36 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
 
         private static String key(String method, String pattern) {
             return method + " " + pattern;
+        }
+
+        private static String shapeOfKey(String key) {
+            int space = key.indexOf(' ');
+            return key(key.substring(0, space), shape(key.substring(space + 1)));
+        }
+
+        /** The pattern with every {@code {variable}} written {@code {}} and no trailing slash. */
+        static String shape(String pattern) {
+            StringBuilder shaped = new StringBuilder();
+            int depth = 0;
+            for (char c : pattern.toCharArray()) {
+                if (c == '{') {
+                    if (depth++ == 0) {
+                        shaped.append("{}");
+                    }
+                } else if (c == '}') {
+                    depth = Math.max(0, depth - 1);
+                } else if (depth == 0) {
+                    shaped.append(c);
+                }
+            }
+            int last = shaped.length() - 1;
+            return last > 0 && shaped.charAt(last) == '/' ? shaped.substring(0, last) : shaped.toString();
+        }
+
+        private static Set<String> union(Set<String> first, Set<String> second) {
+            Set<String> both = new HashSet<>(first);
+            both.addAll(second);
+            return Set.copyOf(both);
         }
     }
 

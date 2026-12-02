@@ -6,8 +6,11 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.springframework.http.HttpMethod;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.security.CallerArgumentResolver;
@@ -18,17 +21,23 @@ import dev.openfeature.sdk.Client;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The route gate's switch, servlet stack (P41, spec §4): a released controller route whose flag is
- * off for the caller is answered here, 503 {@code FEATURE_DISABLED} in the envelope, with one WARN
- * line (decision, flag, pattern, trace id; never a request value) and nothing else logged. The
- * response names neither the flag nor the route.
+ * The route gate's decision on a matched controller route, servlet stack (P41, spec §4).
+ *
+ * <ul>
+ *   <li>Switched off (a released route, its flag off for the caller): answered here, 503
+ *       {@code FEATURE_DISABLED} in the envelope, naming neither the flag nor the route, with one
+ *       WARN line (decision, flag, pattern, trace id; never a request value) and nothing else
+ *       logged.</li>
+ *   <li>Unreleased and not on: {@link FeatureGateMapping} normally never matches such a route.
+ *       If one gets here anyway (its flag changed since matching, or an {@code @Unreleased} method
+ *       matched by another mapping, without {@link FeatureGateMapping#ROUTE_FLAG}), it raises the
+ *       {@link NoResourceFoundException} a route that does not exist raises.</li>
+ * </ul>
  *
  * <p>A {@code HandlerInterceptor}: it runs inside the {@code DispatcherServlet}, so after the
- * security chain, and after handler mapping. It acts only on a request {@link FeatureGateMapping}
- * matched to a released route (the {@link FeatureGateMapping#ROUTE_FLAG} attribute): actuator's,
- * Spring's own and static-resource handlers pass. An {@code @Unreleased} route needs nothing here:
- * when its flag is not on, {@link FeatureGateMapping} has already left it unmatched, so the
- * request was answered as for a route that does not exist. The check is an in-memory lookup.
+ * security chain, and after handler mapping. It decides on the requests {@link FeatureGateMapping}
+ * matched, by the flag it recorded; any other handler without {@code @Unreleased} (actuator's,
+ * static resources) passes. The check is an in-memory lookup.
  */
 @Slf4j
 public class FeatureGateInterceptor implements HandlerInterceptor {
@@ -43,20 +52,37 @@ public class FeatureGateInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
-            throws IOException {
+            throws IOException, NoResourceFoundException {
         // An async re-dispatch continues a request the gate already let through.
-        if (!(request.getAttribute(FeatureGateMapping.ROUTE_FLAG) instanceof String flag)
-                || request.getDispatcherType() == DispatcherType.ASYNC) {
+        if (request.getDispatcherType() == DispatcherType.ASYNC) {
             return true;
         }
-        RouteDecision decision = RouteGateRule.decide(flags, flag, false, CallerArgumentResolver.currentOrNull());
+        if (!(request.getAttribute(FeatureGateMapping.ROUTE_FLAG) instanceof String flag)) {
+            if (handler instanceof HandlerMethod method && method.hasMethodAnnotation(Unreleased.class)) {
+                log.debug("Unreleased route matched without the gate's mapping, hidden: handler={}", method);
+                throw missing(request);
+            }
+            return true;
+        }
+        boolean unreleased = Boolean.TRUE.equals(request.getAttribute(FeatureGateMapping.ROUTE_UNRELEASED));
+        RouteDecision decision = RouteGateRule.decide(flags, flag, unreleased, CallerArgumentResolver.currentOrNull());
         if (decision == RouteDecision.ALLOW) {
             return true;
+        }
+        if (decision == RouteDecision.UNRELEASED) {
+            log.debug("Unreleased route hidden: flag={}", flag);
+            throw missing(request);
         }
         log.warn("Route refused: decision={}, flag={}, pattern={}, traceId={}", decision, flag,
                 request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE),
                 response.getHeader(HeaderNames.TRACE_ID));
         errorWriter.respond(request, response, ErrorCode.FEATURE_DISABLED);
         return false;
+    }
+
+    /** What a route that does not exist raises. */
+    private static NoResourceFoundException missing(HttpServletRequest request) {
+        return new NoResourceFoundException(HttpMethod.valueOf(request.getMethod()), request.getRequestURI(),
+                request.getRequestURI());
     }
 }

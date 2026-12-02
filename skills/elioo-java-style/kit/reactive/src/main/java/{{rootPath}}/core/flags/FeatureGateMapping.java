@@ -2,6 +2,7 @@ package {{root}}.core.flags;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -24,32 +25,65 @@ import dev.openfeature.sdk.Client;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The controllers' handler mapping, with the route gate's two hooks (P41, spec §4). Supplied to
- * WebFlux through {@code WebFluxRegistrations} ({@link FeatureFlagsConfig}).
+ * The controllers' handler mapping, with the route gate's hooks (P41, spec §4). Supplied to WebFlux
+ * through {@code WebFluxRegistrations} ({@link FeatureFlagsConfig}), which refuses to start when
+ * any other {@code RequestMappingHandlerMapping} is installed ({@link #checkInstalled}).
  *
  * <ul>
  *   <li>An {@code @Unreleased} route carries an {@link UnreleasedCondition}: it matches only when
  *       its flag is on for the caller. Otherwise the route is not there for this request, for
  *       matching and for Spring's 405, {@code OPTIONS} and {@code Allow} answers alike, so the
  *       request gets exactly what a route that does not exist gets.</li>
- *   <li>A released route: the match records its flag in {@link #ROUTE_FLAG}, for
- *       {@link FeatureGate} to decide. The method is the matched mapping's, so a {@code HEAD}
- *       served by a {@code GET} mapping is the {@code GET} route's flag.</li>
+ *   <li>Every match records its route's flag in {@link #ROUTE_FLAG} (and {@link #ROUTE_UNRELEASED}
+ *       for an unreleased route), for {@link FeatureGate} to decide. The method is the matched
+ *       mapping's; a {@code HEAD} served by a {@code GET} mapping, or by a mapping that takes any
+ *       method, is the {@code GET} route's flag.</li>
  * </ul>
- * The condition decides without subscribing: the caller is the one {@link CallerContextFilter}
- * recorded on the exchange, in the security chain, which has run before any mapping. The decision
- * is an in-memory lookup: nothing blocks the event loop.
+ * Every controller this mapping serves is gated the same way, libraries' own included (springdoc's
+ * {@code /v3/api-docs}): they get a flag name like any route and answer normally while no such flag
+ * exists. Actuator's endpoints have their own mapping and are never gated. The condition decides
+ * without subscribing: the caller is the one {@link CallerContextFilter} recorded on the exchange,
+ * in the security chain, which has run before any mapping. The decision is an in-memory lookup:
+ * nothing blocks the event loop.
  */
 @Slf4j
 public class FeatureGateMapping extends RequestMappingHandlerMapping {
 
-    /** Exchange attribute: the matched released route's flag, {@code route.<METHOD>.<pattern>}. */
+    /** Exchange attribute: the matched route's flag, {@code route.<METHOD>.<pattern>}. */
     public static final String ROUTE_FLAG = FeatureGateMapping.class.getName() + ".routeFlag";
+
+    /** Exchange attribute, {@code true} when the matched route is {@code @Unreleased}. */
+    public static final String ROUTE_UNRELEASED = FeatureGateMapping.class.getName() + ".routeUnreleased";
+
+    /** Actuator's mapping for its own controller endpoints, under the management path only. */
+    private static final String ACTUATOR_CONTROLLER_ENDPOINTS =
+            "org.springframework.boot.webflux.actuate.endpoint.web.ControllerEndpointHandlerMapping";
 
     private final Client flags;
 
     public FeatureGateMapping(Client flags) {
         this.flags = flags;
+    }
+
+    /**
+     * Refuses to start unless every {@code RequestMappingHandlerMapping} is this mapping: the routes
+     * of another one (from {@code @EnableWebFlux}, or a second mapping bean) would skip the gate, so
+     * unreleased routes would answer and switched-off ones stay on. Actuator's mapping for its
+     * controller endpoints is the one exception: it serves only actuator's own endpoints, which are
+     * never gated.
+     */
+    public static void checkInstalled(Map<String, ? extends RequestMappingHandlerMapping> mappings) {
+        List<String> others = mappings.entrySet().stream()
+                .filter(mapping -> !(mapping.getValue() instanceof FeatureGateMapping)
+                        && !ACTUATOR_CONTROLLER_ENDPOINTS.equals(mapping.getValue().getClass().getName()))
+                .map(Map.Entry::getKey)
+                .sorted()
+                .toList();
+        if (!others.isEmpty()) {
+            throw new IllegalStateException("The route gate (P41) needs every RequestMappingHandlerMapping to be its "
+                    + "FeatureGateMapping, which Spring Boot installs through WebFluxRegistrations; these are not: "
+                    + others + ". Their routes would skip the gate. Remove @EnableWebFlux or the extra mapping bean.");
+        }
     }
 
     @Override
@@ -67,12 +101,10 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
     @Override
     protected void handleMatch(RequestMappingInfo info, HandlerMethod handlerMethod, ServerWebExchange exchange) {
         super.handleMatch(info, handlerMethod, exchange);
-        if (unreleasedConditionOf(info) != null) {
-            return;
-        }
         String pattern = firstPattern(info.getPatternsCondition());
         if (pattern != null) {
             exchange.getAttributes().put(ROUTE_FLAG, RouteGateRule.routeFlag(matchedMethod(info, exchange), pattern));
+            exchange.getAttributes().put(ROUTE_UNRELEASED, unreleasedConditionOf(info) != null);
         }
     }
 
@@ -114,24 +146,29 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
     /** The matched mapping's method ({@code GET} for a {@code HEAD} it serves), else the request's. */
     private static String matchedMethod(RequestMappingInfo matched, ServerWebExchange exchange) {
         Set<RequestMethod> methods = matched.getMethodsCondition().getMethods();
-        return methods.size() == 1 ? methods.iterator().next().name() : requestMethod(exchange);
+        return methods.size() == 1 ? methods.iterator().next().name() : flagMethod(exchange);
     }
 
     private static List<String> declaredMethods(RequestMappingInfo info, ServerWebExchange exchange) {
         Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
-        return methods.isEmpty() ? List.of(requestMethod(exchange)) : methods.stream().map(Enum::name).toList();
+        return methods.isEmpty() ? List.of(flagMethod(exchange)) : methods.stream().map(Enum::name).toList();
     }
 
-    /** The request's method; for a CORS preflight, the method it asks about. */
-    private static String requestMethod(ServerWebExchange exchange) {
+    /**
+     * The flag's method for a mapping that names none: the request's ({@code GET} for a
+     * {@code HEAD}); for a CORS preflight, the method it asks about.
+     */
+    private static String flagMethod(ServerWebExchange exchange) {
         String asked = exchange.getRequest().getHeaders().getFirst(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD);
-        return CorsUtils.isPreFlightRequest(exchange.getRequest()) && asked != null
+        String method = CorsUtils.isPreFlightRequest(exchange.getRequest()) && asked != null
                 ? asked : exchange.getRequest().getMethod().name();
+        return RequestMethod.HEAD.name().equals(method) ? RequestMethod.GET.name() : method;
     }
 
     /**
      * Matches an {@code @Unreleased} route only when its flag is on for the caller, decided by
-     * {@link RouteGateRule}. A route without a pattern never matches (fail-closed).
+     * {@link RouteGateRule}. A route without a pattern never matches (fail-closed). Equal when its
+     * route's mapping is, so Spring still refuses two identical mappings at startup.
      */
     static final class UnreleasedCondition implements RequestCondition<UnreleasedCondition> {
 
@@ -177,6 +214,16 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                 log.debug("Unreleased route hidden: flag={}", flag);
             }
             return false;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof UnreleasedCondition that && route.equals(that.route);
+        }
+
+        @Override
+        public int hashCode() {
+            return route.hashCode();
         }
 
         @Override

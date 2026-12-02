@@ -2,6 +2,8 @@ package {{root}}.core.flags;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -94,6 +96,15 @@ public class FeatureFlagsConfig {
     @Bean
     public UnreleasedApiDocs unreleasedApiDocs() {
         return new UnreleasedApiDocs();
+    }
+
+    /**
+     * Refuses to start when a controller mapping other than {@link FeatureGateMapping} is installed
+     * (from {@code @EnableWebMvc}, or a second mapping bean): its routes would skip the gate.
+     */
+    @Bean
+    public SmartInitializingSingleton featureGateInstallCheck(ListableBeanFactory beans) {
+        return () -> FeatureGateMapping.checkInstalled(beans.getBeansOfType(RequestMappingHandlerMapping.class));
     }
 
     @Bean

@@ -298,6 +298,7 @@ src/main/java/{{rootPath}}/core/flags/Ff4jFlagProvider.java
 src/main/java/{{rootPath}}/core/flags/FeatureSwitches.java
 src/main/java/{{rootPath}}/core/flags/RouteDecision.java
 src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
+src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
 src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
@@ -343,9 +344,9 @@ src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
-src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -379,8 +380,8 @@ src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
-src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java

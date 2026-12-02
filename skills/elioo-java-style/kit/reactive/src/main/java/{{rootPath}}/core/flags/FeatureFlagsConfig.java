@@ -2,12 +2,16 @@ package {{root}}.core.flags;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webflux.autoconfigure.WebFluxRegistrations;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 
 import {{root}}.core.security.SecurityErrorWriter;
@@ -88,10 +92,26 @@ public class FeatureFlagsConfig {
         };
     }
 
-    /** Keeps unreleased APIs out of the open API docs, always. */
+    /**
+     * Keeps unreleased APIs out of the open API docs, always: {@code @Unreleased} controller
+     * methods, and the unreleased functional routes, read from the router functions each time the
+     * document is built.
+     */
     @Bean
-    public UnreleasedApiDocs unreleasedApiDocs(FeatureGate featureGate) {
-        return new UnreleasedApiDocs(featureGate);
+    public UnreleasedApiDocs unreleasedApiDocs(ObjectProvider<RouterFunctionMapping> routerFunctionMappings) {
+        return new UnreleasedApiDocs(() -> {
+            FeatureGate.FunctionalRoutes routes = FeatureGate.FunctionalRoutes.of(routerFunctionMappings.orderedStream());
+            return routes::isUnreleasedDocPath;
+        });
+    }
+
+    /**
+     * Refuses to start when a controller mapping other than {@link FeatureGateMapping} is installed
+     * (from {@code @EnableWebFlux}, or a second mapping bean): its routes would skip the gate.
+     */
+    @Bean
+    public SmartInitializingSingleton featureGateInstallCheck(ListableBeanFactory beans) {
+        return () -> FeatureGateMapping.checkInstalled(beans.getBeansOfType(RequestMappingHandlerMapping.class));
     }
 
     @Bean

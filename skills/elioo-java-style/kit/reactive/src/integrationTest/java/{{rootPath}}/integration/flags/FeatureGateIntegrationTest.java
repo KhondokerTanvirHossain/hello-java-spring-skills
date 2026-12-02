@@ -31,6 +31,8 @@ import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.function.server.RouterFunction;
@@ -44,6 +46,7 @@ import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.security.TestJwts;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -65,11 +68,18 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String UNRELEASED = BASE + "/unreleased";
     private static final String UNRELEASED_ITEM = BASE + "/items/{id}";
     private static final String MIXED = BASE + "/mixed";
+    private static final String ANY_METHOD = BASE + "/any";
+    private static final String RELEASED_BODY = BASE + "/released-body";
     private static final String DOCTOR_ROUTE = "/api/v1/test/kit-b/flags/doctor";
     private static final String MISSING = BASE + "/missing";
     private static final String FN_RELEASED = BASE + "/fn/released";
     private static final String FN_UNRELEASED = BASE + "/fn/unreleased";
     private static final String FN_GROUP = BASE + "/fn/group";
+    private static final String FN_REGEX = BASE + "/fn/regex/{id:[0-9]{2,4}}";
+    /** The regex route as a hand-written {@code @RouterOperation} names it: no regex, a trailing slash. */
+    private static final String FN_REGEX_DOC = BASE + "/fn/regex/{id}/";
+    private static final String PUBLIC_FN_UNRELEASED = "/api/v1/test/public/flags/fn-unreleased";
+    private static final String PUBLIC_MISSING = "/api/v1/test/public/flags/missing";
     /** Headers that differ between any two responses: never compared. */
     private static final List<String> PER_RESPONSE_HEADERS = List.of(HeaderNames.TRACE_ID, HttpHeaders.DATE,
             HttpHeaders.CONTENT_LENGTH);
@@ -81,9 +91,18 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     @Value("${spring.application.name}")
     private String appName;
 
+    /** A body only the unreleased POST takes: its schema must not reach the API docs. */
+    record UnreleasedBody(String codeName) {
+    }
+
+    /** A body a released route takes: its schema stays in the API docs. */
+    record ReleasedBody(String name) {
+    }
+
     /**
      * Test-only routes: released, unreleased, unreleased with a path variable, a path with a released
-     * GET and an unreleased POST, and one for the kit-b role.
+     * GET and an unreleased POST (with its own body and tag), a route for any method, a released POST
+     * with a body, and one for the kit-b role.
      */
     @RestController
     static class Routes {
@@ -111,9 +130,20 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         }
 
         @Unreleased
+        @Tag(name = "unreleased-only", description = "Only unreleased operations")
         @PostMapping(MIXED)
-        String mixedPost() {
+        String mixedPost(@RequestBody(required = false) UnreleasedBody body) {
             return "mixed-post";
+        }
+
+        @RequestMapping(ANY_METHOD)
+        String anyMethod() {
+            return "any";
+        }
+
+        @PostMapping(RELEASED_BODY)
+        String releasedBody(@RequestBody ReleasedBody body) {
+            return body.name();
         }
 
         @GetMapping(DOCTOR_ROUTE)
@@ -135,7 +165,8 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
             @RouterOperation(path = FN_UNRELEASED, method = RequestMethod.GET,
                 operation = @Operation(operationId = "fnUnreleased")),
             @RouterOperation(path = FN_GROUP + "/one", method = RequestMethod.GET,
-                operation = @Operation(operationId = "fnGroupOne"))
+                operation = @Operation(operationId = "fnGroupOne")),
+            @RouterOperation(path = FN_REGEX_DOC, method = RequestMethod.GET, operation = @Operation(operationId = "fnRegex"))
         })
         RouterFunction<ServerResponse> gatedFunctionalRoutes() {
             return route()
@@ -143,6 +174,10 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                     .GET(FN_UNRELEASED, request -> ServerResponse.ok().bodyValue("fn-unreleased"))
                     .withAttribute(Unreleased.class.getName(), true)
                     .path(FN_GROUP, group -> group.GET("/one", request -> ServerResponse.ok().bodyValue("fn-one")))
+                    .withAttribute(Unreleased.class.getName(), true)
+                    .GET(FN_REGEX, request -> ServerResponse.ok().bodyValue("fn-regex"))
+                    .withAttribute(Unreleased.class.getName(), true)
+                    .GET(PUBLIC_FN_UNRELEASED, request -> ServerResponse.ok().bodyValue("public-fn"))
                     .withAttribute(Unreleased.class.getName(), true)
                     .build();
         }
@@ -367,7 +402,33 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(paths.has(FN_RELEASED)).as("a released functional route").isTrue();
         assertThat(paths.has(FN_UNRELEASED)).as("an unreleased functional route").isFalse();
         assertThat(paths.has(FN_GROUP + "/one")).as("a route of an unreleased functional group").isFalse();
-        assertThat(body).doesNotContain("x-elioo");
+        assertThat(paths.has(FN_REGEX_DOC)).as("an unreleased functional route documented without its regex").isFalse();
+        assertThat(paths.has(RELEASED_BODY)).as("a released route with a body").isTrue();
+        JsonNode schemas = JSON.readTree(body).path("components").path("schemas");
+        assertThat(schemas.has("ReleasedBody")).as("a released operation's schema").isTrue();
+        assertThat(schemas.has("UnreleasedBody")).as("a schema only an unreleased operation used").isFalse();
+        assertThat(body).doesNotContain("x-elioo").doesNotContain("unreleased-only").doesNotContain("codeName");
+    }
+
+    @Test
+    @DisplayName("an @Unreleased route whose flag whitelists u1: on for u1, like a missing route for u2")
+    void unreleasedWhitelistTargetsCaller() {
+        flags(new Feature(flagOf(UNRELEASED), true, null, null, null, new WhiteListStrategy("u1")));
+
+        assertThat(get(UNRELEASED, patient("u1")).getResponseBody()).isEqualTo("unreleased");
+        assertSameAnswer(get(UNRELEASED, patient("u2")), get(MISSING, patient("u2")), UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("HEAD on a route that takes any method follows its GET flag too")
+    void headOnAnyMethodRouteFollowsGetFlag() {
+        assertThat(send(HttpMethod.HEAD, ANY_METHOD, patient("u1"), null).getStatus().value()).isEqualTo(200);
+
+        flags(new Feature(flagOf(ANY_METHOD), false));
+
+        assertThat(send(HttpMethod.HEAD, ANY_METHOD, patient("u1"), null).getStatus().value()).isEqualTo(503);
+        assertThat(get(ANY_METHOD, patient("u1")).getStatus().value()).isEqualTo(503);
+        assertThat(send(HttpMethod.POST, ANY_METHOD, patient("u1"), null).getResponseBody()).isEqualTo("any");
     }
 
     @Test
@@ -435,7 +496,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("functional routes are gated: the Unreleased route attribute, on a route or a nested group, a switched-off route, and HEAD")
+    @DisplayName("functional routes are gated: the Unreleased route attribute, on a route or a nested group, and a switched-off route")
     void functionalRouteIsGated() {
         assertThat(get(FN_RELEASED, patient("u1")).getResponseBody()).isEqualTo("fn-released");
         EntityExchangeResult<String> missing = get(MISSING, patient("u1"));
@@ -451,6 +512,23 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(switchedOff.getResponseBody()).doesNotContain("route.");
         assertThat(get(FN_UNRELEASED, patient("u1")).getResponseBody()).isEqualTo("fn-unreleased");
         assertThat(get(FN_GROUP + "/one", patient("u1")).getResponseBody()).isEqualTo("fn-one");
+    }
+
+    @Test
+    @DisplayName("a CORS preflight to an unreleased functional route answers like one to a route that does not exist")
+    void preflightToUnreleasedFunctionalRouteLikeMissing() {
+        assertSameAnswer(preflight(PUBLIC_FN_UNRELEASED), preflight(PUBLIC_MISSING), PUBLIC_FN_UNRELEASED);
+        assertSameAnswer(get(FN_REGEX.replace("{id:[0-9]{2,4}}", "123"), patient("u1")), get(MISSING, patient("u1")),
+                BASE + "/fn/regex/123");
+    }
+
+    private EntityExchangeResult<String> preflight(String uri) {
+        return webTestClient.options().uri(uri)
+                .header(HttpHeaders.ORIGIN, "https://app.example.org")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .exchange()
+                .expectBody(String.class)
+                .returnResult();
     }
 
     /** A request's WARN and ERROR lines as level, logger and message, its own path written as {@code <path>}. */

@@ -2,6 +2,7 @@ package {{root}}.core.flags;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -16,6 +17,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.condition.CompositeRequestCondition;
 import org.springframework.web.servlet.mvc.condition.PathPatternsRequestCondition;
 import org.springframework.web.servlet.mvc.condition.RequestCondition;
+import org.springframework.web.servlet.mvc.condition.RequestConditionHolder;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
@@ -26,31 +28,74 @@ import dev.openfeature.sdk.Client;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The controllers' handler mapping, with the route gate's two hooks (P41, spec §4). Supplied to
- * Spring MVC through {@code WebMvcRegistrations} ({@link FeatureFlagsConfig}).
+ * The controllers' handler mapping, with the route gate's hooks (P41, spec §4). Supplied to Spring
+ * MVC through {@code WebMvcRegistrations} ({@link FeatureFlagsConfig}), which refuses to start when
+ * any other {@code RequestMappingHandlerMapping} is installed ({@link #checkInstalled}).
  *
  * <ul>
  *   <li>An {@code @Unreleased} route carries an {@link UnreleasedCondition}: it matches only when
  *       its flag is on for the caller. Otherwise the route is not there for this request, for
  *       matching and for Spring's 405, {@code OPTIONS} and {@code Allow} answers alike, so the
  *       request gets exactly what a route that does not exist gets.</li>
- *   <li>A released route: the match records its flag in {@link #ROUTE_FLAG}, for
- *       {@link FeatureGateInterceptor} to decide. The method is the matched mapping's, so a
- *       {@code HEAD} served by a {@code GET} mapping is the {@code GET} route's flag.</li>
+ *   <li>Every match records its route's flag in {@link #ROUTE_FLAG} (and {@link #ROUTE_UNRELEASED}
+ *       for an unreleased route), for {@link FeatureGateInterceptor} to decide. The method is the
+ *       matched mapping's; a {@code HEAD} served by a {@code GET} mapping, or by a mapping that
+ *       takes any method, is the {@code GET} route's flag.</li>
  * </ul>
- * Only this mapping's routes are gated: actuator's and Spring's own handlers never carry a flag.
- * The security chain has run before any of this: mapping happens in the {@code DispatcherServlet}.
+ * Every controller this mapping serves is gated the same way, Spring's and libraries' own included
+ * (Boot's error controller, springdoc's {@code /v3/api-docs}): they get a flag name like any route
+ * and answer normally while no such flag exists. Actuator's endpoints have their own mapping and
+ * are never gated. The gate names flags by path pattern, so this mapping refuses to start with Ant
+ * path matching. The security chain has run before any of this: mapping happens in the
+ * {@code DispatcherServlet}.
  */
 @Slf4j
 public class FeatureGateMapping extends RequestMappingHandlerMapping {
 
-    /** Request attribute: the matched released route's flag, {@code route.<METHOD>.<pattern>}. */
+    /** Request attribute: the matched route's flag, {@code route.<METHOD>.<pattern>}. */
     public static final String ROUTE_FLAG = FeatureGateMapping.class.getName() + ".routeFlag";
+
+    /** Request attribute, {@code true} when the matched route is {@code @Unreleased}. */
+    public static final String ROUTE_UNRELEASED = FeatureGateMapping.class.getName() + ".routeUnreleased";
+
+    /** Actuator's mapping for its own controller endpoints, under the management path only. */
+    private static final String ACTUATOR_CONTROLLER_ENDPOINTS =
+            "org.springframework.boot.webmvc.actuate.endpoint.web.ControllerEndpointHandlerMapping";
 
     private final Client flags;
 
     public FeatureGateMapping(Client flags) {
         this.flags = flags;
+    }
+
+    /**
+     * Refuses to start unless every {@code RequestMappingHandlerMapping} is this mapping: the routes
+     * of another one (from {@code @EnableWebMvc}, or a second mapping bean) would skip the gate, so
+     * unreleased routes would answer and switched-off ones stay on. Actuator's mapping for its
+     * controller endpoints is the one exception: it serves only actuator's own endpoints, which are
+     * never gated.
+     */
+    public static void checkInstalled(Map<String, ? extends RequestMappingHandlerMapping> mappings) {
+        List<String> others = mappings.entrySet().stream()
+                .filter(mapping -> !(mapping.getValue() instanceof FeatureGateMapping)
+                        && !ACTUATOR_CONTROLLER_ENDPOINTS.equals(mapping.getValue().getClass().getName()))
+                .map(Map.Entry::getKey)
+                .sorted()
+                .toList();
+        if (!others.isEmpty()) {
+            throw new IllegalStateException("The route gate (P41) needs every RequestMappingHandlerMapping to be its "
+                    + "FeatureGateMapping, which Spring Boot installs through WebMvcRegistrations; these are not: "
+                    + others + ". Their routes would skip the gate. Remove @EnableWebMvc or the extra mapping bean.");
+        }
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        if (getPatternParser() == null) {
+            throw new IllegalStateException("The route gate (P41) names a route's flag by its path pattern: set "
+                    + "spring.mvc.pathmatch.matching-strategy=path-pattern-parser (the default), not ant-path-matcher");
+        }
+        super.afterPropertiesSet();
     }
 
     @Override
@@ -68,12 +113,10 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
     @Override
     protected void handleMatch(RequestMappingInfo info, String lookupPath, HttpServletRequest request) {
         super.handleMatch(info, lookupPath, request);
-        if (unreleasedConditionOf(info) != null) {
-            return;
-        }
-        String pattern = firstPattern(info);
+        String pattern = firstPattern(info.getPathPatternsCondition());
         if (pattern != null) {
             request.setAttribute(ROUTE_FLAG, RouteGateRule.routeFlag(matchedMethod(info, request), pattern));
+            request.setAttribute(ROUTE_UNRELEASED, unreleasedConditionOf(info) != null);
         }
     }
 
@@ -92,6 +135,9 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
 
     private static UnreleasedCondition unreleasedConditionOf(RequestMappingInfo info) {
         RequestCondition<?> condition = info.getCustomCondition();
+        while (condition instanceof RequestConditionHolder holder) {
+            condition = holder.getCondition();
+        }
         if (condition instanceof UnreleasedCondition unreleased) {
             return unreleased;
         }
@@ -103,33 +149,37 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
         return null;
     }
 
-    /** The best of the matched patterns; null when the mapping has none. */
-    private static String firstPattern(RequestMappingInfo matched) {
-        PathPatternsRequestCondition patterns = matched.getPathPatternsCondition();
+    /** The best of the patterns; null when there is none. */
+    private static String firstPattern(PathPatternsRequestCondition patterns) {
         return patterns == null || patterns.isEmptyPathMapping() ? null : patterns.getFirstPattern().getPatternString();
     }
 
     /** The matched mapping's method ({@code GET} for a {@code HEAD} it serves), else the request's. */
     private static String matchedMethod(RequestMappingInfo matched, HttpServletRequest request) {
         Set<RequestMethod> methods = matched.getMethodsCondition().getMethods();
-        return methods.size() == 1 ? methods.iterator().next().name() : requestMethod(request);
+        return methods.size() == 1 ? methods.iterator().next().name() : flagMethod(request);
     }
 
     private static List<String> declaredMethods(RequestMappingInfo info, HttpServletRequest request) {
         Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
-        return methods.isEmpty() ? List.of(requestMethod(request)) : methods.stream().map(Enum::name).toList();
+        return methods.isEmpty() ? List.of(flagMethod(request)) : methods.stream().map(Enum::name).toList();
     }
 
-    /** The request's method; for a CORS preflight, the method it asks about. */
-    private static String requestMethod(HttpServletRequest request) {
+    /**
+     * The flag's method for a mapping that names none: the request's ({@code GET} for a
+     * {@code HEAD}); for a CORS preflight, the method it asks about.
+     */
+    private static String flagMethod(HttpServletRequest request) {
         String asked = request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD);
-        return CorsUtils.isPreFlightRequest(request) && asked != null ? asked : request.getMethod();
+        String method = CorsUtils.isPreFlightRequest(request) && asked != null ? asked : request.getMethod();
+        return RequestMethod.HEAD.name().equals(method) ? RequestMethod.GET.name() : method;
     }
 
     /**
      * Matches an {@code @Unreleased} route only when its flag is on for the caller, decided by
      * {@link RouteGateRule}: an in-memory lookup, with the caller from the security context. A
-     * route without a pattern never matches (fail-closed).
+     * route without a pattern never matches (fail-closed). Equal when its route's mapping is, so
+     * Spring still refuses two identical mappings at startup.
      */
     static final class UnreleasedCondition implements RequestCondition<UnreleasedCondition> {
 
@@ -163,11 +213,10 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
         /** Whether the route's flag is on for the caller, for any of {@code methods}. */
         boolean releasedFor(HttpServletRequest request, List<String> methods) {
             PathPatternsRequestCondition patterns = route.getPathPatternsCondition();
-            PathPatternsRequestCondition matched = patterns == null ? null : patterns.getMatchingCondition(request);
-            if (matched == null || matched.isEmptyPathMapping()) {
+            String pattern = firstPattern(patterns == null ? null : patterns.getMatchingCondition(request));
+            if (pattern == null) {
                 return false;
             }
-            String pattern = matched.getFirstPattern().getPatternString();
             Caller caller = CallerArgumentResolver.currentOrNull();
             for (String method : methods) {
                 String flag = RouteGateRule.routeFlag(method, pattern);
@@ -177,6 +226,16 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                 log.debug("Unreleased route hidden: flag={}", flag);
             }
             return false;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof UnreleasedCondition that && route.equals(that.route);
+        }
+
+        @Override
+        public int hashCode() {
+            return route.hashCode();
         }
 
         @Override
