@@ -786,4 +786,51 @@ Lean: accept.
 Guide section: 2, 4, 5, 8, 15
 Spec: `docs/superpowers/specs/2026-12-02-feature-flags-client-design.md`
 
-## Next id: P42
+## P42 The gateway starts every trace; userId travels as baggage
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: §7 today: `traceId` (W3C, Micrometer Tracing) and `Trace-Id` (`IWebFilter`) are two
+different values, so a client's `Trace-Id` does not open the trace; `userId` comes from the token
+each service receives, so after the first service-to-service hop the user is lost from the logs; a
+client outside can send `traceparent` and `baggage` and join or pollute traces.
+Today: each service starts or continues a trace on its own; `userId` reaches only the first
+service's log lines.
+Change: built with the gateway. The gateway is the trust boundary: it drops incoming
+`traceparent`, `tracestate` and `baggage` from outside and starts a fresh trace (a client's own id
+is kept as `client-request-id`); it sets `trace-id` to the W3C `traceId`, so `Trace-Id` and
+`traceId` are one value everywhere; after introspection it puts `userId=<sub>` in W3C baggage and
+is the only one that sets it; sampling is decided at the gateway and services follow the parent.
+In every service `userId` is a baggage remote and correlation field, so it reaches the MDC and
+every outbound call; it is for logging only, never authorization: the token stays the truth, and
+a mismatch logs a WARN. Tests: the gateway drops outside headers and forwards its own; an outbound
+call carries `traceparent` and the baggage; log lines on other threads carry the same `traceId`
+and `userId`.
+Cost: one baggage field per service and a kit test; traces never join a client's own trace.
+Lean: accept.
+Guide section: 7
+
+## P43 OpenTelemetry (OTLP) to a Collector instead of Zipkin
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: today traces go from every service straight to Zipkin (`spring-boot-starter-zipkin`),
+logs to a file volume, and metrics are not exported; changing a backend means changing every
+service; head sampling loses most errors; personal data cannot be dropped in one place.
+Today: Micrometer Tracing on Brave, Zipkin reporter per service; JSON logs to a file volume.
+Change: built with the gateway. Services keep Micrometer as their API; the bridge underneath
+becomes OpenTelemetry: traces and metrics are pushed over OTLP to an OpenTelemetry Collector by a
+batching, asynchronous exporter that never blocks a request; logs are JSON on stdout, read by the
+Collector on the node. Propagation stays W3C, so services can move one at a time. The Collector
+(not the services) adds Kubernetes attributes, redacts sensitive attributes, tail-samples (every
+error and slow trace, a share of the rest) and exports to whatever backends run (Zipkin, Graylog
+and Prometheus at first). Locally `--up` runs a Collector and one all-in-one development image.
+Cost: one more component to run (the Collector) and its config under review; OTel's Java logging
+and Boot integration are newer than Brave and Zipkin, so versions are pinned and tests prove
+behaviour, not config.
+Lean: accept.
+Guide section: 2, 7, 12
+
+## Next id: P44
