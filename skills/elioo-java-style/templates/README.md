@@ -76,6 +76,8 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
 ## Files
 
 `<stack>` is `reactive` or `servlet`; a row with one stack exists on that stack only.
+No template for feature flags: an `@Unreleased` endpoint or a switch bean follows guide §15, and
+`tests/sample/fixtures/<stack>/` shows both.
 
 | Folder | Template | Becomes | Guide |
 |---|---|---|---|

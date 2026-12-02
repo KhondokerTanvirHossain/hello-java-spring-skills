@@ -46,6 +46,7 @@ public enum ErrorCode {
     VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
     AUTH_FORBIDDEN(403, "Access denied"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+    FEATURE_DISABLED(503, "Temporarily unavailable"),
     DATABASE_ERROR(500, "Database operation failed"),
     INTERNAL_ERROR(500, "Unexpected error");
 
@@ -58,6 +59,10 @@ public enum ErrorCode {
 
 In a multi-module repo `ErrorCode` is an interface in `core-commons` and each service has its
 own enum (§3).
+
+`FEATURE_DISABLED` is the kit's: the route gate answers it for a released route whose flag is
+off (§15). A route that is not released yet answers the no-route `HTTP_404` instead, never a code
+of its own.
 
 ### Handle
 
@@ -147,7 +152,8 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
 `GlobalExceptionHandler` maps `AppException`, `WebExchangeBindException` (Bean
 Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
 `ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
-a 500), and a last-resort `Exception` → `INTERNAL_ERROR`.
+a 500, and so are Spring's own headers for it, `Allow` on a 405 and `Accept` on a 415, as on the
+servlet stack), and a last-resort `Exception` → `INTERNAL_ERROR`.
 
 ```java
 @ExceptionHandler(AppException.class)

@@ -82,7 +82,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 11. Tests
 ## 12. Build and ship
 ## 13. Adding a slice
-## 14. Decisions'
+## 14. Decisions
+## 15. Feature flags'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -100,6 +101,7 @@ guide_phrases() {
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
+    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.|never authorization' ;;
   esac
 }
 
@@ -131,10 +133,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 15, in order:"
+    fail guide "level-2 headings differ from the required 16 (§0–§15), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
-  for n in $(seq 1 13); do
+  # §0 and §14 (how to use, decisions) carry no rules of their own.
+  for n in $(seq 1 13) 15; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -529,7 +532,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]'; do
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

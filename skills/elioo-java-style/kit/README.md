@@ -28,12 +28,13 @@ file is in one folder only.
 | `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
 | `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
 | `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
-| `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9 |
+| `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9, §15 |
+| `common/src/main/java/{{rootPath}}/core/flags/*`, `reactive/src/main/java/{{rootPath}}/core/flags/*`, `servlet/src/main/java/{{rootPath}}/core/flags/*` | the service's `core/flags/` (part of `core/**` above): the local ff4j snapshot (`FlagEngine`) and its refresher, the OpenFeature provider, the route gate (`FeatureGateMapping`, plus `FeatureGate` on reactive or `FeatureGateInterceptor` on servlet), `@Unreleased`, `FeatureSwitches`, `FlagsProperties` (`elioo.flags.*`) | §15 |
 | `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
-| `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` and the stack's flag refresher test (WireMock) | §11 |
-| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
+| `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` and the stack's flag refresher test (WireMock) | §11, §15 |
+| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
@@ -79,4 +80,4 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   violation fixture in `tests/sample/violations/` that must fail the build.
 - New since the team review: `core/security` (D4), `core/logging` (D17, D18), `Ids` (D10),
   `AuditingConfig` (D11), `ClockConfig` (D2), `docker-compose.yml` (D4, D13); `HooksConfig` is
-  gone (D18).
+  gone (D18). Since P41: `core/flags` (feature flags, §15).

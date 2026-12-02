@@ -29,7 +29,7 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── util/                        PiiMasker, Ids
 │   │   ├── util/exception/              AppException, ErrorCodes
 │   │   ├── event/                       in-process ApplicationEvents
-│   │   └── featureflag/                 a small slice of its own
+│   │   └── flags/                       the route gate, FeatureSwitches, @Unreleased (§15)
 │   ├── patient/                         another slice
 │   ├── devicesync/adapter/out/api/      an outbound HTTP adapter
 │   └── vitalsign/                       the example slice
@@ -88,7 +88,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 | `core/util/exception/AppException.java` | The one exception type the code throws (§8) | Other exception types for business errors |
 | `core/util/exception/ErrorCodes.java` | `ErrorCodes.of(e)`: what a pass-through log line may say about a failure (§7) | |
 | `core/event/` | In-process Spring `ApplicationEvent`s consumed inside this service | Contracts with other services; outbound events go through a messaging slice |
-| `core/featureflag/` | A small hexagonal slice: `port/in` strategy, `port/out` client port, `adapter/out/api` to the flag service | A slice reading the flag service directly |
+| `core/flags/` | Feature flags (§15): the local ff4j snapshot and its refresher, the OpenFeature provider, the route gate, `@Unreleased`, `FeatureSwitches` | A slice reading the flag server, or a flag type in `domain` or `application` |
 
 ### A slice
 
@@ -114,6 +114,7 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
+| `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations: the `@Primary` bean from `FeatureSwitches.choose(…)` (§15) | The one slice class that imports `core.flags`; no other wiring of the slice's own |
 
 A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
 

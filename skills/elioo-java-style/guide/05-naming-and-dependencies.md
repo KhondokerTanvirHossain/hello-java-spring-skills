@@ -17,7 +17,7 @@ The suffix of a class decides its package; the package says what it is.
 | `*EntityMapper` | `adapter/out/persistence/mapper` | MapStruct interface: domain → entity, and entity → domain through `restore(…)` (§9) |
 | `*ResponseMapper` | `application/mapper` | MapStruct interface: domain → response DTO (§9) |
 | no suffix | `domain` | The framework-free model: `VitalSign`, not `VitalSignDomain` |
-| `*Config` / `*Util` | `core/config` / `core/util` | Spring configuration / static helpers |
+| `*Config` / `*Util` | `core/config` / `core/util` | Spring configuration / static helpers; a slice's switch beans only in `<slice>/config/*SwitchConfig` (§15) |
 
 Method names on a use case say who acts on what: `recordOwn`, `listOwn`, `findForDoctor`.
 Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_SHAPE_INVALID`).
