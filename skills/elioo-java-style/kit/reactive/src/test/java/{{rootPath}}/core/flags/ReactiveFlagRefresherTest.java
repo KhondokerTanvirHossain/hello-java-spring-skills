@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import {{root}}.core.config.ClockConfig;
+import {{root}}.core.security.SecurityErrorWriter;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
@@ -41,6 +42,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The reactive refresher (P41, spec §5.1–§5.2) against WireMock serving ff4j-webapi 3.0.0's own
@@ -65,6 +67,9 @@ class ReactiveFlagRefresherTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
+            // The route gate in FeatureFlagsConfig answers a switched-off route through it.
+            .withBean(SecurityErrorWriter.class,
+                    () -> new SecurityErrorWriter(Clock.systemUTC(), JsonMapper.builder().build(), "https://example.org/errors/"))
             .withPropertyValues(
                     "spring.application.name=" + SERVICE,
                     "elioo.flags.refresh-interval=1h",

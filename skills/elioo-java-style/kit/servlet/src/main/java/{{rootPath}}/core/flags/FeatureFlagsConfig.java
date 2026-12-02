@@ -5,11 +5,15 @@ import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcRegistrations;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+import {{root}}.core.security.SecurityErrorWriter;
 
 import dev.openfeature.sdk.Client;
 import dev.openfeature.sdk.OpenFeatureAPI;
@@ -17,7 +21,8 @@ import dev.openfeature.sdk.OpenFeatureAPI;
 /**
  * Feature flags, wired (P41, spec §5.1): the service's local ff4j ({@link FlagEngine}), the
  * OpenFeature provider over it, the OpenFeature {@link Client}, {@link FeatureSwitches} and the
- * route gate ({@link FeatureGateInterceptor}, on every controller route).
+ * route gate on every controller route: {@link FeatureGateMapping} (an unreleased route is not
+ * matched) and {@link FeatureGateInterceptor} (a switched-off route is 503).
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ServletFlagRefresher} fetches the service's flags
@@ -71,12 +76,26 @@ public class FeatureFlagsConfig {
         return new FeatureSwitches(flagsClient, service);
     }
 
+    /**
+     * The controllers' handler mapping, with the route gate's hooks: an {@code @Unreleased} route
+     * that is not on for the caller is not matched at all.
+     */
     @Bean
-    public FeatureGateInterceptor featureGateInterceptor(Client flagsClient) {
-        return new FeatureGateInterceptor(flagsClient);
+    public WebMvcRegistrations featureGateRegistrations(Client flagsClient) {
+        return new WebMvcRegistrations() {
+            @Override
+            public RequestMappingHandlerMapping getRequestMappingHandlerMapping() {
+                return new FeatureGateMapping(flagsClient);
+            }
+        };
     }
 
-    /** Puts the route gate on every controller route, after handler mapping. */
+    @Bean
+    public FeatureGateInterceptor featureGateInterceptor(Client flagsClient, SecurityErrorWriter securityErrorWriter) {
+        return new FeatureGateInterceptor(flagsClient, securityErrorWriter);
+    }
+
+    /** Puts the switch on every matched controller route, after handler mapping. */
     @Bean
     public WebMvcConfigurer featureGateConfigurer(FeatureGateInterceptor featureGateInterceptor) {
         return new WebMvcConfigurer() {

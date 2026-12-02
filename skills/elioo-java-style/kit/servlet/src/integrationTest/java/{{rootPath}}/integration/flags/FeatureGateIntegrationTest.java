@@ -7,8 +7,10 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.ff4j.core.Feature;
 import org.ff4j.strategy.WhiteListStrategy;
@@ -19,9 +21,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.client.EntityExchangeResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import {{root}}.core.filters.HeaderNames;
@@ -36,10 +40,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The route gate (P41, spec §4), servlet stack: default on; a released route whose flag is off is
- * 503 {@code FEATURE_DISABLED}; an {@code @Unreleased} route answers exactly like a route that does
- * not exist until its flag is on; the gate runs after security and a flag never widens access.
- * Flags are set per test by replacing the context's {@link FlagEngine} snapshot. The reactive
- * stack's test of the same name asks the same questions and expects the same answers.
+ * 503 {@code FEATURE_DISABLED}; an {@code @Unreleased} route is answered exactly like a route that
+ * does not exist (any method, {@code OPTIONS}, the {@code Allow} header, the logs) until its flag
+ * is on; {@code HEAD} follows the {@code GET} route's flag; the gate runs after security and a flag
+ * never widens access. Flags are set per test by replacing the context's {@link FlagEngine}
+ * snapshot. The reactive stack's test of the same name asks the same questions and expects the
+ * same answers.
  */
 @DisplayName("Route gate")
 @Import(FeatureGateIntegrationTest.Routes.class)
@@ -49,6 +55,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String RELEASED = BASE + "/released";
     private static final String UNRELEASED = BASE + "/unreleased";
     private static final String UNRELEASED_ITEM = BASE + "/items/{id}";
+    private static final String MIXED = BASE + "/mixed";
     private static final String DOCTOR_ROUTE = "/api/v1/test/kit-b/flags/doctor";
     private static final String MISSING = BASE + "/missing";
     /** Headers that differ between any two responses: never compared. */
@@ -62,7 +69,10 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     @Value("${spring.application.name}")
     private String appName;
 
-    /** Test-only routes: released, unreleased, unreleased with a path variable, and one for the kit-b role. */
+    /**
+     * Test-only routes: released, unreleased, unreleased with a path variable, a path with a released
+     * GET and an unreleased POST, and one for the kit-b role.
+     */
     @RestController
     static class Routes {
 
@@ -81,6 +91,17 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(UNRELEASED_ITEM)
         String unreleasedItem(@PathVariable String id) {
             return id;
+        }
+
+        @GetMapping(MIXED)
+        String mixedGet() {
+            return "mixed";
+        }
+
+        @Unreleased
+        @PostMapping(MIXED)
+        String mixedPost() {
+            return "mixed-post";
         }
 
         @GetMapping(DOCTOR_ROUTE)
@@ -104,8 +125,8 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         return "route.GET." + pattern;
     }
 
-    private EntityExchangeResult<String> get(String uri, String token, String traceId) {
-        return restTestClient.get().uri(uri)
+    private EntityExchangeResult<String> send(HttpMethod method, String uri, String token, String traceId) {
+        return restTestClient.method(method).uri(uri)
                 .headers(headers -> {
                     if (token != null) {
                         headers.setBearerAuth(token);
@@ -117,6 +138,10 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectBody(String.class)
                 .returnResult();
+    }
+
+    private EntityExchangeResult<String> get(String uri, String token) {
+        return send(HttpMethod.GET, uri, token, null);
     }
 
     private static String patient(String subject) {
@@ -135,47 +160,72 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         return headers;
     }
 
+    private static Set<String> allowOf(EntityExchangeResult<String> result) {
+        return result.getResponseHeaders().getOrEmpty(HttpHeaders.ALLOW).stream()
+                .flatMap(value -> Arrays.stream(value.split(",")))
+                .map(String::strip)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * The gated answer is the reference answer: status, headers and envelope, all but the path in
+     * {@code instance} and the per-response headers.
+     */
+    private static void assertSameAnswer(EntityExchangeResult<String> gatedResult,
+                                         EntityExchangeResult<String> referenceResult, String gatedPath) {
+        assertThat(gatedResult.getStatus()).isEqualTo(referenceResult.getStatus());
+        assertThat(comparableHeaders(gatedResult)).isEqualTo(comparableHeaders(referenceResult));
+        String referenceBody = referenceResult.getResponseBody();
+        if (referenceBody == null || referenceBody.isEmpty()) {
+            assertThat(gatedResult.getResponseBody()).isNullOrEmpty();
+            return;
+        }
+        JsonNode gated = JSON.readTree(gatedResult.getResponseBody());
+        JsonNode reference = JSON.readTree(referenceBody);
+        for (String field : List.of("type", "title", "status", "code", "detail")) {
+            assertThat(gated.path("error").path(field)).as("error." + field)
+                    .isEqualTo(reference.path("error").path(field));
+        }
+        assertThat(gated.path("success")).isEqualTo(reference.path("success"));
+        assertThat(gated.path("status")).isEqualTo(reference.path("status"));
+        if (reference.path("error").has("instance")) {
+            assertThat(gated.path("error").path("instance").asString()).isEqualTo(gatedPath);
+        }
+    }
+
     @Test
     @DisplayName("a route with no flag answers (default on)")
     void noFlagAnswers() {
-        EntityExchangeResult<String> result = get(RELEASED, patient("u1"), null);
+        EntityExchangeResult<String> result = get(RELEASED, patient("u1"));
 
         assertThat(result.getStatus().value()).isEqualTo(200);
         assertThat(result.getResponseBody()).isEqualTo("released");
     }
 
     @Test
-    @DisplayName("a released route whose flag is off is 503 FEATURE_DISABLED in the envelope")
+    @DisplayName("a released route whose flag is off is 503 FEATURE_DISABLED in the envelope, naming neither the flag nor the route")
     void flagOffIs503FeatureDisabled() {
         flags(new Feature(flagOf(RELEASED), false));
 
-        EntityExchangeResult<String> result = get(RELEASED, patient("u1"), null);
+        EntityExchangeResult<String> result = get(RELEASED, patient("u1"));
 
         assertThat(result.getStatus().value()).isEqualTo(503);
         JsonNode error = error(result);
         assertThat(error.path("code").asString()).isEqualTo("FEATURE_DISABLED");
         assertThat(error.path("status").asInt()).isEqualTo(503);
-        assertThat(error.path("detail").asString()).isEqualTo(flagOf(RELEASED));
+        assertThat(error.path("title").asString()).isEqualTo("Service Unavailable");
+        assertThat(error.path("detail").asString()).isEqualTo("Temporarily unavailable");
+        assertThat(result.getResponseBody()).doesNotContain("route.");
     }
 
     @Test
     @DisplayName("an @Unreleased route with no flag answers exactly like a route that does not exist")
     void unreleasedWithoutFlagIs404LikeMissingRoute() {
-        EntityExchangeResult<String> unreleased = get(UNRELEASED, patient("u1"), null);
-        EntityExchangeResult<String> missing = get(MISSING, patient("u1"), null);
+        EntityExchangeResult<String> missing = get(MISSING, patient("u1"));
 
         assertThat(missing.getStatus().value()).as("a route that does not exist").isEqualTo(404);
-        assertThat(unreleased.getStatus()).isEqualTo(missing.getStatus());
-        JsonNode gated = JSON.readTree(unreleased.getResponseBody());
-        JsonNode absent = JSON.readTree(missing.getResponseBody());
-        assertThat(gated.path("error").path("code").asString()).isEqualTo("HTTP_404");
-        for (String field : List.of("type", "title", "status", "code", "detail")) {
-            assertThat(gated.path("error").path(field)).as("error." + field).isEqualTo(absent.path("error").path(field));
-        }
-        assertThat(gated.path("success")).isEqualTo(absent.path("success"));
-        assertThat(gated.path("status")).isEqualTo(absent.path("status"));
-        assertThat(gated.path("error").path("instance").asString()).isEqualTo(UNRELEASED);
-        assertThat(comparableHeaders(unreleased)).isEqualTo(comparableHeaders(missing));
+        assertThat(error(missing).path("code").asString()).isEqualTo("HTTP_404");
+        assertSameAnswer(get(UNRELEASED, patient("u1")), missing, UNRELEASED);
     }
 
     @Test
@@ -183,7 +233,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     void unreleasedWithFlagOnAnswers() {
         flags(new Feature(flagOf(UNRELEASED), true));
 
-        EntityExchangeResult<String> result = get(UNRELEASED, patient("u1"), null);
+        EntityExchangeResult<String> result = get(UNRELEASED, patient("u1"));
 
         assertThat(result.getStatus().value()).isEqualTo(200);
         assertThat(result.getResponseBody()).isEqualTo("unreleased");
@@ -192,12 +242,71 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an @Unreleased route without a token is 401, like a route that does not exist: security runs first")
     void unreleasedWithoutTokenIs401() {
-        EntityExchangeResult<String> unreleased = get(UNRELEASED, null, null);
-        EntityExchangeResult<String> missing = get(MISSING, null, null);
+        EntityExchangeResult<String> missing = get(MISSING, null);
 
-        assertThat(unreleased.getStatus().value()).isEqualTo(401);
         assertThat(missing.getStatus().value()).isEqualTo(401);
-        assertThat(error(unreleased).path("code").asString()).isEqualTo("AUTH_REQUIRED");
+        assertThat(error(missing).path("code").asString()).isEqualTo("AUTH_REQUIRED");
+        assertSameAnswer(get(UNRELEASED, null), missing, UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("an @Unreleased route with another role's token is 403, like a route that does not exist")
+    void wrongRoleOnUnreleasedIs403LikeMissing() {
+        String doctor = TestJwts.token("d1", "KIT-B");
+        EntityExchangeResult<String> missing = get(MISSING, doctor);
+
+        assertThat(missing.getStatus().value()).isEqualTo(403);
+        assertThat(error(missing).path("code").asString()).isEqualTo("AUTH_FORBIDDEN");
+        assertSameAnswer(get(UNRELEASED, doctor), missing, UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("OPTIONS on an @Unreleased route answers like OPTIONS on a route that does not exist")
+    void optionsOnUnreleasedLikeMissing() {
+        assertSameAnswer(send(HttpMethod.OPTIONS, UNRELEASED, patient("u1"), null),
+                send(HttpMethod.OPTIONS, MISSING, patient("u1"), null), UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("a method the @Unreleased route does not take answers like it does on a route that does not exist")
+    void wrongMethodOnUnreleasedLikeMissing() {
+        assertSameAnswer(send(HttpMethod.DELETE, UNRELEASED, patient("u1"), null),
+                send(HttpMethod.DELETE, MISSING, patient("u1"), null), UNRELEASED);
+    }
+
+    @Test
+    @DisplayName("405's Allow names only released methods; an unreleased POST is 405 like a POST that does not exist")
+    void allowHeaderOmitsUnreleasedMethod() {
+        EntityExchangeResult<String> delete = send(HttpMethod.DELETE, MIXED, patient("u1"), null);
+        EntityExchangeResult<String> getOnlyDelete = send(HttpMethod.DELETE, RELEASED, patient("u1"), null);
+
+        assertThat(delete.getStatus().value()).isEqualTo(405);
+        assertThat(error(delete).path("code").asString()).isEqualTo("HTTP_405");
+        assertThat(allowOf(delete)).contains("GET").doesNotContain("POST")
+                .isEqualTo(allowOf(getOnlyDelete));
+
+        EntityExchangeResult<String> post = send(HttpMethod.POST, MIXED, patient("u1"), null);
+        EntityExchangeResult<String> absentPost = send(HttpMethod.POST, RELEASED, patient("u1"), null);
+        assertThat(absentPost.getStatus().value()).as("a POST that does not exist").isEqualTo(405);
+        assertSameAnswer(post, absentPost, MIXED);
+
+        flags(new Feature("route.POST." + MIXED, true));
+        assertThat(allowOf(send(HttpMethod.DELETE, MIXED, patient("u1"), null))).contains("GET", "POST");
+        assertThat(send(HttpMethod.POST, MIXED, patient("u1"), null).getResponseBody()).isEqualTo("mixed-post");
+    }
+
+    @Test
+    @DisplayName("HEAD follows the GET route's flag: switched off is 503, unreleased is missing, on answers")
+    void headFollowsGetFlag() {
+        flags(new Feature(flagOf(RELEASED), false));
+        assertThat(send(HttpMethod.HEAD, RELEASED, patient("u1"), null).getStatus().value()).isEqualTo(503);
+
+        noFlags();
+        assertSameAnswer(send(HttpMethod.HEAD, UNRELEASED, patient("u1"), null),
+                send(HttpMethod.HEAD, MISSING, patient("u1"), null), UNRELEASED);
+
+        flags(new Feature(flagOf(UNRELEASED), true));
+        assertThat(send(HttpMethod.HEAD, UNRELEASED, patient("u1"), null).getStatus().value()).isEqualTo(200);
     }
 
     @Test
@@ -205,8 +314,8 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     void flagPermissionNeverWidensAccess() {
         flags(new Feature(flagOf(DOCTOR_ROUTE), true, null, null, List.of("KIT-A")));
 
-        EntityExchangeResult<String> patient = get(DOCTOR_ROUTE, patient("u1"), null);
-        EntityExchangeResult<String> doctor = get(DOCTOR_ROUTE, TestJwts.token("d1", "KIT-B"), null);
+        EntityExchangeResult<String> patient = get(DOCTOR_ROUTE, patient("u1"));
+        EntityExchangeResult<String> doctor = get(DOCTOR_ROUTE, TestJwts.token("d1", "KIT-B"));
 
         assertThat(patient.getStatus().value()).isEqualTo(403);
         assertThat(error(patient).path("code").asString()).isEqualTo("AUTH_FORBIDDEN");
@@ -218,45 +327,59 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     void whitelistTargetsCaller() {
         flags(new Feature(flagOf(RELEASED), true, null, null, null, new WhiteListStrategy("u1")));
 
-        assertThat(get(RELEASED, patient("u1"), null).getStatus().value()).isEqualTo(200);
-        EntityExchangeResult<String> other = get(RELEASED, patient("u2"), null);
+        assertThat(get(RELEASED, patient("u1")).getStatus().value()).isEqualTo(200);
+        EntityExchangeResult<String> other = get(RELEASED, patient("u2"));
         assertThat(other.getStatus().value()).isEqualTo(503);
         assertThat(error(other).path("code").asString()).isEqualTo("FEATURE_DISABLED");
     }
 
     @Test
-    @DisplayName("each refusal logs one WARN line with the flag, the pattern and the trace id, and no request value")
-    void refusalLogsOneWarnWithoutValues() throws Exception {
+    @DisplayName("a switched-off route logs one WARN (flag, pattern, trace id, no request value); an unreleased one logs what a missing route logs")
+    void disabledLogsOneWarnUnreleasedLogsLikeMissing() throws Exception {
         String run = UUID.randomUUID().toString().substring(0, 8);
         String unreleasedTrace = "t-gate-404-" + run;
+        String missingTrace = "t-gate-missing-" + run;
         String disabledTrace = "t-gate-503-" + run;
         flags(new Feature(flagOf(RELEASED), false));
 
-        assertThat(get(BASE + "/items/01712345678?mobile=01799999999", patient("u1"), unreleasedTrace)
+        assertThat(send(HttpMethod.GET, BASE + "/items/01712345678?mobile=01799999999", patient("u1"), unreleasedTrace)
                 .getStatus().value()).isEqualTo(404);
-        assertThat(get(RELEASED + "?mobile=01799999999", patient("u1"), disabledTrace).getStatus().value())
-                .isEqualTo(503);
+        assertThat(send(HttpMethod.GET, MISSING + "/01712345678?mobile=01799999999", patient("u1"), missingTrace)
+                .getStatus().value()).isEqualTo(404);
+        assertThat(send(HttpMethod.GET, RELEASED + "?mobile=01799999999", patient("u1"), disabledTrace)
+                .getStatus().value()).isEqualTo(503);
 
         List<JsonNode> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"))
                 .stream().map(JSON::readTree).toList();
-        assertGateLine(lines, unreleasedTrace, "UNRELEASED", UNRELEASED_ITEM);
-        assertGateLine(lines, disabledTrace, "DISABLED", RELEASED);
-    }
+        assertThat(warnings(lines, unreleasedTrace, BASE + "/items/01712345678")).as("an unreleased route's warnings")
+                .isNotEmpty()
+                .isEqualTo(warnings(lines, missingTrace, MISSING + "/01712345678"));
+        assertThat(lines.stream().filter(line -> unreleasedTrace.equals(line.path("Trace-Id").asString())))
+                .noneMatch(line -> line.path("message").asString().startsWith("Route refused"));
 
-    private static void assertGateLine(List<JsonNode> lines, String traceId, String decision, String pattern) {
-        List<JsonNode> gate = lines.stream()
-                .filter(line -> traceId.equals(line.path("Trace-Id").asString()))
-                .filter(line -> line.path("message").asString().startsWith("Route refused"))
+        List<JsonNode> disabled = lines.stream()
+                .filter(line -> disabledTrace.equals(line.path("Trace-Id").asString()))
+                .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
                 .toList();
-        assertThat(gate).as("the gate's lines for " + traceId).singleElement().satisfies(line -> {
+        assertThat(disabled).as("a switched-off route's warnings and errors").singleElement().satisfies(line -> {
             assertThat(line.path("level").asString()).isEqualTo("WARN");
             assertThat(line.path("message").asString())
-                    .contains("decision=" + decision)
-                    .contains("flag=" + flagOf(pattern))
-                    .contains("pattern=" + pattern)
-                    .contains("traceId=" + traceId)
-                    .doesNotContain("01712345678")
+                    .startsWith("Route refused")
+                    .contains("decision=DISABLED")
+                    .contains("flag=" + flagOf(RELEASED))
+                    .contains("pattern=" + RELEASED)
+                    .contains("traceId=" + disabledTrace)
                     .doesNotContain("01799999999");
         });
+    }
+
+    /** A request's WARN and ERROR lines as level, logger and message, its own path written as {@code <path>}. */
+    private static List<String> warnings(List<JsonNode> lines, String traceId, String path) {
+        return lines.stream()
+                .filter(line -> traceId.equals(line.path("Trace-Id").asString()))
+                .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
+                .map(line -> line.path("level").asString() + " " + line.path("logger_name").asString() + " "
+                        + line.path("message").asString().replace(path, "<path>"))
+                .toList();
     }
 }

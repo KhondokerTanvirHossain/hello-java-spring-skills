@@ -5,8 +5,12 @@ import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.webflux.autoconfigure.WebFluxRegistrations;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
+
+import {{root}}.core.security.SecurityErrorWriter;
 
 import dev.openfeature.sdk.Client;
 import dev.openfeature.sdk.OpenFeatureAPI;
@@ -14,7 +18,9 @@ import dev.openfeature.sdk.OpenFeatureAPI;
 /**
  * Feature flags, wired (P41, spec §5.1): the service's local ff4j ({@link FlagEngine}), the
  * OpenFeature provider over it, the OpenFeature {@link Client}, {@link FeatureSwitches} and the
- * route gate ({@link FeatureGate}, on every controller method and functional route).
+ * route gate on every controller method and functional route: {@link FeatureGateMapping} (an
+ * unreleased controller route is not matched) and {@link FeatureGate} (a switched-off route is 503;
+ * an unreleased functional route is 404).
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ReactiveFlagRefresher} fetches the service's flags
@@ -68,9 +74,23 @@ public class FeatureFlagsConfig {
         return new FeatureSwitches(flagsClient, service);
     }
 
+    /**
+     * The controllers' handler mapping, with the route gate's hooks: an {@code @Unreleased} route
+     * that is not on for the caller is not matched at all.
+     */
     @Bean
-    public FeatureGate featureGate(Client flagsClient) {
-        return new FeatureGate(flagsClient);
+    public WebFluxRegistrations featureGateRegistrations(Client flagsClient) {
+        return new WebFluxRegistrations() {
+            @Override
+            public RequestMappingHandlerMapping getRequestMappingHandlerMapping() {
+                return new FeatureGateMapping(flagsClient);
+            }
+        };
+    }
+
+    @Bean
+    public FeatureGate featureGate(Client flagsClient, SecurityErrorWriter securityErrorWriter) {
+        return new FeatureGate(flagsClient, securityErrorWriter);
     }
 
     @Bean

@@ -31,6 +31,7 @@ import org.springframework.web.client.RestClient;
 
 import {{root}}.core.config.ClockConfig;
 import {{root}}.core.config.HttpClientConfig;
+import {{root}}.core.security.SecurityErrorWriter;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
@@ -39,6 +40,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import dev.openfeature.sdk.Client;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The servlet refresher (P41, spec §5.2) against WireMock serving ff4j-webapi 3.0.0's own JSON
@@ -69,6 +71,9 @@ class ServletFlagRefresherTest {
 
     private final ApplicationContextRunner runner = http
             .withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
+            // The route gate in FeatureFlagsConfig answers a switched-off route through it.
+            .withBean(SecurityErrorWriter.class,
+                    () -> new SecurityErrorWriter(Clock.systemUTC(), JsonMapper.builder().build(), "https://example.org/errors/"))
             .withPropertyValues(
                     "spring.application.name=" + SERVICE,
                     "elioo.flags.refresh-interval=1h",
