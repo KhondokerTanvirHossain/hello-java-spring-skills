@@ -10,9 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.elioo.sample.core.flags.FeatureSwitches;
-import com.elioo.sample.vitalsign.application.port.out.ReadingRounding;
-import com.elioo.sample.vitalsign.application.service.FloorReadingRounding;
-import com.elioo.sample.vitalsign.application.service.HalfUpReadingRounding;
+import com.elioo.sample.vitalsign.domain.ReadingRounding;
 
 import dev.openfeature.sdk.OpenFeatureAPI;
 import dev.openfeature.sdk.providers.memory.Flag;
@@ -40,8 +38,7 @@ class VitalSignSwitchConfigTest {
     private ReadingRounding rounding(Map<String, Flag<?>> flags) {
         api.setProviderAndWait(SERVICE, new InMemoryProvider(flags));
         FeatureSwitches switches = new FeatureSwitches(api.getClient(SERVICE), SERVICE);
-        return new VitalSignSwitchConfig().readingRounding(switches, new HalfUpReadingRounding(),
-                new FloorReadingRounding());
+        return new VitalSignSwitchConfig().readingRounding(switches);
     }
 
     private static Map<String, Flag<?>> flag(String variant) {

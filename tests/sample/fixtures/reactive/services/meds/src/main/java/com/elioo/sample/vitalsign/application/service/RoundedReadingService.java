@@ -7,14 +7,14 @@ import org.springframework.stereotype.Service;
 import com.elioo.sample.core.util.exception.ErrorCodes;
 import com.elioo.sample.vitalsign.application.port.in.RoundedReadingUseCase;
 import com.elioo.sample.vitalsign.application.port.in.dto.response.RoundedReadingResponseDto;
-import com.elioo.sample.vitalsign.application.port.out.ReadingRounding;
+import com.elioo.sample.vitalsign.domain.ReadingRounding;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 /**
- * Implements {@link RoundedReadingUseCase} through the {@link ReadingRounding} port. Which variant
+ * Implements {@link RoundedReadingUseCase} through the {@link ReadingRounding} policy. Which variant
  * answers is the switch's business (GUIDE §15): this class never knows a flag exists. Rounding is
  * pure computation, so the port is called inside the chain without blocking. The reading is never
  * logged (GUIDE §7).

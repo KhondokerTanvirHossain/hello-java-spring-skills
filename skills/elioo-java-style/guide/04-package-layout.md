@@ -42,12 +42,13 @@ services/health-record/                  (or the repo root, single module)
 │       │   ├── port/in/dto/response/VitalSignResponseDto.java
 │       │   ├── port/out/VitalSignPersistencePort.java
 │       │   └── service/VitalSignService.java
-│       └── adapter/
-│           ├── in/controller/VitalSignController.java
-│           ├── out/persistence/VitalSignPersistenceAdapter.java
-│           ├── out/persistence/entity/VitalSignEntity.java
-│           ├── out/persistence/repository/VitalSignR2dbcRepository.java
-│           └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java
+│       ├── adapter/
+│       │   ├── in/controller/VitalSignController.java
+│       │   ├── out/persistence/VitalSignPersistenceAdapter.java
+│       │   ├── out/persistence/entity/VitalSignEntity.java
+│       │   ├── out/persistence/repository/VitalSignR2dbcRepository.java
+│       │   └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java
+│       └── config/VitalSignSwitchConfig.java   only with a feature switch (§15)
 ├── src/main/resources/
 │   ├── application.properties           + application-{local,dev,staging,prod}.properties
 │   ├── logback-spring.xml
@@ -114,7 +115,7 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
-| `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations: the `@Primary` bean from `FeatureSwitches.choose(…)` (§15) | The one slice class that imports `core.flags`; no other wiring of the slice's own |
+| `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations (§15): the one bean from `FeatureSwitches.choose(…)`. A domain policy's variants are plain Java in `domain/`, built here; an outbound choice's variants are `*ClientAdapter` beans and the switch bean is `@Primary` | The one slice class that imports `core.flags`; one switch per port type; no other wiring of the slice's own |
 
 A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
 

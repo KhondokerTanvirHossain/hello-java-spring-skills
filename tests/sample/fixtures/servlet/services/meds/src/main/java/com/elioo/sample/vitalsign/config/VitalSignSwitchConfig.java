@@ -4,26 +4,29 @@ import java.util.Map;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 
 import com.elioo.sample.core.flags.FeatureSwitches;
-import com.elioo.sample.vitalsign.application.port.out.ReadingRounding;
-import com.elioo.sample.vitalsign.application.service.FloorReadingRounding;
-import com.elioo.sample.vitalsign.application.service.HalfUpReadingRounding;
+import com.elioo.sample.vitalsign.domain.FloorReadingRounding;
+import com.elioo.sample.vitalsign.domain.HalfUpReadingRounding;
+import com.elioo.sample.vitalsign.domain.ReadingRounding;
 
 /**
- * The slice's switch (GUIDE §15): {@link ReadingRounding} goes to the variant the flag
- * {@code meds.reading.rounding} names ({@code half-up} or {@code floor}), {@code half-up} when the
- * flag is missing or names no variant. The one slice class that imports {@code core.flags}.
+ * The slice's switch (GUIDE §15). {@link ReadingRounding} is a domain policy: its variants are
+ * plain Java, built here, so this is the one {@code ReadingRounding} bean. Each call goes to the
+ * variant the flag {@code meds.reading.rounding} names ({@code half-up} or {@code floor}),
+ * {@code half-up} when the flag is missing or names no variant. The one slice class that imports
+ * {@code core.flags}.
  */
 @Configuration
 public class VitalSignSwitchConfig {
 
+    /** Readings are shown with one decimal. */
+    private static final int DECIMALS = 1;
+
     @Bean
-    @Primary
-    public ReadingRounding readingRounding(FeatureSwitches switches, HalfUpReadingRounding halfUp,
-                                           FloorReadingRounding floor) {
+    public ReadingRounding readingRounding(FeatureSwitches switches) {
         return switches.choose("reading.rounding", ReadingRounding.class,
-                Map.of("half-up", halfUp, "floor", floor), "half-up");
+                Map.of("half-up", new HalfUpReadingRounding(DECIMALS), "floor", new FloorReadingRounding(DECIMALS)),
+                "half-up");
     }
 }

@@ -126,29 +126,55 @@ The caller's id and roles go into ff4j's execution context.
 
 ### Switching an implementation
 
-One port, two or more plain beans behind it, and one bean that picks between them on each call:
+One port, two or more implementations behind it, and one bean that picks between them on each
+call. What the variants are decides where they live; there are two cases.
+
+**A domain policy** (how a reading is rounded, what a cancellation refunds): a rule about the
+data, so it lives in the domain (§5, decided: D6). The interface and every variant are plain Java
+in the slice's `domain/`, named by what they do (no suffix, never `…V2`), each with its own unit
+test. They are not beans: the slice's switch config builds them and declares the one bean of the
+port's type, so the service's injection is unambiguous and the guide uses no `@Primary` here.
 
 ```java
 @Configuration
 public class AppointmentSwitchConfig {
 
     @Bean
-    @Primary
-    public CancellationPolicy cancellationPolicy(FeatureSwitches switches,
-                                                 RefundingCancellation refund, PlainCancellation plain) {
+    public CancellationPolicy cancellationPolicy(FeatureSwitches switches) {
         return switches.choose("appointment.cancellation", CancellationPolicy.class,
-                               Map.of("refund", refund, "plain", plain), "refund");
+                               Map.of("refund", new RefundingCancellation(FULL_REFUND_NOTICE),
+                                      "plain", PlainCancellation.create()), "refund");
     }
 }
 ```
 
-- **The port** is a public interface in the slice's `application/port/out/`. The service
-  injects `CancellationPolicy` and never knows a flag exists.
-- **Each variant** is a plain bean implementing the port (`@Component`, in
-  `application/service/`) with its own unit tests, named by what it does, never `…V2` (§5).
+- A variant is built with `new` and the values it takes. One that takes nothing has a private
+  constructor and a static `create()`: a public no-argument constructor in `domain` fails
+  `domain_has_no_public_no_arg_constructor` (§5).
+- A domain variant takes values, never a port: the domain depends on nothing outside it (§5). The
+  policy decides (`refundFor(…)` answers the amount); the service then calls its payment port with
+  that decision. A choice between two outside services is the second case.
+
+**An outbound choice** (two providers of one thing: two SMS gateways, two payment processors):
+a `*ClientPort` in `application/port/out/`, each variant a `*ClientAdapter` bean in
+`adapter/out/api/` (§9). The switch bean takes the adapters by their own class and is
+`@Primary`, so the service gets the switch and not one adapter:
+
+```java
+@Bean
+@Primary
+public SmsClientPort smsClientPort(FeatureSwitches switches,
+                                   AlphaSmsClientAdapter alpha, BetaSmsClientAdapter beta) {
+    return switches.choose("sms.gateway", SmsClientPort.class, Map.of("alpha", alpha, "beta", beta), "alpha");
+}
+```
+
+For both:
 - **The switch bean** lives in the slice's `config/` package (`<slice>/config/*SwitchConfig`),
-  the one slice class that imports `core.flags`. It is `@Primary`, so the service gets the
-  switch, and the variants stay injectable by their own class.
+  the one slice class that imports `core.flags`. The service injects the port and never knows a
+  flag exists.
+- **One switch per port type.** Two switch beans of one port would be two `@Primary` beans (startup
+  fails) or two beans the service cannot choose between; a second choice is a second port.
 - The flag read is `meds.appointment.cancellation` (`FeatureSwitches` adds the service prefix),
   an in-memory lookup on every call of a port method, so a change takes effect on the next call.
 - No flag: the default variant, silently. A value that names no variant: the default, with one
@@ -173,7 +199,8 @@ public class AppointmentSwitchConfig {
 
 ### Tests
 
-- **Each variant** is a plain unit test of its own class: no flag, no Spring.
+- **Each variant** is a plain unit test of its own class: no flag, no Spring (a domain variant's
+  test sits beside the domain's, §11).
 - **The switch on its own**: the switch bean over OpenFeature's in-memory provider, one test per
   variant and one for the default:
 
@@ -182,7 +209,7 @@ OpenFeatureAPI api = OpenFeatureAPI.createIsolated();
 api.setProviderAndWait("meds", new InMemoryProvider(Map.of("meds.appointment.cancellation",
         Flag.<String>builder().variant("value", "plain").defaultVariant("value").build())));
 CancellationPolicy policy = new AppointmentSwitchConfig()
-        .cancellationPolicy(new FeatureSwitches(api.getClient("meds"), "meds"), refund, plain);
+        .cancellationPolicy(new FeatureSwitches(api.getClient("meds"), "meds"));
 ```
 
 - **Integration tests** set flags in the running context through the kit's `FlagEngine`, and
@@ -212,15 +239,19 @@ A flag is removed once its decision is permanent; one left behind is a second co
 tests.
 - **Released:** remove `@Unreleased` (the route then answers by default), then delete the flag.
 - **An incident is over:** switch the flag on, or delete it; default on gives the same answer.
-- **A variant has won:** inject the winner where the port was, delete the losing variant, its
-  tests and the switch bean, then delete the property.
+- **A variant has won:** declare the winner as the port's bean (or, for an outbound choice, drop
+  the losing adapter), delete the losing variant, its tests and the switch bean, then delete the
+  property.
 - **A route pattern changes:** the flag's name changes with it. Create the new flag before the
   release; the old one stops matching anything and is deleted.
 
 ### Reactive
 
-- **The gate** is `FeatureGate`, a `HandlerMapping` placed first: it asks the other mappings for
-  the request's handler, then decides. It gates annotated controllers and functional routes.
+- **The gate** is two pieces. `FeatureGateMapping` (the controllers' mapping) keeps an unreleased
+  controller route unmatched, as on the servlet stack. `FeatureGate`, a `HandlerMapping` placed
+  first, asks the other mappings for the request's handler and then decides the rest: a
+  switched-off route (controller or functional) is 503, an unreleased functional route is passed
+  over as missing.
 - **A functional route is unreleased** by the route attribute `Unreleased.class.getName()` set
   to `true` right after the route, or right after a `.path(…)` or `.nest(…)` group to mark every
   route in it:
@@ -256,13 +287,13 @@ return route()
 - **Enforced (kit)** Default on: a route with no flag answers normally; only an existing flag switches a released route off (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** An `@Unreleased` route whose flag is not on for the caller answers exactly as a missing route: 404 `HTTP_404`, the same `OPTIONS`, 405 and `Allow`, only the stock no-route log line; it is never in `/v3/api-docs` (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** A released route whose flag is off answers 503 `FEATURE_DISABLED`, "Temporarily unavailable", naming neither flag nor route, with one WARN line (flag, pattern, trace id) (`FeatureGateIntegrationTest`). (accepted: P41)
-- **Enforced (kit)** The gate runs after the security chain and after mapping, never on actuator; startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one (`FeatureGateWiringTest`). (accepted: P41)
+- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes refuses startup (`FeatureGateTest`). (accepted: P41)
 - **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, replaces the snapshot on success and keeps the last good one on failure, with one WARN when failing starts and one INFO on recovery (the stack's `*FlagRefresherTest`). (accepted: P41)
 - **Enforced (kit)** ff4j rules run as ff4j defines them, with the caller's id and roles; a permission only narrows; a missing custom strategy class falls back to `enable` with one WARN; a strategy that cannot be configured is off (`FlagEngineTest`). (accepted: P41)
 - **Convention** Users are targeted with a whitelist, never a percentage (ponderation is random per request); ff4j's expression, server-filter and office-hour strategies are never subclassed. (accepted: P41)
-- **Convention** A switch is one port with plain variant beans, picked by `FeatureSwitches.choose(…)` in a `@Primary` bean in the slice's `config/`; switches are global, never per caller. (accepted: P41)
+- **Convention** A switch is one port picked by `FeatureSwitches.choose(…)` in the slice's `config/*SwitchConfig`, one switch per port type: a domain policy's interface and variants are plain Java in `domain/`, built in the `*SwitchConfig` (no `@Primary`); an outbound choice is a `*ClientPort` with one `*ClientAdapter` per variant and a `@Primary` switch bean. Switches are global, never per caller. (accepted: P41)
 - **Enforced (kit)** A switch with no flag uses its default; a value that names no variant uses the default, with one WARN per distinct value (`FeatureSwitchesTest`). (accepted: P41)
 - **Convention** Tests set flags through OpenFeature's in-memory provider (a switch alone) or the context's `FlagEngine`, reset after each test, never an ff4j server; each variant has its own tests; an `@Unreleased` endpoint is tested off (404 `HTTP_404`) and on. (accepted: P41)
 - **Convention** A flag is removed once its decision is permanent: `@Unreleased` and then the flag at release, the losing variant and the switch bean once one wins; a changed route pattern renames its flag. (accepted: P41)

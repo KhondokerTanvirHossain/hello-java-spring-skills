@@ -14,7 +14,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import com.elioo.sample.vitalsign.application.port.out.ReadingRounding;
+import com.elioo.sample.vitalsign.domain.ReadingRounding;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("RoundedReadingService")

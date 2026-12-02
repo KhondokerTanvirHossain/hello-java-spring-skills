@@ -8,8 +8,8 @@ builds it.
 - `error-codes.txt`: the codes `templates/README.md` says to add to `ErrorCode`.
 - `fixtures/<stack>/`: what the templates expect to exist and do not provide: the owner slice
   (`patient`), the remote client behind `{{Remote}}ClientAdapter`, and (functional mode only)
-  `RouteNames`. Also the feature-flag proof (GUIDE §15): a `ReadingRounding` port with two
-  variants behind `FeatureSwitches`, an `@Unreleased` endpoint that uses it, and their unit and
+  `RouteNames`. Also the feature-flag proof (GUIDE §15): a `ReadingRounding` domain policy
+  with two variants behind `FeatureSwitches`, an `@Unreleased` endpoint that uses it, and their unit and
   integration tests. Paths are relative to the sample root; `controller-only/` is left out in
   functional mode and `functional-only/` in every other mode, so a service has one inbound style.
 - `violations/<stack>/<rule>/`, else `violations/common/<rule>/`: one deliberate violation per

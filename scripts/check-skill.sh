@@ -101,7 +101,7 @@ guide_phrases() {
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
-    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.|never authorization' ;;
+    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
   esac
 }
 

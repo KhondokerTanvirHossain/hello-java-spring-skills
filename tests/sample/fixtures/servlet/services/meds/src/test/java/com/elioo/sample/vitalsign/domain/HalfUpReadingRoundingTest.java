@@ -1,4 +1,4 @@
-package com.elioo.sample.vitalsign.application.service;
+package com.elioo.sample.vitalsign.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 @DisplayName("HalfUpReadingRounding")
 class HalfUpReadingRoundingTest {
 
-    private final HalfUpReadingRounding rounding = new HalfUpReadingRounding();
+    private final HalfUpReadingRounding rounding = new HalfUpReadingRounding(1);
 
     @Nested
     @DisplayName("round()")
