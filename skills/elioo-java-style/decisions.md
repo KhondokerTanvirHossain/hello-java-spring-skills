@@ -567,6 +567,12 @@ Defects fixed at once under D20, each with the test that failed on it first.
   throws `HttpClientErrorException`/`HttpServerErrorException` with that message and keeps the body
   only on the exception. Tests: `HttpClientConfigTest.errorStatusKeepsTheBodyOutOfTheMessage` and the
   adapter template's `errorBodyIsNotLogged`, red ("422 Unprocessable Entity: "{"detail":"body-marker-…"}"").
+- F15 2026-12-02: the servlet kit's `ErrorResponseIntegrationTest.filterServerErrorIsLoggedAtError`
+  found the handler's line in `build/test-logs/<app>/app-json.log` by path and code only and
+  expected exactly one, but the log file outlives a build, so a second plain `./gradlew build`
+  (no `clean`) in a new project failed. It now filters by the request's trace id too; the reactive
+  twin already asserted "not empty". Test: the same test on a second run without `clean`, red
+  ("Expected size: 1 but was: 2").
 
 ## Amendments
 
