@@ -19,6 +19,7 @@ import org.springframework.web.reactive.result.condition.RequestConditionHolder;
 import org.springframework.web.reactive.result.method.RequestMappingInfo;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.util.pattern.PathPattern;
 
 import {{root}}.core.security.CallerContextFilter;
 
@@ -39,8 +40,9 @@ import lombok.extern.slf4j.Slf4j;
  *       for an unreleased route), for {@link FeatureGate} to decide. The method is the matched
  *       mapping's; a {@code HEAD} served by a {@code GET} mapping, or by a mapping that takes any
  *       method, is the {@code GET} route's flag.</li>
- *   <li>An {@code @Unreleased} mapping equal to a released one but for its condition refuses
- *       startup ({@link #refuseShadowing}), as two equal mappings do without the gate.</li>
+ *   <li>An {@code @Unreleased} mapping that takes a released one's requests (equal to it but for
+ *       its condition and its path variables' names) refuses startup ({@link #refuseShadowing}),
+ *       as two equal mappings do without the gate.</li>
  * </ul>
  * Every controller this mapping serves is gated the same way, libraries' own included (springdoc's
  * {@code /v3/api-docs}): they get a flag name like any route and answer normally while no such flag
@@ -104,30 +106,60 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
     }
 
     /**
-     * Refuses an {@code @Unreleased} mapping equal to a released one on everything but its
-     * {@link UnreleasedCondition}. Spring sees two different mappings and prefers the one with the
-     * condition, so the unreleased route would silently answer in the released one's place while
-     * its flag is on; without the gate, the two are an ambiguous mapping.
+     * Refuses an {@code @Unreleased} mapping that takes a released one's requests: the same method
+     * (or any method) and a pattern of the same shape ({@link RouteGateRule#patternShape}: path
+     * variables count without their names), with equal params, headers, consumes and produces.
+     * Spring sees two different mappings, both matching with equal specificity, and prefers the one
+     * with the condition, so the unreleased route would silently answer in the released one's place
+     * while its flag is on; without the gate, the two are an ambiguous mapping.
      */
     static void refuseShadowing(Map<RequestMappingInfo, HandlerMethod> handlerMethods) {
-        Map<RequestMappingInfo, HandlerMethod> released = new HashMap<>();
-        Map<RequestMappingInfo, HandlerMethod> unreleased = new HashMap<>();
+        Map<RouteShape, HandlerMethod> released = new HashMap<>();
+        Map<RouteShape, HandlerMethod> unreleased = new HashMap<>();
         handlerMethods.forEach((info, handler) -> {
             UnreleasedCondition condition = unreleasedConditionOf(info);
-            if (condition == null) {
-                released.put(info, handler);
-            } else {
-                unreleased.put(condition.route, handler);
-            }
+            Map<RouteShape, HandlerMethod> side = condition == null ? released : unreleased;
+            RouteShape.of(condition == null ? info : condition.route).forEach(shape -> side.put(shape, handler));
         });
-        unreleased.forEach((route, handler) -> {
-            HandlerMethod shadowed = released.get(route);
+        unreleased.forEach((shape, handler) -> {
+            HandlerMethod shadowed = released.get(shape);
             if (shadowed != null) {
                 throw new IllegalStateException("Ambiguous mapping: the @Unreleased " + handler + " and the released "
-                        + shadowed + " both map " + route + ". The unreleased route would answer in the released one's "
-                        + "place while its flag is on (P41). Give them different mappings.");
+                        + shadowed + " both map " + shape + " (path variables compared without their names). The "
+                        + "unreleased route would answer in the released one's place while its flag is on (P41). "
+                        + "Give them different mappings.");
             }
         });
+    }
+
+    /** One method and one pattern of a mapping, its variables unnamed, with the mapping's other conditions. */
+    private record RouteShape(String method, String pattern, Object params, Object headers, Object consumes,
+                              Object produces, Object custom) {
+
+        static List<RouteShape> of(RequestMappingInfo info) {
+            Set<RequestMethod> declared = info.getMethodsCondition().getMethods();
+            List<String> methods = declared.isEmpty() ? List.of("*") : declared.stream().map(Enum::name).toList();
+            return info.getPatternsCondition().getPatterns().stream()
+                    .map(PathPattern::getPatternString)
+                    .flatMap(pattern -> methods.stream().map(method -> new RouteShape(method,
+                            RouteGateRule.patternShape(pattern), info.getParamsCondition(), info.getHeadersCondition(),
+                            info.getConsumesCondition(), info.getProducesCondition(), customOf(info))))
+                    .toList();
+        }
+
+        /** The mapping's own custom condition, out of any holders; null when it has none. */
+        private static Object customOf(RequestMappingInfo info) {
+            RequestCondition<?> condition = info.getCustomCondition();
+            while (condition instanceof RequestConditionHolder holder) {
+                condition = holder.getCondition();
+            }
+            return condition;
+        }
+
+        @Override
+        public String toString() {
+            return method + " " + pattern;
+        }
     }
 
     @Override

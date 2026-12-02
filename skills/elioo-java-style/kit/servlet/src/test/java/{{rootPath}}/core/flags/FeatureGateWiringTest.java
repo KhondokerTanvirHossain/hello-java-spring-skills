@@ -30,7 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The route gate fails closed when it is not wired as it must be (P41): a controller mapping other
  * than {@link FeatureGateMapping}, Ant path matching, duplicate unreleased mappings, or an
- * unreleased mapping equal to a released one refuse startup; an {@code @Unreleased} route that
+ * unreleased mapping equal to a released one (path variables aside) refuse startup; an {@code @Unreleased} route that
  * reached the gate without {@link FeatureGateMapping} answers like a route that does not exist; and
  * a FORWARD or ERROR dispatch is never decided on the original dispatch's match.
  */
@@ -75,6 +75,22 @@ class FeatureGateWiringTest {
 
         @Unreleased
         @GetMapping("/api/v1/meds/patient/shadowed")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
+    /** A released route and an unreleased one whose patterns differ only in a variable's name. */
+    @RestController
+    static class RenamedVariableRoutes {
+
+        @GetMapping("/api/v1/meds/patient/renamed/{id}")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @GetMapping("/api/v1/meds/patient/renamed/{key}")
         String unreleased() {
             return "unreleased";
         }
@@ -131,6 +147,17 @@ class FeatureGateWiringTest {
                         .hasStackTraceContaining("Ambiguous mapping")
                         .hasStackTraceContaining("ShadowingRoutes#released")
                         .hasStackTraceContaining("ShadowingRoutes#unreleased"));
+    }
+
+    @Test
+    @DisplayName("an unreleased mapping that differs from a released one only in a variable's name refuses startup")
+    void unreleasedMappingWithRenamedVariableRefusesStartup() {
+        runner.withUserConfiguration(RenamedVariableRoutes.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("Ambiguous mapping")
+                        .hasStackTraceContaining("RenamedVariableRoutes#released")
+                        .hasStackTraceContaining("RenamedVariableRoutes#unreleased")
+                        .hasStackTraceContaining("GET /api/v1/meds/patient/renamed/{}"));
     }
 
     @Test

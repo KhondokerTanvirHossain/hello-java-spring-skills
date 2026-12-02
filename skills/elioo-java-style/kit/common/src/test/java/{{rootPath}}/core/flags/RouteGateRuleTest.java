@@ -83,6 +83,15 @@ class RouteGateRuleTest {
     }
 
     @Test
+    @DisplayName("a pattern's shape writes every capture {}: plain, regex and catch-all alike")
+    void patternShapeDropsVariableNames() {
+        assertThat(RouteGateRule.patternShape("/api/v1/x/{id}")).isEqualTo(RouteGateRule.patternShape("/api/v1/x/{key}"));
+        assertThat(RouteGateRule.patternShape("/api/v1/x/{id:\\d{3}}/y")).isEqualTo("/api/v1/x/{}/y");
+        assertThat(RouteGateRule.patternShape("/api/v1/x/{*rest}")).isEqualTo("/api/v1/x/{}");
+        assertThat(RouteGateRule.patternShape("/api/v1/x")).isEqualTo("/api/v1/x");
+    }
+
+    @Test
     @DisplayName("the caller decides a flag with a permission: a flag only narrows")
     void callerNarrowsThroughPermission() {
         load(new Feature(FLAG, true, null, null, List.of("DOCTOR")));

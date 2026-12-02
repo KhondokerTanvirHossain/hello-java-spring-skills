@@ -85,8 +85,9 @@ with the caller's id and roles in the evaluation context.
 **Startup refuses what would let a route skip the gate** (fail closed):
 - a `RequestMappingHandlerMapping` that is not the kit's `FeatureGateMapping`: `@EnableWebMvc`,
   `@EnableWebFlux` or an extra mapping bean. Remove it; Boot's registration installs the kit's.
-- an `@Unreleased` mapping identical to a released one (same method and pattern): with its flag
-  on it would answer in the released one's place. Give them different mappings.
+- an `@Unreleased` mapping identical to a released one (same method and pattern, path-variable
+  names aside: `/x/{id}` and `/x/{key}` are one route): with its flag on it would answer in the
+  released one's place. Give them different mappings.
 
 ```java
 @Unreleased
@@ -287,7 +288,7 @@ return route()
 - **Enforced (kit)** Default on: a route with no flag answers normally; only an existing flag switches a released route off (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** An `@Unreleased` route whose flag is not on for the caller answers exactly as a missing route: 404 `HTTP_404`, the same `OPTIONS`, 405 and `Allow`, only the stock no-route log line; it is never in `/v3/api-docs` (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** A released route whose flag is off answers 503 `FEATURE_DISABLED`, "Temporarily unavailable", naming neither flag nor route, with one WARN line (flag, pattern, trace id) (`FeatureGateIntegrationTest`). (accepted: P41)
-- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one (`FeatureGateWiringTest`). (accepted: P41)
+- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one, path-variable names aside (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes refuses startup (`FeatureGateTest`). (accepted: P41)
 - **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, replaces the snapshot on success and keeps the last good one on failure, with one WARN when failing starts and one INFO on recovery (the stack's `*FlagRefresherTest`). (accepted: P41)

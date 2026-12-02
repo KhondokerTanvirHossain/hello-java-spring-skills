@@ -366,21 +366,9 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
 
         /** The pattern with every {@code {variable}} written {@code {}} and no trailing slash. */
         static String shape(String pattern) {
-            StringBuilder shaped = new StringBuilder();
-            int depth = 0;
-            for (char c : pattern.toCharArray()) {
-                if (c == '{') {
-                    if (depth++ == 0) {
-                        shaped.append("{}");
-                    }
-                } else if (c == '}') {
-                    depth = Math.max(0, depth - 1);
-                } else if (depth == 0) {
-                    shaped.append(c);
-                }
-            }
+            String shaped = RouteGateRule.patternShape(pattern);
             int last = shaped.length() - 1;
-            return last > 0 && shaped.charAt(last) == '/' ? shaped.substring(0, last) : shaped.toString();
+            return last > 0 && shaped.charAt(last) == '/' ? shaped.substring(0, last) : shaped;
         }
 
         private static Set<String> union(Set<String> first, Set<String> second) {

@@ -38,6 +38,28 @@ public final class RouteGateRule {
     }
 
     /**
+     * The pattern with every capture written {@code {}}: {@code {name}}, {@code {name:regex}} and
+     * {@code {*name}} alike. Two patterns of one shape differ only in their variables, so they
+     * compete for the same requests: {@code /x/{id}} and {@code /x/{key}} are one route to a client.
+     */
+    public static String patternShape(String pattern) {
+        StringBuilder shaped = new StringBuilder(pattern.length());
+        int depth = 0;
+        for (char c : pattern.toCharArray()) {
+            if (c == '{') {
+                if (depth++ == 0) {
+                    shaped.append("{}");
+                }
+            } else if (c == '}') {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0) {
+                shaped.append(c);
+            }
+        }
+        return shaped.toString();
+    }
+
+    /**
      * The decision for {@code flag} and {@code caller} ({@code null} = anonymous). A flag the
      * provider has no value for (not found, any evaluation error, or a client with no provider
      * behind it, which answers its default) counts as no flag.

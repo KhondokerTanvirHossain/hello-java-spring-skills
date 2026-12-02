@@ -80,6 +80,22 @@ class FeatureGateWiringTest {
         }
     }
 
+    /** A released route and an unreleased one whose patterns differ only in a variable's name. */
+    @RestController
+    static class RenamedVariableRoutes {
+
+        @GetMapping("/api/v1/meds/patient/renamed/{id}")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @GetMapping("/api/v1/meds/patient/renamed/{key}")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
     @Test
     @DisplayName("Spring Boot installs FeatureGateMapping as the controllers' mapping")
     void startsWithTheGateMapping() {
@@ -113,6 +129,17 @@ class FeatureGateWiringTest {
                         .hasStackTraceContaining("Ambiguous mapping")
                         .hasStackTraceContaining("ShadowingRoutes#released")
                         .hasStackTraceContaining("ShadowingRoutes#unreleased"));
+    }
+
+    @Test
+    @DisplayName("an unreleased mapping that differs from a released one only in a variable's name refuses startup")
+    void unreleasedMappingWithRenamedVariableRefusesStartup() {
+        runner.withUserConfiguration(RenamedVariableRoutes.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("Ambiguous mapping")
+                        .hasStackTraceContaining("RenamedVariableRoutes#released")
+                        .hasStackTraceContaining("RenamedVariableRoutes#unreleased")
+                        .hasStackTraceContaining("GET /api/v1/meds/patient/renamed/{}"));
     }
 
     @Test
