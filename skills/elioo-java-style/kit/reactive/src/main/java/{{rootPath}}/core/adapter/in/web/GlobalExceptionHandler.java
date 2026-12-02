@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 import jakarta.validation.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.validation.FieldError;
@@ -81,8 +82,9 @@ public class GlobalExceptionHandler {
 
     /**
      * Spring's own status errors (no route: 404, wrong method: 405, unsupported media type: 415)
-     * keep their status. Registered after ServerWebInputException, its subclass, which is
-     * matched first as the more specific type.
+     * keep their status, and their headers ({@code Allow}, {@code Accept}), as on the servlet stack.
+     * Registered after ServerWebInputException, its subclass, which is matched first as the more
+     * specific type.
      */
     @ExceptionHandler(ResponseStatusException.class)
     public Mono<ResponseEntity<ApiResponse<Void>>> handleStatus(ResponseStatusException ex, ServerHttpRequest request) {
@@ -97,7 +99,9 @@ public class GlobalExceptionHandler {
             .code("HTTP_" + status)
             .timestamp(Instant.now(clock))
             .build();
-        return Mono.just(ResponseEntity.status(status).body(ApiResponse.error(problem)));
+        // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
+        HttpHeaders responseHeaders = ex.getHeaders();
+        return Mono.just(ResponseEntity.status(status).headers(responseHeaders).body(ApiResponse.error(problem)));
     }
 
     /**

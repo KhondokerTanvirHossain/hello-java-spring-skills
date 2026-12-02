@@ -82,7 +82,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 11. Tests
 ## 12. Build and ship
 ## 13. Adding a slice
-## 14. Decisions'
+## 14. Decisions
+## 15. Feature flags'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -100,6 +101,7 @@ guide_phrases() {
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
+    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
   esac
 }
 
@@ -131,10 +133,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 15, in order:"
+    fail guide "level-2 headings differ from the required 16 (§0–§15), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
-  for n in $(seq 1 13); do
+  # §0 and §14 (how to use, decisions) carry no rules of their own.
+  for n in $(seq 1 13) 15; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -288,6 +291,19 @@ src/main/java/{{rootPath}}/core/response/ApiMeta.java
 src/main/java/{{rootPath}}/core/response/ProblemDetail.java
 src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+src/main/java/{{rootPath}}/core/flags/Unreleased.java
+src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/flags/FlagEngine.java
+src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
+src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
+src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
+src/main/java/{{rootPath}}/core/flags/Ff4jFlagProvider.java
+src/main/java/{{rootPath}}/core/flags/FeatureSwitches.java
+src/main/java/{{rootPath}}/core/flags/RouteDecision.java
+src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
+src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
+src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
+src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -303,7 +319,15 @@ src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
+src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
+src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
+src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
+src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
 src/test/resources/archunit.properties
+src/test/resources/flags/features.json
+src/test/resources/flags/features-group.json
+src/test/resources/flags/properties.json
 .github/workflows/ci-cd.yml
 Dockerfile'
 
@@ -319,6 +343,15 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
+src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
+src/main/java/{{rootPath}}/core/flags/FeatureGate.java
+src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
+src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
+src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateApiOnlyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
@@ -347,6 +380,13 @@ src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
+src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
+src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
+src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
+src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
+src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
+src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/OwnedRepository.java
@@ -427,6 +467,11 @@ check_kit() {
     grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
   done
+  # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
+  for stack in reactive servlet; do
+    grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
+  done
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
   # red on day one (archunit.properties, the core/ tests).
@@ -487,7 +532,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]'; do
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

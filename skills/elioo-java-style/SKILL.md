@@ -11,7 +11,7 @@ silently. Two stacks, **reactive** and **servlet**, and one stack per repository
 
 Files next to this one:
 - `RULES.md`: every rule, one line each, under its section; read it first
-- `guide/`: the guide, one file per section, `00-how-to-use.md` to `14-decisions.md` (`§7` is `guide/07-logging.md`)
+- `guide/`: the guide, one file per section, `00-how-to-use.md` to `15-feature-flags.md` (`§7` is `guide/07-logging.md`)
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
@@ -107,7 +107,7 @@ Read `RULES.md` first: every rule of every section, one line each, badged **Enfo
 or `[servlet]`, and an untagged rule applies to both. Follow the untagged rules and your stack's,
 never the other's. Then Read only the section files the job needs (table below), for the how and
 the examples: `guide/06-inbound.md` for §6. Never load every section for a small task. Each section
-file is complete on its own and ends with `### Rules`. §2, §5, §6, §7, §8, §9, §11 and §13 have a
+file is complete on its own and ends with `### Rules`. §2, §5, §6, §7, §8, §9, §11, §13 and §15 have a
 shared part, then `### Reactive` and `### Servlet`: read the shared part and your stack's one only.
 
 ## The four jobs
@@ -115,7 +115,7 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 | Job | Read these sections | Also |
 |---|---|---|
 | 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` (only for a new project) |
-| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection) | `templates/common/` + `templates/<stack>/` |
+| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint | `templates/common/` + `templates/<stack>/` |
 | 3. Change existing code | §0 and only the sections the change touches | |
 | 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`), the file and line, and the fix; change nothing unless asked |
 
@@ -190,10 +190,10 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 ## Never (untagged lines hold on both stacks)
 
 - Never write the name of an employer platform into new code; new code is elioo (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
-- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a
-  hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
+- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
 - Never two stacks in one repository, and never a new service's stack picked silently.
 - Never claim a build passed without running it.
+- Never a flag read in `domain` or `application`, and never a flag as authorization, a contract change or a permanent business rule (§15).
 - `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
   router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default; never an

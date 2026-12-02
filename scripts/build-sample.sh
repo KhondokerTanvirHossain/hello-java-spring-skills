@@ -147,11 +147,14 @@ if [ "$MODE" != kit-only ]; then
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
 
-  # Fixtures: the owner slice and the remote client the templates expect to exist.
+  # Fixtures: the owner slice and the remote client the templates expect to exist, and the slice's
+  # feature-flag proof (a switch and an @Unreleased endpoint, GUIDE §15). One inbound style per
+  # service: controller-only/ is left out in functional mode, functional-only/ in every other.
   FIX=$SAMPLE_SRC/fixtures/$STACK
   while IFS= read -r rel; do
     case $rel in
       functional-only/*) [ "$MODE" = functional ] || continue; put "$FIX/$rel" "$OUT/${rel#functional-only/}" ;;
+      controller-only/*) [ "$MODE" = functional ] && continue; put "$FIX/$rel" "$OUT/${rel#controller-only/}" ;;
       master-include.yaml) : ;;
       *) put "$FIX/$rel" "$OUT/$rel" ;;
     esac

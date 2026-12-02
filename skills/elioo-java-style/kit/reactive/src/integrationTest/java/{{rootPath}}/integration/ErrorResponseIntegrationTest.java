@@ -151,7 +151,8 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
         List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
         // The handler runs after the filter chain has unwound, so its line has no Trace-Id: it is
-        // found by its path, which the build's fresh log files hold once.
+        // found by its path. The log file outlives the build, so a run without clean finds earlier
+        // runs' lines too: hence not empty, never exactly one (F15).
         assertThat(lines).filteredOn(line -> line.contains("/api/v1/test/kit-a/filter-db-down") && line.contains("DATABASE_ERROR"))
                 .as("the handler's line for this request")
                 .isNotEmpty()

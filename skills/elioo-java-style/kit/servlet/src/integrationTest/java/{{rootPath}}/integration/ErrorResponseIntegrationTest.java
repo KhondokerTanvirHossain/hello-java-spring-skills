@@ -287,7 +287,10 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .header(HeaderNames.TRACE_ID, traceId), 500);
 
         assertThat(error.path("code").asString()).isEqualTo("DATABASE_ERROR");
-        assertThat(logLines()).filteredOn(line -> line.contains(BASE + "/filter-db-down") && line.contains("DATABASE_ERROR"))
+        // Filtered by this request's trace id: the log file outlives the build, so a second run
+        // without clean finds the first run's line too (F15).
+        assertThat(logLines()).filteredOn(line -> line.contains(BASE + "/filter-db-down") && line.contains("DATABASE_ERROR")
+                        && line.contains(traceId))
                 .as("the handler's line for this request")
                 .singleElement()
                 .satisfies(line -> assertThat(line).contains("\"level\":\"ERROR\"")

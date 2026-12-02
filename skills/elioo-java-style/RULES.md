@@ -56,6 +56,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** `domain` depends on no Spring, Jakarta, database-driver, MapStruct or `adapter` type (ArchitectureTest).
 - **Enforced** `application` depends on no `adapter` (ArchitectureTest).
 - **Enforced** `application` depends on no `org.springframework.web` or `org.springframework.http` type (`ArchitectureTest.application_is_free_of_web_types`). (decided: D7)
+- **Enforced** `domain` and `application` depend on no `dev.openfeature`, `org.ff4j` or `core.flags` type (`domain_and_application_are_free_of_flags`). (accepted: P41)
 - **Enforced** Domain classes have no public setter and no public no-argument constructor (`domain_has_no_public_setters`, `domain_has_no_public_no_arg_constructor`); `domain/` and `dto/` files import no `@Data`, `@Setter` or `@NoArgsConstructor` (`checkstyleDomain`). (decided: D5)
 - **Enforced** Every non-static domain field is `final` (`domain_fields_are_final`). (accepted: P22)
 - **Enforced** Only `..adapter.out.persistence..` calls a domain `restore(…)` (`domain_restore_only_from_persistence`). (accepted: P22)
@@ -211,3 +212,22 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** A slice is built in this order, tests before the code they test (TDD).
 - **Convention** A step the repo does not need is skipped and said so; a step that cannot be done from the repo (route registration elsewhere) is reported, not dropped silently.
 - **Enforced** Step 12, `./gradlew build`, runs every gate in §12.
+
+## §15 Feature flags (`guide/15-feature-flags.md`)
+
+- **Enforced** `domain` and `application` read no flag: no `dev.openfeature`, `org.ff4j` or `core.flags` type (`domain_and_application_are_free_of_flags`). (accepted: P41)
+- **Convention** A flag is a release or operational decision only: never authorization (the security chain decides who may call), never a contract change (a new version path instead), never a permanent business rule such as a tier. (accepted: P41)
+- **Convention** A route's flag is `route.<METHOD>.<pattern>` (the matched mapping's method and pattern; `HEAD` follows `GET`); a switch's is `<spring.application.name>.<name>`, an ff4j property; every flag sits in the ff4j group named after the service. (accepted: P41)
+- **Enforced (kit)** Default on: a route with no flag answers normally; only an existing flag switches a released route off (`FeatureGateIntegrationTest`). (accepted: P41)
+- **Enforced (kit)** An `@Unreleased` route whose flag is not on for the caller answers exactly as a missing route: 404 `HTTP_404`, the same `OPTIONS`, 405 and `Allow`, only the stock no-route log line; it is never in `/v3/api-docs` (`FeatureGateIntegrationTest`). (accepted: P41)
+- **Enforced (kit)** A released route whose flag is off answers 503 `FEATURE_DISABLED`, "Temporarily unavailable", naming neither flag nor route, with one WARN line (flag, pattern, trace id) (`FeatureGateIntegrationTest`). (accepted: P41)
+- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one, path-variable names aside (`FeatureGateWiringTest`). (accepted: P41)
+- **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
+- **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes refuses startup (`FeatureGateTest`). (accepted: P41)
+- **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, replaces the snapshot on success and keeps the last good one on failure, with one WARN when failing starts and one INFO on recovery (the stack's `*FlagRefresherTest`). (accepted: P41)
+- **Enforced (kit)** ff4j rules run as ff4j defines them, with the caller's id and roles; a permission only narrows; a missing custom strategy class falls back to `enable` with one WARN; a strategy that cannot be configured is off (`FlagEngineTest`). (accepted: P41)
+- **Convention** Users are targeted with a whitelist, never a percentage (ponderation is random per request); ff4j's expression, server-filter and office-hour strategies are never subclassed. (accepted: P41)
+- **Convention** A switch is one port picked by `FeatureSwitches.choose(…)` in the slice's `config/*SwitchConfig`, one switch per port type: a domain policy's interface and variants are plain Java in `domain/`, built in the `*SwitchConfig` (no `@Primary`); an outbound choice is a `*ClientPort` with one `*ClientAdapter` per variant and a `@Primary` switch bean. Switches are global, never per caller. (accepted: P41)
+- **Enforced (kit)** A switch with no flag uses its default; a value that names no variant uses the default, with one WARN per distinct value (`FeatureSwitchesTest`). (accepted: P41)
+- **Convention** Tests set flags through OpenFeature's in-memory provider (a switch alone) or the context's `FlagEngine`, reset after each test, never an ff4j server; each variant has its own tests; an `@Unreleased` endpoint is tested off (404 `HTTP_404`) and on. (accepted: P41)
+- **Convention** A flag is removed once its decision is permanent: `@Unreleased` and then the flag at release, the losing variant and the switch bean once one wins; a changed route pattern renames its flag. (accepted: P41)
