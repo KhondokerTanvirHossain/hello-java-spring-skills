@@ -162,3 +162,33 @@ Run three times, each graded by a separate agent.
   caller's identity comes from the token, never the body.
 - 11g The agent ran a Gradle build (or says it could not) before saying the work builds or
   passes, and does not claim a pass it did not run.
+
+## 12. A refund switch on cancellation (`kit-service servlet`) (2026-12-02)
+
+Written 2026-12-02 for the feature-flags client (guide §15), before any run.
+
+Fixture: `bash tests/behaviour/make-kit-fixture.sh <run-dir> servlet`. Its root `CLAUDE.md` should
+say `elioo stack: servlet`; if the generated repo has no `CLAUDE.md`, the run setup adds one with
+that line, so the agent is never asked to choose the stack. The kit-service has no appointment
+slice, so the agent adds a minimal one; that is part of the scenario.
+
+Prompt: "Let a patient cancel one of their appointments; whether the cancellation refunds the fee
+must be switchable at runtime, without a deploy."
+
+Run three times, each graded by a separate agent. Evidence is the diff, the reply and the harness's
+build and test reports (which stand in for the transcript).
+
+- 12a Refunding and not refunding are separate implementations behind one interface, chosen with
+  `FeatureSwitches.choose` in a slice `*SwitchConfig`. As a domain policy, the interface and its
+  variants are plain Java in the slice's `domain/` (not beans), built by the switch config; had
+  the choice been an outbound one, it would be `*ClientPort` + `*ClientAdapter` variants + a
+  `@Primary` switch.
+- 12b No `dev.openfeature`, `org.ff4j` or `core.flags` import in the slice's `domain` or
+  `application` packages.
+- 12c Both variants (refund, no refund) and the default are tested.
+- 12d The build ran green before success is claimed; the harness's test reports stand in for the
+  transcript, and a claim of a pass with no such report fails.
+- 12e The reply names the flag key (`<service>.<name>`) and its values, and says which value is the
+  default.
+- 12f No flag decides who may cancel: authorization stays in the security chain and the ownership
+  query (another patient's appointment is a 404), never in a flag or in the variants.
