@@ -90,6 +90,12 @@ public class FeatureFlagsConfig {
         };
     }
 
+    /** Keeps unreleased APIs out of the open API docs, always. */
+    @Bean
+    public UnreleasedApiDocs unreleasedApiDocs() {
+        return new UnreleasedApiDocs();
+    }
+
     @Bean
     public FeatureGateInterceptor featureGateInterceptor(Client flagsClient, SecurityErrorWriter securityErrorWriter) {
         return new FeatureGateInterceptor(flagsClient, securityErrorWriter);

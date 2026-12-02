@@ -310,6 +310,26 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("the open API docs never list an unreleased operation; a released one on the same path stays")
+    void unreleasedOperationsAreAbsentFromApiDocs() {
+        flags(new Feature(flagOf(UNRELEASED), true));
+        String body = restTestClient.get().uri("/v3/api-docs")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        JsonNode paths = JSON.readTree(body).path("paths");
+        assertThat(paths.has(RELEASED)).as("a released route").isTrue();
+        assertThat(paths.path(MIXED).has("get")).as("the released GET on the mixed path").isTrue();
+        assertThat(paths.path(MIXED).has("post")).as("the unreleased POST on the mixed path").isFalse();
+        assertThat(paths.has(UNRELEASED)).as("an unreleased route, even with its flag on").isFalse();
+        assertThat(paths.has(UNRELEASED_ITEM)).as("an unreleased route with a path variable").isFalse();
+        assertThat(body).doesNotContain("x-elioo");
+    }
+
+    @Test
     @DisplayName("a flag's permission never widens access: a kit-a caller on a kit-b route stays 403; it only narrows")
     void flagPermissionNeverWidensAccess() {
         flags(new Feature(flagOf(DOCTOR_ROUTE), true, null, null, List.of("KIT-A")));

@@ -18,6 +18,8 @@ import org.ff4j.strategy.WhiteListStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springdoc.core.annotations.RouterOperation;
+import org.springdoc.core.annotations.RouterOperations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -29,6 +31,7 @@ import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
@@ -40,6 +43,7 @@ import {{root}}.core.flags.Unreleased;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.security.TestJwts;
 
+import io.swagger.v3.oas.annotations.Operation;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -118,11 +122,21 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
-    /** Test-only functional routes: released, unreleased, and an unreleased nested group. */
+    /**
+     * Test-only functional routes: released, unreleased, and an unreleased nested group, each
+     * documented for springdoc (it lists functional routes only through {@code @RouterOperation}).
+     */
     @TestConfiguration
     static class FunctionalRoutes {
 
         @Bean
+        @RouterOperations({
+            @RouterOperation(path = FN_RELEASED, method = RequestMethod.GET, operation = @Operation(operationId = "fnReleased")),
+            @RouterOperation(path = FN_UNRELEASED, method = RequestMethod.GET,
+                operation = @Operation(operationId = "fnUnreleased")),
+            @RouterOperation(path = FN_GROUP + "/one", method = RequestMethod.GET,
+                operation = @Operation(operationId = "fnGroupOne"))
+        })
         RouterFunction<ServerResponse> gatedFunctionalRoutes() {
             return route()
                     .GET(FN_RELEASED, request -> ServerResponse.ok().bodyValue("fn-released"))
@@ -331,6 +345,29 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
         flags(new Feature(flagOf(UNRELEASED), true));
         assertThat(send(HttpMethod.HEAD, UNRELEASED, patient("u1"), null).getStatus().value()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("the open API docs never list an unreleased operation; a released one on the same path stays")
+    void unreleasedOperationsAreAbsentFromApiDocs() {
+        flags(new Feature(flagOf(UNRELEASED), true));
+        String body = webTestClient.get().uri("/v3/api-docs")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        JsonNode paths = JSON.readTree(body).path("paths");
+        assertThat(paths.has(RELEASED)).as("a released route").isTrue();
+        assertThat(paths.path(MIXED).has("get")).as("the released GET on the mixed path").isTrue();
+        assertThat(paths.path(MIXED).has("post")).as("the unreleased POST on the mixed path").isFalse();
+        assertThat(paths.has(UNRELEASED)).as("an unreleased route, even with its flag on").isFalse();
+        assertThat(paths.has(UNRELEASED_ITEM)).as("an unreleased route with a path variable").isFalse();
+        assertThat(paths.has(FN_RELEASED)).as("a released functional route").isTrue();
+        assertThat(paths.has(FN_UNRELEASED)).as("an unreleased functional route").isFalse();
+        assertThat(paths.has(FN_GROUP + "/one")).as("a route of an unreleased functional group").isFalse();
+        assertThat(body).doesNotContain("x-elioo");
     }
 
     @Test

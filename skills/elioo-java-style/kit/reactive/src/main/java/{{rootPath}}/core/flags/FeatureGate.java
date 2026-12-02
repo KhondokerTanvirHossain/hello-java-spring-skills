@@ -131,6 +131,11 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         functionalRoutes = routes;
     }
 
+    /** The functional routes as read at startup; empty before. */
+    FunctionalRoutes functionalRoutes() {
+        return functionalRoutes;
+    }
+
     @Override
     public Mono<Object> getHandler(ServerWebExchange exchange) {
         Mono<Match> match = Flux.fromIterable(mappings)

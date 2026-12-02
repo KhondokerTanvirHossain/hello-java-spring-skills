@@ -343,6 +343,7 @@ src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
+src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
@@ -378,6 +379,7 @@ src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
+src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
