@@ -827,6 +827,13 @@ Collector on the node. Propagation stays W3C, so services can move one at a time
 (not the services) adds Kubernetes attributes, redacts sensitive attributes, tail-samples (every
 error and slow trace, a share of the rest) and exports to whatever backends run (Zipkin, Graylog
 and Prometheus at first). Locally `--up` runs a Collector and one all-in-one development image.
+Scope: this skill owns what services emit, up to the Collector; the Collector per environment and
+the backends (several stacks to choose from) belong to a separate observability skill. The
+contract between them: OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT`; `service.name`, `service.version`,
+`deployment.environment` on every signal; JSON logs on stdout, one object per line, with
+`traceId`, `spanId`, `userId`, `Trace-Id`, level, logger, message; W3C `traceparent` and `userId`
+baggage (P42); Micrometer's standard metric names with latency histograms; no personal or health
+data in span attributes or metric tags (P32, P33), redaction in the Collector being a second net.
 Cost: one more component to run (the Collector) and its config under review; OTel's Java logging
 and Boot integration are newer than Brave and Zipkin, so versions are pinned and tests prove
 behaviour, not config.
