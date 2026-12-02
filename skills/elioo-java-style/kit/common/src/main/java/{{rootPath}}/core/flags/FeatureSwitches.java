@@ -37,7 +37,6 @@ public final class FeatureSwitches {
     /** Unknown values remembered for the once-only WARN; past this the memory starts again. */
     static final int REMEMBERED_BAD_VALUES = 64;
 
-    private static final int LOGGED_VALUE_LENGTH = 64;
 
     private final Client client;
     private final String service;
@@ -93,9 +92,8 @@ public final class FeatureSwitches {
             warnedBadValues.clear();
         }
         if (warnedBadValues.add(flag + '\u0000' + value)) {
-            String shown = value.length() > LOGGED_VALUE_LENGTH ? value.substring(0, LOGGED_VALUE_LENGTH) + "..." : value;
-            log.warn("Switch value names no variant, using the default: flag={}, value={}, default={}", flag, shown,
-                    defaultVariant);
+            log.warn("Switch value names no variant, using the default: flag={}, value={}, default={}", flag,
+                    FlagSnapshotUpdater.shown(value), defaultVariant);
         }
     }
 

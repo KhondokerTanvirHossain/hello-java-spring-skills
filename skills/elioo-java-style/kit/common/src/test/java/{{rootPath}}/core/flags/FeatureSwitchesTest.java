@@ -104,6 +104,20 @@ class FeatureSwitchesTest {
     }
 
     @Test
+    @DisplayName("an unknown value is logged on one line: control characters cannot forge a log line, and it is cut at 64")
+    void unknownValueIsLoggedWithoutControlCharacters() {
+        flag("refnd\r\n2026-12-02 INFO forged line\u0007" + "x".repeat(100));
+
+        assertThat(policy().cancel("a1")).isEqualTo("refund a1");
+
+        assertThat(logged.list).singleElement().satisfies(warn -> assertThat(warn.getFormattedMessage())
+                .doesNotContain("\r", "\n", "\u0007")
+                .contains("value=refnd__2026-12-02 INFO forged line_")
+                .doesNotContain("x".repeat(100))
+                .contains("..."));
+    }
+
+    @Test
     @DisplayName("the remembered bad values are bounded: a flapping operator cannot grow them without limit")
     void rememberedBadValuesAreBounded() {
         Cancellation policy = policy();

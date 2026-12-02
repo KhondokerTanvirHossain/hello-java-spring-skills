@@ -230,8 +230,11 @@ public class FlagSnapshotUpdater {
         log.info("Flag changed: flag={}, {} -> {}", shown(name), shown(old), shown(value));
     }
 
-    /** A name or value from the server as a log line may show it: no line breaks, at most 64 characters. */
-    private static String shown(String text) {
+    /**
+     * A name or value from the server as a log line may show it: every control character (line
+     * breaks included) written {@code _}, at most 64 characters, so it can never forge a line.
+     */
+    static String shown(String text) {
         StringBuilder shown = new StringBuilder(Math.min(text.length(), LOGGED_LENGTH));
         for (int i = 0; i < text.length() && i < LOGGED_LENGTH; i++) {
             char c = text.charAt(i);
