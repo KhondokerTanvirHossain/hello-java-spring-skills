@@ -26,7 +26,9 @@ Goals:
 - Uses 1–3 on both stacks, with no flag code inside a slice for uses 1–2 and one bean
   declaration per switch for use 3.
 - A flag outage (ff4j down, slow, empty, misconfigured) never takes an API down or slows a
-  request: every flag read is in memory.
+  request: every flag read is in memory. The one exception (ruling R18): a strategy that fails
+  to initialise turns its feature off, because a strategy only narrows who gets a feature and
+  failing open would widen it.
 - The same request answers the same status and code on both stacks (the skill's parity rule).
 
 Non-goals (this round):
@@ -132,6 +134,9 @@ beans, each with its own tests.
     for that caller. A role without access to an API never gains it through a flag.
   - A custom strategy class the service does not have cannot run: the feature falls back to its
     plain `enable` value and the service logs one WARN naming the missing class.
+  - A strategy that fails to initialise (or to evaluate) turns its feature off, with one WARN:
+    the one exception to "misconfigured never takes an API down" (ruling R18), since failing
+    open would widen who gets the feature.
 - Namespacing on the shared server (my call, builder check): every flag of a service belongs to
   the ff4j group named after the service (`spring.application.name`), and switch names carry the
   service as prefix (`<service>.appointment.cancellation`); route flags are already unique
@@ -152,7 +157,9 @@ beans, each with its own tests.
 - A failed refresh keeps the last snapshot. Logging: one WARN when refreshing starts failing (with
   the error code, never a URL with values), one INFO when it recovers; no line per failed attempt.
 - A changed flag value logs one INFO line: name, old → new.
-- Flag checks are in-memory lookups; no lock on the request path.
+- Flag checks are in-memory lookups; no I/O and no contended lock on the request path. (The
+  OpenFeature SDK takes a read lock per evaluation; its writers run only at startup and shutdown,
+  so no request ever waits on it: ruling R15.)
 
 ### 5.3 Enforcement
 

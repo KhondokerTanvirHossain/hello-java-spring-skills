@@ -14,8 +14,9 @@ import com.elioo.sample.vitalsign.domain.ReadingRounding;
  * The slice's switch (GUIDE §15). {@link ReadingRounding} is a domain policy: its variants are
  * plain Java, built here, so this is the one {@code ReadingRounding} bean. Each call goes to the
  * variant the flag {@code meds.reading.rounding} names ({@code half-up} or {@code floor}),
- * {@code half-up} when the flag is missing or names no variant. The one slice class that imports
- * {@code core.flags}.
+ * {@code half-up} when the flag is missing or names no variant. The one slice class that uses
+ * {@code FeatureSwitches}; elsewhere the slice imports from {@code core.flags} only
+ * {@code @Unreleased}.
  */
 @Configuration
 public class VitalSignSwitchConfig {

@@ -115,7 +115,7 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
-| `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations (§15): the one bean from `FeatureSwitches.choose(…)`. A domain policy's variants are plain Java in `domain/`, built here; an outbound choice's variants are `*ClientAdapter` beans and the switch bean is `@Primary` | The one slice class that imports `core.flags`; one switch per port type; no other wiring of the slice's own |
+| `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations (§15): the one bean from `FeatureSwitches.choose(…)`. A domain policy's variants are plain Java in `domain/`, built here; an outbound choice's variants are `*ClientAdapter` beans and the switch bean is `@Primary` | The one slice class that uses `FeatureSwitches` (elsewhere a slice imports from `core.flags` only `@Unreleased`); one switch per port type; no other wiring of the slice's own |
 
 A sub-slice nests the same layout under its parent: `persona/doctor/discovery/domain/…`.
 

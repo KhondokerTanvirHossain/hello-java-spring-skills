@@ -120,7 +120,12 @@ The caller's id and roles go into ff4j's execution context.
   hours, the weekday and the holiday dates.
 - **A custom strategy class the service does not have** cannot run: the feature answers its
   plain `enable` value, with one WARN naming the class. A strategy that cannot be configured
-  makes its feature off, with one WARN (fail closed).
+  makes its feature off, with one WARN (fail closed), and so does one that fails while
+  evaluating: a whitelist or blacklist asked about an anonymous caller is off.
+- **A strategy that fails to initialise turns its feature off.** This is the one exception to
+  "a misconfigured flag never takes an API down": a strategy only narrows who gets a feature, so
+  failing open would widen it. On a released route the feature is 503 until the strategy is
+  fixed; the WARN names the feature.
 - The kit runs thread-safe equivalents of ff4j's expression, server-filter and office-hour
   strategies. A subclass of one of those runs as ff4j's own code, which is not thread-safe: do
   not subclass them.
@@ -172,8 +177,9 @@ public SmsClientPort smsClientPort(FeatureSwitches switches,
 
 For both:
 - **The switch bean** lives in the slice's `config/` package (`<slice>/config/*SwitchConfig`),
-  the one slice class that imports `core.flags`. The service injects the port and never knows a
-  flag exists.
+  the one slice class that uses `FeatureSwitches`. Apart from it, a slice imports from
+  `core.flags` only the `@Unreleased` marker, on a controller or router. The service injects the
+  port and never knows a flag exists.
 - **One switch per port type.** Two switch beans of one port would be two `@Primary` beans (startup
   fails) or two beans the service cannot choose between; a second choice is a second port.
 - The flag read is `meds.appointment.cancellation` (`FeatureSwitches` adds the service prefix),
@@ -269,7 +275,9 @@ return route()
 - A switched port's method returns its `Mono` or `Flux` from the chosen bean; the variant is
   chosen when the method is called, without blocking.
 - The refresher has its own `WebClient` on a `ConnectionProvider` named `elioo-flags`: one
-  connection, no pending queue, the timeouts above.
+  connection and one pending slot, the timeouts above. The two calls of a refresh run back to
+  back, and Reactor Netty hands the connection back just after a response completes, so the
+  second call may wait that moment in the slot; nothing else ever waits there.
 
 ### Servlet
 

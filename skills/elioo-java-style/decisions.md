@@ -783,7 +783,7 @@ both stacks; the gate, refresher and switches follow in the same plan.
 Cost: two more libraries per service; a flag outage cannot take an API down, because every read is
 in memory and the default is on.
 Lean: accept.
-Guide section: 2, 5, 8
+Guide section: 2, 4, 5, 8, 15
 Spec: `docs/superpowers/specs/2026-12-02-feature-flags-client-design.md`
 
 ## Next id: P42

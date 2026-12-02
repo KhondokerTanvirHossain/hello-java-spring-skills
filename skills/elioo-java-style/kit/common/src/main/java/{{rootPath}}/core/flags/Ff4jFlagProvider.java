@@ -20,7 +20,9 @@ import dev.openfeature.sdk.Value;
 /**
  * The OpenFeature provider over the service's local ff4j (P41, spec §5.1): a boolean flag is an
  * ff4j feature, checked for the caller; a string flag is an ff4j property. Every answer is an
- * in-memory lookup in {@link FlagEngine}: no I/O, no lock, safe on an event loop.
+ * in-memory lookup in {@link FlagEngine}: no I/O and no lock of its own, safe on an event loop.
+ * (The OpenFeature SDK around it takes a read lock per evaluation, which only its startup and
+ * shutdown contend: no request ever waits on it.)
  *
  * <p>A flag the snapshot does not hold answers the caller's default with
  * {@link ErrorCode#FLAG_NOT_FOUND}, which is how the route gate tells "no flag" from "flag off".
@@ -29,8 +31,10 @@ import dev.openfeature.sdk.Value;
  * attribute {@value #ROLES} the role names ({@link #contextOf}). No targeting key is an anonymous
  * caller.
  *
- * <p>Registered under a domain named after the service, never as OpenFeature's global default, so
- * that two application contexts in one JVM (parallel Spring tests) never share a provider.
+ * <p>Each application context registers it on its own isolated OpenFeature API
+ * ({@code OpenFeatureAPI.createIsolated()}), under a domain named after the service and never as the
+ * global default, so two application contexts in one JVM (parallel Spring tests) never share a
+ * provider.
  */
 public final class Ff4jFlagProvider implements FeatureProvider {
 

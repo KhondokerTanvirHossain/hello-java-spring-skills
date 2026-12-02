@@ -99,7 +99,8 @@ import reactor.core.publisher.Mono;
  * several routes at once (an {@code .add()} of a composed router) or on a route without a path.
  * The flag's method is the request's; a {@code HEAD} uses the {@code GET} flag unless a
  * {@code HEAD} route exists for the pattern. The caller is the one {@code CallerContextFilter}
- * recorded on the exchange. Every decision is an in-memory lookup: no I/O, no lock, nothing
+ * recorded on the exchange. Every decision is an in-memory lookup: no I/O, no contended lock (the
+ * OpenFeature SDK's read lock is contended only at its startup and shutdown), nothing
  * blocking on the event loop.
  */
 @Slf4j

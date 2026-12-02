@@ -39,7 +39,8 @@ import lombok.extern.slf4j.Slf4j;
  * <p>A {@code HandlerInterceptor}: it runs inside the {@code DispatcherServlet}, so after the
  * security chain, and after handler mapping. It decides on the requests {@link FeatureGateMapping}
  * matched, by the flag it recorded; any other handler without {@code @Unreleased} (actuator's,
- * static resources) passes. The check is an in-memory lookup.
+ * static resources) passes. The check is an in-memory lookup: no I/O and no contended lock
+ * (the OpenFeature SDK takes a read lock that only its startup and shutdown ever contend).
  */
 @Slf4j
 public class FeatureGateInterceptor implements HandlerInterceptor {

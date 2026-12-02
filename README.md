@@ -85,7 +85,7 @@ Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/
   plan: [docs/superpowers/plans/2026-12-01-servlet-stack.md](docs/superpowers/plans/2026-12-01-servlet-stack.md)
 - Feature flags design: [docs/superpowers/specs/2026-12-02-feature-flags-client-design.md](docs/superpowers/specs/2026-12-02-feature-flags-client-design.md)
 - Why two stacks: [docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md](docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md)
-- Latest behaviour results: [tests/behaviour/results-2026-12-01.md](tests/behaviour/results-2026-12-01.md)
+- Latest behaviour results: [tests/behaviour/results-2026-12-02.md](tests/behaviour/results-2026-12-02.md)
 
 ## Prove the kit and templates
 
