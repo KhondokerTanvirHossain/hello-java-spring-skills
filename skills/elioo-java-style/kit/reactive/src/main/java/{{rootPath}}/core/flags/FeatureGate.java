@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -25,6 +26,10 @@ import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.web.cors.reactive.CorsUtils;
 import org.springframework.web.method.HandlerMethod;
@@ -37,6 +42,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebHandler;
 import org.springframework.web.util.pattern.PathPatternParser;
@@ -74,9 +80,12 @@ import reactor.core.publisher.Mono;
  *       on. One that gets here anyway (its flag changed since matching, or an {@code @Unreleased}
  *       method matched by another mapping) raises the {@link NoResourceFoundException} a route that
  *       does not exist raises.</li>
- *   <li>Unreleased, functional, not on (a CORS preflight included): the match is passed over, so
- *       the next mappings answer exactly as for a route that does not exist; the gate's own line is
- *       DEBUG.</li>
+ *   <li>Unreleased, functional, not on (a CORS preflight included): the match is passed over and
+ *       what matching left on the exchange (attributes, CORS headers and status) is undone, so the
+ *       next mappings answer exactly as for a route that does not exist. When none does, the gate
+ *       ends the request as the {@code DispatcherHandler} ends one no mapping answers (404, or 403
+ *       for a preflight): it never returns empty then, or the {@code DispatcherHandler} would ask
+ *       the functional mapping again and serve the route. The gate's own line is DEBUG.</li>
  * </ul>
  *
  * <p>A functional route is unreleased when it carries the route attribute
@@ -97,6 +106,9 @@ import reactor.core.publisher.Mono;
 public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextAware, SmartInitializingSingleton {
 
     private static final String ANY_METHOD = "*";
+
+    /** Ends a preflight no mapping answers: the {@code DispatcherHandler} does not invoke it. */
+    private static final WebHandler PREFLIGHT_REFUSED = exchange -> Mono.empty();
 
     /** What a functional match leaves on the exchange; removed when the route is passed over. */
     private static final List<String> FUNCTIONAL_MATCH_ATTRIBUTES = List.of(BEST_MATCHING_HANDLER_ATTRIBUTE,
@@ -138,15 +150,54 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
                 .filter(RouterFunctionMapping.class::isInstance).map(RouterFunctionMapping.class::cast));
     }
 
+    /**
+     * The first handler the other mappings find, decided. Never empty once an unreleased functional
+     * route was passed over: the {@code DispatcherHandler} would then ask those mappings itself,
+     * and the functional one would serve the route ungated. It ends instead the way the
+     * {@code DispatcherHandler} ends a request no mapping answers.
+     */
     @Override
     public Mono<Object> getHandler(ServerWebExchange exchange) {
-        boolean preflight = CorsUtils.isPreFlightRequest(exchange.getRequest());
-        return Flux.fromIterable(mappings)
-                .concatMap(mapping -> mapping.getHandler(exchange)
-                        .flatMap(handler -> mapping instanceof RouterFunctionMapping
-                                ? gateFunctional(exchange, handler, preflight)
-                                : gateController(exchange, handler, preflight)))
-                .next();
+        return Mono.defer(() -> {
+            boolean preflight = CorsUtils.isPreFlightRequest(exchange.getRequest());
+            AtomicBoolean passedOver = new AtomicBoolean();
+            return Flux.fromIterable(mappings)
+                    .concatMap(mapping -> mapping instanceof RouterFunctionMapping
+                            ? functional(mapping, exchange, preflight, passedOver)
+                            : mapping.getHandler(exchange).flatMap(handler -> gateController(exchange, handler, preflight)))
+                    .next()
+                    .switchIfEmpty(Mono.defer(() -> passedOver.get() ? noMapping(exchange, preflight) : Mono.empty()));
+        });
+    }
+
+    /**
+     * Asks a functional mapping and decides on its match. Matching has side effects an unreleased
+     * route must not leave: exchange attributes, and the CORS processing's response headers and
+     * status; they are undone when the route is passed over.
+     */
+    private Mono<Object> functional(HandlerMapping mapping, ServerWebExchange exchange, boolean preflight,
+                                    AtomicBoolean passedOver) {
+        return Mono.defer(() -> {
+            MatchSideEffects before = MatchSideEffects.of(exchange);
+            return mapping.getHandler(exchange).flatMap(handler -> gateFunctional(exchange, handler, preflight)
+                    .switchIfEmpty(Mono.fromRunnable(() -> {
+                        before.restore(exchange);
+                        passedOver.set(true);
+                    })));
+        });
+    }
+
+    /**
+     * What the {@code DispatcherHandler} answers when no mapping finds a handler: a preflight is
+     * 403 with nothing else; any other request is its {@code ResponseStatusException} 404, which
+     * goes through the same exception handler.
+     */
+    private static Mono<Object> noMapping(ServerWebExchange exchange, boolean preflight) {
+        if (preflight) {
+            exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+            return Mono.just(PREFLIGHT_REFUSED);
+        }
+        return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
     /**
@@ -174,12 +225,12 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
 
     /**
      * A functional route, by its method and matched pattern. An unreleased one that is not on is
-     * passed over, so the next mappings answer as for a route that does not exist; for a CORS
-     * preflight too.
+     * passed over (empty), so the next mappings answer as for a route that does not exist; for a
+     * CORS preflight, and for a request the CORS policy refused, too.
      */
     private Mono<Object> gateFunctional(ServerWebExchange exchange, Object handler, boolean preflight) {
         Object matched = exchange.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE);
-        if (matched == null || (!preflight && !(handler instanceof HandlerFunction<?>))) {
+        if (matched == null) {
             return Mono.just(handler);
         }
         String pattern = matched.toString();
@@ -191,16 +242,13 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         FunctionalRoutes routes = functionalRoutes;
         String method = routes.flagMethod(requestMethod, pattern);
         boolean unreleased = routes.isUnreleased(method, pattern);
-        if (preflight && !unreleased) {
+        if (!unreleased && (preflight || !(handler instanceof HandlerFunction<?>))) {
             return Mono.just(handler);
         }
         return switch (decide(exchange, RouteGateRule.routeFlag(method, pattern), unreleased)) {
             case ALLOW -> Mono.just(handler);
-            case UNRELEASED -> {
-                FUNCTIONAL_MATCH_ATTRIBUTES.forEach(exchange.getAttributes()::remove);
-                yield Mono.empty();
-            }
-            case DISABLED -> Mono.just(preflight ? handler : switchedOff);
+            case UNRELEASED -> Mono.empty();
+            case DISABLED -> Mono.just(switchedOff);
         };
     }
 
@@ -215,6 +263,33 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
             log.warn("Route refused: decision={}, flag={}, pattern={}, traceId={}", decision, flag, pattern, traceId);
         }
         return decision;
+    }
+
+    /**
+     * What a functional match leaves behind, taken before matching: the response's status and
+     * headers (CORS processing sets them) and the observation's path pattern. Restoring them, and
+     * removing the match's exchange attributes, leaves the exchange as no match would.
+     */
+    private record MatchSideEffects(HttpStatusCode status, HttpHeaders headers, String observedPattern) {
+
+        static MatchSideEffects of(ServerWebExchange exchange) {
+            ServerHttpResponse response = exchange.getResponse();
+            HttpHeaders headers = new HttpHeaders();
+            response.getHeaders().forEach((name, values) -> headers.put(name, List.copyOf(values)));
+            return new MatchSideEffects(response.getStatusCode(), headers,
+                    ServerRequestObservationContext.findCurrent(exchange.getAttributes())
+                            .map(ServerRequestObservationContext::getPathPattern).orElse(null));
+        }
+
+        void restore(ServerWebExchange exchange) {
+            FUNCTIONAL_MATCH_ATTRIBUTES.forEach(exchange.getAttributes()::remove);
+            ServerHttpResponse response = exchange.getResponse();
+            response.setStatusCode(status);
+            response.getHeaders().clear();
+            response.getHeaders().putAll(headers);
+            ServerRequestObservationContext.findCurrent(exchange.getAttributes())
+                    .ifPresent(context -> context.setPathPattern(observedPattern));
+        }
     }
 
     /** What a route that does not exist raises. */

@@ -35,6 +35,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.reactive.config.CorsRegistry;
+import org.springframework.web.reactive.config.WebFluxConfigurer;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
@@ -60,7 +62,8 @@ import tools.jackson.databind.json.JsonMapper;
  * servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Route gate")
-@Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.FunctionalRoutes.class})
+@Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.FunctionalRoutes.class,
+    FeatureGateIntegrationTest.CorsPolicy.class})
 class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     private static final String BASE = "/api/v1/test/kit-a/flags";
@@ -84,6 +87,8 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final List<String> PER_RESPONSE_HEADERS = List.of(HeaderNames.TRACE_ID, HttpHeaders.DATE,
             HttpHeaders.CONTENT_LENGTH);
     private static final JsonMapper JSON = new JsonMapper();
+    /** The one origin the test CORS policy allows. */
+    static final String ALLOWED_ORIGIN = "https://app.example.org";
 
     @Autowired
     private FlagEngine flagEngine;
@@ -183,6 +188,19 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    /**
+     * A CORS policy on the test routes, as a service would configure one: every handler mapping
+     * applies it, so a preflight is answered by whichever mapping matches.
+     */
+    @TestConfiguration
+    static class CorsPolicy implements WebFluxConfigurer {
+
+        @Override
+        public void addCorsMappings(CorsRegistry registry) {
+            registry.addMapping("/api/v1/test/**").allowedOrigins(ALLOWED_ORIGIN).allowedMethods("GET", "POST");
+        }
+    }
+
     @AfterEach
     void noFlags() {
         flagEngine.replace(FlagDocument.empty());
@@ -244,7 +262,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
      * The gated answer is the reference answer: status, headers and envelope, all but the path in
      * {@code instance} and the per-response headers.
      */
-    private static void assertSameAnswer(EntityExchangeResult<String> gatedResult,
+    static void assertSameAnswer(EntityExchangeResult<String> gatedResult,
                                          EntityExchangeResult<String> referenceResult, String gatedPath) {
         assertThat(gatedResult.getStatus()).isEqualTo(referenceResult.getStatus());
         assertThat(comparableHeaders(gatedResult)).isEqualTo(comparableHeaders(referenceResult));
@@ -515,16 +533,20 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("a CORS preflight to an unreleased functional route answers like one to a route that does not exist")
+    @DisplayName("with a CORS policy, a preflight to an unreleased functional route answers like one to a route that does not exist")
     void preflightToUnreleasedFunctionalRouteLikeMissing() {
         assertSameAnswer(preflight(PUBLIC_FN_UNRELEASED), preflight(PUBLIC_MISSING), PUBLIC_FN_UNRELEASED);
+        flags(new Feature(flagOf(PUBLIC_FN_UNRELEASED), true));
+        assertThat(preflight(PUBLIC_FN_UNRELEASED).getResponseHeaders().getAccessControlAllowOrigin())
+                .as("the CORS policy answers a released route's preflight").isEqualTo(ALLOWED_ORIGIN);
+        flags();
         assertSameAnswer(get(FN_REGEX.replace("{id:[0-9]{2,4}}", "123"), patient("u1")), get(MISSING, patient("u1")),
                 BASE + "/fn/regex/123");
     }
 
     private EntityExchangeResult<String> preflight(String uri) {
         return webTestClient.options().uri(uri)
-                .header(HttpHeaders.ORIGIN, "https://app.example.org")
+                .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
                 .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
                 .exchange()
                 .expectBody(String.class)

@@ -1,6 +1,7 @@
 package {{root}}.core.flags;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +39,8 @@ import lombok.extern.slf4j.Slf4j;
  *       for an unreleased route), for {@link FeatureGate} to decide. The method is the matched
  *       mapping's; a {@code HEAD} served by a {@code GET} mapping, or by a mapping that takes any
  *       method, is the {@code GET} route's flag.</li>
+ *   <li>An {@code @Unreleased} mapping equal to a released one but for its condition refuses
+ *       startup ({@link #refuseShadowing}), as two equal mappings do without the gate.</li>
  * </ul>
  * Every controller this mapping serves is gated the same way, libraries' own included (springdoc's
  * {@code /v3/api-docs}): they get a flag name like any route and answer normally while no such flag
@@ -84,6 +87,47 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                     + "FeatureGateMapping, which Spring Boot installs through WebFluxRegistrations; these are not: "
                     + others + ". Their routes would skip the gate. Remove @EnableWebFlux or the extra mapping bean.");
         }
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        super.afterPropertiesSet();
+        refuseShadowing(getHandlerMethods());
+    }
+
+    @Override
+    public void registerMapping(RequestMappingInfo mapping, Object handler, Method method) {
+        Map<RequestMappingInfo, HandlerMethod> withIt = new HashMap<>(getHandlerMethods());
+        withIt.put(mapping, createHandlerMethod(handler, method));
+        refuseShadowing(withIt);
+        super.registerMapping(mapping, handler, method);
+    }
+
+    /**
+     * Refuses an {@code @Unreleased} mapping equal to a released one on everything but its
+     * {@link UnreleasedCondition}. Spring sees two different mappings and prefers the one with the
+     * condition, so the unreleased route would silently answer in the released one's place while
+     * its flag is on; without the gate, the two are an ambiguous mapping.
+     */
+    static void refuseShadowing(Map<RequestMappingInfo, HandlerMethod> handlerMethods) {
+        Map<RequestMappingInfo, HandlerMethod> released = new HashMap<>();
+        Map<RequestMappingInfo, HandlerMethod> unreleased = new HashMap<>();
+        handlerMethods.forEach((info, handler) -> {
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            if (condition == null) {
+                released.put(info, handler);
+            } else {
+                unreleased.put(condition.route, handler);
+            }
+        });
+        unreleased.forEach((route, handler) -> {
+            HandlerMethod shadowed = released.get(route);
+            if (shadowed != null) {
+                throw new IllegalStateException("Ambiguous mapping: the @Unreleased " + handler + " and the released "
+                        + shadowed + " both map " + route + ". The unreleased route would answer in the released one's "
+                        + "place while its flag is on (P41). Give them different mappings.");
+            }
+        });
     }
 
     @Override

@@ -29,7 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The route gate fails closed when it is not wired as it must be (P41): a controller mapping other
- * than {@link FeatureGateMapping} or duplicate unreleased mappings refuse startup, and an
+ * than {@link FeatureGateMapping}, duplicate unreleased mappings, or an unreleased mapping equal to
+ * a released one refuse startup, and an
  * {@code @Unreleased} route that reached the gate without {@link FeatureGateMapping} answers like
  * a route that does not exist.
  */
@@ -63,6 +64,22 @@ class FeatureGateWiringTest {
         }
     }
 
+    /** A released route and an unreleased one with the same path and method. */
+    @RestController
+    static class ShadowingRoutes {
+
+        @GetMapping("/api/v1/meds/patient/shadowed")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @GetMapping("/api/v1/meds/patient/shadowed")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
     @Test
     @DisplayName("Spring Boot installs FeatureGateMapping as the controllers' mapping")
     void startsWithTheGateMapping() {
@@ -86,6 +103,16 @@ class FeatureGateWiringTest {
         runner.withUserConfiguration(DuplicateRoutes.class)
                 .run(context -> assertThat(context).hasFailed().getFailure()
                         .hasStackTraceContaining("Ambiguous mapping"));
+    }
+
+    @Test
+    @DisplayName("an unreleased mapping equal to a released one refuses startup: it would shadow the released route")
+    void unreleasedMappingEqualToReleasedOneRefusesStartup() {
+        runner.withUserConfiguration(ShadowingRoutes.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("Ambiguous mapping")
+                        .hasStackTraceContaining("ShadowingRoutes#released")
+                        .hasStackTraceContaining("ShadowingRoutes#unreleased"));
     }
 
     @Test

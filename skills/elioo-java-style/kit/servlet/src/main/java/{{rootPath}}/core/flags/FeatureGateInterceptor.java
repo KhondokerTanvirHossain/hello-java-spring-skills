@@ -30,8 +30,9 @@ import lombok.extern.slf4j.Slf4j;
  *       logged.</li>
  *   <li>Unreleased and not on: {@link FeatureGateMapping} normally never matches such a route.
  *       If one gets here anyway (its flag changed since matching, or an {@code @Unreleased} method
- *       matched by another mapping, without {@link FeatureGateMapping#ROUTE_FLAG}), it raises the
- *       {@link NoResourceFoundException} a route that does not exist raises.</li>
+ *       matched by another mapping, without {@link FeatureGateMapping}'s record of it in this
+ *       dispatch), it raises the {@link NoResourceFoundException} a route that does not exist
+ *       raises.</li>
  * </ul>
  *
  * <p>A {@code HandlerInterceptor}: it runs inside the {@code DispatcherServlet}, so after the
@@ -57,7 +58,8 @@ public class FeatureGateInterceptor implements HandlerInterceptor {
         if (request.getDispatcherType() == DispatcherType.ASYNC) {
             return true;
         }
-        if (!(request.getAttribute(FeatureGateMapping.ROUTE_FLAG) instanceof String flag)) {
+        String flag = FeatureGateMapping.routeFlagFor(request, handler);
+        if (flag == null) {
             if (handler instanceof HandlerMethod method && method.hasMethodAnnotation(Unreleased.class)) {
                 log.debug("Unreleased route matched without the gate's mapping, hidden: handler={}", method);
                 throw missing(request);

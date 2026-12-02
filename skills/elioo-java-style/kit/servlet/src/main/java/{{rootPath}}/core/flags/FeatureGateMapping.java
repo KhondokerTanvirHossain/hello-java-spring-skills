@@ -1,6 +1,7 @@
 package {{root}}.core.flags;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,7 +41,11 @@ import lombok.extern.slf4j.Slf4j;
  *   <li>Every match records its route's flag in {@link #ROUTE_FLAG} (and {@link #ROUTE_UNRELEASED}
  *       for an unreleased route), for {@link FeatureGateInterceptor} to decide. The method is the
  *       matched mapping's; a {@code HEAD} served by a {@code GET} mapping, or by a mapping that
- *       takes any method, is the {@code GET} route's flag.</li>
+ *       takes any method, is the {@code GET} route's flag. Each lookup clears the last one's
+ *       record, and the record names its handler, so a FORWARD or ERROR dispatch is never decided
+ *       on the original dispatch's match.</li>
+ *   <li>An {@code @Unreleased} mapping equal to a released one but for its condition refuses
+ *       startup ({@link #refuseShadowing}), as two equal mappings do without the gate.</li>
  * </ul>
  * Every controller this mapping serves is gated the same way, Spring's and libraries' own included
  * (Boot's error controller, springdoc's {@code /v3/api-docs}): they get a flag name like any route
@@ -57,6 +62,11 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
 
     /** Request attribute, {@code true} when the matched route is {@code @Unreleased}. */
     public static final String ROUTE_UNRELEASED = FeatureGateMapping.class.getName() + ".routeUnreleased";
+
+    /** Request attribute: the matched route's Java method, which ties the match to its handler. */
+    static final String ROUTE_METHOD = FeatureGateMapping.class.getName() + ".routeMethod";
+
+    private static final List<String> MATCH_ATTRIBUTES = List.of(ROUTE_FLAG, ROUTE_UNRELEASED, ROUTE_METHOD);
 
     /** Actuator's mapping for its own controller endpoints, under the management path only. */
     private static final String ACTUATOR_CONTROLLER_ENDPOINTS =
@@ -96,6 +106,71 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                     + "spring.mvc.pathmatch.matching-strategy=path-pattern-parser (the default), not ant-path-matcher");
         }
         super.afterPropertiesSet();
+        refuseShadowing(getHandlerMethods());
+    }
+
+    @Override
+    public void registerMapping(RequestMappingInfo mapping, Object handler, Method method) {
+        Map<RequestMappingInfo, HandlerMethod> withIt = new HashMap<>(getHandlerMethods());
+        withIt.put(mapping, createHandlerMethod(handler, method));
+        refuseShadowing(withIt);
+        super.registerMapping(mapping, handler, method);
+    }
+
+    /**
+     * Refuses an {@code @Unreleased} mapping equal to a released one on everything but its
+     * {@link UnreleasedCondition}. Spring sees two different mappings and prefers the one with the
+     * condition, so the unreleased route would silently answer in the released one's place while
+     * its flag is on; without the gate, the two are an ambiguous mapping.
+     */
+    static void refuseShadowing(Map<RequestMappingInfo, HandlerMethod> handlerMethods) {
+        Map<RequestMappingInfo, HandlerMethod> released = new HashMap<>();
+        Map<RequestMappingInfo, HandlerMethod> unreleased = new HashMap<>();
+        handlerMethods.forEach((info, handler) -> {
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            if (condition == null) {
+                released.put(info, handler);
+            } else {
+                unreleased.put(condition.route, handler);
+            }
+        });
+        unreleased.forEach((route, handler) -> {
+            HandlerMethod shadowed = released.get(route);
+            if (shadowed != null) {
+                throw new IllegalStateException("Ambiguous mapping: the @Unreleased " + handler + " and the released "
+                        + shadowed + " both map " + route + ". The unreleased route would answer in the released one's "
+                        + "place while its flag is on (P41). Give them different mappings.");
+            }
+        });
+    }
+
+    /**
+     * Each lookup starts without an earlier match: a FORWARD or ERROR dispatch reuses the request,
+     * and must be decided on its own match, never on the original dispatch's. A match records its
+     * handler's method too, so the gate trusts the record only for that handler.
+     */
+    @Override
+    protected HandlerMethod lookupHandlerMethod(String lookupPath, HttpServletRequest request) throws Exception {
+        MATCH_ATTRIBUTES.forEach(request::removeAttribute);
+        HandlerMethod found = super.lookupHandlerMethod(lookupPath, request);
+        if (found != null && request.getAttribute(ROUTE_FLAG) != null) {
+            request.setAttribute(ROUTE_METHOD, found.getMethod());
+        }
+        return found;
+    }
+
+    /**
+     * The flag this mapping recorded for {@code handler} in this dispatch; null when it did not
+     * match that handler (another mapping did, or the record is an earlier dispatch's).
+     */
+    static String routeFlagFor(HttpServletRequest request, Object handler) {
+        if (!(request.getAttribute(ROUTE_FLAG) instanceof String flag)) {
+            return null;
+        }
+        if (handler instanceof HandlerMethod method && !method.getMethod().equals(request.getAttribute(ROUTE_METHOD))) {
+            return null;
+        }
+        return flag;
     }
 
     @Override

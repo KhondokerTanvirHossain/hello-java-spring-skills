@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 
+import jakarta.servlet.DispatcherType;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.util.ServletRequestPathUtils;
 
 import {{root}}.core.config.ClockConfig;
 import {{root}}.core.security.SecurityErrorWriter;
@@ -26,9 +29,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The route gate fails closed when it is not wired as it must be (P41): a controller mapping other
- * than {@link FeatureGateMapping}, Ant path matching, or duplicate unreleased mappings refuse
- * startup, and an {@code @Unreleased} route that reached the gate without {@link FeatureGateMapping}
- * answers like a route that does not exist.
+ * than {@link FeatureGateMapping}, Ant path matching, duplicate unreleased mappings, or an
+ * unreleased mapping equal to a released one refuse startup; an {@code @Unreleased} route that
+ * reached the gate without {@link FeatureGateMapping} answers like a route that does not exist; and
+ * a FORWARD or ERROR dispatch is never decided on the original dispatch's match.
  */
 @DisplayName("Route gate wiring")
 class FeatureGateWiringTest {
@@ -57,6 +61,32 @@ class FeatureGateWiringTest {
         @GetMapping("/api/v1/meds/patient/dup")
         String second() {
             return "second";
+        }
+    }
+
+    /** A released route and an unreleased one with the same path and method. */
+    @RestController
+    static class ShadowingRoutes {
+
+        @GetMapping("/api/v1/meds/patient/shadowed")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @GetMapping("/api/v1/meds/patient/shadowed")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
+    /** One released route. */
+    @RestController
+    static class OneRoute {
+
+        @GetMapping("/api/v1/meds/patient/one")
+        String one() {
+            return "one";
         }
     }
 
@@ -94,6 +124,16 @@ class FeatureGateWiringTest {
     }
 
     @Test
+    @DisplayName("an unreleased mapping equal to a released one refuses startup: it would shadow the released route")
+    void unreleasedMappingEqualToReleasedOneRefusesStartup() {
+        runner.withUserConfiguration(ShadowingRoutes.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("Ambiguous mapping")
+                        .hasStackTraceContaining("ShadowingRoutes#released")
+                        .hasStackTraceContaining("ShadowingRoutes#unreleased"));
+    }
+
+    @Test
     @DisplayName("an @Unreleased route that reached the gate without FeatureGateMapping answers like a missing route")
     void unreleasedRouteMatchedElsewhereIsMissing() throws Exception {
         OpenFeatureAPI api = OpenFeatureAPI.createIsolated();
@@ -104,6 +144,50 @@ class FeatureGateWiringTest {
 
             assertThatThrownBy(() -> gate.preHandle(new MockHttpServletRequest("GET", "/api/v1/meds/patient/dup"),
                     new MockHttpServletResponse(), handler)).isInstanceOf(NoResourceFoundException.class);
+        } finally {
+            api.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("a FORWARD or ERROR dispatch never decides on an earlier dispatch's match: each lookup starts without it")
+    void eachLookupStartsWithoutAnEarlierDispatchsMatch() {
+        runner.withUserConfiguration(OneRoute.class).run(context -> {
+            FeatureGateMapping mapping = context.getBean(FeatureGateMapping.class);
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/meds/patient/elsewhere");
+            request.setDispatcherType(DispatcherType.ERROR);
+            request.setAttribute(FeatureGateMapping.ROUTE_FLAG, "route.GET./api/v1/meds/patient/original");
+            request.setAttribute(FeatureGateMapping.ROUTE_UNRELEASED, true);
+            ServletRequestPathUtils.parseAndCache(request);
+
+            assertThat(mapping.getHandler(request)).isNull();
+            assertThat(request.getAttribute(FeatureGateMapping.ROUTE_FLAG)).isNull();
+            assertThat(request.getAttribute(FeatureGateMapping.ROUTE_UNRELEASED)).isNull();
+
+            request.setRequestURI("/api/v1/meds/patient/one");
+            ServletRequestPathUtils.parseAndCache(request);
+            assertThat(mapping.getHandler(request)).isNotNull();
+            assertThat(request.getAttribute(FeatureGateMapping.ROUTE_FLAG)).isEqualTo("route.GET./api/v1/meds/patient/one");
+            assertThat(request.getAttribute(FeatureGateMapping.ROUTE_UNRELEASED)).isEqualTo(false);
+        });
+    }
+
+    @Test
+    @DisplayName("an @Unreleased route matched elsewhere on a FORWARD dispatch is missing, whatever the earlier dispatch matched")
+    void staleMatchOfAnEarlierDispatchIsIgnored() throws Exception {
+        OpenFeatureAPI api = OpenFeatureAPI.createIsolated();
+        api.setProviderAndWait("meds", new Ff4jFlagProvider(new FlagEngine(Clock.systemUTC())));
+        try {
+            FeatureGateInterceptor gate = new FeatureGateInterceptor(api.getClient("meds"), WRITER);
+            HandlerMethod handler = new HandlerMethod(new DuplicateRoutes(), DuplicateRoutes.class.getDeclaredMethod("first"));
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/meds/patient/dup");
+            request.setDispatcherType(DispatcherType.FORWARD);
+            // Left by the original dispatch, which matched a released route with no flag.
+            request.setAttribute(FeatureGateMapping.ROUTE_FLAG, "route.GET./api/v1/meds/patient/original");
+            request.setAttribute(FeatureGateMapping.ROUTE_UNRELEASED, false);
+
+            assertThatThrownBy(() -> gate.preHandle(request, new MockHttpServletResponse(), handler))
+                    .isInstanceOf(NoResourceFoundException.class);
         } finally {
             api.shutdown();
         }
