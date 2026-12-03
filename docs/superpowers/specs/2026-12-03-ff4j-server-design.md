@@ -1,6 +1,6 @@
 # The flags server (ff4j) — design
 
-Status: draft for Tanvir's review, 2026-12-03
+Status: approved by Tanvir, 2026-12-03 (build after all four platform designs are confirmed)
 Part of: platform pieces the skill provides — flags server, auth server, gateway, event messaging
 (designed in that order; built after all four designs are confirmed).
 Depends on: the feature-flags client (P41, guide §15, merged 2026-12-03).
