@@ -1,6 +1,8 @@
 # Auth: one contract, two providers — design
 
-Status: approved by Tanvir, 2026-12-03 (build after all four platform designs are confirmed)
+Status: approved by Tanvir, 2026-12-03 (build after all four platform designs are confirmed);
+amended 2026-12-03 by the gateway design: no back-channel logout URL, internal `jwk-set-uri`,
+the auth host behind the gateway (GO-LIVE)
 Part of: platform pieces the skill provides — flags server, auth, gateway, event messaging
 (designed in that order; built after all four designs are confirmed).
 Depends on: guide §6 (security, D4, P20); the gateway decisions (introspection on every request,
@@ -129,6 +131,7 @@ these, it uses Keycloak.**
 | Setting | Where | Keycloak | Firebase |
 |---|---|---|---|
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | every service | `https://<kc-host>/realms/<realm>` | `https://securetoken.google.com/<project>` |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2) | not set |
 | `JWT_AUDIENCE` | every service | the system's audience | the project id |
 | `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
 | provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
@@ -192,8 +195,9 @@ Keycloak team's.
    attached as a **default** scope to the gateway and mobile clients.
 2. **The gateway client** (confidential): standard flow on (BFF sign-in), direct grants off,
    implicit off, service accounts off; redirect URI `<GATEWAY_BASE_URL>/login/oauth2/code/keycloak`;
-   post-logout redirect `<GATEWAY_BASE_URL>/`; back-channel logout URL to the gateway (the path is
-   the gateway design's); PKCE S256 required as well. The same client authenticates the gateway's
+   post-logout redirect `<GATEWAY_BASE_URL>/`; no back-channel logout URL (the gateway design
+   drops back-channel logout: introspection on every request already stops a session ended in
+   Keycloak); PKCE S256 required as well. The same client authenticates the gateway's
    introspection calls. The script prints where to read the client secret (Keycloak generates it;
    it goes into the gateway's environment, never a file in git).
 3. **The mobile client** (public): standard flow on, PKCE S256 required, direct grants off;
@@ -273,9 +277,10 @@ Every failed assertion is printed by name; the script exits non-zero on any.
   Keycloak team for (an instance and realm, the admin access the overlay needs, a hostname reachable
   by the gateway and by users); run the overlay; put the gateway client's secret in the gateway's
   secret store; set the four values on the services and the gateway (§5.1); run the conformance
-  check; export the realm; confirm the gateway routes `/realms/<realm>/protocol/openid-connect/*`
-  and the login pages, and never `/admin` or the introspection endpoint (the gateway design's
-  rule).
+  check; export the realm; ask the Keycloak team to put Keycloak's public host behind the gateway
+  (the auth host, gateway design §5.2) and to run it with `hostname-backchannel-dynamic=true`;
+  confirm the gateway routes only the auth-host allowlist, never `/admin` or the introspection
+  endpoint (the gateway design's rule).
 - **`README.md`**: what the overlay changes and what it never touches, `overlay.env`, re-running,
   the User Profile note, which realm settings decide session length.
 
