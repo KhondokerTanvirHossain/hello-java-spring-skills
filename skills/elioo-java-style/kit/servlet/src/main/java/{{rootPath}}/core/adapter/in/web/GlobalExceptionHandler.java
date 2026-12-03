@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.DefaultParameterNameDiscoverer;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -21,7 +23,11 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -74,6 +80,20 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
     }
 
+    /**
+     * Bean Validation on a handler parameter ({@code @RequestParam @Min(1) int count}): the detail lists
+     * the parameters as the client sent them, never their values.
+     */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodValidation(HandlerMethodValidationException ex,
+                                                                    HttpServletRequest request) {
+        String names = ex.getParameterValidationResults().stream()
+            .map(result -> requestName(result.getMethodParameter()))
+            .distinct()
+            .collect(Collectors.joining(", "));
+        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + names, request);
+    }
+
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(ConstraintViolationException ex,
                                                                       HttpServletRequest request) {
@@ -100,8 +120,7 @@ public class GlobalExceptionHandler {
 
     /**
      * Spring's own status errors (no route: 404, wrong method: 405, unsupported media type: 415,
-     * a {@code ResponseStatusException}, a constrained handler parameter: 400) keep their status,
-     * and their headers ({@code Allow}, {@code Accept}).
+     * a {@code ResponseStatusException}) keep their status, and their headers ({@code Allow}, {@code Accept}).
      */
     @ExceptionHandler({NoResourceFoundException.class, HttpRequestMethodNotSupportedException.class,
         HttpMediaTypeNotSupportedException.class, ErrorResponseException.class})
@@ -141,6 +160,26 @@ public class GlobalExceptionHandler {
         // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
         HttpHeaders responseHeaders = errorResponse.getHeaders();
         return json(ResponseEntity.status(status).headers(responseHeaders), problem);
+    }
+
+    /** The name the client sent: the annotation's, or the Java parameter's when it gives none. */
+    private static String requestName(MethodParameter parameter) {
+        String name = "";
+        RequestParam param = parameter.getParameterAnnotation(RequestParam.class);
+        PathVariable path = parameter.getParameterAnnotation(PathVariable.class);
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        if (param != null) {
+            name = param.name().isEmpty() ? param.value() : param.name();
+        } else if (path != null) {
+            name = path.name().isEmpty() ? path.value() : path.name();
+        } else if (header != null) {
+            name = header.name().isEmpty() ? header.value() : header.name();
+        }
+        if (name.isEmpty()) {
+            parameter.initParameterNameDiscovery(new DefaultParameterNameDiscoverer());
+            name = String.valueOf(parameter.getParameterName());
+        }
+        return name;
     }
 
     private ResponseEntity<ApiResponse<Void>> respond(ErrorCode errorCode, String detail, HttpServletRequest request) {

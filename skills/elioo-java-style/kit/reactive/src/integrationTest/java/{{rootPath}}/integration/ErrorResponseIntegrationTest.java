@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
+import jakarta.validation.constraints.Min;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +17,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.WebFilter;
 
@@ -32,11 +37,28 @@ import tools.jackson.databind.json.JsonMapper;
  * without a token, security answers 401 before routing.
  */
 @DisplayName("Error responses")
-@Import(ErrorResponseIntegrationTest.FailingFilter.class)
+@Import({ErrorResponseIntegrationTest.Routes.class, ErrorResponseIntegrationTest.FailingFilter.class})
 class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
+
+    private static final String BASE = "/api/v1/test/kit-a";
 
     @Value("${spring.application.name}")
     private String appName;
+
+    /** Test-only routes: two with a constrained parameter, one named by its request name. */
+    @RestController
+    static class Routes {
+
+        @GetMapping(BASE + "/counted")
+        String counted(@RequestParam @Min(1) int count) {
+            return "counted";
+        }
+
+        @GetMapping(BASE + "/named")
+        String named(@RequestParam("n") @Min(1) int count) {
+            return "named";
+        }
+    }
 
     @Test
     @DisplayName("an unknown route is 404 in the envelope, with an Instant timestamp")
@@ -79,6 +101,33 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .getResponseBody();
 
         assertThat(body).doesNotContain("01700000001");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter out of range is 400 FIELD_INVALID naming the parameter, never its value")
+    void constrainedParameterIsFieldInvalid() {
+        String body = webTestClient.get().uri(BASE + "/counted?count=-7")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(body).contains("\"code\":\"FIELD_INVALID\"").contains("\"detail\":\"Invalid fields: count\"");
+        assertThat(body).doesNotContain("-7");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter is named as the client sent it: its request name")
+    void constrainedParameterUsesItsRequestName() {
+        webTestClient.get().uri(BASE + "/named?n=0")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid fields: n");
     }
 
     /** A filter that fails for one path: an error raised outside every handler. */

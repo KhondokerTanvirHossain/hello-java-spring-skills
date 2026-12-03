@@ -59,7 +59,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     /**
-     * Test-only routes: one that takes a JSON body, one that throws an AppException, one with a
+     * Test-only routes: one that takes a JSON body, one that throws an AppException, two with a
      * constrained parameter, and one whose path variable is missing from its route.
      */
     @RestController
@@ -78,6 +78,11 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(BASE + "/counted")
         String counted(@RequestParam @Min(1) int count) {
             return "counted";
+        }
+
+        @GetMapping(BASE + "/named")
+        String named(@RequestParam("n") @Min(1) int count) {
+            return "named";
         }
 
         @GetMapping(BASE + "/broken-route")
@@ -208,12 +213,24 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("a constrained handler parameter out of range is 400 HTTP_400, as on the reactive stack (P37 proposes FIELD_INVALID)")
-    void constrainedParameterIs400() {
-        JsonNode error = envelope(restTestClient.get().uri(BASE + "/counted?count=0")
+    @DisplayName("a constrained handler parameter out of range is 400 FIELD_INVALID naming the parameter, never its value")
+    void constrainedParameterIsFieldInvalid() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/counted?count=-7")
                 .header("Authorization", bearer()), 400);
 
-        assertThat(error.path("code").asString()).isEqualTo("HTTP_400");
+        assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.path("detail").asString()).isEqualTo("Invalid fields: count");
+        assertThat(error.toString()).doesNotContain("-7");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter is named as the client sent it: its request name")
+    void constrainedParameterUsesItsRequestName() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/named?n=0")
+                .header("Authorization", bearer()), 400);
+
+        assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.path("detail").asString()).isEqualTo("Invalid fields: n");
     }
 
     @Test
