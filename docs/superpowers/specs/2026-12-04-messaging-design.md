@@ -1,6 +1,6 @@
 # Event messaging on Kafka — design
 
-Status: draft for Tanvir's review, 2026-12-04
+Status: approved by Tanvir, 2026-12-04 (build after all four platform designs are confirmed)
 Part of: platform pieces the skill provides — flags server, auth, gateway, event messaging
 (designed in that order; built after all four designs are confirmed).
 Depends on: guide §9 (persistence, transactions), §7 (logging), P42 (trace and `userId` baggage),
