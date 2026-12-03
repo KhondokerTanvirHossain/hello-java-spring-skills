@@ -36,7 +36,7 @@ public class RegisteredFlags {
                 VALUES (:uid, :kind, :service, :released, :at, :at)
                 ON CONFLICT (uid) DO UPDATE SET kind = EXCLUDED.kind, service = EXCLUDED.service,
                     released = EXCLUDED.released,
-                    last_registered_at = GREATEST(flags.flag_registration.first_registered_at, EXCLUDED.last_registered_at)
+                    last_registered_at = GREATEST(flags.flag_registration.last_registered_at, EXCLUDED.last_registered_at)
                 """)
                 .param("uid", uid)
                 .param("kind", kind.name())

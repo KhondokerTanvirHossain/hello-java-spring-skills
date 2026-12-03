@@ -184,10 +184,29 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
         assertThatThrownBy(featureStore::createSchema).isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("createSchema is not available on this server");
         ConsoleSession session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
-        session.get(CONSOLE + "?op=createSchema");
-        session.get(CONSOLE + "?op=clearCache");
+        for (String op : List.of("createSchema", "clearCache")) {
+            HttpResponse<String> answer = session.get(CONSOLE + "?op=" + op);
+            System.out.println("CONSOLE-OP " + op + " " + answer.statusCode());
+            assertThat(answer.statusCode()).as(op).isLessThan(500);
+            assertThat(answer.body()).as(op).doesNotContain("UnsupportedOperationException", "java.lang.", "\tat ");
+        }
 
         assertThat(counts()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("an import creates the new feature and updates the existing one, one row each")
+    void importWritesOneRowPerItem() {
+        String existing = rawFeature(true, uniqueGroup());
+        String created = uid();
+
+        featureStore.importFeatures(List.of(new Feature(existing, false, "changed", uniqueGroup(), Set.of()),
+                new Feature(created, true, "d", uniqueGroup(), Set.of())));
+
+        assertThat(rows(existing)).hasSize(1).first().satisfies(row -> assertThat(row).containsEntry("action", "UPDATE"));
+        assertThat(rows(created)).hasSize(1).first().satisfies(row -> assertThat(row).containsEntry("action", "CREATE"));
+        assertThat(rawStore.read(existing).isEnable()).isFalse();
+        assertThat(rawStore.exist(created)).isTrue();
     }
 
     @Test

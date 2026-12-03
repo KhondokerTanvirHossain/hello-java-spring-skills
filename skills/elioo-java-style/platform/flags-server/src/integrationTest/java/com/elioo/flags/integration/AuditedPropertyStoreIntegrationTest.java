@@ -73,6 +73,22 @@ class AuditedPropertyStoreIntegrationTest extends AbstractFlagsServerTest {
     }
 
     @Test
+    @DisplayName("an import creates the new property and updates the existing one, one row each")
+    void importWritesOneRowPerItem() {
+        String existing = name();
+        String created = name();
+        rawStore.createProperty(new PropertyString(existing, "old"));
+
+        propertyStore.importProperties(List.of(new PropertyString(existing, "new"), new PropertyString(created, "v")));
+
+        assertThat(rows(existing)).hasSize(1);
+        assertThat(rows(existing).get(0)).containsEntry("action", "UPDATE");
+        assertThat(rows(created)).hasSize(1);
+        assertThat(rows(created).get(0)).containsEntry("action", "CREATE");
+        assertThat(rawStore.readProperty(existing).asString()).isEqualTo("new");
+    }
+
+    @Test
     @DisplayName("a failed change writes no row")
     void aFailedChangeWritesNoRow() {
         String name = name();
