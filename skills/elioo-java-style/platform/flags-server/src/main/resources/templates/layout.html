@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head(title)">
+ <meta charset="utf-8"/>
+ <meta name="viewport" content="width=device-width, initial-scale=1"/>
+ <title th:text="${title} + ' - Flags'">Flags</title>
+</head>
+<body>
+<header th:fragment="header">
+ <nav>
+  <a th:href="@{/ff4j-console/}">Console</a>
+  <a th:href="@{/flags/stale}">Stale flags</a>
+  <a th:href="@{/audit}">Audit</a>
+  <a th:href="@{/admin/users}">Accounts</a>
+  <a th:href="@{/account/password}">Password</a>
+  <form th:action="@{/logout}" method="post">
+   <button type="submit">Sign out</button>
+  </form>
+ </nav>
+</header>
+</body>
+</html>

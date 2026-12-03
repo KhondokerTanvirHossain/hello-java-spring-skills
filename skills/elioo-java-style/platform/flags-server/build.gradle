@@ -56,6 +56,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs as the schema owner (spring.liquibase.user)
     implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
     implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'   // the server's own pages (login, accounts, audit)
+    implementation 'org.springframework.boot:spring-boot-starter-security'    // chain 3: form sign-in over local accounts (§6)
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
     implementation libs.ff4j.core             // the flags and their stores (P47)

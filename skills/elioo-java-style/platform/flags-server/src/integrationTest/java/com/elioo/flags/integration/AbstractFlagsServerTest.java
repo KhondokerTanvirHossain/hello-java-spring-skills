@@ -80,14 +80,8 @@ public abstract class AbstractFlagsServerTest {
         registry.add("elioo.flags-server.register-tokens", () -> REGISTER_TOKEN);
         registry.add("elioo.flags-server.bootstrap-admin.username", () -> ADMIN_USERNAME);
         registry.add("elioo.flags-server.bootstrap-admin.password", () -> ADMIN_PASSWORD);
-        // The suite carries spring-boot-starter-security-test (the kit's suite, copied), which puts
-        // Spring Security on this classpath; until the server has its own chains its defaults stay off.
-        registry.add("spring.autoconfigure.exclude", () -> String.join(",",
-                "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
-                "org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration",
-                "org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration",
-                "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
-                "org.springframework.boot.security.autoconfigure.actuate.web.servlet.ManagementWebSecurityAutoConfiguration"));
+        // The tests reach the server over plain HTTP: a Secure session cookie would never come back.
+        registry.add("server.servlet.session.cookie.secure", () -> "false");
     }
 
     /** The running server, as a browser or a service reaches it. */

@@ -3,6 +3,7 @@ package com.elioo.flags.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
+import java.net.http.HttpResponse;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -39,11 +40,13 @@ class ConsoleTabsIntegrationTest extends AbstractFlagsServerTest {
     private static final Pattern REFERENCE = Pattern.compile("(?:href|src|action)=\"([^\"]*)\"");
     private static final Pattern ASSET = Pattern.compile("(?:href|src)=\"(static/[^\"]+)\"");
 
+    private ConsoleSession session;
     private final Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
 
     @BeforeEach
     void capture() {
+        session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
         logged.start();
         rootLogger.addAppender(logged);
     }
@@ -90,7 +93,7 @@ class ConsoleTabsIntegrationTest extends AbstractFlagsServerTest {
                 .anyMatch(path -> path.endsWith(".js"))
                 .anyMatch(path -> path.endsWith(".png"));
         for (String asset : assets) {
-            restTestClient.get().uri(asset).exchange().expectStatus().isOk();
+            assertThat(session.get(asset).statusCode()).as(asset).isEqualTo(200);
         }
     }
 
@@ -128,14 +131,9 @@ class ConsoleTabsIntegrationTest extends AbstractFlagsServerTest {
     }
 
     private String page(String path) {
-        String body = restTestClient.get().uri(path)
-                .exchange()
-                .expectStatus().isOk()
-                .expectBody(String.class)
-                .returnResult()
-                .getResponseBody();
-        assertThat(body).as(path).isNotNull();
-        return body;
+        HttpResponse<String> answer = session.get(path);
+        assertThat(answer.statusCode()).as(path).isEqualTo(200);
+        return answer.body();
     }
 
     private static List<String> hrefs(String html) {

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Sign in')}"></head>
+<body>
+<main>
+ <h1>Flags server</h1>
+ <p th:if="${param.error}" role="alert">Sign-in failed. Check the name and password; an account locks for a while after repeated failures.</p>
+ <p th:if="${param.logout}">You are signed out.</p>
+ <form th:action="@{/login}" method="post">
+  <label>Name <input type="text" name="username" autocomplete="username" autofocus="autofocus" required="required"/></label>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required="required"/></label>
+  <button type="submit">Sign in</button>
+ </form>
+</main>
+</body>
+</html>
