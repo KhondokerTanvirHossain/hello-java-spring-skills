@@ -159,7 +159,8 @@ pass up "realm demo"
 printf '{"name": "Patient"}' > "$LOGS/role-patient.json"
 admin_do POST /admin/realms/demo/roles "$LOGS/role-patient.json"
 admin_do POST /admin/realms "$REPO/tests/keycloak/realm-other.json"
-pass team-realm "role Patient, realm demo-other"
+admin_do POST /admin/realms/demo/clients "$REPO/tests/keycloak/team-gateway-client.json"
+pass team-realm "role Patient, realm demo-other, client demo-gateway"
 
 # --- step: refuse-unreachable (Review Focus 4) ----------------------------------------------
 run_overlay refuse-unreachable 1 KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK= --
@@ -195,6 +196,9 @@ run_overlay run-1 0 ROLES="$TEAM_ROLES" --
 expect_line run-1 '^overlay: [1-9][0-9]* changes$'
 expect_line run-1 '^kept role Patient \(matches patient regardless of case\)$'
 expect_line run-1 '^created client-scope demo-api-audience$'
+expect_line run-1 '^changed client demo-gateway: directAccessGrantsEnabled true -> false$'
+expect_line run-1 '^added client demo-gateway: redirectUris http://localhost:8080/login/oauth2/code/keycloak$'
+expect_line run-1 '^created client demo-mobile$'
 pass run-1 "$(grep -E '^overlay: ' "$LOGS/run-1.log")"
 
 run_overlay run-2 0 ROLES="$TEAM_ROLES" --
@@ -218,3 +222,38 @@ expect_admin /admin/realms/demo/client-scopes \
      | .config | (.["included.custom.audience"] == "demo-api" and .["introspection.token.claim"] == "true")' \
   "the demo-api-audience mapper is not set for demo-api with introspection"
 pass realm-state
+
+# --- step: team-gateway-client (Review Focus 1) -----------------------------------------------
+# The team's gateway client keeps its URI and attribute; ours is added; direct grants go off.
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0] | (.redirectUris | (index("https://team.example/callback") != null
+       and index("http://localhost:8080/login/oauth2/code/keycloak") != null))' \
+  "demo-gateway does not hold both redirect URIs"
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0].attributes["team.marker"] == "kept"' "demo-gateway lost its team.marker attribute"
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0].attributes["pkce.code.challenge.method"] == "S256"' "demo-gateway has no PKCE S256"
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0].attributes["post.logout.redirect.uris"] | contains("http://localhost:8080/")' \
+  "demo-gateway has no post-logout redirect"
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0] | (.attributes["backchannel.logout.url"] // "") == ""' "demo-gateway has a back-channel logout URL"
+expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \
+  '.[0] | (.publicClient == false and .directAccessGrantsEnabled == false)' \
+  "demo-gateway is public or still allows direct grants"
+pass team-gateway-client
+
+# --- step: mobile-client ----------------------------------------------------------------------
+expect_admin "/admin/realms/demo/clients?clientId=demo-mobile" \
+  '.[0] | (.publicClient == true and .standardFlowEnabled == true
+       and .attributes["pkce.code.challenge.method"] == "S256"
+       and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false
+       and .redirectUris == ["com.example.demo:/oauth2redirect"])' \
+  "demo-mobile is not a public PKCE client with the mobile redirect URI"
+for client in demo-gateway demo-mobile; do
+  uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=$client" | jq -r '.[0].id')
+  expect_admin "/admin/realms/demo/clients/$uuid/default-client-scopes" \
+    'map(.name) | (index("demo-api-audience") != null and index("basic") != null and index("roles") != null)' \
+    "$client lacks demo-api-audience, basic or roles as default scopes"
+done
+pass mobile-client

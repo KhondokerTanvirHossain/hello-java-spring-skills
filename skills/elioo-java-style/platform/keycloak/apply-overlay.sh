@@ -5,7 +5,9 @@
 # It merges and never replaces, and raises and never lowers. It ensures:
 #   - the audience scope <SYSTEM_AUDIENCE>-audience (an oidc-audience-mapper);
 #   - basic, roles and the audience scope as realm default scopes;
-#   - the realm roles in ROLES, compared regardless of case, created lower-case, never deleted.
+#   - the realm roles in ROLES, compared regardless of case, created lower-case, never deleted;
+#   - the gateway and mobile clients, merged and never replaced: redirect URIs and default scopes are
+#     added, only the security fields are enforced (each change is reported), nothing is removed.
 #
 # Usage: apply-overlay.sh [--env FILE]
 #   --env FILE   the system's overlay file (default ./overlay.env; see overlay.env.example)
@@ -13,8 +15,8 @@
 # KC_ADMIN_REALM); KCADM (a local kcadm.sh, else the stock image runs through docker run);
 # KC_DOCKER_NETWORK (the docker network that reaches KC_URL); KEYCLOAK_IMAGE (the image whose
 # kcadm.sh runs, default quay.io/keycloak/keycloak:26.8.2).
-# Output: one line per action (created, changed, added, removed, kept), then
-# "overlay: <n> changes". Exit 0 done; 1 "FAIL overlay: <reason>" (server unreachable, realm
+# Output: one line per action (created, changed, added, removed, kept), the client-secret hint,
+# then "overlay: <n> changes". Exit 0 done; 1 "FAIL overlay: <reason>" (server unreachable, realm
 # missing, another system's audience scope, a failed kcadm call); 2 usage or a refused input.
 #
 # Bash 3.2 compatible; needs jq, and docker unless KCADM is set.
@@ -224,6 +226,120 @@ ensure_roles() {
   done 3<<<"$(split_list "$ROLES")"
 }
 
+# --- clients --------------------------------------------------------------------------------
+# client_uuid CLIENT_ID: looks the client up by clientId (one kcadm call) and sets CLIENT_UUID (empty
+# when there is none) and CLIENT_JSON (its stored representation, empty when there is none). It
+# prints nothing, so call it directly, never inside $(...).
+CLIENT_UUID=""
+CLIENT_JSON=""
+client_uuid() {
+  kc_call "read client $1" get clients -r "$KC_REALM" -q "clientId=$1" </dev/null
+  CLIENT_JSON=$(jq -c 'first(.[]) // empty' <<<"$KC_OUT")
+  CLIENT_UUID=""
+  [ -z "$CLIENT_JSON" ] || CLIENT_UUID=$(jq -r .id <<<"$CLIENT_JSON")
+}
+
+# ensure_client_default_scopes CLIENT_UUID CLIENT_ID SCOPE_NAME...: adds each scope the client
+# lacks as a default scope; one read, one call per missing scope. Nothing is removed.
+ensure_client_default_scopes() {
+  local uuid=$1 cid=$2 have name id
+  shift 2
+  kc_call "read default scopes of client $cid" get "clients/$uuid/default-client-scopes" -r "$KC_REALM" </dev/null
+  have=$KC_OUT
+  for name in "$@"; do
+    jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$have" >/dev/null && continue
+    id=$(scope_id "$name")
+    [ -n "$id" ] || die 1 "realm '$KC_REALM' has no client scope '$name'"
+    kc_call "add $name as a default scope of client $cid" \
+      update "clients/$uuid/default-client-scopes/$id" -r "$KC_REALM" </dev/null
+    added client "$cid" "default scope" "$name"
+  done
+}
+
+# The merge plan for an existing client, as one JSON object: {changes: [[field, old, new]],
+# uris: [uri], post: [uri], body: {...}}. body holds only what changes: the enforced flags, the whole
+# attributes map (the stored one with ours laid over it) and the whole redirectUris list.
+# shellcheck disable=SC2016 # a jq program: its $variables are jq's
+MERGE_PLAN='
+  . as $c
+  | ($d | del(.attributes)) as $flags
+  | ($c.attributes // {}) as $have_attrs
+  | [$flags | to_entries[] | select($c[.key] != .value)] as $flag_diffs
+  | [($d.attributes // {}) | to_entries[] | select($have_attrs[.key] != .value)] as $attr_diffs
+  | ($c.redirectUris // []) as $have_uris
+  | [$uris[] | select(. as $u | $have_uris | index($u) | not)] as $new_uris
+  | ($have_attrs["post.logout.redirect.uris"] // "" | split("##") | map(select(length > 0))) as $have_post
+  | [$post[] | select(. as $u | $have_post | index($u) | not)] as $new_post
+  | {
+      changes: ([$flag_diffs[] | [.key, ($c[.key] | if . == null then "(none)" else tostring end), (.value | tostring)]]
+        + [$attr_diffs[] | ["attributes.\"" + .key + "\"", ($have_attrs[.key] // "(none)"), .value]]),
+      uris: $new_uris,
+      post: $new_post,
+      body: (
+        ([$flag_diffs[] | {key, value}] | from_entries)
+        + (if ($attr_diffs | length) + ($new_post | length) > 0
+           then {attributes: ($have_attrs + ([$attr_diffs[] | {key, value}] | from_entries)
+             + (if ($new_post | length) > 0 then {"post.logout.redirect.uris": (($have_post + $new_post) | join("##"))} else {} end))}
+           else {} end)
+        + (if ($new_uris | length) > 0 then {redirectUris: ($have_uris + $new_uris)} else {} end)
+      )
+    }'
+
+# merge_client CLIENT_ID DESIRED_JSON URIS_JSON POST_LOGOUT_JSON: DESIRED_JSON holds the enforced
+# security fields (the flags and the PKCE attribute). A missing client is created in full. An
+# existing one is merged: each differing enforced field is reported and set, each missing redirect
+# and post-logout URI is added, and nothing else (web origins, back-channel logout, custom
+# attributes) is sent. Leaves CLIENT_UUID set.
+merge_client() {
+  local cid=$1 desired=$2 uris=$3 post=$4 body plan field old new uri
+  client_uuid "$cid"
+  if [ -z "$CLIENT_UUID" ]; then
+    body=$(jq -cn --arg id "$cid" --argjson d "$desired" --argjson uris "$uris" --argjson post "$post" '
+      $d + {clientId: $id, protocol: "openid-connect", enabled: true, redirectUris: $uris}
+      | if ($post | length) > 0 then .attributes["post.logout.redirect.uris"] = ($post | join("##")) else . end')
+    kc_call "create client $cid" create clients -r "$KC_REALM" -f - -i <<<"$body"
+    CLIENT_UUID=$KC_OUT
+    created client "$cid"
+    return 0
+  fi
+  plan=$(jq -c --argjson d "$desired" --argjson uris "$uris" --argjson post "$post" "$MERGE_PLAN" <<<"$CLIENT_JSON")
+  while IFS=$'\t' read -r field old new; do
+    [ -z "$field" ] || changed client "$cid" "$field" "$old" "$new"
+  done <<<"$(jq -r '.changes[] | @tsv' <<<"$plan")"
+  while IFS= read -r uri; do
+    [ -z "$uri" ] || added client "$cid" redirectUris "$uri"
+  done <<<"$(jq -r '.uris[]' <<<"$plan")"
+  while IFS= read -r uri; do
+    [ -z "$uri" ] || added client "$cid" post.logout.redirect.uris "$uri"
+  done <<<"$(jq -r '.post[]' <<<"$plan")"
+  body=$(jq -c .body <<<"$plan")
+  [ "$body" = "{}" ] && return 0
+  kc_call "update client $cid" update "clients/$CLIENT_UUID" -r "$KC_REALM" -f - <<<"$body"
+}
+
+GATEWAY_UUID=""
+ensure_gateway_client() {
+  local desired uris post
+  desired='{"publicClient": false, "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
+    "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
+    "attributes": {"pkce.code.challenge.method": "S256"}}'
+  uris=$(jq -cn --arg u "$GATEWAY_BASE_URL/login/oauth2/code/keycloak" '[$u]')
+  post=$(jq -cn --arg u "$GATEWAY_BASE_URL/" '[$u]')
+  merge_client "$GATEWAY_CLIENT_ID" "$desired" "$uris" "$post"
+  GATEWAY_UUID=$CLIENT_UUID
+  ensure_client_default_scopes "$CLIENT_UUID" "$GATEWAY_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+}
+
+ensure_mobile_client() {
+  local desired uris
+  desired='{"publicClient": true, "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
+    "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
+    "attributes": {"pkce.code.challenge.method": "S256"}}'
+  uris=$(split_list "$MOBILE_REDIRECT_URIS" | jq -R . | jq -cs .)
+  merge_client "$MOBILE_CLIENT_ID" "$desired" "$uris" '[]'
+  ensure_client_default_scopes "$CLIENT_UUID" "$MOBILE_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+}
+
 # --- preflight 6: sign in -------------------------------------------------------------------
 # The password reaches kcadm only through KC_CLI_PASSWORD, for this one call.
 export KC_CLI_PASSWORD="$KC_ADMIN_PASSWORD"
@@ -259,5 +375,9 @@ done
 ensure_audience_scope
 ensure_realm_default_scopes
 ensure_roles
+ensure_gateway_client
+ensure_mobile_client
 
+printf 'secret: read it in the admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or with kcadm get clients/%s/client-secret; it goes into the gateway'"'"'s secret store, never into a file in git\n' \
+  "$GATEWAY_CLIENT_ID" "$GATEWAY_UUID"
 printf 'overlay: %s changes\n' "$CHANGES"
