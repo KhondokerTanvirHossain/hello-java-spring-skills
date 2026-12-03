@@ -59,16 +59,17 @@ admin_token() {
   body=$(printf 'url = "http://localhost:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
     | curl -sS -f -K -) || fail "cannot sign in as the master admin"
   ADMIN_TOKEN=$(printf '%s' "$body" | jq -r .access_token)
-  [ -n "$ADMIN_TOKEN" ] && [ "$ADMIN_TOKEN" != null ] || fail "the master admin token is empty"
+  if [ -z "$ADMIN_TOKEN" ] || [ "$ADMIN_TOKEN" = null ]; then fail "the master admin token is empty"; fi
 }
 
-# admin_api METHOD PATH [JSON_FILE]: prints the response body; fails on HTTP >= 400.
+# admin_api METHOD PATH [JSON_FILE]: PATH is the full admin path (/admin/realms/...); prints the
+# response body; fails on HTTP >= 400.
 admin_api() {
   local method=$1 path=$2 file=${3:-} out code rc
   admin_token
   out=$(mktemp)
   code=$({
-    printf 'url = "http://localhost:%s/admin/realms%s"\n' "$PORT" "$path"
+    printf 'url = "http://localhost:%s%s"\n' "$PORT" "$path"
     printf 'request = "%s"\n' "$method"
     printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
     printf 'header = "Content-Type: application/json"\n'
@@ -87,9 +88,20 @@ admin_api() {
   cat "$out"; rm -f "$out"
 }
 
+# admin_do METHOD PATH [JSON_FILE]: admin_api for its effect; the body is dropped, a FAIL is shown.
+# Sign-in happens here, in this shell, so the token is cached for the run.
+admin_do() {
+  local out
+  admin_token
+  out=$(admin_api "$@") || { printf '%s\n' "$out"; exit 1; }
+}
+
 # expect_admin PATH JQ_FILTER WHAT: GET the path and require the jq filter to hold.
 expect_admin() {
-  admin_api GET "$1" | jq -e "$2" >/dev/null 2>&1 || fail "$3"
+  local body
+  admin_token
+  body=$(admin_api GET "$1") || { printf '%s\n' "$body"; exit 1; }
+  printf '%s' "$body" | jq -e "$2" >/dev/null 2>&1 || fail "$3"
 }
 
 # --- overlay and conformance runs ------------------------------------------------------
@@ -112,7 +124,7 @@ run_conformance() {
   local vars=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  env KC_URL=http://localhost:$PORT KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
+  env KC_URL="http://localhost:$PORT" KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
     TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
     bash "$KC_DIR/conformance.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
   got=$?
@@ -133,3 +145,68 @@ compose up -d --wait --wait-timeout 240 postgres keycloak > "$LOGS/up.log" 2>&1 
 curl -fsS "localhost:$PORT/realms/demo/.well-known/openid-configuration" 2>>"$LOGS/up.log" \
   | jq -e .issuer >/dev/null 2>>"$LOGS/up.log" || fail "realm demo is not served"
 pass up "realm demo"
+
+# --- step: team-realm ---------------------------------------------------------------------
+# A Keycloak team's realm: a role in another case, and another system's realm next door.
+printf '{"name": "Patient"}' > "$LOGS/role-patient.json"
+admin_do POST /admin/realms/demo/roles "$LOGS/role-patient.json"
+admin_do POST /admin/realms "$REPO/tests/keycloak/realm-other.json"
+pass team-realm "role Patient, realm demo-other"
+
+# --- step: refuse-unreachable (Review Focus 4) ----------------------------------------------
+run_overlay refuse-unreachable 1 KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK= --
+expect_line refuse-unreachable '^FAIL overlay: cannot sign in to http://127.0.0.1:9'
+expect_no_line refuse-unreachable '^overlay: '
+pass refuse-unreachable
+
+# --- step: refuse-missing-realm -------------------------------------------------------------
+run_overlay refuse-missing-realm 1 KC_REALM=nope --
+expect_line refuse-missing-realm "realm 'nope' not found"
+pass refuse-missing-realm
+
+# --- step: refuse-secret-in-env (Review Focus 2) --------------------------------------------
+{ cat "$KC_DIR/demo.env"; echo "KC_ADMIN_PASSWORD=hunter2hunter2"; } > "$LOGS/secret.env"
+run_overlay refuse-secret-in-env 2 -- --env "$LOGS/secret.env"
+expect_line refuse-secret-in-env 'KC_ADMIN_PASSWORD'
+expect_no_line refuse-secret-in-env 'hunter2'
+{ cat "$KC_DIR/demo.env"; echo "GATEWAY_CLIENT_SECRET=x"; } > "$LOGS/secret.env"
+run_overlay refuse-secret-in-env 2 -- --env "$LOGS/secret.env"
+expect_line refuse-secret-in-env 'GATEWAY_CLIENT_SECRET'
+expect_no_line refuse-secret-in-env '=x'
+pass refuse-secret-in-env
+
+# --- step: refuse-other-system --------------------------------------------------------------
+run_overlay refuse-other-system 1 KC_REALM=demo-other --
+expect_line refuse-other-system "'other-api-audience'"
+expect_admin /admin/realms/demo-other/roles 'map(.name) | index("doctor") == null' "demo-other was changed"
+pass refuse-other-system
+
+# --- steps: run-1, run-2 and crlf (Review Focus 3) ------------------------------------------
+TEAM_ROLES=" Patient , doctor,admin"
+run_overlay run-1 0 ROLES="$TEAM_ROLES" --
+expect_line run-1 '^overlay: [1-9][0-9]* changes$'
+expect_line run-1 '^kept role Patient \(matches patient regardless of case\)$'
+expect_line run-1 '^created client-scope demo-api-audience$'
+pass run-1 "$(grep -E '^overlay: ' "$LOGS/run-1.log")"
+
+run_overlay run-2 0 ROLES="$TEAM_ROLES" --
+expect_line run-2 '^overlay: 0 changes$'
+pass run-2 "overlay: 0 changes"
+
+sed "s/\$/$(printf '\r')/" "$KC_DIR/demo.env" > "$LOGS/crlf.env"
+run_overlay crlf 0 ROLES="$TEAM_ROLES" -- --env "$LOGS/crlf.env"
+expect_line crlf '^overlay: 0 changes$'
+pass crlf "CRLF env file, 0 changes"
+
+# --- step: realm-state ----------------------------------------------------------------------
+expect_admin /admin/realms/demo/roles \
+  'map(.name) | (index("doctor") != null and index("admin") != null and index("patient") == null)' \
+  "realm demo roles are not Patient, doctor and admin"
+expect_admin /admin/realms/demo/default-default-client-scopes \
+  'map(.name) | (index("basic") != null and index("roles") != null and index("demo-api-audience") != null)' \
+  "basic, roles and demo-api-audience are not all realm default scopes"
+expect_admin /admin/realms/demo/client-scopes \
+  '.[] | select(.name == "demo-api-audience") | .protocolMappers[] | select(.protocolMapper == "oidc-audience-mapper")
+     | .config | (.["included.custom.audience"] == "demo-api" and .["introspection.token.claim"] == "true")' \
+  "the demo-api-audience mapper is not set for demo-api with introspection"
+pass realm-state
