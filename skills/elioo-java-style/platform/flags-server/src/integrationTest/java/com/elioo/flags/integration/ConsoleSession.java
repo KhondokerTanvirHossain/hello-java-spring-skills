@@ -61,6 +61,19 @@ final class ConsoleSession {
         return send(request.build());
     }
 
+    /** A GET whose body is kept as bytes, for pictures. */
+    HttpResponse<byte[]> getBytes(String path) {
+        try {
+            return client.send(HttpRequest.newBuilder(URI.create(baseUrl + path)).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException failure) {
+            throw new IllegalStateException("GET " + path + " failed", failure);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("GET " + path + " interrupted", interrupted);
+        }
+    }
+
     HttpResponse<String> postForm(String path, Map<String, String> fields) {
         Map<String, String> all = new java.util.LinkedHashMap<>(fields);
         if (csrf != null) {

@@ -10,6 +10,12 @@ import org.ff4j.springjdbc.store.PropertyStoreSpringJdbc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.transaction.support.TransactionOperations;
+
+import com.elioo.flags.audit.AuditTrail;
+import com.elioo.flags.store.AuditedFeatureStore;
+import com.elioo.flags.store.AuditedPropertyStore;
+import com.elioo.flags.store.RegisteredFlags;
 
 /**
  * ff4j on Postgres (§5.6). The stores are ff4j's Spring-JDBC ones
@@ -22,8 +28,8 @@ import org.springframework.context.annotation.Primary;
  * evaluates a flag on the server, so its event audit (a row per check) is off and nothing is created
  * on a read of a missing feature.
  *
- * <p>ff4j and the console see only {@link #featureStore} and {@link #propertyStore}; the raw stores
- * stay beans of their own types, for the one that wraps them.
+ * <p>ff4j and the console see only {@link #featureStore} and {@link #propertyStore}, the audited
+ * decorators (§5.7); the raw stores stay beans of their own types, for the one that wraps them.
  */
 @Configuration
 public class Ff4jConfig {
@@ -41,15 +47,16 @@ public class Ff4jConfig {
     /** The feature store ff4j and the console use. */
     @Bean
     @Primary
-    public FeatureStore featureStore(FeatureStoreSpringJdbc jdbc) {
-        return jdbc;
+    public FeatureStore featureStore(FeatureStoreSpringJdbc jdbc, AuditTrail audit, RegisteredFlags registered,
+            TransactionOperations tx) {
+        return new AuditedFeatureStore(jdbc, audit, registered, tx);
     }
 
     /** The property store ff4j and the console use. */
     @Bean
     @Primary
-    public PropertyStore propertyStore(PropertyStoreSpringJdbc jdbc) {
-        return jdbc;
+    public PropertyStore propertyStore(PropertyStoreSpringJdbc jdbc, AuditTrail audit, TransactionOperations tx) {
+        return new AuditedPropertyStore(jdbc, audit, tx);
     }
 
     @Bean
