@@ -1,6 +1,6 @@
 # Audit trail and activity records (P46) — design
 
-Status: draft for Tanvir's review, 2026-12-04
+Status: approved by Tanvir, 2026-12-04 (built with the platform build)
 Part of: the platform build (flags server, auth, gateway, messaging, then P46, P44, P45's cache).
 Depends on: the messaging design (outbox, Kafka, Strimzi users), the gateway design, the auth
 design (Keycloak overlay), guide §6 (`Caller`), §7 (logging), §9 (persistence, audit columns).
