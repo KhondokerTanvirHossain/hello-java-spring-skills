@@ -234,7 +234,8 @@ exposed to clients (no ETag), and nothing else changes for entities that are not
   (`elioo.messaging.enabled`, relay interval, batch size, lock id), the republish runner, the
   outbox Liquibase changeset.
 - Slice: `adapter/out/messaging/` (the change port's implementation and the public-view record),
-  `adapter/in/messaging/` (listeners and the view's repository).
+  `adapter/in/messaging/` (listeners only); the view's entity, repository and adapter live in
+  `adapter/out/persistence/` like any table (§5.4).
 - Off by default; a service without messaging carries none of it.
 - Guide: a new section **§16 Messaging** (when to use it, the event, publishing, consuming, errors,
   rebuild, tests); §4 gains the two slice folders; §9 the `version` column for published entities.
