@@ -1,0 +1,52 @@
+# Local Keycloak 26.8.2 with Postgres, the target of the overlay script and its integration test
+# (scripts/build-keycloak-overlay.sh). Local only: the passwords below are throwaway and the
+# stack is never exposed beyond this machine.
+#
+#   docker compose -f skills/elioo-java-style/platform/keycloak/compose.yml up -d --wait
+#   docker compose -f skills/elioo-java-style/platform/keycloak/compose.yml down -v
+#
+# Console: http://localhost:18080 (admin / admin). Realm "demo" is imported from ./realms.
+name: elioo-keycloak
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: keycloak # local only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    # Any base image, the Keycloak team's own included, replaces this one through KEYCLOAK_IMAGE.
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2}
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak # local only
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin # local only
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./realms:/opt/keycloak/data/import:ro
+    ports:
+      - "${KEYCLOAK_PORT:-18080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The image has no curl: read the management port with bash.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"
+      start_period: 60s
+      interval: 5s
+      retries: 30

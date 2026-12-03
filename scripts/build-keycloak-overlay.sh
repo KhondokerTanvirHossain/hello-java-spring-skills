@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Proof harness for the Keycloak overlay (skills/elioo-java-style/platform/keycloak).
+#
+# Starts a local Keycloak 26.8.2 with Postgres from platform/keycloak/compose.yml, runs the
+# overlay and the conformance check against it step by step, and tears the stack down again.
+#
+# Usage: bash scripts/build-keycloak-overlay.sh [--keep]
+#   --keep    leave the stack up afterwards, for debugging (docker compose ... down -v to remove)
+# Logs: build/keycloak-logs/<step>.log.
+# Exit 0 on success; otherwise "FAIL keycloak: <reason>" and the log path, exit 1; usage errors
+# exit 2.
+#
+# BSD/macOS compatible; needs Docker with Compose v2, curl, jq and openssl.
+
+set -u -o pipefail
+cd "$(dirname "$0")/.." || exit 2
+REPO=$PWD
+KC_DIR=skills/elioo-java-style/platform/keycloak
+PORT=${KEYCLOAK_PORT:-18080}
+NET=elioo-keycloak_default
+LOGS=$REPO/build/keycloak-logs
+
+KEEP=0
+usage() { echo "usage: $0 [--keep]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --keep) KEEP=1; shift ;;
+    *) usage ;;
+  esac
+done
+
+mkdir -p "$LOGS"
+for tool in docker curl jq openssl; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "FAIL keycloak: $tool is not installed"; exit 1; }
+done
+
+# A test password, generated once per run; it never reaches a file or a command line.
+TEST_PW=$(openssl rand -hex 12)
+
+compose() { docker compose -f "$KC_DIR/compose.yml" "$@"; }
+
+cleanup() {
+  [ "$KEEP" = 1 ] && return 0
+  compose down -v >/dev/null 2>&1
+  return 0
+}
+trap cleanup EXIT
+
+pass() { echo "ok   keycloak $1${2:+ ($2)}"; }
+fail() { echo "FAIL keycloak: $1"; echo "      logs: $LOGS"; exit 1; }
+
+# --- admin API -----------------------------------------------------------------------
+ADMIN_TOKEN=""
+
+# Signs in as the local master admin once per run; the password goes to curl on stdin.
+admin_token() {
+  [ -n "$ADMIN_TOKEN" ] && return 0
+  local body
+  body=$(printf 'url = "http://localhost:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
+    | curl -sS -f -K -) || fail "cannot sign in as the master admin"
+  ADMIN_TOKEN=$(printf '%s' "$body" | jq -r .access_token)
+  [ -n "$ADMIN_TOKEN" ] && [ "$ADMIN_TOKEN" != null ] || fail "the master admin token is empty"
+}
+
+# admin_api METHOD PATH [JSON_FILE]: prints the response body; fails on HTTP >= 400.
+admin_api() {
+  local method=$1 path=$2 file=${3:-} out code
+  admin_token
+  out=$(mktemp)
+  code=$({
+    printf 'url = "http://localhost:%s/admin/realms%s"\n' "$PORT" "$path"
+    printf 'request = "%s"\n' "$method"
+    printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
+    printf 'header = "Content-Type: application/json"\n'
+    [ -n "$file" ] && printf 'data-binary = "@%s"\n' "$file"
+  } | curl -sS -o "$out" -w '%{http_code}' -K - 2>>"$LOGS/admin-api.log")
+  if [ "${code:-0}" -ge 400 ] 2>/dev/null || [ -z "$code" ]; then
+    cp "$out" "$LOGS/admin-api.log"; rm -f "$out"
+    fail "admin API $method $path answered HTTP ${code:-none}"
+  fi
+  cat "$out"; rm -f "$out"
+}
+
+# expect_admin PATH JQ_FILTER WHAT: GET the path and require the jq filter to hold.
+expect_admin() {
+  admin_api GET "$1" | jq -e "$2" >/dev/null 2>&1 || fail "$3"
+}
+
+# --- overlay and conformance runs ------------------------------------------------------
+# run_overlay STEP EXIT [VAR=val ...] -- [overlay args]: runs in the compose network.
+run_overlay() {
+  local step=$1 want=$2 got; shift 2
+  local vars=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+  [ $# -gt 0 ] && shift
+  env KC_URL=http://keycloak:8080 KC_DOCKER_NETWORK=$NET KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
+    TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
+    bash "$KC_DIR/apply-overlay.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
+  got=$?
+  [ "$got" = "$want" ] || fail "$step: overlay exited $got, expected $want"
+}
+
+# run_conformance STEP EXIT [VAR=val ...] -- [conformance args]: runs from the host.
+run_conformance() {
+  local step=$1 want=$2 got; shift 2
+  local vars=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+  [ $# -gt 0 ] && shift
+  env KC_URL=http://localhost:$PORT KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
+    TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
+    bash "$KC_DIR/conformance.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
+  got=$?
+  [ "$got" = "$want" ] || fail "$step: conformance exited $got, expected $want"
+}
+
+expect_line() {
+  grep -Eq -- "$2" "$LOGS/$1.log" || fail "$1: no line matches $2"
+}
+expect_no_line() {
+  ! grep -Eq -- "$2" "$LOGS/$1.log" || fail "$1: a line matches $2"
+}
+
+# --- step: up ----------------------------------------------------------------------------
+[ -f "$KC_DIR/compose.yml" ] || fail "$KC_DIR/compose.yml is missing"
+compose up -d --wait --wait-timeout 240 postgres keycloak > "$LOGS/up.log" 2>&1 \
+  || fail "the stack did not come up (see $LOGS/up.log)"
+curl -fsS "localhost:$PORT/realms/demo/.well-known/openid-configuration" 2>>"$LOGS/up.log" \
+  | jq -e .issuer >/dev/null 2>>"$LOGS/up.log" || fail "realm demo is not served"
+pass up "realm demo"
