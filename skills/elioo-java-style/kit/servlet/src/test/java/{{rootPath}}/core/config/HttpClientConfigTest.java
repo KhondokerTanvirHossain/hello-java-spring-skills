@@ -163,7 +163,7 @@ class HttpClientConfigTest {
             RestClient client = context.getBean(RestClient.Builder.class).baseUrl(DOWNSTREAM.baseUrl()).build();
             assertThat(call(client, "/quick")).isEqualTo("quick");
             assertThat(Metrics.globalRegistry.find("reactor.netty.connection.provider.max.connections")
-                    .tag("name", HttpClientConfig.POOL_NAME).gauge())
+                    .tag("name", HttpClientPool.POOL_NAME).gauge())
                     .as("the pool's max-connections gauge").isNotNull();
         });
     }
@@ -195,20 +195,20 @@ class HttpClientConfigTest {
     @Test
     @DisplayName("the kit closes idle connections before the 60 s idle timeout of Tomcat and load balancers")
     void idleAndLifeTimesAreBelowTheOtherSide() {
-        assertThat(HttpClientConfig.MAX_IDLE_TIME).isLessThan(Duration.ofSeconds(60));
-        assertThat(HttpClientConfig.EVICTION_INTERVAL).isLessThanOrEqualTo(HttpClientConfig.MAX_IDLE_TIME);
-        assertThat(HttpClientConfig.MAX_LIFE_TIME).isGreaterThan(HttpClientConfig.MAX_IDLE_TIME);
+        assertThat(HttpClientPool.MAX_IDLE_TIME).isLessThan(Duration.ofSeconds(60));
+        assertThat(HttpClientPool.EVICTION_INTERVAL).isLessThanOrEqualTo(HttpClientPool.MAX_IDLE_TIME);
+        assertThat(HttpClientPool.MAX_LIFE_TIME).isGreaterThan(HttpClientPool.MAX_IDLE_TIME);
     }
 
     /** Calls through the kit's own pool and client, with idle and life times short enough to watch; counts channels opened. */
     private static int connectionsOpened(Duration maxIdleTime, Duration maxLifeTime, Duration pause, int calls)
             throws InterruptedException {
         HttpClientProperties properties = new HttpClientProperties(5, 10, Duration.ofSeconds(2), Duration.ofSeconds(5));
-        ConnectionProvider provider = HttpClientConfig.connectionProvider(properties, maxIdleTime, maxLifeTime);
+        ConnectionProvider provider = HttpClientPool.connectionProvider(properties, maxIdleTime, maxLifeTime);
         AtomicInteger opened = new AtomicInteger();
         try {
             RestClient client = RestClient.builder()
-                    .requestFactory(new ReactorClientHttpRequestFactory(HttpClientConfig.httpClient(provider, properties)
+                    .requestFactory(new ReactorClientHttpRequestFactory(HttpClientPool.httpClient(provider, properties)
                             .doOnChannelInit((observer, channel, remoteAddress) -> opened.incrementAndGet())))
                     .baseUrl(DOWNSTREAM.baseUrl())
                     .build();

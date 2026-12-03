@@ -202,9 +202,9 @@ Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
   forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
   audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
   in the IDE run configuration; `docker-compose.yml` sets it for the app.
-- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment. Servlet: one
-  JDBC `DataSource` (HikariCP) for the app and Liquibase, from the environment, with every pool
-  size set on purpose (§9), and requests on virtual threads.
+- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment, with every pool
+  size set on purpose (§9). Servlet: one JDBC `DataSource` (HikariCP) for the app and Liquibase,
+  from the environment, with every pool size set on purpose (§9), and requests on virtual threads.
 - Log levels per package from the environment (§7).
 
 ```properties
@@ -212,6 +212,8 @@ spring.application.name=health-record
 spring.r2dbc.url=${DB_R2DBC_URL}
 spring.r2dbc.username=${DB_USERNAME}
 spring.r2dbc.password=${DB_PASSWORD}
+spring.r2dbc.pool.max-size=${DB_POOL_MAX_SIZE:20}
+spring.r2dbc.pool.max-acquire-time=${DB_POOL_CONNECTION_TIMEOUT:3000}
 spring.liquibase.url=${DB_JDBC_URL}
 spring.liquibase.user=${DB_USERNAME}
 spring.liquibase.password=${DB_PASSWORD}

@@ -293,6 +293,8 @@ src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
+src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
@@ -343,6 +345,10 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
+src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
+src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
@@ -376,7 +382,6 @@ src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
-src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
@@ -464,10 +469,17 @@ check_kit() {
     || fail kit "servlet application.properties does not set spring.threads.virtual.enabled=true"
   grep -qE '^spring\.datasource\.hikari\.maximum-pool-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$sv/src/main/resources/application.properties" 2>/dev/null \
     || fail kit "servlet application.properties does not set spring.datasource.hikari.maximum-pool-size from DB_POOL_MAX_SIZE with a default"
+  # Reactive: the R2DBC pool is sized on purpose too, and r2dbc-pool waits forever without a wait limit.
+  grep -qE '^spring\.r2dbc\.pool\.max-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$r/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "reactive application.properties does not set spring.r2dbc.pool.max-size from DB_POOL_MAX_SIZE with a default"
+  grep -qE '^spring\.r2dbc\.pool\.max-acquire-time=\$\{[A-Z_]+:[0-9a-z]+\}$' "$r/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "reactive application.properties does not set spring.r2dbc.pool.max-acquire-time from an environment variable with a default"
   local prop
-  for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
-    grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
-      || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+  for stack in reactive servlet; do
+    for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
+      grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+        || fail kit "$stack application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+    done
   done
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do

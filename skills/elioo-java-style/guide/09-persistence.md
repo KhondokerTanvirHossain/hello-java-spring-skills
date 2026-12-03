@@ -327,6 +327,32 @@ public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignReques
 - An outside side effect (an HTTP call, a message) is not undone by a rollback: use
   `Mono.usingWhen` compensation (§8).
 
+#### Outbound HTTP adapters
+
+Every adapter builds its `WebClient` from Boot's `WebClient.Builder`, which takes the kit's
+`ClientHttpConnector` (`core/config/HttpClientConfig`): Reactor Netty on the named pool
+`elioo-http-client`, so every call runs on a pool somebody sized. Never use `WebClient.create()`, a
+connector of your own, or `.clientConnector(…)` on the injected builder: each leaves the pool. The
+flag refresher keeps its own `elioo-flags` pool. The pool and its four properties
+(`elioo.http-client.*`, with the same defaults) are the servlet stack's, in the property table
+under `### Servlet` below: one pool per downstream host, a full pool refusing at once, a response
+timeout between reads. The adapter wraps the call in its own timeout and its Resilience4j circuit
+breaker, as in the example above.
+
+```java
+public DeviceHubClient(WebClient.Builder webClientBuilder, DeviceHubProperties properties) {
+    this.webClient = webClientBuilder.baseUrl(properties.baseUrl()).build();
+}
+```
+
+- **A full pool, a downstream silent too long** reach the adapter as Spring's
+  `WebClientRequestException`; the cause is Reactor Netty's `PoolAcquirePendingLimitException` or
+  Netty's `ReadTimeoutException`. The kit proves each against WireMock in `HttpClientConfigTest`.
+- **Startup.** `core/config/PoolSettingsCheck` refuses to start when one of its six settings is
+  not set: the four above, `spring.r2dbc.pool.max-size` and `spring.r2dbc.pool.max-acquire-time`
+  (r2dbc-pool waits for a connection forever without it):
+  `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.
+
 ### Servlet
 
 #### The base layer
@@ -639,6 +665,7 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
-- **Convention** [servlet] Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
-- **Convention** [servlet] HTTP-client pool size: no more connections than the downstream service can serve, plus a pending-acquire limit so queued calls fail fast instead of waiting forever.
+- **Enforced (kit)** [reactive] Every pool size is set on purpose, never left at a library default. The database pool (r2dbc-pool `spring.r2dbc.pool.max-size` and `max-acquire-time`, which is otherwise a wait forever) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`). (accepted: P36)
+- **Convention** Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
+- **Convention** HTTP-client pool size: no more connections than the downstream service can serve, plus a pending-acquire limit so queued calls fail fast instead of waiting forever.
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.

@@ -1,0 +1,2 @@
+Pool setting missing
+spring.r2dbc.pool.max-size
