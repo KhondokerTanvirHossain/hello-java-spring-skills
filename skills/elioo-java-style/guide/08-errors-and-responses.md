@@ -151,8 +151,10 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
 
 `GlobalExceptionHandler` maps `AppException`, `WebExchangeBindException` (Bean
 Validation), `ConstraintViolationException`, `HandlerMethodValidationException` (a constrained
-handler parameter, named as the client sent it), `ServerWebInputException`, Spring's own
-`ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
+handler parameter, named as the client sent it), `ServerWebInputException`,
+`DataAccessResourceFailureException`, `CannotCreateTransactionException` and `R2dbcTimeoutException`
+(no connection, or no transaction start: 500 `DATABASE_ERROR`, logged once with the exception),
+Spring's own `ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
 a 500, and so are Spring's own headers for it, `Allow` on a 405 and `Accept` on a 415, as on the
 servlet stack), and a last-resort `Exception` → `INTERNAL_ERROR`.
 
@@ -205,6 +207,7 @@ the query. It maps:
 | `AppException` | its code's status and name |
 | `MethodArgumentNotValidException` (a `@Valid` body), `ConstraintViolationException`, `HandlerMethodValidationException` (a constrained handler parameter) | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
 | `HttpMessageNotReadableException` (malformed JSON), `MethodArgumentTypeMismatchException`, `ServletRequestBindingException` (missing header or parameter), `MissingServletRequestPartException` | 400 `REQUEST_INVALID`; a 5xx binding error (a path variable missing from its route) keeps its status, `HTTP_500`, as on the reactive stack |
+| `DataAccessResourceFailureException` (`CannotGetJdbcConnectionException` included), `CannotCreateTransactionException` | 500 `DATABASE_ERROR`, no detail beyond the code's text, logged once here with the exception |
 | `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
 | any other `Exception` | a Spring `ErrorResponse` with a 4xx status keeps it, as above; everything else is 500 `INTERNAL_ERROR`, logged here with its stack trace |
 
@@ -273,6 +276,7 @@ its stack trace shows both.
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
 - **Enforced (kit)** A constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `FIELD_INVALID` naming the parameter as the client sent it, never its value (`ErrorResponseIntegrationTest`). (accepted: P37)
+- **Enforced (kit)** A failure to get a database connection or to start a transaction answers 500 `DATABASE_ERROR`, logged once at ERROR with the exception, whichever layer met it first (`GlobalExceptionHandlerTest`, `DatabaseUnavailableIntegrationTest`). (accepted: P38)
 - **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 - **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
 - **Enforced (kit)** [servlet] An error raised in a filter answers in the envelope through `LastResortErrorHandler`, a filter around every other filter, never Boot's error page; a stack trace never reaches a body (`ErrorResponseIntegrationTest`). (decided: D1)

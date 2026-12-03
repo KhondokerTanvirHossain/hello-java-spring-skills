@@ -95,7 +95,7 @@ guide_phrases() {
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
-    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException' ;;
+    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException' ;;
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
@@ -359,6 +359,7 @@ src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
@@ -399,6 +400,7 @@ src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegration
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java
 docker-compose.yml'
 
 # A stack type in common/ means a file that one stack cannot compile.

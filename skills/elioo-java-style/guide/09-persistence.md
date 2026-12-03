@@ -400,7 +400,7 @@ public interface GenericRepositoryCustom<T> {
 - **A pool with no free connection.** A call that waits longer than
   `spring.datasource.hikari.connection-timeout` fails with `CannotGetJdbcConnectionException`.
   The adapter maps it to `DATABASE_ERROR` like any database error; one that reaches
-  `GlobalExceptionHandler` unwrapped is 500 `INTERNAL_ERROR`, as on the reactive stack.
+  `GlobalExceptionHandler` unwrapped is 500 `DATABASE_ERROR` as well, on both stacks (accepted: P38).
 
 The kit proves all of this against Postgres in `BaseRepositoryIntegrationTest`, on a probe table
 the test creates and drops.

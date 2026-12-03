@@ -10,11 +10,13 @@ import jakarta.validation.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.ErrorResponseException;
@@ -102,6 +104,21 @@ public class GlobalExceptionHandler {
             .distinct()
             .collect(Collectors.joining(", "));
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
+    }
+
+    /**
+     * No database connection (a pool with none free, a database that is down) or no transaction
+     * start: 500 {@code DATABASE_ERROR}, whichever layer met it first (accepted: P38). Nothing else
+     * logged it, so this logs it once, with the exception; the body carries the code's own text and
+     * never the driver's or the pool's.
+     */
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class})
+    public ResponseEntity<ApiResponse<Void>> handleDatabaseUnavailable(Exception ex, HttpServletRequest request) {
+        String path = request.getRequestURI();
+        log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
+            Instant.now(clock));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /**

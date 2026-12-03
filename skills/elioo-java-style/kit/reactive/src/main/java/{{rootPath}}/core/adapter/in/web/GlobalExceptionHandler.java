@@ -9,9 +9,11 @@ import jakarta.validation.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,8 +28,10 @@ import org.springframework.web.server.ServerWebInputException;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.ProblemDetail;
 import {{root}}.core.util.exception.AppException;
+import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
 
+import io.r2dbc.spi.R2dbcTimeoutException;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
@@ -92,6 +96,23 @@ public class GlobalExceptionHandler {
             .distinct()
             .collect(Collectors.joining(", "));
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
+    }
+
+    /**
+     * No database connection (a pool with none free, a database that is down) or no transaction
+     * start: 500 {@code DATABASE_ERROR}, whichever layer met it first (accepted: P38). A pool's
+     * acquire timeout may arrive unwrapped, as {@link R2dbcTimeoutException}. Nothing else logged
+     * it, so this logs it once, with the exception; the body carries the code's own text and never
+     * the driver's or the pool's.
+     */
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class,
+        R2dbcTimeoutException.class})
+    public Mono<ResponseEntity<ApiResponse<Void>>> handleDatabaseUnavailable(Exception ex, ServerHttpRequest request) {
+        String path = request.getPath().value();
+        log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
+            Instant.now(clock));
+        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
     }
 
     /** Unreadable body, wrong parameter type, missing header. */
