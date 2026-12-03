@@ -3,7 +3,7 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 #
@@ -24,7 +24,7 @@ check_names() {
   local before=$FAILS targets=() hits
   for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
   [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
+  hits=$(grep -rniE 'niramoy|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
   if [ -n "$hits" ]; then
     while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
   fi
@@ -581,12 +581,55 @@ check_hygiene() {
   [ $FAILS -eq $before ] && ok hygiene
 }
 
+# --- platform ----------------------------------------------------------------
+# $S/platform holds the Keycloak overlay scripts and the Firebase role tool. Later tasks append
+# their paths (relative to $S/platform) to PLATFORM_FILES. Shell scripts must be executable,
+# start with the env-bash shebang, set -u -o pipefail, pass bash -n and (when installed)
+# shellcheck -x. A file named *-lib.sh is a sourced library: it starts with
+# "# shellcheck shell=bash" and is exempt from the executable, shebang and set checks.
+# No private key material, and no secret-named key in an env file.
+PLATFORM_FILES=()
+
+check_platform() {
+  local before=$FAILS d=$S/platform f rel hits lint=0 scripts=()
+  if [ ${#PLATFORM_FILES[@]} -gt 0 ]; then
+    for rel in "${PLATFORM_FILES[@]}"; do
+      [ -f "$d/$rel" ] || fail platform "$rel missing"
+    done
+  fi
+  [ -d "$d" ] && while IFS= read -r f; do scripts+=("$f"); done < <(find "$d" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' | sort)
+  [ -f scripts/build-keycloak-overlay.sh ] && scripts+=(scripts/build-keycloak-overlay.sh)
+  command -v shellcheck >/dev/null 2>&1 && lint=1
+  if [ ${#scripts[@]} -gt 0 ]; then
+    for f in "${scripts[@]}"; do
+      case $f in
+        *-lib.sh)
+          [ "$(head -n 1 "$f")" = "# shellcheck shell=bash" ] || fail platform "$f: first line is not '# shellcheck shell=bash'" ;;
+        *)
+          [ -x "$f" ] || fail platform "$f: not executable"
+          [ "$(head -n 1 "$f")" = "#!/usr/bin/env bash" ] || fail platform "$f: first line is not '#!/usr/bin/env bash'"
+          grep -qF 'set -u -o pipefail' "$f" || fail platform "$f: no 'set -u -o pipefail'" ;;
+      esac
+      bash -n "$f" 2>/dev/null || fail platform "$f: bash -n fails"
+      if [ $lint -eq 1 ]; then shellcheck -x "$f" >/dev/null 2>&1 || fail platform "$f: shellcheck -x fails"; fi
+    done
+  fi
+  [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  if [ -d "$d" ]; then
+    hits=$(grep -rnE -e 'BEGIN PRIVATE KEY' -e 'BEGIN RSA PRIVATE KEY' -e '"private_key"' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=bin "$d" 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "private key material: ${f%%:*}"; done <<< "$hits"
+    hits=$(find "$d" \( -name '*.env' -o -name '*.env.example' \) -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' -exec grep -HnE '^[[:space:]]*[A-Za-z0-9_]*(PASSWORD|SECRET|KC_ADMIN_USER)[A-Za-z0-9_]*[[:space:]]*=' {} + 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "secret key in env file: ${f%%:*}"; done <<< "$hits"
+  fi
+  [ $FAILS -eq $before ] && ok platform
+}
+
 # --- dispatch ----------------------------------------------------------------
-[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|all ..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene) "check_$part" ;;
-    all) for p in names decisions guide templates kit skill hygiene; do "check_$p"; done ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform) "check_$part" ;;
+    all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done
