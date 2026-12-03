@@ -64,7 +64,7 @@ admin_token() {
 
 # admin_api METHOD PATH [JSON_FILE]: prints the response body; fails on HTTP >= 400.
 admin_api() {
-  local method=$1 path=$2 file=${3:-} out code
+  local method=$1 path=$2 file=${3:-} out code rc
   admin_token
   out=$(mktemp)
   code=$({
@@ -72,12 +72,18 @@ admin_api() {
     printf 'request = "%s"\n' "$method"
     printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
     printf 'header = "Content-Type: application/json"\n'
-    [ -n "$file" ] && printf 'data-binary = "@%s"\n' "$file"
+    if [ -n "$file" ]; then printf 'data-binary = "@%s"\n' "$file"; fi
   } | curl -sS -o "$out" -w '%{http_code}' -K - 2>>"$LOGS/admin-api.log")
-  if [ "${code:-0}" -ge 400 ] 2>/dev/null || [ -z "$code" ]; then
-    cp "$out" "$LOGS/admin-api.log"; rm -f "$out"
-    fail "admin API $method $path answered HTTP ${code:-none}"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$out"
+    fail "admin API $method $path: curl failed (exit $rc)"
   fi
+  case $code in
+    2??|3??) ;;
+    *) cp "$out" "$LOGS/admin-api.log"; rm -f "$out"
+       fail "admin API $method $path answered HTTP ${code:-none}" ;;
+  esac
   cat "$out"; rm -f "$out"
 }
 
