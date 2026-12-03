@@ -160,7 +160,8 @@ printf '{"name": "Patient"}' > "$LOGS/role-patient.json"
 admin_do POST /admin/realms/demo/roles "$LOGS/role-patient.json"
 admin_do POST /admin/realms "$REPO/tests/keycloak/realm-other.json"
 admin_do POST /admin/realms/demo/clients "$REPO/tests/keycloak/team-gateway-client.json"
-pass team-realm "role Patient, realm demo-other, client demo-gateway"
+admin_do POST /admin/realms "$REPO/tests/keycloak/realm-strict.json"
+pass team-realm "role Patient, realms demo-other and demo-strict, client demo-gateway"
 
 # --- step: refuse-unreachable (Review Focus 4) ----------------------------------------------
 run_overlay refuse-unreachable 1 KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK= --
@@ -199,6 +200,10 @@ expect_line run-1 '^created client-scope demo-api-audience$'
 expect_line run-1 '^changed client demo-gateway: directAccessGrantsEnabled true -> false$'
 expect_line run-1 '^added client demo-gateway: redirectUris http://localhost:8080/login/oauth2/code/keycloak$'
 expect_line run-1 '^created client demo-mobile$'
+expect_line run-1 '^changed realm demo: revokeRefreshToken false -> true$'
+expect_line run-1 '^changed realm demo: bruteForceProtected false -> true$'
+expect_line run-1 '^changed realm demo: failureFactor [0-9]+ -> 5$'
+expect_line run-1 '^changed realm demo: passwordPolicy \(none\) -> length\(12\) and notUsername and notEmail and passwordHistory\(3\)$'
 pass run-1 "$(grep -E '^overlay: ' "$LOGS/run-1.log")"
 
 run_overlay run-2 0 ROLES="$TEAM_ROLES" --
@@ -257,3 +262,31 @@ for client in demo-gateway demo-mobile; do
     "$client lacks demo-api-audience, basic or roles as default scopes"
 done
 pass mobile-client
+
+# --- step: realm-security ---------------------------------------------------------------------
+expect_admin /admin/realms/demo \
+  '(.accessTokenLifespan <= 300) and .revokeRefreshToken == true and .refreshTokenMaxReuse == 0
+     and .bruteForceProtected == true and .failureFactor == 5 and .waitIncrementSeconds == 60
+     and .maxFailureWaitSeconds == 900' \
+  "realm demo does not hold the raised security settings"
+pass realm-security
+
+# --- steps: strict-1, strict-state, strict-2 ----------------------------------------------------
+# A realm that is already stricter keeps its own values; only what is weaker is raised.
+STRICT_VARS=(KC_REALM=demo-strict SYSTEM_AUDIENCE=strict-api GATEWAY_CLIENT_ID=strict-gateway MOBILE_CLIENT_ID=strict-mobile)
+run_overlay strict-1 0 "${STRICT_VARS[@]}" --
+expect_line strict-1 '^kept realm demo-strict: accessTokenLifespan 120 \(stricter than 300\)$'
+expect_line strict-1 '^kept realm demo-strict: brute-force detection \(as the realm sets it: failureFactor 3, waitIncrementSeconds 120, maxFailureWaitSeconds 1800\)$'
+expect_line strict-1 '^kept realm demo-strict: passwordPolicy length\(16\) \(the realm.s own\)$'
+expect_line strict-1 '^changed realm demo-strict: revokeRefreshToken false -> true$'
+pass strict-1
+
+expect_admin /admin/realms/demo-strict \
+  '.accessTokenLifespan == 120 and .failureFactor == 3 and .waitIncrementSeconds == 120
+     and .maxFailureWaitSeconds == 1800 and .passwordPolicy == "length(16)"' \
+  "realm demo-strict lost its own stricter settings"
+pass strict-state
+
+run_overlay strict-2 0 "${STRICT_VARS[@]}" --
+expect_line strict-2 '^overlay: 0 changes$'
+pass strict-2 "overlay: 0 changes"

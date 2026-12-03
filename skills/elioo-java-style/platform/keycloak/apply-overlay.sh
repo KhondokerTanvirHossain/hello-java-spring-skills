@@ -7,7 +7,10 @@
 #   - basic, roles and the audience scope as realm default scopes;
 #   - the realm roles in ROLES, compared regardless of case, created lower-case, never deleted;
 #   - the gateway and mobile clients, merged and never replaced: redirect URIs and default scopes are
-#     added, only the security fields are enforced (each change is reported), nothing is removed.
+#     added, only the security fields are enforced (each change is reported), nothing is removed;
+#   - the realm's security settings, raised and never lowered: access token lifespan 300 s at most,
+#     refresh tokens revoked on use, brute-force detection (turned on only when it is off) and a
+#     password policy (set only when the realm has none).
 #
 # Usage: apply-overlay.sh [--env FILE]
 #   --env FILE   the system's overlay file (default ./overlay.env; see overlay.env.example)
@@ -340,6 +343,55 @@ ensure_mobile_client() {
   ensure_client_default_scopes "$CLIENT_UUID" "$MOBILE_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
 }
 
+# --- realm security -------------------------------------------------------------------------
+# Raised, never lowered. From one read of the realm, a jq program plans: lines (changed: field, old,
+# new; kept: what, reason) and the body, which holds only the fields whose stored value differs from
+# the one the overlay sets. Nothing the realm already sets more strictly is touched.
+# shellcheck disable=SC2016 # a jq program: its $variables are jq's
+SECURITY_PLAN='
+  def show: if . == null then "(none)" else tostring end;
+  . as $r
+  | ($r.accessTokenLifespan // 300) as $life
+  | ($r.passwordPolicy // "") as $policy
+  | [
+      (if $life > 300 then {change: ["accessTokenLifespan", ($life | show), "300"], set: {accessTokenLifespan: 300}}
+       elif $life < 300 then {keep: ["accessTokenLifespan " + ($life | show), "stricter than 300"]}
+       else empty end),
+      ({revokeRefreshToken: true, refreshTokenMaxReuse: 0} | to_entries[] | select($r[.key] != .value)
+        | {change: [.key, ($r[.key] | show), (.value | show)], set: {(.key): .value}}),
+      (if $r.bruteForceProtected == true
+       then {keep: ["brute-force detection", "as the realm sets it: failureFactor " + ($r.failureFactor | show)
+         + ", waitIncrementSeconds " + ($r.waitIncrementSeconds | show)
+         + ", maxFailureWaitSeconds " + ($r.maxFailureWaitSeconds | show)]}
+       else ({bruteForceProtected: true, permanentLockout: false, failureFactor: 5,
+              waitIncrementSeconds: 60, maxFailureWaitSeconds: 900} | to_entries[] | select($r[.key] != .value)
+         | {change: [.key, ($r[.key] | show), (.value | show)], set: {(.key): .value}})
+       end),
+      (if $policy == ""
+       then {change: ["passwordPolicy", "(none)", $want_policy], set: {passwordPolicy: $want_policy}}
+       else {keep: ["passwordPolicy " + $policy, $own]}
+       end)
+    ] as $items
+  | {changes: [$items[] | select(.change) | .change], kept: [$items[] | select(.keep) | .keep],
+     body: ([$items[] | select(.set) | .set] | add // {})}'
+
+ensure_realm_security() {
+  local plan body field old new what reason
+  kc_call "read realm $KC_REALM" get "realms/$KC_REALM" </dev/null
+  plan=$(jq -c --arg want_policy "length(12) and notUsername and notEmail and passwordHistory(3)" \
+    --arg own "the realm's own" \
+    "$SECURITY_PLAN" <<<"$KC_OUT") || die 1 "read realm $KC_REALM: unexpected answer"
+  while IFS=$'\t' read -r field old new; do
+    [ -z "$field" ] || changed realm "$KC_REALM" "$field" "$old" "$new"
+  done <<<"$(jq -r '.changes[] | @tsv' <<<"$plan")"
+  while IFS=$'\t' read -r what reason; do
+    [ -z "$what" ] || kept realm "$KC_REALM" "$what" "$reason"
+  done <<<"$(jq -r '.kept[] | @tsv' <<<"$plan")"
+  body=$(jq -c .body <<<"$plan")
+  [ "$body" = "{}" ] && return 0
+  kc_call "update realm $KC_REALM security settings" update "realms/$KC_REALM" -f - <<<"$body"
+}
+
 # --- preflight 6: sign in -------------------------------------------------------------------
 # The password reaches kcadm only through KC_CLI_PASSWORD, for this one call.
 export KC_CLI_PASSWORD="$KC_ADMIN_PASSWORD"
@@ -377,6 +429,7 @@ ensure_realm_default_scopes
 ensure_roles
 ensure_gateway_client
 ensure_mobile_client
+ensure_realm_security
 
 printf 'secret: read it in the admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or with kcadm get clients/%s/client-secret; it goes into the gateway'"'"'s secret store, never into a file in git\n' \
   "$GATEWAY_CLIENT_ID" "$GATEWAY_UUID"
