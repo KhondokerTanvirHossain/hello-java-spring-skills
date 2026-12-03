@@ -51,35 +51,43 @@ fail() { echo "FAIL keycloak: $1"; echo "      logs: $LOGS"; exit 1; }
 
 # --- admin API -----------------------------------------------------------------------
 ADMIN_TOKEN=""
+ADMIN_TOKEN_AT=0
 
-# Signs in as the local master admin once per run; the password goes to curl on stdin.
+# Signs in as the local master admin; the password goes to curl on stdin. The token is reused
+# for 30 s: the master realm's access tokens live 60 s, and overlay runs sit between admin calls.
 admin_token() {
-  [ -n "$ADMIN_TOKEN" ] && return 0
+  if [ -n "$ADMIN_TOKEN" ] && [ $(( $(date +%s) - ADMIN_TOKEN_AT )) -lt 30 ]; then return 0; fi
   local body
   body=$(printf 'url = "http://localhost:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
     | curl -sS -f -K -) || fail "cannot sign in as the master admin"
   ADMIN_TOKEN=$(printf '%s' "$body" | jq -r .access_token)
   if [ -z "$ADMIN_TOKEN" ] || [ "$ADMIN_TOKEN" = null ]; then fail "the master admin token is empty"; fi
+  ADMIN_TOKEN_AT=$(date +%s)
 }
 
 # admin_api METHOD PATH [JSON_FILE]: PATH is the full admin path (/admin/realms/...); prints the
-# response body; fails on HTTP >= 400.
+# response body; fails on HTTP >= 400. A 401 (a token that went stale) signs in again and retries
+# once.
 admin_api() {
-  local method=$1 path=$2 file=${3:-} out code rc
-  admin_token
+  local method=$1 path=$2 file=${3:-} out code rc attempt
   out=$(mktemp)
-  code=$({
-    printf 'url = "http://localhost:%s%s"\n' "$PORT" "$path"
-    printf 'request = "%s"\n' "$method"
-    printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
-    printf 'header = "Content-Type: application/json"\n'
-    if [ -n "$file" ]; then printf 'data-binary = "@%s"\n' "$file"; fi
-  } | curl -sS -o "$out" -w '%{http_code}' -K - 2>>"$LOGS/admin-api.log")
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    rm -f "$out"
-    fail "admin API $method $path: curl failed (exit $rc)"
-  fi
+  for attempt in 1 2; do
+    admin_token
+    code=$({
+      printf 'url = "http://localhost:%s%s"\n' "$PORT" "$path"
+      printf 'request = "%s"\n' "$method"
+      printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
+      printf 'header = "Content-Type: application/json"\n'
+      if [ -n "$file" ]; then printf 'data-binary = "@%s"\n' "$file"; fi
+    } | curl -sS -o "$out" -w '%{http_code}' -K - 2>>"$LOGS/admin-api.log")
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$out"
+      fail "admin API $method $path: curl failed (exit $rc)"
+    fi
+    if [ "$code" != 401 ] || [ "$attempt" = 2 ]; then break; fi
+    ADMIN_TOKEN=""
+  done
   case $code in
     2??|3??) ;;
     *) cp "$out" "$LOGS/admin-api.log"; rm -f "$out"
@@ -89,7 +97,7 @@ admin_api() {
 }
 
 # admin_do METHOD PATH [JSON_FILE]: admin_api for its effect; the body is dropped, a FAIL is shown.
-# Sign-in happens here, in this shell, so the token is cached for the run.
+# Sign-in happens here, in this shell, so the token is cached between calls.
 admin_do() {
   local out
   admin_token
