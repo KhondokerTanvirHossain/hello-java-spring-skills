@@ -1,6 +1,6 @@
 # Idempotency-Key (P44) — design
 
-Status: draft for Tanvir's review, 2026-12-04
+Status: approved by Tanvir, 2026-12-04 (built with the platform build)
 Part of: the platform build (with the flags server, auth, gateway, messaging, P46).
 Depends on: guide §6 (`Caller`, routes), §8 (envelope, codes), §9 (transactions); the gateway
 design (passes `Idempotency-Key`, checks its form, never retries a non-idempotent method); the
