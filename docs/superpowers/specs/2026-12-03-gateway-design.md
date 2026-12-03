@@ -1,6 +1,6 @@
 # The gateway — design
 
-Status: draft for Tanvir's review, 2026-12-03
+Status: approved by Tanvir, 2026-12-04 (build after all four platform designs are confirmed)
 Part of: platform pieces the skill provides — flags server, auth, gateway, event messaging
 (designed in that order; built after all four designs are confirmed).
 Depends on: the auth design (approved 2026-12-03: one contract, Keycloak or Firebase), guide §6
