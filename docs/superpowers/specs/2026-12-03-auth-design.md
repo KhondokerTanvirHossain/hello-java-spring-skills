@@ -1,6 +1,6 @@
 # Auth: one contract, two providers — design
 
-Status: draft for Tanvir's review, 2026-12-03
+Status: approved by Tanvir, 2026-12-03 (build after all four platform designs are confirmed)
 Part of: platform pieces the skill provides — flags server, auth, gateway, event messaging
 (designed in that order; built after all four designs are confirmed).
 Depends on: guide §6 (security, D4, P20); the gateway decisions (introspection on every request,
