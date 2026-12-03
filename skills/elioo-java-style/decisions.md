@@ -657,8 +657,8 @@ Guide section: 0, 2, 5, 6, 7, 8, 9, 11, 12, 13
 
 ## P36 Pool rule for the reactive stack
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §5.4a and §5.11;
 `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (pool size moved throughput more
@@ -674,8 +674,8 @@ Guide section: 9
 
 ## P37 A constrained handler parameter answers FIELD_INVALID on both stacks
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: the two handlers: `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java` and
 `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java` both let Spring's
@@ -691,8 +691,8 @@ Guide section: 8
 
 ## P38 Connection/transaction-acquire failures answer DATABASE_ERROR on both stacks
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java:118-125` and
 `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java:108-110` answer any exception no
@@ -719,8 +719,8 @@ Guide section: 8, 9
 
 ## P39 A page-size cap in the kit
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `templates/servlet/main/adapter/in/controller/{{Feature}}Controller.java:91` takes a
 `Pageable` with `@PageableDefault(size = 20, …)` and no cap, so Spring Data's resolver clamps any
@@ -736,14 +736,16 @@ the reactive kit gets the equivalent, a `ReactivePageableHandlerMethodArgumentRe
 `setMaxPageSize(100)` (Boot's `spring.data.web.pageable.*` binds on servlet only), for an endpoint
 that takes a `Pageable`; a test per stack. The property clamps (a `size` of 500 answers 100 rows);
 whether a `size` above the cap should answer 400, as the demos do, is part of this decision.
+Decided 2026-12-04: a `size` above the cap answers 400 `FIELD_INVALID` naming `size` (as the demos
+do), not a silent clamp; the kit's resolver setting stays as the second net.
 Cost: a client that asked for more than 100 rows gets 100 (or a 400), and pages through the rest.
 Lean: accept.
 Guide section: 6, 9
 
 ## P40 A pattern for a role that reads across owners
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `tests/behaviour/results-2026-12-01.md:90-92` (held-out H4, now tuning scenario 11: a
 pharmacist's pending-refill queue spans every patient; two of three runs wrote named cross-owner
