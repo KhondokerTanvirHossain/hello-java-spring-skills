@@ -4,7 +4,13 @@
 # route switched off and on again from the console, as a person would.
 # Usage: bash tests/flags-server/demo-up.sh <demo dir (with Dockerfile and docker-compose.yml)>
 # Needs the flags server's image, elioo-flags-server:local (build-flags-server.sh builds it).
+# Every HTTP call tolerates a transport error (curl's code 000), so a wait retries it and a check
+# names it in its FAIL line.
 set -euo pipefail
+[ $# -eq 1 ] && [ -f "$1/Dockerfile" ] && [ -f "$1/docker-compose.yml" ] || {
+  echo "usage: $0 <demo dir (with Dockerfile and docker-compose.yml)>" >&2
+  exit 2
+}
 cd "$1"
 
 export IMAGE=${IMAGE:-elioo-demo-appointment:flags-smoke}
@@ -26,8 +32,9 @@ NEW_PASSWORD=Demo-Admin-Pass-2
 JAR=$(mktemp)
 BODY=$(mktemp)
 compose() { docker compose -p "$PROJECT" --profile app "$@"; }
+down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 cleanup() {
-  compose down -v --remove-orphans >/dev/null 2>&1 || true
+  down
   rm -f "$JAR" "$BODY"
 }
 trap cleanup EXIT
@@ -50,29 +57,43 @@ wait_up() {
   done
   die "$2 health never UP: ${health:-none}"
 }
-# The route's status code; its body in $BODY.
-call_route() { curl -s -o "$BODY" -w '%{http_code}' "$APP$ROUTE" -H "Authorization: Bearer $token"; }
+# The route's status code (000: no answer); its body in $BODY.
+call_route() {
+  : > "$BODY"
+  curl -s -o "$BODY" -w '%{http_code}' "$APP$ROUTE" -H "Authorization: Bearer $token" || true
+}
+# A console request with the cookie jar: prints "<status> <redirect target>" (000: no answer).
+console() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$JAR" -c "$JAR" "$@" || true; }
+# Dies unless a console answer is a 2xx, or a 3xx that does not send the browser to sign in.
+console_ok() {
+  local code=${2%% *} location=${2#* }
+  case $code in
+    2??) ;;
+    3??) case $location in *"/login"*) die "$1 redirected to sign-in ($location)" ;; esac ;;
+    *) die "$1 answered $code" ;;
+  esac
+}
 # The console's own toggle request (same origin), op=enable or op=disable.
 toggle() {
-  curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -c "$JAR" -G "$FLAGS/ff4j-console/features" \
-    --data-urlencode "op=$1" --data-urlencode "uid=$FLAG" -H "Origin: $FLAGS"
+  console -G "$FLAGS/ff4j-console/features" --data-urlencode "op=$1" --data-urlencode "uid=$FLAG" \
+    -H "Origin: $FLAGS"
 }
 
 step "image"
-docker build -q -t "$IMAGE" . >/dev/null
+docker build -q -t "$IMAGE" . >/dev/null || die "docker build of the demo's image failed"
 echo "$IMAGE"
 
 step "stack: the demo, its database and issuer, the flags server and its database"
-cleanup
-compose up -d --no-build
+down
+compose up -d --no-build || die "compose up failed"
 wait_up 180 "$FLAGS"
 wait_up 180 "$APP"
 
 step "a PATIENT token from the mock issuer (issuer as the service sees it: http://mock-auth:8080/default)"
 token=$(curl -s -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \
   -d grant_type=client_credentials -d client_id=smoke-patient -d client_secret=any -d role=PATIENT \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-[ -n "$token" ] || die "no token"
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' 2>/dev/null || true)
+[ -n "$token" ] || die "no token from the mock issuer"
 
 step "GET $ROUTE answers 200"
 code=$(call_route)
@@ -93,21 +114,18 @@ done
 echo "registered"
 
 step "sign in to the console as the bootstrap admin, then change the temporary password"
-csrf=$(curl -s -c "$JAR" "$FLAGS/login" | csrf_of)
+csrf=$( (curl -s -c "$JAR" "$FLAGS/login" || true) | csrf_of)
 [ -n "$csrf" ] || die "no CSRF token on /login"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -c "$JAR" "$FLAGS/login" \
-  --data-urlencode "username=admin" --data-urlencode "password=$TEMP_PASSWORD" --data-urlencode "_csrf=$csrf")
-[ "$code" = "302" ] || die "sign-in answered $code"
-csrf=$(curl -s -b "$JAR" -c "$JAR" "$FLAGS/account/password" | csrf_of)
+console_ok "sign-in" "$(console "$FLAGS/login" \
+  --data-urlencode "username=admin" --data-urlencode "password=$TEMP_PASSWORD" --data-urlencode "_csrf=$csrf")"
+csrf=$( (curl -s -b "$JAR" -c "$JAR" "$FLAGS/account/password" || true) | csrf_of)
 [ -n "$csrf" ] || die "no CSRF token on /account/password"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -c "$JAR" "$FLAGS/account/password" \
+console_ok "the password change" "$(console "$FLAGS/account/password" \
   --data-urlencode "current=$TEMP_PASSWORD" --data-urlencode "password=$NEW_PASSWORD" \
-  --data-urlencode "confirm=$NEW_PASSWORD" --data-urlencode "_csrf=$csrf")
-[ "$code" = "302" ] || die "the password change answered $code"
+  --data-urlencode "confirm=$NEW_PASSWORD" --data-urlencode "_csrf=$csrf")"
 
 step "disable $FLAG from the console"
-code=$(toggle disable)
-[ "$code" -lt 400 ] || die "the console's disable answered $code"
+console_ok "the console's disable" "$(toggle disable)"
 
 step "within 15 s the route answers 503 FEATURE_DISABLED"
 code=""
@@ -121,8 +139,7 @@ done
 echo "503 FEATURE_DISABLED"
 
 step "enable $FLAG from the console"
-code=$(toggle enable)
-[ "$code" -lt 400 ] || die "the console's enable answered $code"
+console_ok "the console's enable" "$(toggle enable)"
 
 step "within 15 s the route answers 200 again"
 code=""

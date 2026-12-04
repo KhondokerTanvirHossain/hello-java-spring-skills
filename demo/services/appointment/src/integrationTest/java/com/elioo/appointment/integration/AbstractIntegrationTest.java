@@ -77,6 +77,10 @@ public abstract class AbstractIntegrationTest {
                 POSTGRES.getHost(), POSTGRES.getMappedPort(5432), POSTGRES.getDatabaseName()));
         registry.add("spring.r2dbc.username", POSTGRES::getUsername);
         registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        // Each test context the run caches (one per distinct configuration) keeps its own pool, and
+        // the one container takes 100 connections in all: a context opens only the connections it
+        // uses, not R2DBC's ten up front. The pool's maximum stays the service's own.
+        registry.add("spring.r2dbc.pool.initial-size", () -> "1");
         registry.add("spring.liquibase.url", POSTGRES::getJdbcUrl);
         registry.add("spring.liquibase.user", POSTGRES::getUsername);
         registry.add("spring.liquibase.password", POSTGRES::getPassword);

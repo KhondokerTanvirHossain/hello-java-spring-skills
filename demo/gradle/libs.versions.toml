@@ -17,21 +17,31 @@ wiremock                    = "3.13.2"
 logstash                    = "9.0"
 resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
+ff4j                        = "3.0.0"
+openfeature                 = "1.23.0"
 
 [libraries]
+# Both stacks
 mapstruct                   = { module = "org.mapstruct:mapstruct",                             version.ref = "mapstruct" }
 mapstruct-processor         = { module = "org.mapstruct:mapstruct-processor",                   version.ref = "mapstruct" }
 lombok-mapstruct-binding    = { module = "org.projectlombok:lombok-mapstruct-binding",          version.ref = "lombok-mapstruct-binding" }
-springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
-resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
 resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker",  version.ref = "resilience4j" }
 logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
 testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
 testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
-testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
+ff4j-core                   = { module = "org.ff4j:ff4j-core",                                  version.ref = "ff4j" }
+openfeature-sdk             = { module = "dev.openfeature:sdk",                                 version.ref = "openfeature" }
+
+# Reactive stack
+springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }
+resilience4j-reactor        = { module = "io.github.resilience4j:resilience4j-reactor",         version.ref = "resilience4j" }
+testcontainers-r2dbc        = { module = "org.testcontainers:testcontainers-r2dbc",             version.ref = "testcontainers" }
+
+# Servlet stack
+springdoc-webmvc            = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui",   version.ref = "springdoc" }
 
 [plugins]
 spring-boot                  = { id = "org.springframework.boot",        version.ref = "spring-boot" }

@@ -40,8 +40,9 @@ public enum ErrorCode {
     APPOINTMENT_START_NOT_IN_FUTURE(400, "An appointment must start in the future"),
     APPOINTMENT_STATUS_CONFLICT(409, "The appointment's status does not allow this change"),
 
-
     // Infrastructure
+    // A released route switched off by its feature flag (P41); an unreleased one answers HTTP_404
+    FEATURE_DISABLED(503, "Temporarily unavailable"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
     DATABASE_ERROR(500, "Database operation failed"),
     INTERNAL_ERROR(500, "Unexpected error");

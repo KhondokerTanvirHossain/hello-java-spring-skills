@@ -1,6 +1,8 @@
 # GUIDE §6, §12. Local only.
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
-#   docker compose --profile app up -d   the same, plus the service's image
+#   docker compose --profile app up -d   the same, plus the service's image and the flags server
+#                                        (its image first, from the repository root:
+#                                        bash scripts/build-flags-server.sh --up)
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
@@ -8,6 +10,8 @@
 # With the app profile the service reads its flags from the flags server (GUIDE §15, P47), built
 # from ../skills/elioo-java-style/platform/flags-server as elioo-flags-server:local; its console is
 # localhost:8091/ff4j-console (admin, temporary password Temporary-Pass-1, changed at first sign-in).
+# An IDE run has flags off (application-local.properties), so the flags server and its database
+# start only with the app profile.
 services:
   postgres:
     image: postgres:17-alpine
@@ -34,8 +38,10 @@ services:
         "requestMappings": [{"requestParam": "role", "match": "*",
         "claims": {"sub": "$${clientId}", "aud": ["default"], "roles": ["$${role}"]}}]}]}
 
-  # The flags server's database, as the server's own docker-compose.yml has it.
+  # The flags server's database: the server's own docker-compose.yml settings, under the app
+  # profile here, and on its own host port.
   flags-db:
+    profiles: ["app"]
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: flags
