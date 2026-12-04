@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.idempotency.IdempotencyKey;
 import {{root}}.core.idempotency.IdempotencyStore;
@@ -70,6 +71,9 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private DataSource dataSource;
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     private final ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -314,15 +318,55 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         assertThat(rows(PROBES)).isZero();
     }
 
+    private IdempotencyKey key(String subject) {
+        return IdempotencyKey.of(subject, KEY, "POST", IdempotencyProbeRoute.PATH, Map.of("groupId", GROUP.toString()),
+                fingerprints).withCommand(new IdempotencyProbeRoute.ProbeCommand("a", "n"));
+    }
+
     @Test
     @DisplayName("claim outside a transaction is refused: the key would commit on its own, before the write")
     void claimOutsideATransactionIsRefused() {
-        IdempotencyKey key = IdempotencyKey.of("user-a", KEY, "POST", IdempotencyProbeRoute.PATH, Map.of(), fingerprints)
-                .withCommand(new IdempotencyProbeRoute.ProbeCommand("a", null));
+        IdempotencyKey key = key("user-a");
 
         assertThatThrownBy(() -> store.claim(key))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("IdempotencyPort.claim needs the use case's transaction");
+        assertThat(rows(KEYS)).isZero();
+    }
+
+    @Test
+    @DisplayName("complete for a key this transaction did not claim is refused: a stored result is never overwritten")
+    void completeWithoutAClaimInThisTransactionIsRefused() {
+        Answer first = post(KEY, BODY_A);
+        assertCreated(first);
+        IdempotencyKey key = key("user-a");
+        String refused = "IdempotencyPort.complete needs the key claimed in this transaction: call claim(…) first,"
+                + " in the same transaction";
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(
+                status -> store.complete(key, "other", UUID.randomUUID(), 200)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(refused);
+        assertThatThrownBy(() -> store.complete(key, "other", UUID.randomUUID(), 200))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(refused);
+        assertThat(jdbcClient.sql("SELECT result_type || ' ' || result_id || ' ' || status_code FROM " + KEYS)
+                .query(String.class).single())
+                .isEqualTo("probe " + first.id() + " 201");
+    }
+
+    @Test
+    @DisplayName("a second claim of the same key in one transaction is refused, never a replay of nothing")
+    void claimTwiceInOneTransactionIsRefused() {
+        IdempotencyKey key = key("user-a");
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            store.claim(key);
+            store.claim(key);
+        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("IdempotencyPort.claim met this transaction's own key, not yet completed:"
+                        + " claim a key once per transaction");
         assertThat(rows(KEYS)).isZero();
     }
 

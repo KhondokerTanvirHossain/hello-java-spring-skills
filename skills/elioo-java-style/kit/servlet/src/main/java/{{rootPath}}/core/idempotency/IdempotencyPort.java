@@ -18,6 +18,10 @@ public interface IdempotencyPort {
      */
     Claim claim(IdempotencyKey key);
 
-    /** Records the result of a claimed key; required before the transaction commits. */
+    /**
+     * Records the result of a key claimed in this transaction; required before the transaction
+     * commits. A key this transaction did not claim is refused, so a stored result is never
+     * overwritten.
+     */
     void complete(IdempotencyKey key, String resultType, UUID resultId, int statusCode);
 }

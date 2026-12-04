@@ -30,7 +30,9 @@ import lombok.extern.slf4j.Slf4j;
  *       rolls back, its own insert wins and it runs. Past the wait it is
  *       {@code IDEMPOTENCY_IN_PROGRESS}.</li>
  *   <li>A claimed key must be completed before its transaction commits: the commit is refused
- *       otherwise, so a key is never stored without its result.</li>
+ *       otherwise, so a key is never stored without its result. {@link #complete} takes only a key
+ *       this transaction claimed, so a stored result is never overwritten, and a key is claimed once
+ *       per transaction.</li>
  *   <li>{@link #purgeExpired}: deletes keys older than {@code elioo.idempotency.ttl}, in batches of
  *       {@value #PURGE_BATCH}, skipping rows a running request holds.</li>
  * </ul>
@@ -85,6 +87,10 @@ public class IdempotencyStore implements IdempotencyPort {
 
     @Override
     public void complete(IdempotencyKey key, String resultType, UUID resultId, int statusCode) {
+        ClaimedKeys bound = (ClaimedKeys) TransactionSynchronizationManager.getResource(CLAIMED_KEYS);
+        if (bound == null || !bound.holds(key)) {
+            throw notClaimed();
+        }
         int updated = jdbcClient.sql("""
                 UPDATE {{schema}}.idempotency_key
                 SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
@@ -97,13 +103,14 @@ public class IdempotencyStore implements IdempotencyPort {
                 .param("key", key.key())
                 .update();
         if (updated != 1) {
-            throw new IllegalStateException("IdempotencyPort.complete found no claimed key: call claim(…) first,"
-                    + " in the same transaction");
+            throw notClaimed();
         }
-        ClaimedKeys bound = (ClaimedKeys) TransactionSynchronizationManager.getResource(CLAIMED_KEYS);
-        if (bound != null) {
-            bound.completed(key);
-        }
+        bound.completed(key);
+    }
+
+    private static IllegalStateException notClaimed() {
+        return new IllegalStateException("IdempotencyPort.complete needs the key claimed in this transaction:"
+                + " call claim(…) first, in the same transaction");
     }
 
     /**
@@ -133,7 +140,11 @@ public class IdempotencyStore implements IdempotencyPort {
         return total;
     }
 
-    /** The committed row for a key whose insert met an existing one: its replay, or another request's key. */
+    /**
+     * The row for a key whose insert met an existing one: its replay, or another request's key. A row
+     * without a result is this transaction's own claim, not yet completed (another transaction's
+     * claim is waited for, and commits only with its result): claiming it again is refused.
+     */
     private Claim stored(IdempotencyKey key) {
         StoredKey stored = jdbcClient.sql("""
                 SELECT fingerprint, result_type, result_id, status_code
@@ -142,17 +153,21 @@ public class IdempotencyStore implements IdempotencyPort {
                 """)
                 .param("scope", key.scope())
                 .param("key", key.key())
-                .query((rs, row) -> new StoredKey(rs.getString("fingerprint"), new Claim.Replay(
-                        rs.getString("result_type"), rs.getObject("result_id", UUID.class), rs.getInt("status_code"))))
+                .query((rs, row) -> new StoredKey(rs.getString("fingerprint"), rs.getString("result_type"),
+                        rs.getObject("result_id", UUID.class), rs.getObject("status_code", Integer.class)))
                 .single();
+        if (stored.resultType() == null || stored.statusCode() == null) {
+            throw new IllegalStateException("IdempotencyPort.claim met this transaction's own key, not yet completed:"
+                    + " claim a key once per transaction");
+        }
         if (!stored.fingerprint().equals(key.fingerprint())) {
             throw new AppException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
-        log.debug("Idempotency-Key replayed: {} {}", stored.replay().resultType(), stored.replay().resultId());
-        return stored.replay();
+        log.debug("Idempotency-Key replayed: {} {}", stored.resultType(), stored.resultId());
+        return new Claim.Replay(stored.resultType(), stored.resultId(), stored.statusCode());
     }
 
-    private record StoredKey(String fingerprint, Claim.Replay replay) { }
+    private record StoredKey(String fingerprint, String resultType, UUID resultId, Integer statusCode) { }
 
     /** Whether the driver reports {@value #LOCK_NOT_AVAILABLE} anywhere in the cause chain. */
     private static boolean lockTimedOut(Throwable e) {
@@ -166,11 +181,12 @@ public class IdempotencyStore implements IdempotencyPort {
     }
 
     /**
-     * The keys this transaction claimed and has not completed, bound to the transaction as a
-     * resource. Its {@code beforeCommit} refuses the commit while any is left.
+     * The keys this transaction claimed, and which of them are not completed yet, bound to the
+     * transaction as a resource. Its {@code beforeCommit} refuses the commit while any is open.
      */
     private static final class ClaimedKeys implements TransactionSynchronization {
 
+        private final Set<String> claimed = new HashSet<>();
         private final Set<String> open = new HashSet<>();
 
         /** This transaction's set, bound and registered on the first claim. */
@@ -185,7 +201,12 @@ public class IdempotencyStore implements IdempotencyPort {
         }
 
         void claimed(IdempotencyKey key) {
+            claimed.add(id(key));
             open.add(id(key));
+        }
+
+        boolean holds(IdempotencyKey key) {
+            return claimed.contains(id(key));
         }
 
         void completed(IdempotencyKey key) {
