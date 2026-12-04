@@ -13,6 +13,10 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import {{root}}.core.constant.RouteNames;
 import {{root}}.{{feature}}.adapter.in.handler.{{Feature}}Handler;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+
 /**
  * Routes for {{Feature}} in a functional repo (GUIDE §6). Only where the repo already routes
  * functionally; otherwise use the controller template.
@@ -22,6 +26,10 @@ import {{root}}.{{feature}}.adapter.in.handler.{{Feature}}Handler;
  * registered before {@code {variable}} paths. Who may call is the security chain's job (GUIDE §6);
  * a role check for a group of routes goes in {@code .before(...)}. Errors reach
  * GlobalExceptionHandler; nothing here handles them.
+ *
+ * <p>A handler's parameters are not visible to the API docs, so the create's required
+ * {@code Idempotency-Key} header (GUIDE §6, accepted: P44) is stated on its operation here; springdoc
+ * reads an operation given here only when it has an {@code operationId}.
  */
 @Configuration
 public class {{Feature}}Router {
@@ -29,7 +37,10 @@ public class {{Feature}}Router {
     @Bean
     @RouterOperations({
         @RouterOperation(path = RouteNames.{{FEATURE}}, method = RequestMethod.POST,
-            beanClass = {{Feature}}Handler.class, beanMethod = "create"),
+            beanClass = {{Feature}}Handler.class, beanMethod = "create",
+            operation = @Operation(operationId = "create", parameters = @Parameter(in = ParameterIn.HEADER,
+                name = "Idempotency-Key", required = true,
+                description = "A UUID per user action; resend the same one on a retry"))),
         @RouterOperation(path = RouteNames.{{FEATURE}}, method = RequestMethod.GET,
             beanClass = {{Feature}}Handler.class, beanMethod = "listOwn"),
         @RouterOperation(path = RouteNames.{{FEATURE}} + "/{id}", method = RequestMethod.GET,

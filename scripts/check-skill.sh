@@ -260,6 +260,8 @@ check_templates() {
     grep -qF 'IdempotencyKey key' "$d/$stack/main/adapter/in/controller/{{Feature}}Controller.java" 2>/dev/null \
       || fail templates "$stack controller template takes no 'IdempotencyKey key' (GUIDE §6, accepted: P44)"
   done
+  grep -qF 'IdempotencyKeyArgumentResolver.from' "$d/reactive/functional/adapter/in/handler/{{Feature}}Handler.java" 2>/dev/null \
+    || fail templates "reactive functional handler template does not resolve the key with IdempotencyKeyArgumentResolver.from (GUIDE §6, accepted: P44)"
   # The outbound adapter shows how to add a cache, off by default (GUIDE §9, accepted: P45).
   for stack in reactive servlet; do
     grep -qF 'CachedLookups' "$d/$stack/main/adapter/out/api/{{Remote}}ClientAdapter.java" 2>/dev/null \

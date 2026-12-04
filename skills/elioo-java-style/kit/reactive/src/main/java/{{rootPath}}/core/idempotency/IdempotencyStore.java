@@ -67,6 +67,11 @@ public class IdempotencyStore implements IdempotencyPort {
 
     @Override
     public Mono<Void> complete(IdempotencyKey key, String resultType, UUID resultId, int statusCode) {
+        try {
+            requireResult(resultType, resultId, statusCode);
+        } catch (IllegalArgumentException e) {
+            return Mono.error(e);
+        }
         return TransactionSynchronizationManager.forCurrentTransaction()
                 .onErrorResume(NoTransactionException.class, e -> Mono.empty())
                 .mapNotNull(transaction -> (ClaimedKeys) transaction.getResource(CLAIMED_KEYS))
@@ -176,6 +181,22 @@ public class IdempotencyStore implements IdempotencyPort {
     }
 
     private record StoredKey(String fingerprint, String resultType, UUID resultId, Integer statusCode) { }
+
+    /**
+     * A replay answers what {@code complete} stores, so a result with no type, no id or a status no
+     * HTTP response has is a bug in the use case: refused before anything is written.
+     */
+    private static void requireResult(String resultType, UUID resultId, int statusCode) {
+        if (resultType == null) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: resultType is null");
+        }
+        if (resultId == null) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: resultId is null");
+        }
+        if (statusCode < 100 || statusCode > 599) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: statusCode is not an HTTP status (100-599)");
+        }
+    }
 
     private static IllegalStateException noTransaction() {
         return new IllegalStateException("IdempotencyPort.claim needs the use case's transaction");

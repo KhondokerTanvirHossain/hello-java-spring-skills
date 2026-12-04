@@ -11,6 +11,8 @@ import java.time.Instant;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -91,6 +93,29 @@ class ReactiveCachedLookupsTest {
         runner.withPropertyValues("elioo.cache.device-hub.max-size=", "elioo.cache.device-hub.expire-after-write=5m")
                 .run(context -> assertThat(NestedExceptionUtils.getMostSpecificCause(context.getStartupFailure()))
                         .hasMessage(missing("max-size")));
+    }
+
+    @ParameterizedTest(name = "{0}={1} refuses the start, naming it")
+    @CsvSource(delimiter = '|', value = {
+        "max-size           | 10k",
+        "max-size           | 0",
+        "max-size           | -1",
+        "expire-after-write | 5 minutes",
+        "expire-after-write | -5m",
+        "expire-after-write | 0s",
+        "serve-stale-for    | soon",
+        "serve-stale-for    | -1h"
+    })
+    void malformedSettingRefusesStart(String property, String value) {
+        runner.withPropertyValues("elioo.cache.device-hub.max-size=1000", "elioo.cache.device-hub.expire-after-write=5m",
+                        "elioo.cache.device-hub." + property + "=" + value)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(NestedExceptionUtils.getMostSpecificCause(context.getStartupFailure()))
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessage("Cache setting invalid: elioo.cache.device-hub." + property
+                                    + " (GUIDE §9: every cache declares its size and expiry)");
+                });
     }
 
     @Test

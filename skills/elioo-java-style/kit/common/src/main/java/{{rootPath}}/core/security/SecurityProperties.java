@@ -14,7 +14,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param mode           trust-gateway, standard (default) or strict
  * @param identityHeader the header trust-gateway mode reads
  * @param rolesClaim     where the JWT holds the caller's roles: a claim name ({@code roles}, the default) or a
- *                       dotted path ({@code realm_access.roles}); matched regardless of case
+ *                       dotted path ({@code realm_access.roles}); matched regardless of case. Every dot
+ *                       separates two names, so a claim whose own name holds a dot (a URL-style name
+ *                       such as {@code https://example.org/roles}) is read as a path and cannot be named
  * @param roles          every role segment this service's routes use ({@code /api/v<n>/<service>/<role>/…}),
  *                       lower case; each needs the matching role ({@code patient} needs {@code PATIENT}).
  *                       {@code public} is reserved: its routes need no token (accepted: P20)

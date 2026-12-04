@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
@@ -73,6 +74,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String MIXED = BASE + "/mixed";
     private static final String ANY_METHOD = BASE + "/any";
     private static final String RELEASED_BODY = BASE + "/released-body";
+    private static final String RELEASED_PAGED = BASE + "/released-paged";
     private static final String DOCTOR_ROUTE = "/api/v1/test/kit-b/flags/doctor";
     private static final String MISSING = BASE + "/missing";
     private static final String FN_RELEASED = BASE + "/fn/released";
@@ -115,6 +117,11 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(RELEASED)
         String released() {
             return "released";
+        }
+
+        @GetMapping(RELEASED_PAGED)
+        int releasedPaged(Pageable pageable) {
+            return pageable.getPageSize();
         }
 
         @Unreleased
@@ -307,6 +314,18 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(error.path("title").asString()).isEqualTo("Service Unavailable");
         assertThat(error.path("detail").asString()).isEqualTo("Temporarily unavailable");
         assertThat(result.getResponseBody()).doesNotContain("route.");
+    }
+
+    @Test
+    @DisplayName("a switched-off route that takes a page is 503 FEATURE_DISABLED even with a size above the cap: the gate runs first")
+    void flagOffWinsOverPageSizeCap() {
+        assertThat(get(RELEASED_PAGED + "?size=500", patient("u1")).getStatus().value()).as("switched on").isEqualTo(400);
+
+        flags(new Feature(flagOf(RELEASED_PAGED), false));
+        EntityExchangeResult<String> result = get(RELEASED_PAGED + "?size=500", patient("u1"));
+
+        assertThat(result.getStatus().value()).isEqualTo(503);
+        assertThat(error(result).path("code").asString()).isEqualTo("FEATURE_DISABLED");
     }
 
     @Test

@@ -87,6 +87,7 @@ public class IdempotencyStore implements IdempotencyPort {
 
     @Override
     public void complete(IdempotencyKey key, String resultType, UUID resultId, int statusCode) {
+        requireResult(resultType, resultId, statusCode);
         ClaimedKeys bound = (ClaimedKeys) TransactionSynchronizationManager.getResource(CLAIMED_KEYS);
         if (bound == null || !bound.holds(key)) {
             throw notClaimed();
@@ -106,6 +107,22 @@ public class IdempotencyStore implements IdempotencyPort {
             throw notClaimed();
         }
         bound.completed(key);
+    }
+
+    /**
+     * A replay answers what {@code complete} stores, so a result with no type, no id or a status no
+     * HTTP response has is a bug in the use case: refused before anything is written.
+     */
+    private static void requireResult(String resultType, UUID resultId, int statusCode) {
+        if (resultType == null) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: resultType is null");
+        }
+        if (resultId == null) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: resultId is null");
+        }
+        if (statusCode < 100 || statusCode > 599) {
+            throw new IllegalArgumentException("IdempotencyPort.complete: statusCode is not an HTTP status (100-599)");
+        }
     }
 
     private static IllegalStateException notClaimed() {

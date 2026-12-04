@@ -34,16 +34,22 @@ public record CacheSettings(String name, long maxSize, Duration expireAfterWrite
      * Reads {@code elioo.cache.<name>.max-size} and {@code .expire-after-write} (both required: a
      * missing or blank one is {@code IllegalStateException "Cache setting missing: elioo.cache.<name>.<property>
      * (GUIDE §9: every cache declares its size and expiry)"}) and {@code .serve-stale-for} (default 1 h).
+     * A value present but malformed ({@code 10k}, {@code 5 minutes}), a size below 1, an expiry
+     * not above zero or a negative stale window is {@code "Cache setting invalid: …"}, naming the
+     * property, never its value.
      */
     public static CacheSettings from(Environment environment, String name) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("Cache name is not kebab-case ([a-z0-9-]+): " + name);
         }
-        long maxSize = Long.parseLong(required(environment, name, "max-size").strip());
-        Duration expireAfterWrite = DurationStyle.detectAndParse(required(environment, name, "expire-after-write").strip());
+        long maxSize = maxSize(environment, name);
+        Duration expireAfterWrite = duration(name, "expire-after-write", required(environment, name, "expire-after-write"));
+        if (expireAfterWrite.isZero()) {
+            throw invalid(name, "expire-after-write");
+        }
         String serveStaleFor = environment.getProperty(prefix(name) + "serve-stale-for");
         return new CacheSettings(name, maxSize, expireAfterWrite, StringUtils.hasText(serveStaleFor)
-                ? DurationStyle.detectAndParse(serveStaleFor.strip())
+                ? duration(name, "serve-stale-for", serveStaleFor)
                 : DEFAULT_SERVE_STALE_FOR);
     }
 
@@ -75,6 +81,38 @@ public record CacheSettings(String name, long maxSize, Duration expireAfterWrite
 
     private static String prefix(String name) {
         return "elioo.cache." + name + ".";
+    }
+
+    private static long maxSize(Environment environment, String name) {
+        long maxSize;
+        try {
+            maxSize = Long.parseLong(required(environment, name, "max-size").strip());
+        } catch (NumberFormatException e) {
+            throw invalid(name, "max-size");
+        }
+        if (maxSize < 1) {
+            throw invalid(name, "max-size");
+        }
+        return maxSize;
+    }
+
+    /** A duration in Spring's forms ({@code 5m}, {@code PT5M}, {@code 300000}), never negative. */
+    private static Duration duration(String name, String property, String value) {
+        Duration duration;
+        try {
+            duration = DurationStyle.detectAndParse(value.strip());
+        } catch (IllegalArgumentException e) {
+            throw invalid(name, property);
+        }
+        if (duration.isNegative()) {
+            throw invalid(name, property);
+        }
+        return duration;
+    }
+
+    private static IllegalStateException invalid(String name, String property) {
+        return new IllegalStateException("Cache setting invalid: " + prefix(name) + property
+                + " (GUIDE §9: every cache declares its size and expiry)");
     }
 
     /** Blank is missing too: an empty environment variable must not leave a cache unbounded. */

@@ -74,6 +74,7 @@ Authorization: Bearer {{patient}}
 POST {{base}}/patient/appointments
 Authorization: Bearer {{patient}}
 Content-Type: application/json
+Idempotency-Key: {{$uuid}}
 
 { "doctorId": "{{doctorId}}", "startsAt": "2026-12-03T09:30:00Z", "reason": "Follow-up on blood pressure" }
 

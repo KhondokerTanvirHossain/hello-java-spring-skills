@@ -50,7 +50,9 @@ public class {{Remote}}ClientAdapter implements {{Remote}}ClientPort {
     //              this.cache = cachedLookups.create("<remote>");   // ReactiveCachedLookup<Key, List<{{Remote}}{{Feature}}Dto>>
     //          }
     //   2. Wrap the breaker call, keyed by everything the call depends on
-    //      (record Key(String {{ownerCamel}}Id, Instant since)). An empty list is not cached:
+    //      (record Key(String {{ownerCamel}}Id, Instant since)). A key that changes on every call (a
+    //      `since` computed from now) never hits: cache only calls whose key repeats. An empty list
+    //      is not cached:
     //          return cache.get(new Key({{ownerCamel}}Id, since), key -> client.fetchSince(key.{{ownerCamel}}Id(), key.since())
     //                          .timeout(TIMEOUT)
     //                          .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
