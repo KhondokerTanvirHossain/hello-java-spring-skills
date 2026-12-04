@@ -815,6 +815,7 @@ and `userId`.
 Cost: one baggage field per service and a kit test; traces never join a client's own trace.
 Lean: accept.
 Guide section: 7
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway.
 
 ## P43 OpenTelemetry (OTLP) to a Collector instead of Zipkin
 
@@ -844,6 +845,8 @@ and Boot integration are newer than Brave and Zipkin, so versions are pinned and
 behaviour, not config.
 Lean: accept.
 Guide section: 2, 7, 12
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway.
+The Collector per environment and the backends stay with the observability skill.
 
 ## P44 Idempotency-Key for endpoints a client may send twice
 

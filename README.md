@@ -94,7 +94,7 @@ bash scripts/build-sample.sh                  # kit + one slice: unit, ArchUnit,
 bash scripts/build-sample.sh --kit-only       # a new project on day one
 bash scripts/build-sample.sh --functional     # the slice in router + handler style (reactive only)
 bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes only if the build fails on that rule
-bash scripts/build-sample.sh --up             # image, compose stack, real token, create and list, JSON logs on stdout
+bash scripts/build-sample.sh --up             # image, compose stack with Collector and development backend, real token, create and list, trace and metrics in the backend, JSON logs on stdout
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
@@ -129,4 +129,6 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   [docs/superpowers/specs/2026-12-04-cached-client-design.md](docs/superpowers/specs/2026-12-04-cached-client-design.md).
 - `demo/` and `demo-servlet/` build green with `./gradlew build` in each, and booking an
   appointment is idempotent in both.
+- Telemetry (P42, P43) is built in the kit and both demos: traces and metrics over OTLP to a
+  Collector, JSON logs on stdout, `userId` as baggage; the gateway's half follows with the gateway.
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.
