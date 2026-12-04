@@ -3,7 +3,8 @@
 #
 # Idempotent: every object is looked up by name, and a second run prints "overlay: 0 changes".
 # It merges and never replaces, and raises and never lowers. It ensures:
-#   - the audience scope <SYSTEM_AUDIENCE>-audience (an oidc-audience-mapper);
+#   - the audience scope <SYSTEM_AUDIENCE>-audience: oidc-audience-mappers that put SYSTEM_AUDIENCE
+#     and the gateway client into aud (Keycloak 26 introspects only for a client in the audience);
 #   - basic, roles and the audience scope as realm default scopes;
 #   - the realm roles in ROLES, compared regardless of case, created lower-case, never deleted;
 #   - the gateway and mobile clients, merged and never replaced: redirect URIs and default scopes are
@@ -80,10 +81,7 @@ if [ "$MODE" = test-client ] && [ "$ENVIRONMENT" = prod ]; then
   die 2 "--test-client is refused when ENVIRONMENT=prod"
 fi
 [ "$MODE" != test-client ] || require_vars TEST_USER_PASSWORD
-# Keycloak keeps usernames in lower case. The test role defaults to the first of ROLES.
-TEST_USERNAME=$(lower "${TEST_USERNAME:-conformance-user}")
-TEST_ROLE=${TEST_ROLE:-$(split_list "$ROLES" | head -n 1)}
-TEST_CLIENT_ID=$SYSTEM_AUDIENCE-conformance
+test_user_defaults
 
 command -v jq >/dev/null 2>&1 || die 1 "jq is not installed"
 if [ -z "${KCADM:-}" ]; then
@@ -168,6 +166,16 @@ AUDIENCE_CONFIG=$(jq -cn --arg aud "$SYSTEM_AUDIENCE" '{
 }')
 AUDIENCE_MAPPER=$(jq -cn --argjson config "$AUDIENCE_CONFIG" \
   '{name: "audience", protocol: "openid-connect", protocolMapper: "oidc-audience-mapper", config: $config}')
+# The gateway client in aud as well: Keycloak 26 answers introspection only for a client in the
+# token's audience, and the gateway introspects every token of the system.
+GATEWAY_AUDIENCE_CONFIG=$(jq -cn --arg client "$GATEWAY_CLIENT_ID" '{
+  "included.client.audience": $client,
+  "access.token.claim": "true",
+  "introspection.token.claim": "true",
+  "id.token.claim": "false"
+}')
+GATEWAY_AUDIENCE_MAPPER=$(jq -cn --argjson config "$GATEWAY_AUDIENCE_CONFIG" \
+  '{name: "gateway-audience", protocol: "openid-connect", protocolMapper: "oidc-audience-mapper", config: $config}')
 
 # The realm's client scopes, with their mappers; read once, again after a scope is created.
 SCOPES_JSON="[]"
@@ -182,32 +190,43 @@ scope_id() {
 }
 
 ensure_audience_scope() {
-  local id mapper diffs body key old new
+  local id body
   id=$(scope_id "$AUDIENCE_SCOPE")
   if [ -z "$id" ]; then
-    body=$(jq -cn --arg name "$AUDIENCE_SCOPE" --arg aud "$SYSTEM_AUDIENCE" --argjson mapper "$AUDIENCE_MAPPER" \
+    body=$(jq -cn --arg name "$AUDIENCE_SCOPE" --arg aud "$SYSTEM_AUDIENCE" \
+      --argjson mapper "$AUDIENCE_MAPPER" --argjson gateway "$GATEWAY_AUDIENCE_MAPPER" \
       '{name: $name, protocol: "openid-connect", description: ("Puts " + $aud + " into the aud of access tokens and introspection"),
-        protocolMappers: [$mapper]}')
+        protocolMappers: [$mapper, $gateway]}')
     kc_call "create client scope $AUDIENCE_SCOPE" create client-scopes -r "$KC_REALM" -f - <<<"$body"
     created client-scope "$AUDIENCE_SCOPE"
     load_scopes
     return 0
   fi
-  # Our mapper is the audience mapper for SYSTEM_AUDIENCE; a mapper for another audience stays.
-  mapper=$(jq -c --arg id "$id" --arg aud "$SYSTEM_AUDIENCE" 'first(.[] | select(.id == $id) | .protocolMappers[]?
-    | select(.protocolMapper == "oidc-audience-mapper" and .config["included.custom.audience"] == $aud)) // empty' <<<"$SCOPES_JSON")
+  ensure_audience_mapper "$id" included.custom.audience "$SYSTEM_AUDIENCE" "$AUDIENCE_MAPPER"
+  ensure_audience_mapper "$id" included.client.audience "$GATEWAY_CLIENT_ID" "$GATEWAY_AUDIENCE_MAPPER"
+}
+
+# ensure_audience_mapper SCOPE_ID KEY VALUE MAPPER_JSON: our mapper is the audience mapper whose
+# KEY is VALUE; a mapper for another audience stays. A missing one is added; a different config is
+# laid over the stored one, and each changed key is reported.
+ensure_audience_mapper() {
+  local id=$1 match=$2 value=$3 want=$4 name config mapper diffs body key old new
+  name=$(jq -r .name <<<"$want")
+  config=$(jq -c .config <<<"$want")
+  mapper=$(jq -c --arg id "$id" --arg k "$match" --arg v "$value" 'first(.[] | select(.id == $id) | .protocolMappers[]?
+    | select(.protocolMapper == "oidc-audience-mapper" and .config[$k] == $v)) // empty' <<<"$SCOPES_JSON")
   if [ -z "$mapper" ]; then
-    kc_call "add the audience mapper to $AUDIENCE_SCOPE" \
-      create "client-scopes/$id/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$AUDIENCE_MAPPER"
-    added client-scope "$AUDIENCE_SCOPE" protocolMappers audience
+    kc_call "add the $name mapper to $AUDIENCE_SCOPE" \
+      create "client-scopes/$id/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$want"
+    added client-scope "$AUDIENCE_SCOPE" protocolMappers "$name"
     return 0
   fi
-  diffs=$(jq -r --argjson want "$AUDIENCE_CONFIG" '.config as $have | $want | to_entries[]
+  diffs=$(jq -r --argjson want "$config" '.config as $have | $want | to_entries[]
     | select($have[.key] != .value) | [.key, ($have[.key] // "(none)"), .value] | @tsv' <<<"$mapper")
   [ -n "$diffs" ] || return 0
   # PUT needs the whole mapper: the stored one with our config keys laid over it.
-  body=$(jq -c --argjson want "$AUDIENCE_CONFIG" '.config += $want' <<<"$mapper")
-  kc_call "update the audience mapper of $AUDIENCE_SCOPE" \
+  body=$(jq -c --argjson want "$config" '.config += $want' <<<"$mapper")
+  kc_call "update the $name mapper of $AUDIENCE_SCOPE" \
     update "client-scopes/$id/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
   while IFS=$'\t' read -r key old new; do
     changed client-scope "$AUDIENCE_SCOPE" "$key" "$old" "$new"

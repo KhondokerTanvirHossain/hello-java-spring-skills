@@ -113,7 +113,8 @@ expect_admin() {
 }
 
 # --- overlay and conformance runs ------------------------------------------------------
-# run_overlay STEP EXIT [VAR=val ...] -- [overlay args]: runs in the compose network.
+# run_overlay STEP EXIT [VAR=val ...] -- [overlay args]: runs in the compose network. EXIT "any"
+# does not assert the exit code.
 run_overlay() {
   local step=$1 want=$2 got; shift 2
   local vars=()
@@ -123,10 +124,11 @@ run_overlay() {
     TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
     bash "$KC_DIR/apply-overlay.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
   got=$?
-  [ "$got" = "$want" ] || fail "$step: overlay exited $got, expected $want"
+  [ "$want" = any ] || [ "$got" = "$want" ] || fail "$step: overlay exited $got, expected $want"
 }
 
-# run_conformance STEP EXIT [VAR=val ...] -- [conformance args]: runs from the host.
+# run_conformance STEP EXIT [VAR=val ...] -- [conformance args]: runs from the host. EXIT "any"
+# does not assert the exit code.
 run_conformance() {
   local step=$1 want=$2 got; shift 2
   local vars=()
@@ -136,7 +138,7 @@ run_conformance() {
     TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
     bash "$KC_DIR/conformance.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
   got=$?
-  [ "$got" = "$want" ] || fail "$step: conformance exited $got, expected $want"
+  [ "$want" = any ] || [ "$got" = "$want" ] || fail "$step: conformance exited $got, expected $want"
 }
 
 expect_line() {
@@ -240,9 +242,14 @@ expect_admin /admin/realms/demo/default-default-client-scopes \
   'map(.name) | (index("basic") != null and index("roles") != null and index("demo-api-audience") != null)' \
   "basic, roles and demo-api-audience are not all realm default scopes"
 expect_admin /admin/realms/demo/client-scopes \
-  '.[] | select(.name == "demo-api-audience") | .protocolMappers[] | select(.protocolMapper == "oidc-audience-mapper")
-     | .config | (.["included.custom.audience"] == "demo-api" and .["introspection.token.claim"] == "true")' \
+  'any(.[] | select(.name == "demo-api-audience") | .protocolMappers[]; .protocolMapper == "oidc-audience-mapper"
+     and .config["included.custom.audience"] == "demo-api" and .config["introspection.token.claim"] == "true")' \
   "the demo-api-audience mapper is not set for demo-api with introspection"
+# The gateway client in aud too: Keycloak 26 introspects only for a client in the token's audience.
+expect_admin /admin/realms/demo/client-scopes \
+  'any(.[] | select(.name == "demo-api-audience") | .protocolMappers[]; .protocolMapper == "oidc-audience-mapper"
+     and .config["included.client.audience"] == "demo-gateway" and .config["access.token.claim"] == "true")' \
+  "the demo-api-audience scope has no audience mapper for the client demo-gateway"
 pass realm-state
 
 # --- step: test-client-state ------------------------------------------------------------------
@@ -374,3 +381,58 @@ expect_line repair '^changed client demo-mobile: directAccessGrantsEnabled true 
 run_conformance conformance-repaired 0 --
 expect_line conformance-repaired '^conformance: 12 passed, 0 failed$'
 pass conformance-detects "mobile-client failed, repaired, passes"
+
+# --- step: conformance-tokens -----------------------------------------------------------------
+# The token level: the test user signs in through demo-api-conformance, the gateway client
+# introspects, and the user's sessions are ended. No secret, password or token reaches the log.
+TOKEN_CHECKS="token-sub token-aud token-roles token-lifetime introspection-active introspection-claims introspection-after-logout"
+run_conformance conformance-tokens 0 -- --tokens
+for check in $CONFIG_CHECKS $TOKEN_CHECKS; do
+  expect_line conformance-tokens "^ok   $check\$"
+done
+expect_line conformance-tokens '^conformance: 19 passed, 0 failed$'
+expect_no_line conformance-tokens "$TEST_PW"
+expect_no_line conformance-tokens 'eyJ'
+pass conformance-tokens "19 checks"
+
+# --- step: refuse-prod-tokens -----------------------------------------------------------------
+# The refusal comes before any call: the unreachable KC_URL is never tried.
+run_conformance refuse-prod-tokens 2 ENVIRONMENT=prod KC_URL=http://127.0.0.1:9 -- --tokens
+expect_line refuse-prod-tokens 'refused when ENVIRONMENT=prod'
+expect_no_line refuse-prod-tokens '^(ok   |FAIL discovery)'
+pass refuse-prod-tokens
+
+# --- steps: firebase-good, firebase-bad -------------------------------------------------------
+# A hand-made token: the payload is checked, the signature is not (the gateway's adapter
+# verifies it). Discovery needs the internet, so firebase-good does not assert the exit code.
+b64url() { jq -nc "$1" | base64 | tr '+/' '-_' | tr -d '=\n'; }
+FB_HEAD=$(b64url '{"alg": "RS256"}')
+FB_GOOD="$FB_HEAD.$(b64url '{"iss": "https://securetoken.google.com/demo-project", "aud": "demo-project", "sub": "u1", "roles": ["doctor"]}').x"
+FB_BAD="$FB_HEAD.$(b64url '{"iss": "https://securetoken.google.com/demo-project", "aud": "other"}').x"
+run_conformance firebase-good any -- --firebase demo-project --token "$FB_GOOD"
+for check in firebase-iss firebase-aud firebase-sub firebase-roles; do
+  expect_line firebase-good "^ok   $check\$"
+done
+expect_line firebase-good 'signature is not checked'
+pass firebase-good
+run_conformance firebase-bad 1 -- --firebase demo-project --token "$FB_BAD"
+expect_line firebase-bad '^ok   firebase-iss$'
+for check in firebase-aud firebase-sub firebase-roles; do
+  expect_line firebase-bad "^FAIL $check: "
+done
+pass firebase-bad
+
+# --- step: remove-test-client -----------------------------------------------------------------
+# The test client and user go; a plain run afterwards has nothing to do.
+run_overlay remove-test-client 0 -- --remove-test-client
+expect_line remove-test-client '^removed client demo-api-conformance$'
+expect_line remove-test-client '^removed user conformance-user$'
+expect_admin "/admin/realms/demo/clients?clientId=demo-api-conformance" 'length == 0' \
+  "demo-api-conformance still exists"
+expect_admin "/admin/realms/demo/users?username=conformance-user&exact=true" 'length == 0' \
+  "conformance-user still exists"
+run_overlay run-3 0 --
+expect_line run-3 '^overlay: 0 changes$'
+pass remove-test-client "run-3: overlay: 0 changes"
+
+pass overlay "all steps"

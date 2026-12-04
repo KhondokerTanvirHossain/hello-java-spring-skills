@@ -1,0 +1,239 @@
+# keycloak
+
+Sets an existing Keycloak realm up for the auth contract (guide §6), and checks that it holds.
+The Keycloak team keeps the instance and the realm. This folder adds only what a system needs on
+top of their realm, and changes nothing else.
+
+**Status: proven by `scripts/build-keycloak-overlay.sh`.** The script starts the local stack
+below, runs the overlay and the conformance check against it step by step, and tears it down. A
+failure there is a bug to fix here.
+
+| File | What it is |
+|---|---|
+| `apply-overlay.sh` | The overlay: idempotent, run with Keycloak's own `kcadm.sh` |
+| `conformance.sh` | The check: configuration level, token level, Firebase mode |
+| `overlay-lib.sh` | The shared loader of `overlay.env`, sourced by both scripts |
+| `overlay.env.example` | One system's values; copy it to `overlay.env` |
+| `compose.yml`, `realms/`, `demo.env` | The local demo: Keycloak 26.8.2, Postgres, an empty realm `demo` |
+| `GO-LIVE.md` | The checklist for a system's first environment |
+
+## What the overlay changes
+
+It merges and never replaces. On a client or scope that already exists, it adds its redirect
+URIs, post-logout URIs and default scopes to the lists, and removes nothing. It enforces only the
+security fields, and reports each one it changes. The rest of the client stays the Keycloak
+team's.
+
+1. **The audience scope.** A client scope `<SYSTEM_AUDIENCE>-audience` with two of Keycloak's
+   audience mappers. One puts `SYSTEM_AUDIENCE` into `aud`, in the access token and in
+   introspection; the services check it. The other puts the gateway client into `aud`: Keycloak 26
+   answers an introspection call only for a client in the token's audience, and the gateway
+   introspects every token. The scope is a default scope of the gateway and mobile clients.
+2. **The gateway client** (confidential). Standard flow on; direct grants, implicit and service
+   accounts off; PKCE S256. Redirect URI `<GATEWAY_BASE_URL>/login/oauth2/code/keycloak`,
+   post-logout redirect `<GATEWAY_BASE_URL>/`. No back-channel logout URL: the gateway introspects
+   every request, so a session ended in Keycloak stops the next call anyway. The same client
+   authenticates the gateway's introspection calls.
+3. **The mobile client** (public). Standard flow on, PKCE S256, direct grants and implicit off,
+   redirect URIs from `MOBILE_REDIRECT_URIS`, no web origins.
+4. **Realm roles** from `ROLES`. Compared regardless of case, created in lower case, never
+   deleted. A role the realm has in another case (`Patient`) is kept.
+5. **Realm security settings**, raised and never lowered:
+   - access token lifespan 300 s, or the realm's own value when it is shorter;
+   - refresh tokens used once (`revokeRefreshToken=true`, `refreshTokenMaxReuse=0`);
+   - brute-force detection: when it is on, every lockout field stays as the team set it; when it
+     is off, the overlay turns it on (temporary lockout, `failureFactor=5`,
+     `waitIncrementSeconds=60`, `maxFailureWaitSeconds=900`);
+   - a password policy (`length(12) and notUsername and notEmail and passwordHistory(3)`), only
+     when the realm has none.
+6. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
+   `roles` puts `realm_access.roles` into tokens and into introspection.
+
+**It never touches** flows, the theme, identity providers (Google stays the team's), user
+federation, events, the User Profile, the SSO and offline-session lifetimes, or the instance.
+
+## One realm serves one system
+
+Realm roles, the token lifespan and refresh rotation are realm-wide in Keycloak. The overlay's
+realm settings therefore apply to every client in the realm. That is safe only when the realm
+belongs to one system. The overlay refuses a realm that already holds another system's audience
+scope (a scope named `*-audience` other than `<SYSTEM_AUDIENCE>-audience`), before any change.
+
+## Admin access
+
+Ask the Keycloak team for an admin account scoped to the system's realm: a user of that realm with
+the `realm-admin` role of its `realm-management` client. Do not use the master admin. The account signs in on `KC_ADMIN_REALM`,
+which is the system's realm by default.
+
+## `overlay.env`
+
+Copy `overlay.env.example` to `overlay.env`, one per system and environment. The file holds
+`KEY=value` lines, `#` comments and blank lines. It is parsed, never sourced. A variable already
+set in the environment wins over the file.
+
+| Key | Example | Meaning |
+|---|---|---|
+| `KC_URL` | `https://auth.dev.example` | the Keycloak server's public base URL |
+| `KC_REALM` | `health` | the system's realm; it must exist |
+| `KC_ADMIN_REALM` | `health` | the realm the admin account signs in on (default `KC_REALM`) |
+| `SYSTEM_AUDIENCE` | `health-api` | the value in `aud`, and every service's `JWT_AUDIENCE` |
+| `ROLES` | `patient,doctor,admin` | the union of the services' `elioo.security.roles` |
+| `GATEWAY_CLIENT_ID`, `GATEWAY_BASE_URL` | `health-gateway`, `https://app.dev.example` | the gateway's client, and the address users reach the gateway on |
+| `MOBILE_CLIENT_ID`, `MOBILE_REDIRECT_URIS` | `health-mobile`, `com.example.health:/oauth2redirect` | the mobile client, and its redirect URIs |
+| `ENVIRONMENT` | `dev`, `staging` or `prod` | `prod` refuses the test client and the token level |
+| `TEST_USERNAME`, `TEST_ROLE`, `TEST_USER_ATTRIBUTES` | `conformance-user`, `patient`, `mobile=01700000000` | the test user (dev and staging only) |
+
+**Never in the file.** Admin credentials and secrets come from the environment only. The overlay
+refuses a key named `KC_ADMIN_USER`, or one containing `PASSWORD` or `SECRET`, and names the key
+without its value.
+
+| Environment variable | Meaning |
+|---|---|
+| `KC_ADMIN_USER`, `KC_ADMIN_PASSWORD` | the realm admin account |
+| `TEST_USER_PASSWORD` | the test user's password (`--test-client` and `--tokens` only) |
+| `KCADM` | a local `kcadm.sh`; unset, the overlay runs the stock image with `docker run` |
+| `KC_DOCKER_NETWORK` | the docker network that reaches `KC_URL` (`docker run` only) |
+| `KEYCLOAK_IMAGE` | the image whose `kcadm.sh` runs (default `quay.io/keycloak/keycloak:26.8.2`) |
+
+## Running it
+
+```bash
+export KC_ADMIN_USER=health-overlay
+read -rs KC_ADMIN_PASSWORD && export KC_ADMIN_PASSWORD
+./apply-overlay.sh --env overlay.env
+```
+
+Nothing is installed: by default each `kcadm.sh` call runs in the stock Keycloak image
+(`docker run --rm … --entrypoint /opt/keycloak/bin/kcadm.sh`). Set `KCADM` to use a local
+`kcadm.sh` instead. When Keycloak is only reachable on a docker network, set `KC_DOCKER_NETWORK`.
+The password reaches `kcadm` through `KC_CLI_PASSWORD`, never a command line.
+
+**Re-running.** Every object is looked up by name, so a second run prints `overlay: 0 changes`.
+To change something later, change `overlay.env`, run the overlay again, and export the realm
+again.
+
+## Order of setup, and the record
+
+1. The Keycloak team creates the instance and the realm.
+2. You run the overlay against it.
+3. The conformance check passes.
+4. The realm is exported, and the export is kept in the system's repository as the record.
+
+Keycloak is the source of truth; the export is the record. The overlay never reads the export.
+Client secrets must not be in it: use an export that masks them (the admin console's partial
+export does), and check before you commit it.
+
+## What it prints
+
+One line per action, then the client-secret hint, then the count:
+
+```text
+created client-scope health-api-audience
+changed client health-gateway: directAccessGrantsEnabled true -> false
+added client health-gateway: redirectUris https://app.dev.example/login/oauth2/code/keycloak
+kept role Patient (matches patient regardless of case)
+secret: read it in the admin console (Clients › health-gateway › Credentials) or with kcadm get clients/<id>/client-secret; ...
+overlay: 3 changes
+```
+
+The shapes are `created <kind> <name>`, `changed <kind> <name>: <field> <old> -> <new>`,
+`added <kind> <name>: <list> <value>`, `removed <kind> <name>` and
+`kept <kind> <name>: <what> (<reason>)`. Kept lines are not changes.
+
+Exit 0 when done. Exit 1 with `FAIL overlay: <reason>`: the server is unreachable, the realm is
+missing, the realm holds another system's audience scope, or a `kcadm` call failed (the line
+names the step). Exit 2 for usage or a refused input: a secret in the file, a missing variable,
+`--test-client` in prod.
+
+## The test client (dev and staging only)
+
+```bash
+read -rs TEST_USER_PASSWORD && export TEST_USER_PASSWORD
+./apply-overlay.sh --env overlay.env --test-client
+```
+
+After the overlay, this adds the confidential client `<SYSTEM_AUDIENCE>-conformance`, with direct
+grants on and the audience, `basic` and `roles` scopes. Its direct grant goes through Keycloak's
+built-in `direct grant` flow, set as an override on this client only; the realm's own flows stay
+as they are. It also adds the test user `TEST_USERNAME`: first and last name, a verified email,
+every `TEST_USER_ATTRIBUTES` pair, no required action, the realm role `TEST_ROLE` (default: the
+first of `ROLES`), and the password from `TEST_USER_PASSWORD`. Set `TEST_USER_ATTRIBUTES` to
+whatever the realm's User Profile requires, or the sign-in fails with "Account is not fully set
+up". The password must meet the realm's password policy.
+
+`--test-client` is refused when `ENVIRONMENT=prod`. `./apply-overlay.sh --remove-test-client`
+deletes the client and the user, and nothing else. It works in every environment. Run it before
+prod.
+
+## Conformance
+
+```bash
+./conformance.sh --env overlay.env            # configuration level, every environment
+./conformance.sh --env overlay.env --tokens   # and the token level, dev and staging only
+```
+
+Each check prints `ok   <check>` or `FAIL <check>: <detail>`, then
+`conformance: <p> passed, <f> failed`. Exit 0 when all pass, 1 when any fails, 2 for usage or a
+refusal.
+
+- **Configuration** (12 checks, read-only): `discovery`, `key-set`, `roles-exist`,
+  `audience-scope`, `audience-scope-default-gateway`, `audience-scope-default-mobile`,
+  `realm-default-scopes`, `gateway-client`, `mobile-client`, `token-lifespan`,
+  `refresh-rotation`, `brute-force`.
+- **Tokens** (7 more; needs `--test-client` first and `TEST_USER_PASSWORD`; refused when
+  `ENVIRONMENT=prod` before any call): the test user signs in through the test client.
+  `token-sub`, `token-aud`, `token-roles` and `token-lifetime` check the access token.
+  `introspection-active` and `introspection-claims` check the gateway client's introspection
+  answer. Then the user's sessions are ended through the admin API, and
+  `introspection-after-logout` checks that the same token is now inactive.
+
+**Firebase mode.** For a Firebase system, the same script checks an ID token of a user who has a
+role. It reads no overlay file and needs no Keycloak:
+
+```bash
+./conformance.sh --firebase health-dev --token -   # the token on stdin
+```
+
+It checks `firebase-discovery`, `firebase-iss`, `firebase-aud`, `firebase-sub` and
+`firebase-roles`. It does not check the signature: the gateway's Firebase adapter verifies it.
+
+## Custom claims: declare them in the User Profile first
+
+A system that later wants a custom claim from a user attribute must first declare that attribute
+in the realm's User Profile. Keycloak 26 drops undeclared attributes silently. The overlay does
+not touch the User Profile, so ask the Keycloak team.
+
+## Session length
+
+How long a user stays signed in is decided by the realm's **SSO Session Idle** and **SSO Session
+Max**, and for mobile apps with offline tokens by **Offline Session Idle** and **Offline Session
+Max** (Realm settings › Sessions). These are the Keycloak team's settings; the overlay does not
+change them. The gateway still asks Keycloak on every request, so a session ended in Keycloak
+stops the next call, however long the refresh token would have lived.
+
+## The local demo
+
+```bash
+docker compose -f compose.yml up -d --wait
+TEST_USER_PASSWORD=... docker compose -f compose.yml --profile overlay run --rm overlay
+docker compose -f compose.yml down -v
+```
+
+Stock Keycloak 26.8.2 in `start-dev` with Postgres, and an empty realm `demo` imported from
+`realms/`. The console is at `http://localhost:18080` (admin / admin, local only). The `overlay`
+service is a one-shot that runs `apply-overlay.sh --env demo.env --test-client`. Set
+`KEYCLOAK_IMAGE` to run the Keycloak team's own image instead of the stock one.
+
+## The four values per service
+
+| Setting | Value |
+|---|---|
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | `https://auth.example/realms/<realm>`, the public issuer |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | `http://keycloak:8080/realms/<realm>/protocol/openid-connect/certs`, the internal address |
+| `JWT_AUDIENCE` | `SYSTEM_AUDIENCE` |
+| `elioo.security.roles-claim` | `realm_access.roles` |
+
+With `jwk-set-uri` set, Spring Boot fetches the keys inside the cluster and still checks `iss`
+against the public issuer. The gateway gets the provider `keycloak` with the issuer, the gateway
+client's id and its secret (from the secret store), and Keycloak's internal token and
+introspection URLs.

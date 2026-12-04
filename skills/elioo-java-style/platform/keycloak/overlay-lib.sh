@@ -8,6 +8,7 @@
 #   require_vars VAR...     exit 2 naming the first empty one
 #   split_list STRING       one trimmed, non-empty item per line of a comma list
 #   lower STRING            the string in lower case
+#   test_user_defaults      sets TEST_USERNAME, TEST_ROLE and TEST_CLIENT_ID for the test client
 #   die CODE MESSAGE        "FAIL $PROG: MESSAGE" on stdout, exit CODE
 #
 # Bash 3.2 compatible.
@@ -95,4 +96,13 @@ load_overlay_env() {
   KC_ADMIN_REALM=${KC_ADMIN_REALM:-${KC_REALM:-}}
   ROLES=$(lower "${ROLES:-}")
   TEST_ROLE=$(lower "${TEST_ROLE:-}")
+}
+
+# test_user_defaults: the test user and client, the same for the overlay and the conformance check.
+# Keycloak keeps usernames in lower case. The test role defaults to the first of ROLES.
+test_user_defaults() {
+  TEST_USERNAME=$(lower "${TEST_USERNAME:-conformance-user}")
+  TEST_ROLE=$(lower "${TEST_ROLE:-$(split_list "${ROLES:-}" | head -n 1)}")
+  # shellcheck disable=SC2034 # used by the sourcing scripts
+  TEST_CLIENT_ID=$SYSTEM_AUDIENCE-conformance
 }
