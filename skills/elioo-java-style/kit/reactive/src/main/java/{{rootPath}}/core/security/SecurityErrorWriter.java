@@ -10,6 +10,7 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 
+import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.ProblemDetail;
 import {{root}}.core.validation.ErrorCode;
@@ -66,8 +67,15 @@ public class SecurityErrorWriter {
     }
 
     private Mono<Void> send(ServerWebExchange exchange, int status, ProblemDetail problem) {
-        byte[] body = jsonMapper.writeValueAsBytes(ApiResponse.error(problem));
         ServerHttpResponse response = exchange.getResponse();
+        ApiResponse<Void> envelope = ApiResponse.error(problem);
+        // An error raised in a filter is written after the request's Reactor context is gone, so the
+        // MDC holds no Trace-Id: the response's own header is the request's id (accepted: P42).
+        String traceId = response.getHeaders().getFirst(HeaderNames.TRACE_ID);
+        if (traceId != null) {
+            envelope.getMeta().setRequestId(traceId);
+        }
+        byte[] body = jsonMapper.writeValueAsBytes(envelope);
         response.setStatusCode(HttpStatus.valueOf(status));
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));

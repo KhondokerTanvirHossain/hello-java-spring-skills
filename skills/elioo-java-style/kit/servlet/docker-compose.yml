@@ -2,8 +2,11 @@
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
 #   docker compose --profile telemetry up -d
-#                                        the same, plus the OpenTelemetry Collector and the development
-#                                        backend (traces, metrics); Grafana on localhost:3000
+#                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
+#                                        and the development backend (traces, metrics); Grafana on
+#                                        localhost:3000; run the app from the IDE
+#   docker compose --profile app --profile telemetry up -d
+#                                        all of it: the service's image, with telemetry
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running

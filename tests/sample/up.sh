@@ -108,23 +108,26 @@ done
 echo "http_server_requests series in Prometheus"
 
 step "JSON logs on stdout"
-# The image runs without the local profile, as production does: every line it logs is one JSON
-# object (GUIDE §7, P43). Other output (the JVM's, a library's own stderr) is not checked.
-compose logs --no-log-prefix meds | python3 -c '
+# The image runs without the local profile, as production does: every line on the container's
+# stdout is one JSON object (GUIDE §7, P43), so a banner or a Logback status line fails the smoke.
+# Only stdout is read: the JVM's own warnings go to stderr and are not the service's log.
+docker logs "$(compose ps -q meds)" 2>/dev/null | python3 -c '
 import json, sys
 trace_id = sys.argv[1]
 lines = []
-for raw in sys.stdin:
+fail = []
+for number, raw in enumerate(sys.stdin, 1):
     raw = raw.strip()
-    if not raw.startswith("{"):
+    if not raw:
         continue
     try:
         line = json.loads(raw)
     except ValueError:
+        line = None
+    if not isinstance(line, dict):
+        fail.append("stdout line %d is not a JSON object: %s" % (number, raw[:120]))
         continue
-    if isinstance(line, dict):
-        lines.append(line)
-fail = []
+    lines.append(line)
 if not any(str(line.get("message", "")).startswith("Request received") for line in lines):
     fail.append("no JSON line whose message starts with Request received")
 if not any(line.get("userId") == "smoke-user" for line in lines):
@@ -137,11 +140,13 @@ for line in lines:
     if wrong:
         fail.append("a JSON line has %s: %s" % (wrong, str(line.get("message", ""))[:80]))
         break
-for f in fail:
+for f in fail[:10]:
     print("FAIL: " + f)
+if len(fail) > 10:
+    print("FAIL: ... and %d more" % (len(fail) - 10))
 if fail:
     sys.exit(1)
-print("json lines=%d" % len(lines))
+print("json lines=%d, every stdout line JSON" % len(lines))
 ' "$T" || { compose logs --tail 40 meds; exit 1; }
 
 echo "SMOKE OK"

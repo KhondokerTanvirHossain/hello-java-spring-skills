@@ -191,16 +191,19 @@ header of its own name). A caller's baggage that names another `userId` is one W
 `Baggage userId differs from the token's subject; the token wins`, without either value: the
 subject is already the line's `userId`. Baggage never authenticates and never authorizes: a request
 with baggage and no token is 401 like any other. An HTTP caller's entry never enters the request's
-trace context either: `core/config/BaggageConfig` drops it as an inbound request's headers are read
-(the stack's server request is the only carrier it touches), so it cannot reach a line before
-authentication, return when an earlier span is current again, or be sent on. Every other carrier
-keeps it: a Kafka listener has no token, so the producer's `userId` baggage is what its lines carry.
+trace context either, whether it came as `baggage` or as a plain `userId` header (Boot reads a
+remote field under its own name too): `core/config/BaggageConfig` drops it as an inbound request's
+headers are read (the stack's server request is the only carrier it touches), so it cannot reach a
+line before authentication, return when an earlier span is current again, or be sent on, not even
+from a public route, where no token replaces it. Every other carrier keeps it: a Kafka listener has
+no token, so the producer's `userId` baggage is what its lines carry.
 The baggage properties are `management.tracing.baggage.remote-fields=userId` and
 `management.tracing.baggage.correlation.fields=userId`, never `tag-fields`: `userId` is no span
 attribute. On the reactive stack the subject is written with `ReactorBaggage.append`, which needs
 Micrometer's baggage accessor (`core/logging/BaggagePropagationConfig`); on the servlet stack it is
 a baggage scope around the rest of the chain. `PropagationIntegrationTest` proves both against a
-stand-in downstream.
+stand-in downstream, with forged `baggage` and a plain `userId` header, with a token and on a
+public route without one.
 
 ### Reactive
 
@@ -279,6 +282,12 @@ There is no `LOG_DIR`, no file appender and no log volume, so P18's cap has noth
   `spanId`, `traceId`, `Method`, `Uri`, `client-request-id` and `userId`, for a developer running the jar
   in a terminal. The compose image runs without `local` and logs JSON, as production does.
 
+Each appender is declared inside the `<springProfile>` that uses it (`Text` under `local`, `Json`
+under `!local`): an appender declared but not referenced makes Logback print a status block at
+startup. The banner is off (`spring.main.banner-mode=off`; `console` again in
+`application-local.properties`), because Spring prints it on stdout before logging starts. So stdout
+carries JSON objects and nothing else, which `build-sample.sh --up` checks line by line (§12).
+
 Every JSON line carries:
 
 | Field | From |
@@ -302,7 +311,8 @@ message from a driver or library is printed as it is.
 
 Tests read the logs from stdout: a test class takes `@ExtendWith(OutputCaptureExtension.class)`,
 its methods a `CapturedOutput`, and `LogLines` (in the kit's integration tests) turns the captured
-output into the JSON lines, skipping the banner and anything else that is not a JSON object.
+output into the JSON lines, skipping anything else that is not a JSON object (the test's own
+output, Gradle's).
 
 Levels per package switch by environment without a deploy:
 

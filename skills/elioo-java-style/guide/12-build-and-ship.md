@@ -89,7 +89,10 @@ the IDE; `--profile app` also runs the service's image. The image runs as produc
 `JWT_AUDIENCE`. There is no log volume: the service writes no file (§7, accepted: P43).
 
 `--profile telemetry` adds the local OpenTelemetry Collector and a development backend
-(accepted: P43); Grafana answers on `localhost:3000`.
+(accepted: P43); Grafana answers on `localhost:3000`. With both profiles,
+`docker compose --profile app --profile telemetry up -d`, the image runs with telemetry. An IDE
+run (the `local` profile) exports to `localhost:4318` too: without the `telemetry` profile it logs
+exporter errors, and its requests still answer.
 
 - `otel-collector` (`otel/opentelemetry-collector-contrib:0.165.0`) is configured by
   `config/otel/collector.yaml`: OTLP in on 4317 (gRPC) and 4318 (HTTP), then `memory_limiter`,
@@ -111,8 +114,11 @@ the IDE; `--profile app` also runs the service's image. The image runs as produc
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
 #   docker compose --profile telemetry up -d
-#                                        the same, plus the OpenTelemetry Collector and the development
-#                                        backend (traces, metrics); Grafana on localhost:3000
+#                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
+#                                        and the development backend (traces, metrics); Grafana on
+#                                        localhost:3000; run the app from the IDE
+#   docker compose --profile app --profile telemetry up -d
+#                                        all of it: the service's image, with telemetry
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
@@ -238,7 +244,9 @@ and lists a record through the API, and sends one request with a `traceparent` w
 back as `Trace-Id`. It then finds that trace in the backend (Tempo) and the service's
 `http_server_requests` metrics in Prometheus, both through the Collector, and finds the request
 lines, with the caller's `userId` and that `Trace-Id`, in the JSON logs on the container's stdout,
-every line carrying `service.name`, `service.version` and `deployment.environment`.
+every line carrying `service.name`, `service.version` and `deployment.environment`. Every
+non-blank line on that stdout must be a JSON object: a banner or a Logback status line fails the
+smoke test. The container's stderr (the JVM's own warnings) is not read.
 
 ### GitHub Actions
 

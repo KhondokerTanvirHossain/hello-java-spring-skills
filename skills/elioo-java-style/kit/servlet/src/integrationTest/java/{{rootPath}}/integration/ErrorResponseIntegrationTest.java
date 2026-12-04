@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.client.EntityExchangeResult;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -310,5 +311,28 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .satisfies(line -> assertThat(line).contains("\"level\":\"ERROR\"")
                         .contains("\"Trace-Id\":\"" + traceId + "\"")
                         .doesNotContain("stack_trace"));
+    }
+
+    @Test
+    @DisplayName("the envelope's meta.requestId is the Trace-Id response header: refused, routed and filter errors alike (P42)")
+    void requestIdIsTheTraceIdHeader() {
+        for (String path : List.of(BASE + "/nope", BASE + "/filter-boom")) {
+            for (boolean withToken : List.of(true, false)) {
+                EntityExchangeResult<String> result = restTestClient.get().uri(path)
+                        .headers(headers -> {
+                            if (withToken) {
+                                headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
+                            }
+                        })
+                        .exchange()
+                        .expectBody(String.class)
+                        .returnResult();
+
+                String traceId = result.getResponseHeaders().getFirst(HeaderNames.TRACE_ID);
+                assertThat(traceId).as("Trace-Id of %s (token: %s)", path, withToken).matches("[0-9a-f]{32}");
+                assertThat(JSON.readTree(result.getResponseBody()).path("meta").path("requestId").asString())
+                        .as("meta.requestId of %s (token: %s)", path, withToken).isEqualTo(traceId);
+            }
+        }
     }
 }

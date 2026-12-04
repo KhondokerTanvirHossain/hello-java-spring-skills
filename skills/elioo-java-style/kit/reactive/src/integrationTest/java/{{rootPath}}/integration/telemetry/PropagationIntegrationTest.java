@@ -25,10 +25,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.server.HandlerFunction;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
 import {{root}}.core.filters.HeaderNames;
+import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.filters.UserIdBaggage;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.LogLines;
@@ -47,8 +49,10 @@ import tools.jackson.databind.JsonNode;
  * continues in {@code traceparent} with the caller's sampling decision (Review Focus 4), the token's
  * subject travels as {@code userId} baggage, and neither {@code trace-id} nor {@code client-request-id}
  * goes downstream. A caller's baggage that claims another {@code userId} loses to the token, with
- * one WARN that names neither value, and baggage alone never authenticates (Review Focus 3). The
- * servlet stack's test of the same name asks the same questions and expects the same answers.
+ * one WARN that names neither value, and baggage alone never authenticates (Review Focus 3). Neither
+ * a forged {@code baggage} nor a plain {@code userId} header (Boot reads and sends a remote field
+ * under its own name too) reaches a line or the downstream, with or without a token. The servlet
+ * stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Trace and userId propagation downstream")
 @ExtendWith(OutputCaptureExtension.class)
@@ -59,6 +63,8 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
     /** The captured output spans the class's earlier tests too: markers keep each test to its own lines. */
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String OUTBOUND = "/api/v1/test/kit-a/outbound";
+    /** The same handler on a public route: no token, so nothing replaces a caller's userId. */
+    private static final String PUBLIC_OUTBOUND = "/api/v1/test/public/outbound";
     private static final String DOWNSTREAM_PATH = "/downstream";
 
     /** The stand-in downstream service. Never stopped: the cached context's client points at it. */
@@ -75,11 +81,13 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
         @Bean
         RouterFunction<ServerResponse> outboundRoute(WebClient.Builder builder) {
             WebClient downstream = builder.baseUrl("http://localhost:" + DOWNSTREAM.port()).build();
+            HandlerFunction<ServerResponse> outbound = request -> Mono.just(request.queryParam("marker").orElse("none"))
+                    .doOnNext(marker -> log.info("outbound marker={}", marker))
+                    .flatMap(marker -> downstream.get().uri(DOWNSTREAM_PATH).retrieve().toBodilessEntity()
+                            .then(ServerResponse.ok().bodyValue(marker)));
             return route()
-                    .GET(OUTBOUND, request -> Mono.just(request.queryParam("marker").orElse("none"))
-                            .doOnNext(marker -> log.info("outbound marker={}", marker))
-                            .flatMap(marker -> downstream.get().uri(DOWNSTREAM_PATH).retrieve().toBodilessEntity()
-                                    .then(ServerResponse.ok().bodyValue(marker))))
+                    .GET(OUTBOUND, outbound)
+                    .GET(PUBLIC_OUTBOUND, outbound)
                     .build();
         }
     }
@@ -93,7 +101,12 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
     /** One call to the outbound route as subject (no token when null), continuing trace traceId. */
     private void call(String subject, String traceId, boolean sampled, String marker, HttpStatus expected,
                       Consumer<HttpHeaders> callerHeaders) {
-        webTestClient.get().uri(OUTBOUND + "?marker=" + marker)
+        call(OUTBOUND, subject, traceId, sampled, marker, expected, callerHeaders);
+    }
+
+    private void call(String path, String subject, String traceId, boolean sampled, String marker, HttpStatus expected,
+                      Consumer<HttpHeaders> callerHeaders) {
+        webTestClient.get().uri(path + "?marker=" + marker)
                 .headers(headers -> {
                     if (subject != null) {
                         headers.setBearerAuth(TestJwts.token(subject, "KIT-A"));
@@ -190,5 +203,45 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
         assertThat(lines).as("request and response lines (an empty list would pass for the wrong reason)").hasSizeGreaterThanOrEqualTo(2);
         assertThat(lines).allSatisfy(line -> assertThat(line.path("userId").isMissingNode())
                 .as("userId on %s", line.path("message").asString()).isTrue());
+    }
+
+    @Test
+    @DisplayName("a public route (no token) drops a caller's userId baggage and plain userId header: on no line, and not downstream")
+    void publicRouteNeverPassesOnACallersUserId(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
+        String forged = "forged-" + RUN;
+
+        call(PUBLIC_OUTBOUND, null, traceId, true, "m-public-" + RUN, HttpStatus.OK, headers -> {
+            headers.set(HeaderNames.BAGGAGE, MDCKeys.USER_ID + "=" + forged);
+            headers.set(MDCKeys.USER_ID, forged);
+        });
+
+        LoggedRequest sent = downstreamCall();
+        assertThat(sent.containsHeader(MDCKeys.USER_ID)).as("a userId header downstream").isFalse();
+        assertThat(sent.containsHeader(HeaderNames.BAGGAGE) ? sent.getHeader(HeaderNames.BAGGAGE) : "")
+                .as("the downstream baggage").doesNotContain(MDCKeys.USER_ID);
+        List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).isMissingNode())
+                .as("userId on %s", line.path("message").asString()).isTrue());
+        assertThat(output.getOut()).doesNotContain(forged);
+    }
+
+    @Test
+    @DisplayName("a plain userId header loses to the token: the subject is logged and sent downstream, header and baggage")
+    void plainUserIdHeaderLosesToTheToken(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
+        String other = "other-" + RUN;
+
+        call("u1", traceId, true, "m-plain-" + RUN, HttpStatus.OK, headers -> headers.set(MDCKeys.USER_ID, other));
+
+        LoggedRequest sent = downstreamCall();
+        assertThat(sent.getHeader(MDCKeys.USER_ID)).as("the downstream userId header").isEqualTo("u1");
+        assertThat(sent.getHeader(HeaderNames.BAGGAGE)).contains("userId=u1").doesNotContain("other");
+        List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).asString("u1"))
+                .as("userId on %s", line.path("message").asString()).isEqualTo("u1"));
+        assertThat(output.getOut()).doesNotContain(other);
     }
 }

@@ -105,7 +105,8 @@ public class ApiResponse<T> {
 }
 ```
 
-- `ApiMeta`: `timestamp`, `requestId` (the trace id), `version`, and `pagination` for lists.
+- `ApiMeta`: `timestamp`, `requestId` (the request's `Trace-Id`: the W3C trace id, the same value as
+  the `Trace-Id` response header, accepted: P42), `version`, and `pagination` for lists.
 - `PaginationMeta`: `offset`, `limit`, `totalElements`, `totalPages`; `PaginationMeta.single(n)`
   for an unpaged list.
 - `ProblemDetail` (RFC 9457, which replaced RFC 7807 with the same members): `type` (problem
@@ -132,7 +133,7 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
   "message": "Vital sign recorded successfully",
   "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "BLOOD_PRESSURE", "unit": "mmHg",
             "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
-  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
 }
 ```
 
@@ -149,7 +150,7 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
     "code": "PATIENT_NOT_FOUND",
     "timestamp": "2026-11-18T10:42:07.156Z"
   },
-  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
 }
 ```
 
