@@ -98,9 +98,9 @@ import reactor.core.publisher.Mono;
  * }</pre>
  * Functional routes are read once, at startup, which refuses a marker it cannot place: one on
  * several routes at once (an {@code .add()} of a composed router) or on a route without a path. It
- * also refuses an unreleased route whose flag a released route names too, whatever their other
- * predicates (a route with a path and no method names every method's flag): one flag cannot keep
- * one route hidden and the other on.
+ * also refuses an unreleased route whose flag a released route names too, functional or controller,
+ * whatever their other predicates (a route with a path and no method names every method's flag):
+ * one flag cannot keep one route hidden and the other on.
  * The flag's method is the request's; a {@code HEAD} uses the {@code GET} flag unless a
  * {@code HEAD} route exists for the pattern. The caller is the one {@code CallerContextFilter}
  * recorded on the exchange. Every decision is an in-memory lookup: no I/O, no contended lock (the
@@ -153,8 +153,38 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         found.remove(this);
         AnnotationAwareOrderComparator.sort(found);
         mappings = List.copyOf(found);
-        functionalRoutes = FunctionalRoutes.of(found.stream()
+        FunctionalRoutes routes = FunctionalRoutes.of(found.stream()
                 .filter(RouterFunctionMapping.class::isInstance).map(RouterFunctionMapping.class::cast));
+        found.stream().filter(FeatureGateMapping.class::isInstance).map(FeatureGateMapping.class::cast)
+                .forEach(mapping -> refuseSharedFlags(mapping.controllerRoutes(), routes));
+        functionalRoutes = routes;
+    }
+
+    /**
+     * Refuses an unreleased route of one kind (controller or functional) whose flag a released
+     * route of the other kind names: the same method and pattern, or the same pattern where either
+     * takes any method, whatever their other conditions. The released route turns the flag on, and
+     * the unreleased one would answer. Each kind refuses its own pairs at startup already.
+     */
+    private static void refuseSharedFlags(List<FeatureGateMapping.ControllerRoute> controllerRoutes,
+                                          FunctionalRoutes functional) {
+        for (FeatureGateMapping.ControllerRoute controller : controllerRoutes) {
+            for (String route : functional.all()) {
+                boolean functionalUnreleased = functional.unreleased().contains(route);
+                String flag = controller.unreleased() == functionalUnreleased ? null
+                        : FunctionalRoutes.sharedFlag(controller.key(), route);
+                if (flag == null) {
+                    continue;
+                }
+                String pair = controller.unreleased()
+                        ? "the @Unreleased " + controller.handler() + " and the released functional route " + route
+                        : "the unreleased functional route " + route + " and the released " + controller.handler();
+                throw new IllegalStateException("Shared route flag: " + pair + " share the route flag " + flag
+                        + " (other conditions do not count; a route that declares no method names every method's"
+                        + " flag). The released route turns it on, so the unreleased route would answer (P41)."
+                        + " Give the unreleased route its own path or method.");
+            }
+        }
     }
 
     /**
@@ -371,7 +401,7 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         }
 
         /** The route flag two routes ({@code "<METHOD> <pattern>"}) both name; null when they name none in common. */
-        private static String sharedFlag(String first, String second) {
+        static String sharedFlag(String first, String second) {
             int firstSpace = first.indexOf(' ');
             int secondSpace = second.indexOf(' ');
             String pattern = first.substring(firstSpace + 1);

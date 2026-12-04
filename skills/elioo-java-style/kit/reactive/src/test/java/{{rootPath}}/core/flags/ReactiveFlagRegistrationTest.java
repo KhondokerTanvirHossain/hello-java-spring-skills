@@ -365,8 +365,8 @@ class ReactiveFlagRegistrationTest {
     }
 
     /**
-     * The service's functional routes: one released, and one unreleased that shares the controller
-     * route's flag; and its one switch.
+     * The service's functional routes: one released that shares the controller route's flag, and
+     * one unreleased; and its one switch.
      */
     @Configuration(proxyBeanMethods = false)
     static class MedsRoutesAndSwitches {
@@ -378,8 +378,8 @@ class ReactiveFlagRegistrationTest {
         @Bean
         RouterFunction<ServerResponse> medsRoutes() {
             return route()
-                    .POST("/api/v1/meds/patient/plans", OK)
-                    .GET("/api/v1/meds/patient/readings", OK).withAttribute(Unreleased.class.getName(), true)
+                    .POST("/api/v1/meds/patient/plans", OK).withAttribute(Unreleased.class.getName(), true)
+                    .GET("/api/v1/meds/patient/readings", OK)
                     .build();
         }
 
@@ -410,8 +410,8 @@ class ReactiveFlagRegistrationTest {
 
                     SERVER.verify(postRequestedFor(urlEqualTo(FlagRegistration.PATH)).withRequestBody(equalToJson("""
                             {"service":"meds",
-                             "routes":[{"flag":"route.GET./api/v1/meds/patient/readings","released":false},
-                                       {"flag":"route.POST./api/v1/meds/patient/plans","released":true}],
+                             "routes":[{"flag":"route.GET./api/v1/meds/patient/readings","released":true},
+                                       {"flag":"route.POST./api/v1/meds/patient/plans","released":false}],
                              "switches":[{"name":"meds.appointment.cancellation","variants":["plain","refund"],
                                           "default":"refund"}]}
                             """)));

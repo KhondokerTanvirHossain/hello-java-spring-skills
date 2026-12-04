@@ -337,8 +337,8 @@ return route()
 
   Functional routes are read once at startup, which refuses a marker it cannot place: one on an
   `.add()` of several routes at once, or one on a route without a path; and an unreleased route
-  whose flag a released functional route names too (a route with a path and no method names
-  every method's flag).
+  whose flag a released route names too, functional or controller, either way round (a route
+  with a path and no method names every method's flag).
 - A switched port's method returns its `Mono` or `Flux` from the chosen bean; the variant is
   chosen when the method is called, without blocking.
 - The refresher has its own `WebClient` on a `ConnectionProvider` named `elioo-flags`: one

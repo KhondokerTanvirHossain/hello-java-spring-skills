@@ -1,6 +1,7 @@
 package com.elioo.appointment.core.flags;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
 import java.time.Clock;
 import java.util.List;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.webflux.autoconfigure.WebFluxAutoConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -22,6 +24,9 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.reactive.HandlerMapping;
+import org.springframework.web.reactive.function.server.RequestPredicates;
+import org.springframework.web.reactive.function.server.RouterFunction;
+import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.reactive.resource.NoResourceFoundException;
 import org.springframework.web.reactive.result.method.RequestMappingInfo;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
@@ -187,6 +192,129 @@ class FeatureGateWiringTest {
         String unreleased() {
             return "unreleased";
         }
+    }
+
+    /** An unreleased controller route, by its params, whose flag a released functional route names. */
+    @RestController
+    static class UnreleasedControllerOfAFunctionalFlag {
+
+        @Unreleased
+        @GetMapping(path = "/api/v1/meds/patient/x", params = "draft")
+        String unreleased() {
+            return "unreleased";
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> releasedRoutes() {
+            return route().GET("/api/v1/meds/patient/x", request -> ServerResponse.ok().build()).build();
+        }
+    }
+
+    /** A released controller route whose flag an unreleased functional route, by a query param, names. */
+    @RestController
+    static class UnreleasedFunctionalOfAControllerFlag {
+
+        @GetMapping("/api/v1/meds/patient/y")
+        String released() {
+            return "released";
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> unreleasedRoutes() {
+            return route()
+                    .GET("/api/v1/meds/patient/y", RequestPredicates.queryParam("draft", value -> true),
+                            request -> ServerResponse.ok().build())
+                    .withAttribute(Unreleased.class.getName(), true)
+                    .build();
+        }
+    }
+
+    /** A released controller GET and an unreleased functional route with a path only, so every method's flag. */
+    @RestController
+    static class PathOnlyUnreleasedFunctionalOfAControllerFlag {
+
+        @GetMapping("/api/v1/meds/patient/w")
+        String released() {
+            return "released";
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> unreleasedRoutes() {
+            return route()
+                    .route(RequestPredicates.path("/api/v1/meds/patient/w"), request -> ServerResponse.ok().build())
+                    .withAttribute(Unreleased.class.getName(), true)
+                    .build();
+        }
+    }
+
+    /** An unreleased controller route that declares no method, beside a released functional POST. */
+    @RestController
+    static class MethodlessUnreleasedControllerOfAFunctionalFlag {
+
+        @Unreleased
+        @RequestMapping(path = "/api/v1/meds/patient/v", headers = "X-Draft")
+        String unreleased() {
+            return "unreleased";
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> releasedRoutes() {
+            return route().POST("/api/v1/meds/patient/v", request -> ServerResponse.ok().build()).build();
+        }
+    }
+
+    /** A released controller GET and an unreleased functional POST of one path: two flags. */
+    @RestController
+    static class OtherMethodAcrossKinds {
+
+        @GetMapping("/api/v1/meds/patient/u")
+        String released() {
+            return "released";
+        }
+
+        @Bean
+        RouterFunction<ServerResponse> unreleasedRoutes() {
+            return route().POST("/api/v1/meds/patient/u", request -> ServerResponse.ok().build())
+                    .withAttribute(Unreleased.class.getName(), true)
+                    .build();
+        }
+    }
+
+    @Test
+    @DisplayName("an unreleased controller route whose flag a released functional route names refuses startup")
+    void unreleasedControllerSharingAFunctionalFlagRefusesStartup() {
+        runner.withUserConfiguration(UnreleasedControllerOfAFunctionalFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.GET./api/v1/meds/patient/x")
+                        .hasStackTraceContaining("UnreleasedControllerOfAFunctionalFlag#unreleased")
+                        .hasStackTraceContaining("released functional route GET /api/v1/meds/patient/x"));
+    }
+
+    @Test
+    @DisplayName("an unreleased functional route whose flag a released controller route names refuses startup")
+    void unreleasedFunctionalSharingAControllerFlagRefusesStartup() {
+        runner.withUserConfiguration(UnreleasedFunctionalOfAControllerFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.GET./api/v1/meds/patient/y")
+                        .hasStackTraceContaining("unreleased functional route GET /api/v1/meds/patient/y")
+                        .hasStackTraceContaining("UnreleasedFunctionalOfAControllerFlag#released"));
+    }
+
+    @Test
+    @DisplayName("across kinds, a path-only functional route or a method-less mapping names every method's flag: both refuse startup")
+    void methodlessRoutesAcrossKindsRefuseStartup() {
+        runner.withUserConfiguration(PathOnlyUnreleasedFunctionalOfAControllerFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.GET./api/v1/meds/patient/w"));
+        runner.withUserConfiguration(MethodlessUnreleasedControllerOfAFunctionalFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.POST./api/v1/meds/patient/v"));
+    }
+
+    @Test
+    @DisplayName("a released controller route and an unreleased functional route of one path with different methods start")
+    void otherMethodAcrossKindsStarts() {
+        runner.withUserConfiguration(OtherMethodAcrossKinds.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test

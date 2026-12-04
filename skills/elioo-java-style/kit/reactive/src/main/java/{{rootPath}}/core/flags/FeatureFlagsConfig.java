@@ -147,7 +147,8 @@ public class FeatureFlagsConfig {
 
     /**
      * One route per flag: a flag that a controller route and a functional route both name is
-     * registered unreleased when either is, so the server never creates it on for the unreleased one.
+     * registered once. Both are released: startup refuses an unreleased route whose flag a released
+     * one names ({@link FeatureGate}); were one unreleased, the flag would register unreleased.
      */
     private static List<FlagRegistration.Route> onePerFlag(Stream<FlagRegistration.Route> routes) {
         Map<String, Boolean> released = new TreeMap<>();

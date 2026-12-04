@@ -148,6 +148,25 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                 .toList();
     }
 
+    /**
+     * Every controller route as {@code "<METHOD> <pattern>"} ({@code *} when the mapping declares
+     * no method), whether it is {@code @Unreleased}, and its handler: for {@link FeatureGate}'s
+     * check across controller and functional routes.
+     */
+    List<ControllerRoute> controllerRoutes() {
+        List<ControllerRoute> routes = new ArrayList<>();
+        getHandlerMethods().forEach((info, handler) -> {
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            RouteFlag.of(condition == null ? info : condition.route, handler).forEach(flag -> routes.add(
+                    new ControllerRoute(flag.method() + " " + flag.pattern(), condition != null, handler)));
+        });
+        return routes;
+    }
+
+    /** A controller route: {@code "<METHOD> <pattern>"}, whether it is unreleased, and its handler. */
+    record ControllerRoute(String key, boolean unreleased, HandlerMethod handler) {
+    }
+
     private static boolean isFrameworks(Class<?> handlerType) {
         String name = handlerType.getName();
         return name.startsWith("org.springframework.") || name.startsWith("org.springdoc.");
