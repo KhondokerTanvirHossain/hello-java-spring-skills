@@ -2,15 +2,15 @@ package {{root}}.integration.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Value;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
@@ -18,15 +18,16 @@ import org.springframework.test.context.TestPropertySource;
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.security.TokenRevocationCheck;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.LogLines;
+
+import tools.jackson.databind.JsonNode;
 
 /** strict mode: a verified token is also checked for revocation, in both directions (decided: D4). */
 @DisplayName("Security, strict mode")
+@ExtendWith(OutputCaptureExtension.class)
 @Import({WhoAmIRoute.class, StrictModeIntegrationTest.RevokesOneSubject.class})
 @TestPropertySource(properties = "elioo.security.mode=strict")
 class StrictModeIntegrationTest extends AbstractIntegrationTest {
-
-    @Value("${spring.application.name}")
-    private String appName;
 
     @TestConfiguration
     static class RevokesOneSubject {
@@ -62,7 +63,7 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("the revocation check failing is 503 in the envelope, and the request's query never reaches a log")
-    void revocationCheckDownIs503() throws Exception {
+    void revocationCheckDownIs503(CapturedOutput output) {
         String traceId = "t-revocation-down-" + UUID.randomUUID().toString().substring(0, 8);
         restTestClient.get().uri(WhoAmIRoute.PATH + "?mobile=01788888888")
                 .headers(headers -> {
@@ -74,7 +75,7 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
                 .expectBody()
                 .jsonPath("$.error.code").isEqualTo("DOWNSTREAM_UNAVAILABLE");
 
-        List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
+        List<String> lines = LogLines.json(output).stream().map(JsonNode::toString).toList();
         assertThat(lines).as("log lines of this request").anyMatch(line -> line.contains(traceId));
         assertThat(lines).noneMatch(line -> line.contains("01788888888"));
     }

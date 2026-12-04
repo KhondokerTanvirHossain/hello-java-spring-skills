@@ -18,7 +18,6 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(25)`.
 - **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
 - **Convention** Every `JavaCompile` task passes `-parameters`.
-- **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
 - **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).
@@ -107,7 +106,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Every layer logs entry, success and failure as the layer × outcome table says.
 - **Convention** [reactive] Every reactive chain keeps `doOnSuccess`/`doOnError`.
 - **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
-- **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
+- **Enforced (kit)** Stack traces keep their class and message in the JSON on stdout, so no error detail is lost (`LogContextIntegrationTest` reads stdout). (D17 amended 2026-11-24, accepted: P43)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
 - **Convention** No field of a health record is logged except its ids, enums included (`type`, `severity`, `category`); lines carry ids and error codes. (accepted: P32)
@@ -118,7 +117,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
-- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
+- **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
+- **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.
 - **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
 
@@ -222,7 +222,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
-- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, logs on a named volume. (decided: D13, D4)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.

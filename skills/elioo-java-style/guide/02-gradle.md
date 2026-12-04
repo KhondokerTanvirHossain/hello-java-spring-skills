@@ -86,8 +86,6 @@ subprojects {
 
     tasks.named('test') {
         useJUnitPlatform()
-        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
-        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
         finalizedBy jacocoTestReport
     }
 }
@@ -107,8 +105,6 @@ What each block is for:
   `checkstyleTest` and `checkstyleIntegrationTest`: tests may `.block()` and have long fixtures.
 - **`ext['testcontainers.version']`**: the Boot BOM pins Testcontainers at 1.x; this makes the
   catalog's version win.
-- **`LOG_DIR` system property in tests**: `logback-spring.xml` (§7) writes files under
-  `LOG_DIR`; tests point it into `build/` so they never need the production path.
 
 Kit: `kit/common/gradle/build.gradle`, `kit/common/gradle/spotless.gradle`.
 
@@ -358,7 +354,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }
@@ -554,7 +549,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }
@@ -588,7 +582,6 @@ Kit: `kit/servlet/gradle/service.build.gradle`, `kit/servlet/gradle/integration-
 - **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(25)`.
 - **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
 - **Convention** Every `JavaCompile` task passes `-parameters`.
-- **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
 - **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).

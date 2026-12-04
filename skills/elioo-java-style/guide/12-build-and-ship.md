@@ -27,7 +27,7 @@ Fixed shape (decided: D14):
   not download the world again.
 - Spring Boot's own layers (`java -Djarmode=tools -jar app.jar extract --layers`):
   dependencies, loader, snapshot dependencies, application, in that order.
-- A non-root user, `USER 10001`, who owns `/var/log/elioo` so a mounted volume is writable.
+- A non-root user, `USER 10001`. It writes no file: logs go to stdout (§7, accepted: P43).
 - `-XX:MaxRAMPercentage=75`: the heap follows the container's memory limit.
 - No secrets or env files in the image; no `HEALTHCHECK` (the JRE image has no curl): the
   orchestrator probes `/actuator/health` over HTTP.
@@ -63,11 +63,9 @@ RUN java -Djarmode=tools -jar services/health-record/build/libs/health-record.ja
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-# A non-root user. The log directory belongs to it, so a volume mounted there is writable.
+# A non-root user.
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home app \
-    && mkdir -p /var/log/elioo \
-    && chown 10001:10001 /var/log/elioo
+    && useradd --system --uid 10001 --gid app --no-create-home app
 
 COPY --from=builder /workspace/extracted/dependencies/ ./
 COPY --from=builder /workspace/extracted/spring-boot-loader/ ./
@@ -85,8 +83,10 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "health-record.jar"]
 ### docker-compose.yml (local)
 
 `docker compose up -d` starts Postgres and the mock OAuth2 issuer (§6) and the service runs from
-the IDE; `--profile app` also runs the service's image, with its logs on a named volume so they
-survive a restart (decided: D13).
+the IDE; `--profile app` also runs the service's image. The image runs as production does: no
+`local` profile, so it logs JSON on stdout (`docker compose logs <service>`), with
+`SERVICE_VERSION` and `DEPLOYMENT_ENVIRONMENT` set to `local` and the mock issuer's audience in
+`JWT_AUDIENCE`. There is no log volume: the service writes no file (§7, accepted: P43).
 
 ```yaml
 # GUIDE §6, §12. Local only.
@@ -125,7 +125,9 @@ services:
       mock-auth:
         condition: service_started
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/health_record
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
       DB_USERNAME: elioo
@@ -133,11 +135,6 @@ services:
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
     ports:
       - "${APP_PORT:-8080}:8080"
-    volumes:
-      - health-record-logs:/var/log/elioo   # logs survive a restart (decided: D13)
-
-volumes:
-  health-record-logs:
 ```
 
 On the servlet stack the file is the same without `DB_R2DBC_URL`: the app and Liquibase share one
@@ -146,7 +143,9 @@ The service's environment is then:
 
 ```yaml
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
@@ -157,7 +156,8 @@ Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.
 
 Kit check: `scripts/build-sample.sh --up` builds the image, checks it runs as uid 10001, starts
 this stack, fetches a token from the mock issuer, creates and lists a record through the API, and
-finds the request lines, with the caller's `userId`, in the log file on the volume.
+finds the request lines, with the caller's `userId`, in the JSON logs on the container's stdout,
+every line carrying `service.name`, `service.version` and `deployment.environment`.
 
 ### GitHub Actions
 
@@ -199,7 +199,8 @@ Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
   by `SPRING_PROFILES_ACTIVE` and nothing else: **no default profile**. A production start that
   forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
   audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
-  in the IDE run configuration; `docker-compose.yml` sets it for the app.
+  in the IDE run configuration; the image in `docker-compose.yml` runs without a profile, set
+  by its environment alone, as production is.
 - Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment, with every pool
   size set on purpose (§9). Servlet: one JDBC `DataSource` (HikariCP) for the app and Liquibase,
   from the environment, with every pool size set on purpose (§9), and requests on virtual threads.
@@ -269,7 +270,7 @@ Trace-Id: local-{{$uuid}}
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
-- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, logs on a named volume. (decided: D13, D4)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.

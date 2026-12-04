@@ -184,7 +184,7 @@ whichever thread runs it, and put the previous values back afterwards, so nothin
 next request on that thread. `core/logging/ContextPropagationConfig` registers one Micrometer
 `ThreadLocalAccessor` per key. This replaces `HooksConfig` and its hand-copied MDC map, which set
 the MDC once per operator subscription and never cleared it: a line could carry another
-request's trace id. Proved by `LogContextIntegrationTest`, which reads the log files: a line
+request's trace id. Proved by `LogContextIntegrationTest`, which reads the JSON lines on stdout: a line
 logged on another thread has `userId` and both trace ids; 20 concurrent callers never see each
 other's; work on a worker after a request finds no `userId`.
 
@@ -226,8 +226,8 @@ Keep a request's work on its own thread (blocking is the model, §5), or copy th
 (`MDC.getCopyOfContextMap()`, then `MDC.setContextMap(…)`) and clear it in `finally`.
 
 `IWebFilterTest` and `CallerContextFilterTest` prove each filter removes exactly its keys, also
-when the chain throws; on virtual threads a missing removal would not show in the log files.
-`LogContextIntegrationTest` reads those files: every line of a request carries
+when the chain throws; on virtual threads a missing removal would not show in the logs.
+`LogContextIntegrationTest` reads the JSON lines on stdout: every line of a request carries
 its `traceId` and `Trace-Id`, the `Trace-Id` response header is the logged one, the handler's line
 carries `userId`, 20 concurrent callers never see each other's, and the next request, made without
 a token, logs no `userId`.
@@ -236,28 +236,44 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java` and
 
 ### logback-spring.xml
 
-Three appenders, all on the root logger:
+Logs go to stdout, one JSON object per line, and to no file (accepted: P43, which amends D13). The
+platform collects a container's stdout. A file inside a container needs a volume to survive a
+restart and a cap to keep it from filling the disk, and only adds a second copy to collect.
+There is no `LOG_DIR`, no file appender and no log volume, so P18's cap has nothing left to cap.
 
-- `Console`: coloured pattern with app name, `spanId`, `traceId`, `Method`, `Uri`,
-  `Trace-Id` and `userId`. Keep this format; log collectors parse it.
-- `JsonFile`: `LogstashEncoder` to `${LOG_DIR}/app-json.log` with the MDC keys, rolling by
-  hour and size (10 MB per file, 720 hourly archives: 30 days).
-- `ErrorFile`: ERROR only, to `${LOG_DIR}/error.log`, rolling daily.
+- `Json`, on the root logger under every profile set but `local`: a `ConsoleAppender` with
+  `LogstashEncoder`. A newline or a quote in a message is escaped inside the JSON string, so one
+  event is always one line and a message cannot forge another.
+- `Text`, on the root logger under the `local` profile only: the coloured pattern with app name,
+  `spanId`, `traceId`, `Method`, `Uri`, `Trace-Id` and `userId`, for a developer running the jar
+  in a terminal. The compose image runs without `local` and logs JSON, as production does.
 
-Logs go to these files **and** the console (decided: D13). A container's files vanish when it
-restarts, so `LOG_DIR` is a mounted volume (the kit's `docker-compose.yml`, §12); each rolling set
-is capped at `LOG_TOTAL_SIZE_CAP` (default `1GB`, `totalSizeCap`) so logs cannot fill the disk
-(accepted: P18). The cap is per appender: `JsonFile` and `ErrorFile` together hold up to twice it.
+Every JSON line carries:
 
-Stack traces keep their exception messages, in all three appenders (`%ex` in the patterns, the
-encoder's default in JSON). Tanvir amended D17 on 2026-11-24: "Developers must see everything
-except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't
+| Field | From |
+|---|---|
+| `@timestamp`, `level`, `logger_name`, `thread_name`, `message`, `stack_trace` | the encoder |
+| `traceId`, `spanId`, `Trace-Id`, `userId`, `Method`, `Uri` | the MDC (the table above); a key absent from the MDC is absent from the line |
+| `service.name` | `spring.application.name` |
+| `service.version` | `SERVICE_VERSION`, default `unknown` |
+| `deployment.environment` | `DEPLOYMENT_ENVIRONMENT`, default `unknown` |
+
+The three resource fields are the OpenTelemetry resource every span and metric carries, read
+from the same `management.opentelemetry.resource-attributes.*` properties, so a log line, its
+trace and its metrics are found by the same service, version and environment.
+
+Stack traces keep their exception messages, in both appenders (`%ex` in the pattern, the
+encoder's default `stack_trace` in JSON). Tanvir amended D17 on 2026-11-24: "Developers must see
+everything except PII. No exception can be cut. If that means an error prints PII, then be it, but I can't
 lose important error info." So the code's own lines log ids, never values, and a known
 value-carrying failure (a constraint violation) is logged by what identifies it (P17); a
 message from a driver or library is printed as it is.
 
-`LOG_DIR` defaults to `/var/log/elioo/<app>`; tests set it under `build/` (§2). Levels per
-package switch by environment without a deploy:
+Tests read the logs from stdout: a test class takes `@ExtendWith(OutputCaptureExtension.class)`,
+its methods a `CapturedOutput`, and `LogLines` (in the kit's integration tests) turns the captured
+output into the JSON lines, skipping the banner and anything else that is not a JSON object.
+
+Levels per package switch by environment without a deploy:
 
 ```properties
 logging.level.root=INFO
@@ -272,7 +288,7 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Convention** Every layer logs entry, success and failure as the layer × outcome table says.
 - **Convention** [reactive] Every reactive chain keeps `doOnSuccess`/`doOnError`.
 - **Convention** A line that passes an error along is DEBUG and logs `ErrorCodes.of(e)`; no code logs `e.getMessage()`.
-- **Enforced (kit)** Stack traces keep their class and message in every file appender, so no error detail is lost (`LogContextIntegrationTest` reads the files). (D17 amended 2026-11-24)
+- **Enforced (kit)** Stack traces keep their class and message in the JSON on stdout, so no error detail is lost (`LogContextIntegrationTest` reads stdout). (D17 amended 2026-11-24, accepted: P43)
 - **Convention** An error is logged once, with its exception, where the cause is caught; the handler logs status, code and path without a stack trace. (accepted: P9)
 - **Convention** Never log PHI, personal data in clear, tokens, identity-header values, header maps, cached values or whole objects; log ids. (accepted: P11)
 - **Convention** No field of a health record is logged except its ids, enums included (`type`, `severity`, `category`); lines carry ids and error codes. (accepted: P32)
@@ -283,6 +299,7 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
-- **Convention** logback has the `Console`, `JsonFile` and `ErrorFile` appenders, files on a mounted volume, each set capped by `totalSizeCap`; package levels come from the environment. (decided: D13, accepted: P18)
+- **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
+- **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.
 - **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)

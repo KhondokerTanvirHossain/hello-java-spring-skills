@@ -79,8 +79,6 @@ subprojects {
 
     tasks.named('test') {
         useJUnitPlatform()
-        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
-        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
         finalizedBy jacocoTestReport
     }
 }

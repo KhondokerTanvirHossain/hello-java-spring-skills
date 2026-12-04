@@ -3,8 +3,6 @@ package {{root}}.integration.flags;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -18,11 +16,13 @@ import org.ff4j.strategy.WhiteListStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springdoc.core.annotations.RouterOperation;
 import org.springdoc.core.annotations.RouterOperations;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Pageable;
@@ -46,6 +46,7 @@ import {{root}}.core.flags.FlagDocument;
 import {{root}}.core.flags.FlagEngine;
 import {{root}}.core.flags.Unreleased;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.LogLines;
 import {{root}}.integration.security.TestJwts;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,6 +64,7 @@ import tools.jackson.databind.json.JsonMapper;
  * servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Route gate")
+@ExtendWith(OutputCaptureExtension.class)
 @Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.FunctionalRoutes.class,
     FeatureGateIntegrationTest.CorsPolicy.class})
 class FeatureGateIntegrationTest extends AbstractIntegrationTest {
@@ -94,9 +96,6 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private FlagEngine flagEngine;
-
-    @Value("${spring.application.name}")
-    private String appName;
 
     /** A body only the unreleased POST takes: its schema must not reach the API docs. */
     record UnreleasedBody(String codeName) {
@@ -494,7 +493,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("a switched-off route logs one WARN (flag, pattern, trace id, no request value); an unreleased one logs what a missing route logs")
-    void disabledLogsOneWarnUnreleasedLogsLikeMissing() throws Exception {
+    void disabledLogsOneWarnUnreleasedLogsLikeMissing(CapturedOutput output) {
         String run = UUID.randomUUID().toString().substring(0, 8);
         String unreleasedTrace = "t-gate-404-" + run;
         String missingTrace = "t-gate-missing-" + run;
@@ -508,8 +507,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(send(HttpMethod.GET, RELEASED + "?mobile=01799999999", patient("u1"), disabledTrace)
                 .getStatus().value()).isEqualTo(503);
 
-        List<JsonNode> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"))
-                .stream().map(JSON::readTree).toList();
+        List<JsonNode> lines = LogLines.json(output);
         assertThat(warnings(lines, unreleasedTrace, BASE + "/items/01712345678")).as("an unreleased route's warnings")
                 .isNotEmpty()
                 .isEqualTo(warnings(lines, missingTrace, MISSING + "/01712345678"));

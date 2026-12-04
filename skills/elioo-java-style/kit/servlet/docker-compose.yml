@@ -41,15 +41,12 @@ services:
       mock-auth:
         condition: service_started
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/{{schema}}
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
     ports:
       - "${APP_PORT:-8080}:8080"
-    volumes:
-      - {{service}}-logs:/var/log/elioo   # logs survive a restart (decided: D13)
-
-volumes:
-  {{service}}-logs:

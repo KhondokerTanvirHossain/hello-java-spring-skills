@@ -302,6 +302,7 @@ Change: `<totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>` on both rollin
 Cost: none; the oldest archives are deleted first when the cap is reached.
 Lean: accept.
 Guide section: 7
+Note: no log files since P43; nothing left to cap.
 
 ## P19 The guide says how to apply the kit in a Spring Boot 3 repo
 
@@ -500,7 +501,7 @@ argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 | D10 | Id type | `uuid` with UUIDv7 for new tables | §9, §10 |
 | D11 | Audit columns | Spring Data auditing; NOT NULL, no default | §9, §10 |
 | D12 | Liquibase style | No `IF NOT EXISTS` (schema excepted); P13; migrate at startup for now | §10 |
-| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them) | §7, §12 |
+| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them). Amended 2026-12-03 by P43: JSON on stdout, no log files | §7, §12 |
 | D14 | Dockerfile | The fixed, non-root, layered Dockerfile | §12 |
 | D15 | Spring Boot 4 | New services only; the kit runs on 4.1.3 | §2 |
 | D16 | Slices sharing domain types | DTOs across slices; ArchUnit stops domain imports | §4, §5 |

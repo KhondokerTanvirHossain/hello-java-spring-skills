@@ -29,7 +29,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }

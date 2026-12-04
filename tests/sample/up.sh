@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for the rendered sample (build-sample.sh --up): the image, the compose stack, a real
 # token from the mock issuer, a create, its retry with the same Idempotency-Key (P44), a read
-# through the API, logs on the mounted volume.
+# through the API, JSON logs on stdout (P43).
 # Usage: bash tests/sample/up.sh <rendered sample dir>
 # The compose project, the image tag and the three host ports can be set from the environment, so
 # two checkouts can run the smoke test side by side on one Docker daemon:
@@ -70,10 +70,38 @@ step "list contains it"
 listed=$(curl -s "localhost:$APP_PORT/api/v1/meds/patient/readings?type=EXAMPLE" -H "Authorization: Bearer $token")
 echo "$listed" | grep -q "$id" || { echo "FAIL: list does not contain $id: $listed"; exit 1; }
 
-step "logs on the mounted volume, written by uid 10001"
-compose exec -T meds sh -c 'test -s /var/log/elioo/meds/app-json.log && grep -q "Request received" /var/log/elioo/meds/app-json.log' \
-  || { echo "FAIL: no request lines in /var/log/elioo/meds/app-json.log"; exit 1; }
-compose exec -T meds sh -c 'grep -q "smoke-user" /var/log/elioo/meds/app-json.log' \
-  || { echo "FAIL: no line carries the caller's userId"; exit 1; }
+step "JSON logs on stdout"
+# The image runs without the local profile, as production does: every line it logs is one JSON
+# object (GUIDE §7, P43). Other output (the JVM's, a library's own stderr) is not checked.
+compose logs --no-log-prefix meds | python3 -c '
+import json, sys
+lines = []
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw.startswith("{"):
+        continue
+    try:
+        line = json.loads(raw)
+    except ValueError:
+        continue
+    if isinstance(line, dict):
+        lines.append(line)
+fail = []
+if not any(str(line.get("message", "")).startswith("Request received") for line in lines):
+    fail.append("no JSON line whose message starts with Request received")
+if not any(line.get("userId") == "smoke-user" for line in lines):
+    fail.append("no JSON line carries the caller userId smoke-user")
+expected = {"service.name": "meds", "service.version": "local", "deployment.environment": "local"}
+for line in lines:
+    wrong = {k: line.get(k) for k, v in expected.items() if line.get(k) != v}
+    if wrong:
+        fail.append("a JSON line has %s: %s" % (wrong, str(line.get("message", ""))[:80]))
+        break
+for f in fail:
+    print("FAIL: " + f)
+if fail:
+    sys.exit(1)
+print("json lines=%d" % len(lines))
+' || { compose logs --tail 40 meds; exit 1; }
 
 echo "SMOKE OK"
