@@ -91,6 +91,10 @@ with the caller's id and roles in the evaluation context.
 - an `@Unreleased` mapping identical to a released one (same method and pattern, path-variable
   names aside: `/x/{id}` and `/x/{key}` are one route): with its flag on it would answer in the
   released one's place. Give them different mappings.
+- an `@Unreleased` mapping whose route flag a released mapping names too (same method and
+  pattern, whatever their params, headers or media types; a mapping that declares no method
+  names every method's flag): the released route turns the one flag on, and the unreleased route
+  answers. Give the unreleased route its own path or method.
 
 ```java
 @Unreleased
@@ -287,10 +291,12 @@ two database users, the first sign-in, token rotation. (accepted: P47)
   registration created off and no person has changed since, is switched on. So removing
   `@Unreleased` before anyone switched the flag on never makes the release answer 503.
 - 400 for a service that is not a valid group name, a flag not starting with `route.`, a switch
-  not starting with `<service>.`, a flag or switch name over 100 characters, a variant with a
-  comma or a leading or trailing space, or variants over 1000 characters as stored (`a, b`).
-- Two mappings that share a route flag (same method and pattern, other params or headers)
-  register it once, as unreleased: never let a released and an `@Unreleased` mapping share one.
+  not starting with `<service>.`, a flag or switch name over 100 characters, a flag, switch or
+  variant with `<`, `>`, `"`, `'`, `\`, `&`, a backtick or a control character (ff4j's console
+  writes them into its pages), a variant with a comma or a leading or trailing space, or variants
+  over 1000 characters as stored (`a, b`).
+- A released and an `@Unreleased` route never share a route flag: startup refuses it (above).
+  Released mappings that differ only in params or headers share theirs, registered once.
 
 **The kit registers**, only with `elioo.flags.enabled=true` and `FLAGS_SERVER_REGISTER_TOKEN`
 set: after the context starts, then every `elioo.flags.registration-interval` (24 h), from the
@@ -330,7 +336,9 @@ return route()
 ```
 
   Functional routes are read once at startup, which refuses a marker it cannot place: one on an
-  `.add()` of several routes at once, or one on a route without a path.
+  `.add()` of several routes at once, or one on a route without a path; and an unreleased route
+  whose flag a released functional route names too (a route with a path and no method names
+  every method's flag).
 - A switched port's method returns its `Mono` or `Flux` from the chosen bean; the variant is
   chosen when the method is called, without blocking.
 - The refresher has its own `WebClient` on a `ConnectionProvider` named `elioo-flags`: one
@@ -355,9 +363,9 @@ return route()
 - **Enforced (kit)** Default on: a route with no flag answers normally; only an existing flag switches a released route off (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** An `@Unreleased` route whose flag is not on for the caller answers exactly as a missing route: 404 `HTTP_404`, the same `OPTIONS`, 405 and `Allow`, only the stock no-route log line; it is never in `/v3/api-docs` (`FeatureGateIntegrationTest`). (accepted: P41)
 - **Enforced (kit)** A released route whose flag is off answers 503 `FEATURE_DISABLED`, "Temporarily unavailable", naming neither flag nor route, with one WARN line (flag, pattern, trace id) (`FeatureGateIntegrationTest`). (accepted: P41)
-- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean) and an `@Unreleased` mapping identical to a released one, path-variable names aside (`FeatureGateWiringTest`). (accepted: P41)
+- **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean), an `@Unreleased` mapping identical to a released one, path-variable names aside, and an `@Unreleased` mapping whose route flag a released one names, whatever its params or headers (`FeatureGateWiringTest`). (accepted: P41, P47)
 - **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
-- **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes refuses startup (`FeatureGateTest`). (accepted: P41)
+- **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes, or an unreleased route whose flag a released one names, refuses startup (`FeatureGateTest`). (accepted: P41, P47)
 - **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, replaces the snapshot on success and keeps the last good one on failure, with one WARN when failing starts and one INFO on recovery (the stack's `*FlagRefresherTest`). (accepted: P41)
 - **Enforced (kit)** ff4j rules run as ff4j defines them, with the caller's id and roles; a permission only narrows; a missing custom strategy class falls back to `enable` with one WARN; a strategy that cannot be configured is off (`FlagEngineTest`). (accepted: P41)
 - **Convention** Users are targeted with a whitelist, never a percentage (ponderation is random per request); ff4j's expression, server-filter and office-hour strategies are never subclassed. (accepted: P41)
