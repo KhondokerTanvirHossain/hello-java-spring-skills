@@ -1,7 +1,6 @@
 # Hand-run requests, one per endpoint (GUIDE §12). Local: `docker compose up -d` in the repo root
 # starts Postgres and the mock OAuth2 issuer; run the app with SPRING_PROFILES_ACTIVE=local,
-# DB_JDBC_URL=jdbc:postgresql://localhost:5433/appointment, DB_USERNAME=elioo, DB_PASSWORD=elioo
-# and LOG_DIR set to a writable folder.
+# DB_JDBC_URL=jdbc:postgresql://localhost:5433/appointment, DB_USERNAME=elioo and DB_PASSWORD=elioo.
 # Run the two token requests first; the mock signs a token for any subject and role.
 
 @host = http://localhost:8080

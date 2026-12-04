@@ -1,0 +1,18 @@
+# Local only (GUIDE §12, P43). The Collector per environment belongs to the observability skill.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+  batch: {}
+exporters:
+  # otlp_grpc: OTLP over gRPC (0.165.0 warns that the older name, otlp, is deprecated).
+  otlp_grpc/backend:
+    endpoint: lgtm:4317
+    tls: { insecure: true }
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
