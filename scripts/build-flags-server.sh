@@ -5,7 +5,7 @@
 #
 # Usage: bash scripts/build-flags-server.sh [--up | --demo <dir>]
 #   (no flag)    ./gradlew build: unit and integration tests, Checkstyle, Spotless, JaCoCo
-#   --up         builds the image and runs the compose smoke test (not yet)
+#   --up         builds, then the image, and runs the compose smoke test (tests/flags-server/up.sh)
 #   --demo DIR   runs the demo in DIR against the server (not yet)
 # Logs: build/flags-server-logs/<mode>.log.
 # Exit 0 on success ("ok   flags-server <mode> ..."); otherwise "FAIL flags-server: <reason>" and
@@ -42,7 +42,6 @@ fail() { echo "FAIL flags-server: $1"; echo "      log: $LOG"; exit 1; }
 
 [ -d "$SRC" ] || fail "no $SRC"
 case $MODE in
-  up) fail "--up not implemented" ;;
   demo) fail "--demo not implemented (demo: $DEMO)" ;;
 esac
 
@@ -85,3 +84,14 @@ skipped=${tests#* }
 [ "$total" -gt 0 ] || fail "no test ran"
 [ "$skipped" -eq 0 ] || fail "$skipped test(s) skipped"
 echo "ok   flags-server build ($total tests)"
+
+# --- image and compose smoke test (--up) -------------------------------------------------
+if [ "$MODE" = up ]; then
+  cd "$REPO" || exit 2
+  docker build -t elioo-flags-server:local "$OUT" >>"$LOG" 2>&1 || fail "docker build failed"
+  bash tests/flags-server/up.sh "$OUT" >>"$LOG" 2>&1 || {
+    tail -15 "$LOG"
+    fail "smoke test failed"
+  }
+  echo "ok   flags-server --up"
+fi

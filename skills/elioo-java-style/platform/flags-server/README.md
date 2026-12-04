@@ -1,0 +1,138 @@
+# Flags server
+
+The feature-flag server for the platform: [ff4j](https://ff4j.github.io/) 3.0.0 core with
+Spring-JDBC stores on Postgres, ff4j's own web console, and a small API its clients use. Services
+read their flags and switches from it and register the route flags and switches they declare; people
+(support and developers, with the same rights) change them in the console, and every change is
+written to an audit trail in the same transaction. It is a servlet-stack Spring Boot 4.1.3 service
+(Java 25, virtual threads, Liquibase), built from the servlet kit.
+
+## Two differences from a business service
+
+1. **Security is its own** (design §6), not the kit's JWT modes (`standard`, `strict`,
+   `trust-gateway`): its callers are people with local accounts and services with static tokens.
+2. **No slices.** It has no domain of its own. Its parts are `config/`, `console/` (ff4j's servlet
+   and our pages), `api/` (read and registration endpoints), `audit/`, `account/` and `store/` (the
+   ff4j stores and their audit decorators), next to the kit's `core/`. It does not read flags
+   itself: the kit's `core/flags` is not copied.
+
+## Paths
+
+| Path | Who | How |
+|---|---|---|
+| `GET /ff4j/store/groups/{group}` | a service | `Authorization: Bearer <read token>`; a group's flags in ff4j's `FeatureApiBean` shape; an unknown or empty group is 404 |
+| `GET /ff4j/propertyStore/properties` | a service | read token; the switches in `PropertyApiBean` shape |
+| `POST /flags/registrations` | a service | `Authorization: Bearer <register token>`; body at most 256 KB; answers 200 `{"created":n,"released":n,"unchanged":n}` |
+| `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only |
+| `/login`, `/account/password` | a person | form sign-in; change your own password |
+| `/admin/users` | a person | accounts: create, disable, enable, reset a password |
+| `/flags/stale` | a person | flags no service has registered for `FLAGS_STALE_AFTER` |
+| `/audit` | a person | the audit trail, filtered by target, actor and date |
+| `/actuator/health` | the platform | the only actuator endpoint; includes the database |
+
+Any other path under `/ff4j/**` is 404, and no write method exists there. A wrong or missing token
+answers 401 `AUTH_REQUIRED`; an anonymous browser request is redirected to `/login`.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FLAGS_DB_URL` | none (required) | JDBC URL of the `flags` database |
+| `FLAGS_DB_USER` | none (required) | the runtime user the application signs in as |
+| `FLAGS_DB_PASSWORD` | none (required) | its password |
+| `FLAGS_DB_MIGRATION_USER` | none (required) | the owner Liquibase signs in as |
+| `FLAGS_DB_MIGRATION_PASSWORD` | none (required) | its password |
+| `FLAGS_READ_TOKENS` | none (required) | one or two read tokens, comma-separated, each at least 32 characters |
+| `FLAGS_REGISTER_TOKENS` | none (required) | one or two register tokens, same rules; never a read token |
+| `FLAGS_BOOTSTRAP_ADMIN_USERNAME` | empty | the first account, created on first start only when no account exists |
+| `FLAGS_BOOTSTRAP_ADMIN_PASSWORD` | empty | its temporary password: at least 12 characters, at most 72 bytes, not the username |
+| `FLAGS_COOKIE_SECURE` | `true` | the session cookie is HTTPS-only; `false` only for a local run over plain HTTP |
+| `FLAGS_STALE_AFTER` | `30d` | how long a flag may go unregistered before `/flags/stale` lists it |
+| `FLAGS_SESSION_IDLE` | `30m` | the console session's idle timeout |
+
+The server refuses to start without both token lists or with a token shorter than 32 characters.
+Also read, all optional: `SERVER_PORT` (`8080`), `APP_LOG_LEVEL` (`INFO`), `TRACING_SAMPLING`
+(`1.0`), `ZIPKIN_URL`, `LOG_DIR` (`/var/log/elioo`).
+
+## Database users
+
+Two users, so the application can never change its own schema or its audit trail:
+
+- the **owner** (`FLAGS_DB_MIGRATION_USER`) owns the database and the `flags` schema; Liquibase runs
+  as it and creates every table;
+- the **runtime user** (`FLAGS_DB_USER`) gets, from Liquibase's own changeset, read and write on the
+  ff4j, account and registration tables and only `INSERT, SELECT` on `audit_event`.
+
+Provision them once, as a database administrator (replace the passwords):
+
+```sql
+CREATE ROLE flags_owner LOGIN PASSWORD '<owner password>';
+CREATE ROLE flags_app LOGIN PASSWORD '<runtime password>';
+CREATE DATABASE flags OWNER flags_owner;
+GRANT CONNECT ON DATABASE flags TO flags_app;
+```
+
+`docker/init-db.sql` does the runtime role for the local compose stack.
+
+## Run it locally
+
+```
+docker compose up -d                       # the database only (port 55436, FLAGS_DB_PORT)
+SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
+docker compose --profile app up -d         # the whole stack (port 58086, FLAGS_APP_PORT)
+```
+
+The `local` profile (`application-local.properties`) fills in the compose database, local tokens
+and a bootstrap admin only where the environment gives none. `bash scripts/build-flags-server.sh
+--up` in the skill repository builds the image and runs the smoke test against the compose stack.
+
+## First sign-in
+
+On first start, with no account in the database, the server creates the bootstrap admin from
+`FLAGS_BOOTSTRAP_ADMIN_USERNAME` and `FLAGS_BOOTSTRAP_ADMIN_PASSWORD`. Sign in at `/login`: the
+password is temporary, so you are sent to `/account/password` and must choose your own (at least 12
+characters, at most 72 bytes, not your account name) before anything else. Then create one named
+account per person at `/admin/users` (each gets a temporary password to change at first sign-in),
+and remove the bootstrap variables from the environment. Five failed sign-ins lock an account for
+15 minutes. An account is disabled, never deleted, and the last enabled account cannot be disabled.
+
+## Rotating a token
+
+Each list holds one or two tokens, so a rotation never stops a service:
+
+1. Add the new value to the list (`FLAGS_READ_TOKENS=<old>,<new>`) and restart the server.
+2. Move the services to the new value, one at a time.
+3. Remove the old value from the list and restart.
+
+Do the same for `FLAGS_REGISTER_TOKENS`. Tokens are never logged and never appear in the audit trail.
+
+## What not to expose
+
+The server is for the **internal network only** and is **never routed by the gateway**. `/ff4j/**`,
+`/flags/registrations` and `/ff4j-console/**` must never be public: services reach them directly,
+by name, with their token; people reach the console through the internal network or a VPN. Serve
+the console over HTTPS (keep `FLAGS_COOKIE_SECURE` at `true`); behind a TLS-terminating proxy,
+`server.forward-headers-strategy=framework` keeps the scheme and host the browser used.
+
+## The console's tabs
+
+ff4j's console is used as shipped, except its navigation fragment (`views/view-navbar.html`): the
+donation form, external images and language menu are removed, links to this server's own pages are
+added, and the one tab that cannot work here is hidden: **About** (`infos`), which links to and
+loads images from other sites, while the console may reference only this server. The monitoring
+tabs (feature usage, time series, ff4j's audit) read ff4j's in-memory event repository, which stays
+empty because ff4j's event audit is off; the audit trail is `/audit`.
+
+## The audit trail
+
+Every change to a flag, a property, a group or an account, and every sign-in event, writes one row
+to `audit_event` in the same transaction: who (a person, a registration or the system), what, the
+target, the state before and after, and the trace id. No code path updates or deletes a row, and the
+runtime user cannot. **Rows are kept until a person with database access archives them**: copy the
+old rows out as the owner, then delete them; the application never does.
+
+## One replica
+
+Run exactly one replica. Sessions live in memory, so a restart signs everyone out, and the ff4j
+stores are read straight from the database on every request (no cache), so a second replica would
+only split the sessions.

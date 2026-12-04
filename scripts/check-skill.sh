@@ -585,7 +585,56 @@ src/main/java/com/elioo/flags/api/StaticTokenFilter.java
 src/test/java/com/elioo/flags/api/StaticTokenFilterTest.java
 src/integrationTest/java/com/elioo/flags/integration/ConsoleTabsIntegrationTest.java
 src/test/java/com/elioo/flags/ClasspathTest.java
-src/test/java/com/elioo/flags/config/FlagsServerPropertiesTest.java'
+src/test/java/com/elioo/flags/config/FlagsServerPropertiesTest.java
+src/main/java/com/elioo/flags/account/AccountService.java
+src/main/java/com/elioo/flags/account/AccountStateFilter.java
+src/main/java/com/elioo/flags/account/AdminUsersController.java
+src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsoleUser.java
+src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
+src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
+src/main/java/com/elioo/flags/account/ConsoleUsers.java
+src/main/java/com/elioo/flags/account/LoginController.java
+src/main/java/com/elioo/flags/account/PasswordController.java
+src/main/java/com/elioo/flags/account/PasswordPolicy.java
+src/main/java/com/elioo/flags/account/SignInEvents.java
+src/main/java/com/elioo/flags/api/BodyLimitFilter.java
+src/main/java/com/elioo/flags/api/FeatureJson.java
+src/main/java/com/elioo/flags/api/PropertyJson.java
+src/main/java/com/elioo/flags/api/Registrar.java
+src/main/java/com/elioo/flags/api/RegistrationController.java
+src/main/java/com/elioo/flags/api/RegistrationRequest.java
+src/main/java/com/elioo/flags/api/RegistrationResult.java
+src/main/java/com/elioo/flags/audit/Actor.java
+src/main/java/com/elioo/flags/audit/ActorType.java
+src/main/java/com/elioo/flags/audit/AuditController.java
+src/main/java/com/elioo/flags/audit/AuditEvent.java
+src/main/java/com/elioo/flags/audit/AuditQuery.java
+src/main/java/com/elioo/flags/audit/AuditTrail.java
+src/main/java/com/elioo/flags/audit/TargetType.java
+src/main/java/com/elioo/flags/config/SecurityConfig.java
+src/main/java/com/elioo/flags/console/OriginCheckFilter.java
+src/main/java/com/elioo/flags/console/StaleController.java
+src/main/java/com/elioo/flags/console/StaleFlags.java
+src/main/java/com/elioo/flags/console/StaleReport.java
+src/main/java/com/elioo/flags/store/AuditedFeatureStore.java
+src/main/java/com/elioo/flags/store/AuditedPropertyStore.java
+src/main/java/com/elioo/flags/store/FeatureState.java
+src/main/java/com/elioo/flags/store/PropertyState.java
+src/main/java/com/elioo/flags/store/RegisteredFlags.java
+src/main/resources/application-local.properties
+src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/static/img/db/db-audited.png
+src/main/resources/templates/audit.html
+src/main/resources/templates/layout.html
+src/main/resources/templates/login.html
+src/main/resources/templates/password.html
+src/main/resources/templates/stale.html
+src/main/resources/templates/users.html
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md'
 
 # The server's copied core: <kit layer>|<path under core/>. ErrorCode.java is copied too, but may
 # gain the server's own codes, so it is only required, never compared.
@@ -624,6 +673,10 @@ check_platform() {
   while IFS= read -r rel; do
     [ -f "$p/$rel" ] || fail platform "missing flags-server/$rel"
   done <<< "$PLATFORM_FLAGS_SERVER_FILES"
+  [ -f tests/flags-server/up.sh ] || fail platform "tests/flags-server/up.sh missing"
+  for phrase in FLAGS_READ_TOKENS 'never routed by the gateway' 'CREATE ROLE'; do
+    grep -qF "$phrase" "$p/README.md" 2>/dev/null || fail platform "flags-server README lacks '$phrase'"
+  done
   while IFS='|' read -r layer core; do
     kit_file="$S/kit/$layer/src/main/java/{{rootPath}}/core/$core"
     copy="$p/src/main/java/com/elioo/flags/core/$core"
