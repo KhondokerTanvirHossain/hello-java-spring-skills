@@ -389,6 +389,7 @@ src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ServletFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java

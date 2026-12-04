@@ -3,6 +3,7 @@ package {{root}}.core.flags;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.springframework.context.SmartLifecycle;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.web.client.RestClient;
 
@@ -36,6 +38,12 @@ import io.micrometer.observation.ObservationRegistry;
  *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>No trace per poll: the client records no observations.</li>
+ *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
+ *       (P47, spec §5.4), {@code POST} {@link FlagRegistration#PATH} as JSON with
+ *       {@code Authorization: Bearer <register token>} in place of the read token, within the same
+ *       call deadline. A 2xx is a success; any other status, a timeout or no server fails it with
+ *       its code only, and the next refresh tries again. It runs after the fetch has replaced the
+ *       snapshot, in its own try, so it never delays or fails the fetch.</li>
  * </ul>
  */
 public final class ServletFlagRefresher implements SmartLifecycle {
@@ -51,10 +59,17 @@ public final class ServletFlagRefresher implements SmartLifecycle {
     private final Duration interval;
     private final Duration callDeadline;
     private final FlagSnapshotUpdater updater;
+    private final FlagRegistrar registrar;
     private ScheduledExecutorService scheduler;
 
+    /** A refresher that never registers ({@link FlagRegistrar#off()}). */
     public ServletFlagRefresher(RestClient.Builder restClientBuilder, FlagsProperties properties, String service,
                                 FlagSnapshotUpdater updater) {
+        this(restClientBuilder, properties, service, updater, FlagRegistrar.off());
+    }
+
+    public ServletFlagRefresher(RestClient.Builder restClientBuilder, FlagsProperties properties, String service,
+                                FlagSnapshotUpdater updater, FlagRegistrar registrar) {
         FlagsProperties.Server server = properties.server();
         this.client = restClientBuilder
                 .baseUrl(server.baseUrl())
@@ -69,6 +84,7 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         this.interval = properties.refreshInterval();
         this.callDeadline = server.connectTimeout().plus(server.responseTimeout());
         this.updater = updater;
+        this.registrar = registrar;
     }
 
     @Override
@@ -101,9 +117,9 @@ public final class ServletFlagRefresher implements SmartLifecycle {
     }
 
     /**
-     * One fetch. Never throws, not even an {@link Error}: anything thrown would end the schedule
-     * without a word, and the service would keep its last flags for good. Every failure is reported
-     * instead, and the next interval tries again.
+     * One fetch, then the registration when it is due. Never throws, not even an {@link Error}:
+     * anything thrown would end the schedule without a word, and the service would keep its last
+     * flags for good. Every failure is reported instead, and the next interval tries again.
      */
     void refreshOnce() {
         try {
@@ -114,15 +130,51 @@ public final class ServletFlagRefresher implements SmartLifecycle {
                     properties));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return;
         } catch (Throwable e) {
             updater.failed(e);
+        }
+        register();
+    }
+
+    /** Sends the registration when it is due; a failure is the registrar's to report, never the fetch's. */
+    private void register() {
+        try {
+            if (!registrar.due()) {
+                return;
+            }
+            byte[] document = registrar.registration().toJson().getBytes(StandardCharsets.UTF_8);
+            String token = registrar.token();
+            withinDeadline(() -> client.post().uri(FlagRegistration.PATH)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(document)
+                    .exchange((request, response) -> {
+                        if (!response.getStatusCode().is2xxSuccessful()) {
+                            throw FlagSnapshotUpdater.FetchFailure.status(response.getStatusCode().value());
+                        }
+                        return null;
+                    }));
+            registrar.succeeded();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable e) {
+            registrar.failed(e);
         }
     }
 
     /** The body of one call; {@code null} for the group's 404 (no feature left). */
     private String call(String path, boolean group) throws Exception {
-        FutureTask<String> call = new FutureTask<>(() -> client.get().uri(path, service)
+        return withinDeadline(() -> client.get().uri(path, service)
                 .exchange((request, response) -> body(response, group)));
+    }
+
+    /**
+     * Runs one call on its own virtual thread and waits at most the call deadline; past it the call
+     * is interrupted, which cancels the request, and fails with {@code TIMEOUT}.
+     */
+    private <T> T withinDeadline(Callable<T> work) throws Exception {
+        FutureTask<T> call = new FutureTask<>(work);
         Thread.ofVirtual().name(CALL_THREAD_NAME).start(call);
         try {
             return call.get(callDeadline.toMillis(), TimeUnit.MILLISECONDS);
