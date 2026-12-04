@@ -589,7 +589,8 @@ check_hygiene() {
 # "# shellcheck shell=bash" and is exempt from the executable, shebang and set checks.
 # No private key material, and no secret-named key in an env file.
 PLATFORM_FILES=(keycloak/compose.yml keycloak/realms/demo-realm.json keycloak/demo.env
-  keycloak/overlay-lib.sh keycloak/apply-overlay.sh keycloak/overlay.env.example)
+  keycloak/overlay-lib.sh keycloak/apply-overlay.sh keycloak/conformance.sh
+  keycloak/overlay.env.example)
 
 check_platform() {
   local before=$FAILS d=$S/platform f rel hits lint=0 scripts=()

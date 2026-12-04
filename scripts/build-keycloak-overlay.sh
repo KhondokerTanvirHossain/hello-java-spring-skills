@@ -343,3 +343,34 @@ pass strict-state
 run_overlay strict-2 0 "${STRICT_VARS[@]}" --
 expect_line strict-2 '^overlay: 0 changes$'
 pass strict-2 "overlay: 0 changes"
+
+# --- step: conformance-config ---------------------------------------------------------------
+# The configuration level, read-only, against the realm the overlay has just set up.
+CONFIG_CHECKS="discovery key-set roles-exist audience-scope audience-scope-default-gateway audience-scope-default-mobile realm-default-scopes gateway-client mobile-client token-lifespan refresh-rotation brute-force"
+run_conformance conformance-config 0 --
+for check in $CONFIG_CHECKS; do
+  expect_line conformance-config "^ok   $check\$"
+done
+expect_line conformance-config '^conformance: 12 passed, 0 failed$'
+pass conformance-config "12 checks"
+
+# --- step: conformance-strict -----------------------------------------------------------------
+# Configuration is allowed in prod.
+run_conformance conformance-strict 0 KC_REALM=demo-strict SYSTEM_AUDIENCE=strict-api \
+  GATEWAY_CLIENT_ID=strict-gateway MOBILE_CLIENT_ID=strict-mobile ENVIRONMENT=prod --
+expect_line conformance-strict '^conformance: 12 passed, 0 failed$'
+pass conformance-strict "demo-strict, prod"
+
+# --- step: conformance-detects ----------------------------------------------------------------
+# A drifted realm fails the check; the overlay repairs it; the check passes again.
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-mobile" | jq -r '.[0].id')
+admin_api GET "/admin/realms/demo/clients/$uuid" | jq '.directAccessGrantsEnabled = true' > "$LOGS/mobile-drift.json" \
+  || fail "conformance-detects: cannot read demo-mobile"
+admin_do PUT "/admin/realms/demo/clients/$uuid" "$LOGS/mobile-drift.json"
+run_conformance conformance-detects 1 --
+expect_line conformance-detects '^FAIL mobile-client: '
+run_overlay repair 0 --
+expect_line repair '^changed client demo-mobile: directAccessGrantsEnabled true -> false$'
+run_conformance conformance-repaired 0 --
+expect_line conformance-repaired '^conformance: 12 passed, 0 failed$'
+pass conformance-detects "mobile-client failed, repaired, passes"
