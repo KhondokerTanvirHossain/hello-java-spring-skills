@@ -7,7 +7,12 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
@@ -102,9 +107,18 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(holderPid()).isNull();
     }
 
-    private int poolConnections() throws SQLException {
+    /** Hikari's connections in use: a connection the lock borrowed would never come back. */
+    private int poolConnectionsInUse() throws SQLException {
         HikariPoolMXBean pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
-        return pool.getActiveConnections() + pool.getIdleConnections();
+        return pool.getActiveConnections();
+    }
+
+    /** The sessions named {@code name} in pg_stat_activity. */
+    private long sessionsNamed(String name) {
+        return jdbcClient.sql("SELECT count(*) FROM pg_stat_activity WHERE application_name = :name")
+                .param("name", name)
+                .query(Long.class)
+                .single();
     }
 
     @Test
@@ -190,11 +204,11 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
     @DisplayName("the lock's connection is its own session, named apart from the pool's, and takes nothing from the pool")
     void lockIsNotAPoolConnection() throws SQLException {
         String poolName = jdbcClient.sql("SELECT current_setting('application_name')").query(String.class).single();
-        int before = poolConnections();
+        int before = poolConnectionsInUse();
 
         assertThat(lockA.holdOrTry()).isTrue();
 
-        assertThat(poolConnections()).as("Hikari's active plus idle connections").isEqualTo(before);
+        assertThat(poolConnectionsInUse()).as("Hikari's active connections while the lock is held").isEqualTo(before);
         Integer pid = holderPid();
         assertThat(pid).isNotNull();
         assertThat(applicationNameOf(pid)).isEqualTo(NAME_A).isNotEqualTo(poolName);
@@ -203,5 +217,36 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
                 .query(Integer.class)
                 .list();
         assertThat(poolPids).isNotEmpty().doesNotContain(pid);
+    }
+
+    @Test
+    @DisplayName("overlapping calls run one at a time: one session, and no lock left behind after release")
+    void overlappingCallsLeaveOneSessionAndNoLeakedLock() throws Exception {
+        try (ExecutorService threads = Executors.newFixedThreadPool(10)) {
+            List<Future<Boolean>> answers = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                answers.add(threads.submit(lockA::holdOrTry));
+            }
+            for (Future<Boolean> answer : answers) {
+                assertThat(answer.get(30, TimeUnit.SECONDS)).isTrue();
+            }
+            assertThat(lockA.held()).isTrue();
+            assertThat(sessionsNamed(NAME_A)).as("lock sessions").isEqualTo(1);
+            assertThat(applicationNameOf(holderPid())).isEqualTo(NAME_A);
+
+            // A stop overlapping a round: whichever runs last decides, and nothing is left unreferenced.
+            List<Future<?>> overlapping = List.of(threads.submit(lockA::holdOrTry),
+                    threads.submit(lockA::release), threads.submit(lockA::holdOrTry));
+            for (Future<?> call : overlapping) {
+                call.get(30, TimeUnit.SECONDS);
+            }
+        }
+        lockA.release();
+
+        assertThat(lockA.held()).isFalse();
+        await().atMost(WAIT).untilAsserted(() -> {
+            assertThat(sessionsNamed(NAME_A)).as("lock sessions after release").isZero();
+            assertThat(holderPid()).as("lock holder after release").isNull();
+        });
     }
 }

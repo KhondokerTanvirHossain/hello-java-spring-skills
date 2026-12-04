@@ -27,12 +27,23 @@ import lombok.extern.slf4j.Slf4j;
  * ({@code pg_terminate_backend}, a restart) took its lock with it, and another instance may hold it
  * now. Such a connection is dropped and the lock tried again on a fresh one, so two instances never
  * both answer {@code true}. {@link #held()} is what the last {@link #holdOrTry()} found.
+ *
+ * <p>Every server round trip has a time limit ({@value #VALID_TIMEOUT_SECONDS} s for the check, a
+ * {@value #NETWORK_TIMEOUT_MILLIS} ms network timeout for each statement and for the release): a
+ * connection that does not answer, half-open after a network fault, is dropped like an invalid
+ * one and this instance does not lead, instead of waiting out the kernel's TCP timeout.
+ *
+ * <p>Calls run one at a time: {@link #holdOrTry()} and {@link #release()} may be called from any
+ * thread and may overlap (a stop during a round), and each waits for the one before it, so there
+ * is only ever one lock session and a release is never undone by a round already in flight.
  */
 @Slf4j
 public final class RelayLock {
 
     /** Seconds {@code isValid} waits for the server's answer. */
-    private static final int VALID_TIMEOUT_SECONDS = 1;
+    static final int VALID_TIMEOUT_SECONDS = 1;
+    /** Milliseconds a lock statement, or the release, waits for the server's answer. */
+    static final int NETWORK_TIMEOUT_MILLIS = 2000;
 
     private final DataSource unpooled;
     private final long lockId;
@@ -56,8 +67,8 @@ public final class RelayLock {
      * Keeps the lock when this instance holds it on a live connection, else tries to take it.
      *
      * @return whether this instance leads this round
-     * @throws DataAccessResourceFailureException the database could not be reached; this instance
-     *         does not lead, and its connection is dropped
+     * @throws DataAccessResourceFailureException the database could not be reached or did not
+     *         answer in time; this instance does not lead, and its connection is dropped
      */
     public synchronized boolean holdOrTry() {
         try {
@@ -66,6 +77,8 @@ public final class RelayLock {
             }
             if (connection == null) {
                 connection = unpooled.getConnection();
+                // The driver only arms a socket timeout; it runs nothing on the executor.
+                connection.setNetworkTimeout(Runnable::run, NETWORK_TIMEOUT_MILLIS);
                 select(connection, "SELECT set_config('application_name', ?, false)", applicationName);
             }
             if (!held) {

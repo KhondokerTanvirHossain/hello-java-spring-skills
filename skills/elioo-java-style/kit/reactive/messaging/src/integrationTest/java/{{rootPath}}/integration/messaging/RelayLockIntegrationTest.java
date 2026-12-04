@@ -21,7 +21,9 @@ import io.r2dbc.pool.PoolMetrics;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryMetadata;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * {@link RelayLock} on the reactive stack against real Postgres (P50, spec §5.3): one instance
@@ -92,9 +94,18 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(holderPid()).isNull();
     }
 
-    private long poolConnections() {
+    /** The pool's connections in use: a connection the lock borrowed would never come back. */
+    private long poolConnectionsInUse() {
         PoolMetrics metrics = pool.getMetrics().orElseThrow();
-        return metrics.allocatedSize();
+        return metrics.acquiredSize();
+    }
+
+    /** The sessions named {@code name} in pg_stat_activity. */
+    private long sessionsNamed(String name) {
+        return databaseClient.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE application_name = :name")
+                .bind("name", name)
+                .map(row -> row.get("n", Long.class))
+                .one().block();
     }
 
     @Test
@@ -185,11 +196,11 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
         String poolName = databaseClient.sql("SELECT current_setting('application_name') AS name")
                 .map(row -> row.get("name", String.class))
                 .one().block();
-        long before = poolConnections();
+        long before = poolConnectionsInUse();
 
         assertThat(lockA.holdOrTry().block()).isTrue();
 
-        assertThat(poolConnections()).as("pool connections").isEqualTo(before);
+        assertThat(poolConnectionsInUse()).as("pool connections in use while the lock is held").isEqualTo(before);
         Integer pid = holderPid();
         assertThat(pid).isNotNull();
         assertThat(applicationNameOf(pid)).isEqualTo(NAME_A).isNotEqualTo(poolName);
@@ -198,5 +209,30 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
                 .map(row -> row.get("pid", Integer.class))
                 .all().collectList().block();
         assertThat(poolPids).isNotEmpty().doesNotContain(pid);
+    }
+
+    @Test
+    @DisplayName("overlapping calls run one at a time: one session, and no lock left behind after release")
+    void overlappingCallsLeaveOneSessionAndNoLeakedLock() {
+        List<Boolean> answers = Flux.range(0, 10)
+                .flatMap(i -> lockA.holdOrTry().subscribeOn(Schedulers.parallel()))
+                .collectList().block();
+
+        assertThat(answers).hasSize(10).containsOnly(true);
+        assertThat(lockA.held()).isTrue();
+        assertThat(sessionsNamed(NAME_A)).as("lock sessions").isEqualTo(1);
+        assertThat(applicationNameOf(holderPid())).isEqualTo(NAME_A);
+
+        // A stop overlapping a round: whichever runs last decides, and nothing is left unreferenced.
+        Mono.when(lockA.holdOrTry().subscribeOn(Schedulers.parallel()),
+                lockA.release().subscribeOn(Schedulers.parallel()),
+                lockA.holdOrTry().subscribeOn(Schedulers.parallel())).block();
+        lockA.release().block();
+
+        assertThat(lockA.held()).isFalse();
+        await().atMost(WAIT).untilAsserted(() -> {
+            assertThat(sessionsNamed(NAME_A)).as("lock sessions after release").isZero();
+            assertThat(holderPid()).as("lock holder after release").isNull();
+        });
     }
 }
