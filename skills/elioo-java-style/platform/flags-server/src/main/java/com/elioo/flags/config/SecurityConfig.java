@@ -11,10 +11,16 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.elioo.flags.api.StaticTokenFilter;
 import com.elioo.flags.console.ConsoleServletConfig;
+import com.elioo.flags.console.OriginCheckFilter;
 import com.elioo.flags.core.security.SecurityErrorWriter;
 import com.elioo.flags.core.validation.ErrorCode;
 
@@ -28,7 +34,9 @@ import com.elioo.flags.core.validation.ErrorCode;
  * <p>Chain 3 (§6): everything that is not the flags API. Form sign-in over the local accounts with a
  * session; anonymous requests go to {@code /login}. Only {@code /actuator/health} and the sign-in
  * page are open. CSRF tokens guard our own pages; ff4j's console, whose pages carry none, is
- * exempt here and protected by an origin check instead.
+ * exempt here and protected by an origin check instead. Every page answers with frame denial,
+ * {@code nosniff} and a CSP that allows only this server (the console's also allows inline script
+ * and style).
  */
 @Configuration
 public class SecurityConfig {
@@ -38,6 +46,13 @@ public class SecurityConfig {
     private static final String READ = "FLAGS_READ";
     private static final String REGISTER = "FLAGS_REGISTER";
     private static final int NOT_FOUND = 404;
+    private static final String CSP = "Content-Security-Policy";
+    private static final String PAGE_CSP =
+            "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+    /** ff4j's pages use inline scripts and styles, so the console alone allows them. */
+    private static final String CONSOLE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            + "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; "
+            + "form-action 'self'; base-uri 'none'";
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -91,8 +106,9 @@ public class SecurityConfig {
 
     @Bean
     @Order(3)
-    public SecurityFilterChain consoleChain(HttpSecurity http) {
+    public SecurityFilterChain consoleChain(HttpSecurity http, SecurityErrorWriter errors) {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher console = paths.matcher(ConsoleServletConfig.CONSOLE_PATH + "/**");
         http.authorizeHttpRequests(requests -> requests
                         .requestMatchers(paths.matcher("/actuator/health"), paths.matcher(LOGIN)).permitAll()
                         .anyRequest().authenticated())
@@ -102,9 +118,16 @@ public class SecurityConfig {
                 .logout(logout -> logout
                         .logoutRequestMatcher(paths.matcher(HttpMethod.POST, "/logout"))
                         .logoutSuccessUrl(LOGIN + "?logout"))
-                .csrf(csrf -> csrf.ignoringRequestMatchers(paths.matcher(ConsoleServletConfig.CONSOLE_PATH + "/**")))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(console))
+                .addFilterBefore(new OriginCheckFilter(errors), CsrfFilter.class)
                 .httpBasic(basic -> basic.disable())
-                .headers(Customizer.withDefaults());
+                .headers(headers -> headers
+                        .frameOptions(frames -> frames.deny())
+                        .contentTypeOptions(Customizer.withDefaults())
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(console,
+                                new StaticHeadersWriter(CSP, CONSOLE_CSP)))
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(new NegatedRequestMatcher(console),
+                                new StaticHeadersWriter(CSP, PAGE_CSP))));
         return http.build();
     }
 }

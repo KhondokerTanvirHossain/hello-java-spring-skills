@@ -24,7 +24,10 @@ import org.testcontainers.utility.MountableFile;
  * <p>Nothing is swept between tests: the runtime user may not delete an audit row, so a test removes
  * what it wrote through {@link #ownerJdbc()}.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// The tests reach the server over plain HTTP: a Secure session cookie would never come back. Set here,
+// not in configureProperties, so that a subclass can turn it back on with its own @DynamicPropertySource.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "server.servlet.session.cookie.secure=false")
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
 public abstract class AbstractFlagsServerTest {
@@ -80,8 +83,6 @@ public abstract class AbstractFlagsServerTest {
         registry.add("elioo.flags-server.register-tokens", () -> REGISTER_TOKEN);
         registry.add("elioo.flags-server.bootstrap-admin.username", () -> ADMIN_USERNAME);
         registry.add("elioo.flags-server.bootstrap-admin.password", () -> ADMIN_PASSWORD);
-        // The tests reach the server over plain HTTP: a Secure session cookie would never come back.
-        registry.add("server.servlet.session.cookie.secure", () -> "false");
     }
 
     /** The running server, as a browser or a service reaches it. */
