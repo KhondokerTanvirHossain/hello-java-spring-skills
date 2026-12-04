@@ -96,7 +96,7 @@ guide_phrases() {
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim|IdempotencyKey|Idempotency-Key' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException|IDEMPOTENCY_KEY_REUSED|IDEMPOTENCY_IN_PROGRESS' ;;
-    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key' ;;
+    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key|CachedLookup|serve-stale-for|read model' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
@@ -260,6 +260,11 @@ check_templates() {
     grep -qF 'IdempotencyKey key' "$d/$stack/main/adapter/in/controller/{{Feature}}Controller.java" 2>/dev/null \
       || fail templates "$stack controller template takes no 'IdempotencyKey key' (GUIDE §6, accepted: P44)"
   done
+  # The outbound adapter shows how to add a cache, off by default (GUIDE §9, accepted: P45).
+  for stack in reactive servlet; do
+    grep -qF 'CachedLookups' "$d/$stack/main/adapter/out/api/{{Remote}}ClientAdapter.java" 2>/dev/null \
+      || fail templates "$stack {{Remote}}ClientAdapter.java does not show how to add a cache with CachedLookups (GUIDE §9, accepted: P45)"
+  done
   hits=$(grep -rlE 'VitalSign|vitalsign|healthrecord' "$d" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail templates "example name left in $h"; done <<< "$hits"
   while IFS= read -r j; do
@@ -302,6 +307,9 @@ src/main/java/{{rootPath}}/core/idempotency/IdempotencyKey.java
 src/main/java/{{rootPath}}/core/idempotency/RequestFingerprint.java
 src/main/java/{{rootPath}}/core/idempotency/Claim.java
 src/main/java/{{rootPath}}/core/idempotency/IdempotencyProperties.java
+src/main/java/{{rootPath}}/core/cache/CacheSettings.java
+src/main/java/{{rootPath}}/core/cache/CacheEntry.java
+src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
 src/test/java/{{rootPath}}/core/validation/PageSizeRuleTest.java
@@ -398,6 +406,11 @@ src/test/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheckTest.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java
+src/main/java/{{rootPath}}/core/cache/ReactiveCachedLookup.java
+src/main/java/{{rootPath}}/core/cache/ReactiveCachedLookups.java
+src/main/java/{{rootPath}}/core/cache/TransientErrors.java
+src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupTest.java
+src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupsTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
@@ -454,6 +467,11 @@ src/test/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheckTest.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java
+src/main/java/{{rootPath}}/core/cache/CachedLookup.java
+src/main/java/{{rootPath}}/core/cache/CachedLookups.java
+src/main/java/{{rootPath}}/core/cache/TransientErrors.java
+src/test/java/{{rootPath}}/core/cache/CachedLookupTest.java
+src/test/java/{{rootPath}}/core/cache/CachedLookupsTest.java
 docker-compose.yml'
 
 # A stack type in common/ means a file that one stack cannot compile.

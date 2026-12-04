@@ -203,6 +203,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
     implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
@@ -414,6 +415,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs on the app's DataSource
     implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them

@@ -283,6 +283,61 @@ return client.readings(patientId, since)
 Templates: `templates/<stack>/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/<stack>/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
 Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`, `kit/servlet/src/main/java/{{rootPath}}/core/base/`.
 
+### Caching and read models
+
+Data many services need (a user's profile, a catalogue entry) belongs to one service and is read by
+the others on most requests. Calling the owner every time ties each reader's latency and uptime to
+it. One rule picks what a reader does instead (accepted: P45):
+
+- **The service consumes events for that data: a read model.** It keeps its own table of only the
+  fields it uses, applied from the owner's change events (messaging, the other half of P45; its
+  own section comes with the messaging kit).
+- **It does not: a cached client.** A small in-process cache in front of the outbound call, below.
+- **It must never be stale** (a permission just revoked, a balance): neither; call every time.
+
+**Where the cache lives.** Inside the outbound adapter (`adapter/out/api/{{Remote}}ClientAdapter`),
+around its circuit-breaker call. The port and the application layer do not know a cache exists.
+The kit's `core/cache/` makes one per remote, a Caffeine cache: `CachedLookups.create("<remote>")`
+returns a `CachedLookup` on the servlet stack, `ReactiveCachedLookups.create("<remote>")` a
+`ReactiveCachedLookup` on the reactive one. The template's adapter shows, in a comment, how to add
+one; there is no cache until you do. The comment at a real cache says what it caches and why it may
+be that stale.
+
+**Three properties** per cache, `elioo.cache.<name>.*`, the name in kebab-case:
+
+| Property | Default | What it does |
+|---|---|---|
+| `max-size` | none: required | the most entries the cache holds |
+| `expire-after-write` | none: required (`5m` in the template) | how long a value is fresh |
+| `serve-stale-for` | `1h` | how long after that a value may still answer a transient failure |
+
+```properties
+elioo.cache.<remote>.max-size=10000
+elioo.cache.<remote>.expire-after-write=5m
+```
+
+A cache without `max-size` or `expire-after-write` (or with one blank) refuses the service's start:
+`Cache setting missing: elioo.cache.<name>.<property> (GUIDE §9: every cache declares its size and expiry)`.
+
+**Stale on error.** A value older than `expire-after-write` is loaded again. When that call fails
+transiently (the remote unreachable or too slow, a 5xx, its circuit open) and the old value is
+younger than `expire-after-write` plus `serve-stale-for`, the old value answers and
+`cache.stale.served` (tag `cache=<name>`) counts it. Any other failure, or a value past that
+window, goes on to the adapter's usual `DOWNSTREAM_UNAVAILABLE`.
+
+**Never cached:** errors, a 404 or any other not-found, empty results. A 404 or an empty result
+also forgets the value from before it, so a later outage never brings back what the remote said is
+gone. Metrics per cache, tagged `cache=<name>`: Micrometer's Caffeine binder (`cache.gets` by
+`result`, a hit being a fresh value; `cache.size`; `cache.evictions`) and `cache.stale.served`.
+
+**Personal data** may be cached in memory only, with a short expiry; it is never written to a
+shared store. **No service reads another service's Redis or database**: a store two services read
+is a shared schema. A Redis cache, where one is ever needed, is private to the service that owns
+it.
+
+Kit: `kit/common/src/main/java/{{rootPath}}/core/cache/` (`CacheSettings`, `CacheEntry`),
+`kit/<stack>/src/main/java/{{rootPath}}/core/cache/`.
+
 ### Reactive
 
 #### The base layer
@@ -456,6 +511,32 @@ public DeviceHubClient(WebClient.Builder webClientBuilder, DeviceHubProperties p
   not set: the four above, `spring.r2dbc.pool.max-size` and `spring.r2dbc.pool.max-acquire-time`
   (r2dbc-pool waits for a connection forever without it):
   `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.
+
+#### Cached client
+
+`ReactiveCachedLookup<K, V>.get(key, load)` returns a `Mono<V>`; an empty `Mono` from `load` is
+answered and not cached. It never blocks: Caffeine's `AsyncCache` holds completed futures, read
+with `Mono.fromFuture`. A `Flux` call is cached as one list:
+
+```java
+// Device readings per patient: the hub updates them hourly, so 5 minutes old is fine, and up to
+// an hour old while the hub is down is better than no readings.
+this.readings = cachedLookups.create("device-hub");   // ReactiveCachedLookup<String, List<DeviceReadingDto>>
+
+return readings.get(patientId, id -> client.readings(id)
+                .timeout(TIMEOUT)
+                .transformDeferred(CircuitBreakerOperator.of(deviceHubCircuitBreaker))
+                .collectList()
+                .filter(found -> !found.isEmpty()))
+        .flatMapMany(Flux::fromIterable)
+        .map(DeviceReadingDto::toDomain)
+        .doOnError(e -> log.error("Device hub call failed: patientId={}", patientId, e))
+        .onErrorMap(e -> new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e));
+```
+
+Transient, on this stack: `WebClientRequestException`, a `WebClientResponseException` with a 5xx
+status, `CallNotPermittedException` (an open circuit) or `TimeoutException` (the adapter's
+`timeout`), anywhere in the cause chain.
 
 ### Servlet
 
@@ -786,6 +867,33 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
   database pool's `spring.datasource.hikari.maximum-pool-size`, is not set:
   `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.
 
+#### Cached client
+
+`CachedLookup<K, V>.get(key, load)` returns an `Optional<V>`; an empty `Optional` from `load` is
+answered and not cached. The cache wraps the breaker call inside the adapter's `try`, so a failure
+it does not cover is mapped as before:
+
+```java
+// Device readings per patient: the hub updates them hourly, so 5 minutes old is fine, and up to
+// an hour old while the hub is down is better than no readings.
+this.readings = cachedLookups.create("device-hub");   // CachedLookup<String, List<DeviceReadingDto>>
+
+try {
+    List<DeviceReadingDto> found = readings.get(patientId, id -> Optional.of(deviceHubCircuitBreaker
+                    .executeSupplier(() -> withinTimeout(() -> client.readings(id))))
+                    .filter(dtos -> !dtos.isEmpty()))
+            .orElse(List.of());
+    return found.stream().map(DeviceReadingDto::toDomain).toList();
+} catch (RuntimeException e) {
+    log.error("Device hub call failed: patientId={}", patientId, e);
+    throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e);
+}
+```
+
+Transient, on this stack: `ResourceAccessException` (unreachable, a full pool, a silence, the
+adapter's own timeout), `HttpServerErrorException` (a 5xx), `CallNotPermittedException` (an open
+circuit) or `TimeoutException`, anywhere in the cause chain.
+
 ### Rules
 
 - **Convention** Every repository is `OwnedRepository<E>` (rows that belong to someone) or `GenericRepository<E>` (no owner), plus a fragment named exactly `{Name}Impl` extending `OwnedRepositoryCustomImpl<E>` or `BaseRepositoryCustomImpl<E>`.
@@ -818,6 +926,10 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
+- **Enforced (kit)** Every cache declares its size and expiry: `elioo.cache.<name>.max-size` and `.expire-after-write` are set, or the service refuses to start naming them (`CachedLookupsTest`). (accepted: P45)
+- **Enforced (kit)** Errors, not-found and empty results are never cached; a stale value is served only for a transient failure, within `serve-stale-for` (default 1 h), and counted (`CachedLookupTest`). (accepted: P45)
+- **Convention** A cache lives inside the outbound adapter (`adapter/out/api/<Remote>ClientAdapter`), never in the port or the application layer; a comment at it says what it caches and why it may be that stale. (accepted: P45)
+- **Convention** Data many services need: a read model where the service consumes its events, a cached client where it does not, neither where it must never be stale. No service reads another service's Redis or database; personal data is cached in memory only. (accepted: P45)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
 - **Enforced (kit)** [reactive] Every pool size is set on purpose, never left at a library default. The database pool (r2dbc-pool `spring.r2dbc.pool.max-size` and `max-acquire-time`, which is otherwise a wait forever) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`). (accepted: P36)
 - **Convention** Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.

@@ -865,14 +865,14 @@ Spec: `docs/superpowers/specs/2026-12-04-idempotency-design.md`
 
 ## P45 Caching and read models for data many services need
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-03
 Evidence: discussion 2026-12-03: user profile data is read by every service on most requests and
 changes rarely; calling the user service each time couples every service's latency and uptime to
 it; a Redis every service reads directly is a shared database with a shared schema.
 Today: the guide has no caching section; nothing stops a service from reading another's Redis.
-Change: to be designed after messaging. A guide section on caching with two patterns, chosen by
+Change: as the specs. A guide section on caching with two patterns, chosen by
 one rule: where the service consumes events, a read model (the owner publishes change events, each
 consumer keeps its own table of only the fields it uses); where it does not, a cached client (an
 in-process cache with a stated expiry and size limit in front of the outbound adapter). Small,
@@ -881,6 +881,7 @@ service that owns it; no service reads another service's Redis or database.
 Cost: a kit cached-client pattern, and a read-model pattern once messaging exists.
 Lean: accept, design after messaging.
 Guide section: 9
+Spec: `docs/superpowers/specs/2026-12-04-cached-client-design.md` (the cached client), `docs/superpowers/specs/2026-12-04-messaging-design.md` (read models)
 
 ## P46 An audit trail and activity records outside the request path
 

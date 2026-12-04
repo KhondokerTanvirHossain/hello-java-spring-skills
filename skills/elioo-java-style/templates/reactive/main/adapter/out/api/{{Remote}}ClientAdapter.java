@@ -39,6 +39,31 @@ public class {{Remote}}ClientAdapter implements {{Remote}}ClientPort {
         this.circuitBreaker = circuitBreakerRegistry.circuitBreaker("{{Remote}}");
     }
 
+    // To cache this call (GUIDE §9, Caching and read models). There is no cache until you add one:
+    // only where the data changes rarely, no event of it reaches this service, and a few minutes'
+    // staleness is acceptable.
+    //   1. Take the kit's ReactiveCachedLookups (the reactive CachedLookups) in the constructor; name
+    //      the cache after the remote, in kebab-case ("<remote>" below):
+    //          public {{Remote}}ClientAdapter({{Remote}}Client client, CircuitBreakerRegistry circuitBreakerRegistry,
+    //                  ReactiveCachedLookups cachedLookups) {
+    //              …
+    //              this.cache = cachedLookups.create("<remote>");   // ReactiveCachedLookup<Key, List<{{Remote}}{{Feature}}Dto>>
+    //          }
+    //   2. Wrap the breaker call, keyed by everything the call depends on
+    //      (record Key(String {{ownerCamel}}Id, Instant since)). An empty list is not cached:
+    //          return cache.get(new Key({{ownerCamel}}Id, since), key -> client.fetchSince(key.{{ownerCamel}}Id(), key.since())
+    //                          .timeout(TIMEOUT)
+    //                          .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
+    //                          .collectList()
+    //                          .filter(dtos -> !dtos.isEmpty()))
+    //                  .flatMapMany(Flux::fromIterable)
+    //                  .map({{Remote}}{{Feature}}Dto::toDomain)
+    //                  … (the logging and onErrorMap below, unchanged)
+    //   3. Set its size and expiry in application.properties, or the service refuses to start:
+    //          elioo.cache.<remote>.max-size=10000
+    //          elioo.cache.<remote>.expire-after-write=5m
+    //      A value older than that answers only a transient failure, for serve-stale-for (1h by default).
+    //   4. The comment at the cache says what it caches and why it may be that stale.
     @Override
     public Flux<{{Feature}}> fetchSince(String {{ownerCamel}}Id, Instant since) {
         log.debug("Fetching from {{Remote}}: {{ownerCamel}}Id={}, since={}", {{ownerCamel}}Id, since);
