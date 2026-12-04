@@ -545,7 +545,7 @@ check_skill() {
 # allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
   local before=$FAILS dirs=() hits
-  for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
+  for t in "$S/templates" "$S/kit" "$S/platform"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
   # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
   # driver message and never logs or returns the message (P17).
@@ -590,7 +590,10 @@ check_hygiene() {
 # No private key material, and no secret-named key in an env file.
 PLATFORM_FILES=(keycloak/compose.yml keycloak/realms/demo-realm.json keycloak/demo.env
   keycloak/overlay-lib.sh keycloak/apply-overlay.sh keycloak/conformance.sh
-  keycloak/overlay.env.example keycloak/README.md keycloak/GO-LIVE.md)
+  keycloak/overlay.env.example keycloak/README.md keycloak/GO-LIVE.md
+  firebase/README.md firebase/roles-tool/build.gradle firebase/roles-tool/gradlew
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesCommand.java
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesTool.java)
 
 check_platform() {
   local before=$FAILS d=$S/platform f rel hits lint=0 scripts=()
