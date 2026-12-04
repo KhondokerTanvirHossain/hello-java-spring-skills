@@ -344,6 +344,7 @@ src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
+src/main/java/{{rootPath}}/core/base/PublishedEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LogLines.java

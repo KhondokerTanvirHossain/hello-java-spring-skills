@@ -39,13 +39,14 @@ import reactor.core.publisher.Sinks;
  * the caller's criteria holds an OR; a sort names mapped properties only; an unpaged pageable
  * reads every live row. Servlet counterpart: the same names, the same expectations.
  *
- * <p>The probe table is this test's own: created before the first test, dropped after the last,
+ * <p>The probe tables are this test's own: created before the first test, dropped after the last,
  * and emptied before each test by {@link AbstractIntegrationTest}'s cleanup like any other table.
  */
 @DisplayName("Reactive base repository layer against real Postgres")
 class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     private static final String TABLE = SCHEMA + ".base_probe";
+    private static final String PUBLISHED_TABLE = SCHEMA + ".published_probe";
     private static final Instant EARLIER = Instant.parse("2026-11-20T08:00:00Z");
     private static final UUID OWNER = UUID.fromString("00000000-0000-7000-8000-00000000000a");
     private static final UUID OTHER_OWNER = UUID.fromString("00000000-0000-7000-8000-00000000000b");
@@ -72,11 +73,26 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     deleted_at  timestamptz
                 )
                 """.formatted(TABLE)).then().block();
+        client.sql("DROP TABLE IF EXISTS " + PUBLISHED_TABLE).then().block();
+        client.sql("""
+                CREATE TABLE %s (
+                    id          uuid        PRIMARY KEY,
+                    owner_id    uuid        NOT NULL,
+                    label       text        NOT NULL,
+                    version     bigint      NOT NULL DEFAULT 1,
+                    created_by  text        NOT NULL,
+                    created_at  timestamptz NOT NULL,
+                    updated_by  text        NOT NULL,
+                    updated_at  timestamptz NOT NULL,
+                    deleted_at  timestamptz
+                )
+                """.formatted(PUBLISHED_TABLE)).then().block();
     }
 
     @AfterAll
     static void dropProbeTable(@Autowired DatabaseClient client) {
         client.sql("DROP TABLE IF EXISTS " + TABLE).then().block();
+        client.sql("DROP TABLE IF EXISTS " + PUBLISHED_TABLE).then().block();
     }
 
     private UUID insert(UUID owner, String label, Instant deletedAt) {
@@ -207,6 +223,120 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             assertThat(labels(probes.selectAcrossOwnersByCriteria(either, PageRequest.of(0, 10, Sort.by("label")))))
                     .containsExactly("a");
             assertThat(probes.countAcrossOwnersByCriteria(either).block()).isEqualTo(1);
+        }
+    }
+
+    @Nested
+    @DisplayName("publish counter (P50)")
+    class PublishCounter {
+
+        private static final Instant DELETED_AT = Instant.parse("2026-11-21T08:00:00Z");
+
+        @Autowired
+        private PublishedProbeRepository published;
+
+        /** The fragment itself, for the by-id update the owned API does not expose. */
+        @Autowired
+        private PublishedProbeRepositoryImpl publishedProbes;
+
+        @Autowired
+        private TransactionalOperator transaction;
+
+        /** One stored published row, read straight from the table. */
+        record PublishedStored(String label, long version, Instant updatedAt, Instant deletedAt) {
+        }
+
+        /** A row saved as a slice saves one: the domain's create sets version 1. */
+        private UUID saved() {
+            UUID id = Ids.newId();
+            published.save(new PublishedProbeEntity(id, OWNER, "a", 1L, null, null, null, null, null)).block();
+            return id;
+        }
+
+        private PublishedStored publishedStored(UUID id) {
+            return databaseClient.sql("SELECT label, version, updated_at, deleted_at FROM %s WHERE id = :id"
+                    .formatted(PUBLISHED_TABLE))
+                    .bind("id", id)
+                    .map(row -> new PublishedStored(row.get("label", String.class), row.get("version", Long.class),
+                            row.get("updated_at", Instant.class), row.get("deleted_at", Instant.class)))
+                    .one()
+                    .block();
+        }
+
+        @Test
+        @DisplayName("an insert starts the version at 1")
+        void insertStartsAtOne() {
+            UUID id = saved();
+
+            assertThat(publishedStored(id).version()).isEqualTo(1);
+            assertThat(publishedProbes.findLiveById(id).block()).extracting(PublishedProbeEntity::getVersion).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("update and updateOwned each add 1 in the same statement, and the row read back carries it")
+        void updateIncrementsVersion() {
+            UUID id = saved();
+
+            PublishedProbeEntity first = publishedProbes.update(id, Map.of("label", "b")).block();
+            PublishedProbeEntity second = published.updateOwned(id, OWNER, Map.of("label", "c")).block();
+
+            assertThat(first.getVersion()).isEqualTo(2L);
+            assertThat(second.getVersion()).isEqualTo(3L);
+            PublishedStored stored = publishedStored(id);
+            assertThat(stored.label()).isEqualTo("c");
+            assertThat(stored.version()).isEqualTo(3);
+            assertThat(stored.updatedAt()).isEqualTo(second.getUpdatedAt());
+        }
+
+        @Test
+        @DisplayName("a soft delete is an update: it adds 1 too")
+        void softDeleteIncrementsVersion() {
+            UUID id = saved();
+
+            PublishedProbeEntity deleted = publishedProbes.update(id, Map.of("deletedAt", DELETED_AT)).block();
+
+            assertThat(deleted.getVersion()).isEqualTo(2L);
+            assertThat(deleted.getDeletedAt()).isEqualTo(DELETED_AT);
+            assertThat(publishedStored(id).version()).isEqualTo(2);
+            assertThat(publishedStored(id).deletedAt()).isEqualTo(DELETED_AT);
+        }
+
+        @Test
+        @DisplayName("version is not a field key: FIELD_INVALID naming it, and the row is unchanged")
+        void versionIsNotAFieldKey() {
+            UUID id = saved();
+            PublishedStored before = publishedStored(id);
+
+            assertFieldInvalid(publishedProbes.update(id, Map.of("label", "b", "version", 7L)), "version");
+            assertFieldInvalid(published.updateOwned(id, OWNER, Map.of("version", 7L)), "version");
+
+            assertThat(publishedStored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("two updates of one row at once get distinct versions, 2 and 3")
+        void concurrentUpdatesGetDistinctVersions() {
+            UUID id = saved();
+            Mono<Long> first = publishedProbes.update(id, Map.of("label", "b"))
+                .as(transaction::transactional)
+                .map(PublishedProbeEntity::getVersion);
+            Mono<Long> second = publishedProbes.update(id, Map.of("label", "c"))
+                .as(transaction::transactional)
+                .map(PublishedProbeEntity::getVersion);
+
+            List<Long> versions = Mono.zip(first, second).map(pair -> List.of(pair.getT1(), pair.getT2()))
+                .block(Duration.ofSeconds(20));
+
+            assertThat(versions).containsExactlyInAnyOrder(2L, 3L);
+            assertThat(publishedStored(id).version()).isEqualTo(3);
+        }
+
+        private static void assertFieldInvalid(Mono<?> call, String key) {
+            assertThatThrownBy(call::block)
+                .isInstanceOfSatisfying(AppException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID);
+                    assertThat(e.getDetails()).isEqualTo(key);
+                });
         }
     }
 

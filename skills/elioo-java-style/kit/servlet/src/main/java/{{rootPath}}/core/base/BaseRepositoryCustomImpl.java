@@ -51,12 +51,17 @@ import {{root}}.core.validation.ErrorCode;
  * the {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same
  * providers, and refuses an audit column as a key (decided: D11).
  *
+ * <p>For a {@link PublishedEntity} every {@code UPDATE} also sets {@code version = version + 1} in
+ * the same statement, and {@code version} is refused as a key: it is a publish counter, not
+ * {@code @Version} (P50).
+ *
  * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
     protected static final String ID = "id";
     private static final String SOFT_DELETE_FIELD = "deletedAt";
+    private static final String VERSION_FIELD = "version";
     private static final String SYSTEM = "system";
     /** PostgreSQL is the service's database (GUIDE §9): its identifier rules, as Spring Data JDBC applies them. */
     private static final IdentifierProcessing IDENTIFIERS = JdbcPostgresDialect.INSTANCE.getIdentifierProcessing();
@@ -69,6 +74,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     private final AuditorAware<String> auditor;
     private final RelationalPersistentEntity<?> mapping;
     private final RelationalPersistentProperty softDelete;
+    /** The publish counter of a {@link PublishedEntity}; null for any other entity. */
+    private final RelationalPersistentProperty publishCounter;
 
     protected BaseRepositoryCustomImpl(JdbcAggregateTemplate template, JdbcClient jdbcClient, Class<T> entityClass,
                                        DateTimeProvider dateTimeProvider, AuditorAware<String> auditor) {
@@ -81,6 +88,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         this.mapping = converter.getMappingContext().getRequiredPersistentEntity(entityClass);
         // Through the mapping, so a deletedAt inherited from a base class counts too.
         this.softDelete = mapping.getPersistentProperty(SOFT_DELETE_FIELD);
+        this.publishCounter = PublishedEntity.class.isAssignableFrom(entityClass)
+            ? mapping.getRequiredPersistentProperty(VERSION_FIELD)
+            : null;
     }
 
     @Override
@@ -158,6 +168,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             bind(params, name, property, value);
             assignments.add(column(property) + " = :" + name);
         });
+        if (publishCounter != null) {
+            assignments.add(column(publishCounter) + " = " + column(publishCounter) + " + 1");
+        }
         String sql = "UPDATE " + mapping.getQualifiedTableName().toSql(IDENTIFIERS)
             + " SET " + String.join(", ", assignments)
             + " WHERE " + where(match, params);
@@ -168,12 +181,16 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return template.findOne(Query.query(Criteria.where(ID).is(id)), entityClass).orElseThrow(() -> notFound(id));
     }
 
-    /** Every key must be a mapped property of the entity, never the id and never an audit column. */
+    /**
+     * Every key must be a mapped property of the entity, never the id, never an audit column and
+     * never a published entity's {@code version}.
+     */
     private Map<RelationalPersistentProperty, Object> toUpdate(Map<String, Object> fields) {
         Map<RelationalPersistentProperty, Object> values = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : fields.entrySet()) {
             RelationalPersistentProperty property = mapping.getPersistentProperty(entry.getKey());
-            if (property == null || property.isIdProperty() || isAuditColumn(property)) {
+            if (property == null || property.isIdProperty() || isAuditColumn(property)
+                || property.equals(publishCounter)) {
                 throw new AppException(ErrorCode.FIELD_INVALID, entry.getKey());
             }
             values.put(property, entry.getValue());

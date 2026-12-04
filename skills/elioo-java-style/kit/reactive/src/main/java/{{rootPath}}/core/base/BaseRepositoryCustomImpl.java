@@ -2,8 +2,11 @@ package {{root}}.core.base;
 
 import java.time.Instant;
 import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 import org.springframework.data.annotation.CreatedBy;
 import org.springframework.data.annotation.CreatedDate;
@@ -18,6 +21,8 @@ import org.springframework.data.r2dbc.dialect.PostgresDialect;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 import org.springframework.data.relational.core.mapping.RelationalPersistentProperty;
 import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.data.relational.core.query.CriteriaDefinition.Combinator;
+import org.springframework.data.relational.core.query.CriteriaDefinition.Comparator;
 import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.query.Update;
 import org.springframework.data.relational.core.sql.IdentifierProcessing;
@@ -43,12 +48,17 @@ import reactor.core.publisher.Mono;
  * entity mapping before any SQL is built. Queries go through
  * {@link R2dbcEntityTemplate} with bound values.
  *
+ * <p>For a {@link PublishedEntity} every {@code UPDATE} also sets {@code version = version + 1} in
+ * the same statement, and {@code version} is refused as a key: it is a publish counter, not
+ * {@code @Version} (P50).
+ *
  * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
     protected static final String ID = "id";
     private static final String SOFT_DELETE_FIELD = "deletedAt";
+    private static final String VERSION_FIELD = "version";
     /** PostgreSQL is the service's database (GUIDE §9): its identifier rules, as Spring Data applies them. */
     private static final IdentifierProcessing IDENTIFIERS = PostgresDialect.INSTANCE.getIdentifierProcessing();
 
@@ -58,6 +68,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     private final ReactiveAuditorAware<String> auditor;
     private final RelationalPersistentEntity<?> mapping;
     private final boolean softDeletable;
+    /** The publish counter of a {@link PublishedEntity}; null for any other entity. */
+    private final RelationalPersistentProperty publishCounter;
 
     protected BaseRepositoryCustomImpl(R2dbcEntityTemplate entityTemplate, Class<T> entityClass,
                                        DateTimeProvider dateTimeProvider, ReactiveAuditorAware<String> auditor) {
@@ -68,6 +80,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         this.mapping = entityTemplate.getConverter().getMappingContext().getRequiredPersistentEntity(entityClass);
         // Through the mapping, so a deletedAt inherited from a base class counts too.
         this.softDeletable = mapping.getPersistentProperty(SOFT_DELETE_FIELD) != null;
+        this.publishCounter = PublishedEntity.class.isAssignableFrom(entityClass)
+            ? mapping.getRequiredPersistentProperty(VERSION_FIELD)
+            : null;
     }
 
     @Override
@@ -168,21 +183,90 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             .flatMap(update -> auditor.getCurrentAuditor()
                 .defaultIfEmpty("system")
                 .map(actor -> stamped(update, actor)))
-            .flatMap(update -> entityTemplate.update(entityClass)
-                .matching(Query.query(liveOnly(match)))
-                .apply(update))
+            .flatMap(update -> publishCounter == null
+                ? entityTemplate.update(entityClass).matching(Query.query(liveOnly(match))).apply(update)
+                : updatePublished(match, update))
             .flatMap(rows -> rows == 0
                 ? Mono.<T>error(new AppException(ErrorCode.NOT_FOUND, "id=" + id))
                 // Read back without the live filter: a soft delete has just made the row not live.
                 : entityTemplate.selectOne(Query.query(Criteria.where(ID).is(id)), entityClass));
     }
 
-    /** Every key must be a mapped property of the entity, never the id and never an audit column. */
+    /**
+     * A published entity's {@code UPDATE}: Spring Data's {@link Update} binds every value, so it
+     * cannot say {@code version = version + 1}. Built on the template's {@link DatabaseClient}, which
+     * joins the reactive transaction, as the servlet stack builds its {@code UPDATE}: the table and
+     * every column from the mapping, quoted, never from a caller's text; every value bound, written
+     * as the template writes it; only a live row matched. Emits the number of rows updated.
+     */
+    private Mono<Long> updatePublished(Criteria match, Update update) {
+        List<UnaryOperator<DatabaseClient.GenericExecuteSpec>> binds = new ArrayList<>();
+        List<String> assignments = new ArrayList<>();
+        update.getAssignments().forEach((name, value) -> {
+            RelationalPersistentProperty property = mapping.getRequiredPersistentProperty(name.getReference());
+            String parameter = "set" + assignments.size();
+            binds.add(bind(parameter, property, value));
+            assignments.add(column(property) + " = :" + parameter);
+        });
+        assignments.add(column(publishCounter) + " = " + column(publishCounter) + " + 1");
+        String sql = "UPDATE " + mapping.getQualifiedTableName().toSql(IDENTIFIERS)
+            + " SET " + String.join(", ", assignments)
+            + " WHERE " + where(match, binds);
+        DatabaseClient.GenericExecuteSpec spec = entityTemplate.getDatabaseClient().sql(sql);
+        for (UnaryOperator<DatabaseClient.GenericExecuteSpec> bind : binds) {
+            spec = bind.apply(spec);
+        }
+        return spec.fetch().rowsUpdated();
+    }
+
+    /**
+     * {@code match} as SQL: each {@code property = value} resolved to its column and bound, joined
+     * with AND, then {@code deleted_at IS NULL}. Anything else is a programming error.
+     */
+    private String where(Criteria match, List<UnaryOperator<DatabaseClient.GenericExecuteSpec>> binds) {
+        List<String> clauses = new ArrayList<>();
+        for (Criteria criteria = match; criteria != null; criteria = criteria.getPrevious()) {
+            if (criteria.getComparator() == Comparator.INITIAL) {
+                continue;
+            }
+            boolean joinedByAnd = criteria.getPrevious() == null || criteria.getPrevious().isEmpty()
+                || criteria.getCombinator() == Combinator.AND;
+            if (criteria.isGroup() || criteria.getColumn() == null || criteria.getComparator() != Comparator.EQ
+                || criteria.isIgnoreCase() || !joinedByAnd) {
+                throw new IllegalArgumentException("An update matches by property = value joined with AND: " + match);
+            }
+            RelationalPersistentProperty property = mapping.getRequiredPersistentProperty(criteria.getColumn().getReference());
+            String parameter = "match" + clauses.size();
+            binds.add(bind(parameter, property, criteria.getValue()));
+            clauses.add(column(property) + " = :" + parameter);
+        }
+        if (clauses.isEmpty()) {
+            throw new IllegalArgumentException("An update matches at least the id");
+        }
+        if (softDeletable) {
+            clauses.add(column(mapping.getRequiredPersistentProperty(SOFT_DELETE_FIELD)) + " IS NULL");
+        }
+        return String.join(" AND ", clauses);
+    }
+
+    /** The value as the template writes this property (an enum as its name), bound by name; null bound with the column's type. */
+    private UnaryOperator<DatabaseClient.GenericExecuteSpec> bind(String parameter, RelationalPersistentProperty property,
+                                                                  Object value) {
+        Object written = entityTemplate.getConverter().writeValue(value, property.getTypeInformation());
+        Class<?> type = entityTemplate.getConverter().getTargetType(property.getActualType());
+        return spec -> written == null ? spec.bindNull(parameter, type) : spec.bind(parameter, written);
+    }
+
+    /**
+     * Every key must be a mapped property of the entity, never the id, never an audit column and
+     * never a published entity's {@code version}.
+     */
     private Update toUpdate(Map<String, Object> fields) {
         Update update = null;
         for (Map.Entry<String, Object> entry : fields.entrySet()) {
             RelationalPersistentProperty property = mapping.getPersistentProperty(entry.getKey());
-            if (property == null || property.isIdProperty() || isAuditColumn(property)) {
+            if (property == null || property.isIdProperty() || isAuditColumn(property)
+                || property.equals(publishCounter)) {
                 throw new AppException(ErrorCode.FIELD_INVALID, entry.getKey());
             }
             update = update == null

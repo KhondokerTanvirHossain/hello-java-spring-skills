@@ -15,11 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import javax.sql.DataSource;
 
@@ -60,7 +63,7 @@ import {{root}}.integration.AbstractIntegrationTest;
  * updates resolve every key through the mapping and stamp the audit columns, an owned row is
  * reached only with its owner (accepted: P21), and a sort names mapped properties only.
  *
- * <p>The probe table is this test's own: created before the first test, dropped after the last,
+ * <p>The probe tables are this test's own: created before the first test, dropped after the last,
  * and emptied before each test by {@link AbstractIntegrationTest}'s cleanup like any other table.
  */
 @DisplayName("Servlet base repository layer against real Postgres")
@@ -68,6 +71,7 @@ import {{root}}.integration.AbstractIntegrationTest;
 class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     private static final String TABLE = SCHEMA + ".base_probe";
+    private static final String PUBLISHED_TABLE = SCHEMA + ".published_probe";
     private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
     private static final Instant EARLIER = Instant.parse("2026-11-20T08:00:00Z");
     private static final Instant RECORDED = Instant.parse("2026-11-19T10:00:00Z");
@@ -118,11 +122,29 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     deleted_at  timestamptz
                 )
                 """.formatted(TABLE)).update();
+        jdbcClient.sql("DROP TABLE IF EXISTS " + PUBLISHED_TABLE).update();
+        jdbcClient.sql("""
+                CREATE TABLE %s (
+                    id          uuid        PRIMARY KEY,
+                    owner_id    uuid        NOT NULL,
+                    label       text        NOT NULL,
+                    recorded_at timestamptz,
+                    kind        text        NOT NULL,
+                    ref_id      uuid,
+                    version     bigint      NOT NULL DEFAULT 1,
+                    created_by  text        NOT NULL,
+                    created_at  timestamptz NOT NULL,
+                    updated_by  text        NOT NULL,
+                    updated_at  timestamptz NOT NULL,
+                    deleted_at  timestamptz
+                )
+                """.formatted(PUBLISHED_TABLE)).update();
     }
 
     @AfterAll
     static void dropProbeTable(@Autowired JdbcClient jdbcClient) {
         jdbcClient.sql("DROP TABLE IF EXISTS " + TABLE).update();
+        jdbcClient.sql("DROP TABLE IF EXISTS " + PUBLISHED_TABLE).update();
     }
 
     @BeforeEach
@@ -540,6 +562,123 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("mine", "shared");
             assertThat(repository.countOwnedByCriteria(OWNER, Criteria.empty())).isEqualTo(2);
             assertThat(repository.countOwnedByCriteria(OWNER, Criteria.where("label").is("theirs"))).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("publish counter (P50)")
+    class PublishCounter {
+
+        @Autowired
+        private PublishedProbeRepository published;
+
+        /** The fragment itself, for the by-id update the owned API does not expose. */
+        @Autowired
+        private PublishedProbeRepositoryImpl publishedProbes;
+
+        @Autowired
+        private PlatformTransactionManager transactionManager;
+
+        /** One stored published row, read straight from the table. */
+        record PublishedStored(String label, long version, String updatedBy, Instant updatedAt, Instant deletedAt) {
+        }
+
+        /** A row saved as a slice saves one: the domain's create sets version 1. */
+        private UUID saved() {
+            UUID id = Ids.newId();
+            published.save(new PublishedProbeEntity(id, OWNER, "a", RECORDED, ProbeEntity.Kind.A, null, 1L,
+                    null, null, null, null, null));
+            return id;
+        }
+
+        private PublishedStored publishedStored(UUID id) {
+            return jdbcClient.sql("SELECT label, version, updated_by, updated_at, deleted_at FROM %s WHERE id = :id"
+                    .formatted(PUBLISHED_TABLE))
+                    .param("id", id)
+                    .query((rs, row) -> new PublishedStored(rs.getString("label"), rs.getLong("version"),
+                            rs.getString("updated_by"), instant(rs.getObject("updated_at", OffsetDateTime.class)),
+                            instant(rs.getObject("deleted_at", OffsetDateTime.class))))
+                    .single();
+        }
+
+        @Test
+        @DisplayName("an insert starts the version at 1")
+        void insertStartsAtOne() {
+            UUID id = saved();
+
+            assertThat(publishedStored(id).version()).isEqualTo(1);
+            assertThat(publishedProbes.findLiveById(id)).get().extracting(PublishedProbeEntity::getVersion).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("update and updateOwned each add 1 in the same statement, and the row read back carries it")
+        void updateIncrementsVersion() {
+            UUID id = saved();
+
+            PublishedProbeEntity first = publishedProbes.update(id, Map.of("label", "b"));
+            PublishedProbeEntity second = published.updateOwned(id, OWNER, Map.of("label", "c"));
+
+            assertThat(first.getVersion()).isEqualTo(2L);
+            assertThat(second.getVersion()).isEqualTo(3L);
+            assertThat(publishedStored(id)).isEqualTo(new PublishedStored("c", 3, CALLER, NOW, null));
+        }
+
+        @Test
+        @DisplayName("a soft delete is an update: it adds 1 too")
+        void softDeleteIncrementsVersion() {
+            UUID id = saved();
+
+            PublishedProbeEntity deleted = publishedProbes.update(id, Map.of("deletedAt", NOW));
+
+            assertThat(deleted.getVersion()).isEqualTo(2L);
+            assertThat(publishedStored(id)).isEqualTo(new PublishedStored("a", 2, CALLER, NOW, NOW));
+        }
+
+        @Test
+        @DisplayName("version is not a field key: FIELD_INVALID naming it, and the row is unchanged")
+        void versionIsNotAFieldKey() {
+            UUID id = saved();
+            PublishedStored before = publishedStored(id);
+
+            assertRefused(() -> publishedProbes.update(id, Map.of("label", "b", "version", 7L)),
+                    ErrorCode.FIELD_INVALID, "version");
+            assertRefused(() -> published.updateOwned(id, OWNER, Map.of("version", 7L)),
+                    ErrorCode.FIELD_INVALID, "version");
+
+            assertThat(publishedStored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("two updates of one row at once get distinct versions, 2 and 3")
+        void concurrentUpdatesGetDistinctVersions() throws Exception {
+            UUID id = saved();
+            CyclicBarrier together = new CyclicBarrier(2);
+            ExecutorService executor = Executors.newFixedThreadPool(2);
+            try {
+                Future<Long> first = executor.submit(() -> updateInItsOwnTransaction(id, "b", together));
+                Future<Long> second = executor.submit(() -> updateInItsOwnTransaction(id, "c", together));
+
+                assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                        .containsExactlyInAnyOrder(2L, 3L);
+                assertThat(publishedStored(id).version()).isEqualTo(3);
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+
+        /** Both callers open their transaction, meet at the barrier, then update the same row. */
+        private Long updateInItsOwnTransaction(UUID id, String label, CyclicBarrier together) {
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                try {
+                    together.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                } catch (BrokenBarrierException | TimeoutException e) {
+                    throw new IllegalStateException(e);
+                }
+                return publishedProbes.update(id, Map.of("label", label)).getVersion();
+            });
         }
     }
 
