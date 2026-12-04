@@ -76,7 +76,10 @@ class AuditPageIntegrationTest extends AbstractFlagsServerTest {
         String body = page("?target=" + q(tag) + "&actor=alice&from=2026-01-01&to=2026-01-02");
 
         assertThat(body).contains(tag + "-a", tag + "-b").doesNotContain(tag + "-c").doesNotContain(tag + "-d");
-        assertThat(page("?target=" + q("-c") + "&actor=ali")).doesNotContain(tag + "-c");
+        // The actor is an exact match: a prefix of alice finds none of alice's rows, and bob's are not alice's.
+        assertThat(page("?target=" + q(tag) + "&actor=ali")).doesNotContain(tag + "-a").doesNotContain(tag + "-b");
+        assertThat(page("?target=" + q(tag) + "&actor=alice")).contains(tag + "-a", tag + "-b", tag + "-d")
+                .doesNotContain(tag + "-c");
     }
 
     @Test
