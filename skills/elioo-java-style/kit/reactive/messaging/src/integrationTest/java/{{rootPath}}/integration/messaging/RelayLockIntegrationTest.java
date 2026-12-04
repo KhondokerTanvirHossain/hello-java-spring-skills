@@ -1,6 +1,7 @@
 package {{root}}.integration.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Publisher;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import {{root}}.core.messaging.RelayLock;
 
@@ -21,6 +23,7 @@ import io.r2dbc.pool.PoolMetrics;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryMetadata;
+import io.r2dbc.spi.ValidationDepth;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -234,5 +237,38 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
             assertThat(sessionsNamed(NAME_A)).as("lock sessions after release").isZero();
             assertThat(holderPid()).as("lock holder after release").isNull();
         });
+    }
+
+    @Test
+    @DisplayName("a connect that hangs ends the call in time, not leading, and the connection that arrives late is closed")
+    void slowConnectIsBoundedAndTheLateConnectionIsClosed() {
+        AtomicReference<Connection> late = new AtomicReference<>();
+        ConnectionFactory slow = new ConnectionFactory() {
+            @Override
+            public Publisher<? extends Connection> create() {
+                return Mono.delay(Duration.ofSeconds(3))
+                        .then(Mono.<Connection>from(unpooled.create()))
+                        .doOnNext(late::set);
+            }
+
+            @Override
+            public ConnectionFactoryMetadata getMetadata() {
+                return unpooled.getMetadata();
+            }
+        };
+        lockA = new RelayLock(slow, LOCK_ID, NAME_A);
+        long start = System.nanoTime();
+
+        assertThatThrownBy(() -> lockA.holdOrTry().block()).isInstanceOf(DataAccessResourceFailureException.class);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+        assertThat(lockA.held()).isFalse();
+        // The calls queued behind it are not held up: the release runs at once.
+        lockA.release().block(Duration.ofSeconds(1));
+        await().atMost(WAIT).untilAsserted(() -> {
+            assertThat(late.get()).as("the late connection arrived").isNotNull();
+            assertThat(Mono.from(late.get().validate(ValidationDepth.LOCAL)).block()).as("still open").isFalse();
+        });
+        assertThat(holderPid()).isNull();
     }
 }
