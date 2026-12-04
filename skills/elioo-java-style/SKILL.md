@@ -115,7 +115,7 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 | Job | Read these sections | Also |
 |---|---|---|
 | 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` (only for a new project) |
-| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint | `templates/common/` + `templates/<stack>/` |
+| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint | `templates/common/` + `templates/<stack>/`; the create endpoint takes `IdempotencyKey` |
 | 3. Change existing code | §0 and only the sections the change touches | |
 | 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`), the file and line, and the fix; change nothing unless asked |
 
@@ -190,11 +190,11 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 ## Never (untagged lines hold on both stacks)
 
 - Never write the name of an employer platform into new code; new code is elioo (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
-- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
+- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a domain class, a second exception handler, or a pool or cache left at a library default.
 - Never two stacks in one repository, and never a new service's stack picked silently.
 - Never claim a build passed without running it.
 - Never a flag read in `domain` or `application`, and never a flag as authorization, a contract change or a permanent business rule (§15).
 - `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
-  router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default; never an
+  router, the JDK `HttpClient` as the HTTP engine; never an
   outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).

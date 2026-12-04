@@ -26,7 +26,7 @@ file is in one folder only.
 | `common/gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
 | `reactive/config/checkstyle/checkstyle.xml`, `servlet/config/checkstyle/checkstyle.xml`, `common/config/checkstyle/domain-checkstyle.xml` | `config/checkstyle/` (`domain-checkstyle.xml` is the `checkstyleDomain` task's) | §5, §12 |
 | `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
-| `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
+| `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the master changelog and the two kit changesets: the schema and `idempotency_key`) | §10 |
 | `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
 | `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9, §15 |
 | `common/src/main/java/{{rootPath}}/core/flags/*`, `reactive/src/main/java/{{rootPath}}/core/flags/*`, `servlet/src/main/java/{{rootPath}}/core/flags/*` | the service's `core/flags/` (part of `core/**` above): the local ff4j snapshot (`FlagEngine`) and its refresher, the OpenFeature provider, the route gate (`FeatureGateMapping`, plus `FeatureGate` on reactive or `FeatureGateInterceptor` on servlet), `@Unreleased`, `FeatureSwitches`, `FlagsProperties` (`elioo.flags.*`) | §15 |
@@ -34,7 +34,7 @@ file is in one folder only.
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
 | `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` and the stack's flag refresher test (WireMock) | §11, §15 |
-| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15), its `idempotency/` folder (the Idempotency-Key's test on a probe route and table it creates and drops, the same questions on both stacks) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
+| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15), its `idempotency/` folder (the Idempotency-Key's test on a probe route and table it creates and drops, the same questions on both stacks), its `base/` folder on both stacks (the base layer's own test, locking reads included, on a probe table it creates and drops), and the database-unavailable and page-size tests | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
@@ -82,3 +82,16 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
 - New since the team review: `core/security` (D4), `core/logging` (D17, D18), `Ids` (D10),
   `AuditingConfig` (D11), `ClockConfig` (D2), `docker-compose.yml` (D4, D13); `HooksConfig` is
   gone (D18). Since P41: `core/flags` (feature flags, §15).
+- Reactive pool rule (P36): the reactive stack sets the database pool and the outbound client pool
+  on purpose, from environment variables with stated defaults in `application.properties`, and
+  `PoolSettingsCheck` refuses to start without them, as on the servlet stack.
+- Page cap (P39): a `size` above 100 answers 400 `FIELD_INVALID` naming `size`; the servlet
+  `max-page-size` and the reactive resolver's `setMaxPageSize(100)` stay as a second net.
+- Reads across owners (P40): the base layer has `findOwnedForUpdate`, and the locking reads
+  `findByIdForUpdate` and `findOwnedForUpdate` refuse to run outside a transaction.
+- Roles come from `elioo.security.roles-claim`, a claim name or a dotted path
+  (`realm_access.roles`); each role is stripped and upper-cased with `Locale.ROOT`.
+- `core/idempotency` (P44): the `Idempotency-Key` header on a create, kept in `idempotency_key`
+  with a `lock_timeout` of `'5s'`, expired after `elioo.idempotency.ttl` (24h).
+- `core/cache` (P45): the cached outbound client; every cache sets `max-size` and
+  `expire-after-write` or the service refuses to start; errors and empty results are never cached.

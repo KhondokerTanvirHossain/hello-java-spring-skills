@@ -38,7 +38,7 @@ hello-java-spring-skills/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
 │       ├── guide/                     the guide, one file per section, §0–§15; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P41), and the fixed defects
+│       ├── decisions.md               every proposal and verdict (P1–P46), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
 ├── tests/
@@ -119,8 +119,14 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   [docs/superpowers/specs/2026-12-02-feature-flags-client-design.md](docs/superpowers/specs/2026-12-02-feature-flags-client-design.md).
 - Defects found while building it are fixed under D20 (F10–F14 in `decisions.md`): three in the
   reactive base layer and one servlet outbound-error leak among them.
-- Waiting for a decision: P36 (pool rule for reactive), P37 (`FIELD_INVALID` for a constrained
-  parameter), P38 (`DATABASE_ERROR` when no connection can be had), P39 (a page-size cap), P40
-  (a role that reads across owners).
-- `demo/` and `demo-servlet/` build green with `./gradlew build` in each.
+- P36 to P40 were accepted and built on 2026-12-04: a pool rule for the reactive stack,
+  `FIELD_INVALID` for a constrained parameter, `DATABASE_ERROR` when no connection can be had, a
+  page-size cap of 100, and reads across owners.
+- `Idempotency-Key` on a create (P44) and the cached outbound client (P45) were accepted: the
+  designs are
+  [docs/superpowers/specs/2026-12-04-idempotency-design.md](docs/superpowers/specs/2026-12-04-idempotency-design.md)
+  and
+  [docs/superpowers/specs/2026-12-04-cached-client-design.md](docs/superpowers/specs/2026-12-04-cached-client-design.md).
+- `demo/` and `demo-servlet/` build green with `./gradlew build` in each, and booking an
+  appointment is idempotent in both.
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.
