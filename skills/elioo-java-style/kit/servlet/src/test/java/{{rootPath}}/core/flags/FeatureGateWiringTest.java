@@ -151,6 +151,54 @@ class FeatureGateWiringTest {
         }
     }
 
+    /** A released route and an unreleased one that declares no method, so it names every method's flag. */
+    @RestController
+    static class MethodlessUnreleasedOfOneFlag {
+
+        @GetMapping("/api/v1/meds/patient/m")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @RequestMapping(path = "/api/v1/meds/patient/m", params = "draft")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
+    /** A released route that declares no method and an unreleased one of a method, on one path. */
+    @RestController
+    static class MethodlessReleasedOfOneFlag {
+
+        @RequestMapping("/api/v1/meds/patient/n")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @PostMapping(path = "/api/v1/meds/patient/n", headers = "X-Draft")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
+    /** A released route and an unreleased one on one path with another method: two flags. */
+    @RestController
+    static class OtherMethodOfOnePath {
+
+        @GetMapping("/api/v1/meds/patient/o")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @PostMapping("/api/v1/meds/patient/o")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
     @Test
     @DisplayName("registeredRoutes lists every controller route by method and pattern; no-method mappings and Boot's error controller are left out")
     void registeredRoutesListEveryControllerRoute() {
@@ -169,11 +217,42 @@ class FeatureGateWiringTest {
     }
 
     @Test
-    @DisplayName("a route flag both released and unreleased (mappings that differ in params) is registered once, unreleased")
-    void oneFlagReleasedAndUnreleasedIsRegisteredUnreleased() {
-        runner.withUserConfiguration(ReleasedAndUnreleasedOfOneFlag.class).run(context ->
+    @DisplayName("an unreleased mapping that differs from a released one only in params refuses startup: one flag cannot keep one hidden and the other on")
+    void unreleasedMappingSharingAReleasedFlagRefusesStartup() {
+        runner.withUserConfiguration(ReleasedAndUnreleasedOfOneFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.GET./api/v1/meds/patient/c")
+                        .hasStackTraceContaining("ReleasedAndUnreleasedOfOneFlag#released")
+                        .hasStackTraceContaining("ReleasedAndUnreleasedOfOneFlag#unreleased"));
+    }
+
+    @Test
+    @DisplayName("an unreleased mapping that declares no method names every method's flag: beside a released GET it refuses startup")
+    void methodlessUnreleasedMappingSharingAReleasedFlagRefusesStartup() {
+        runner.withUserConfiguration(MethodlessUnreleasedOfOneFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.GET./api/v1/meds/patient/m")
+                        .hasStackTraceContaining("MethodlessUnreleasedOfOneFlag#released")
+                        .hasStackTraceContaining("MethodlessUnreleasedOfOneFlag#unreleased"));
+    }
+
+    @Test
+    @DisplayName("a released mapping that declares no method names every method's flag: beside an unreleased POST it refuses startup")
+    void methodlessReleasedMappingSharingAnUnreleasedFlagRefusesStartup() {
+        runner.withUserConfiguration(MethodlessReleasedOfOneFlag.class)
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("share the route flag route.POST./api/v1/meds/patient/n")
+                        .hasStackTraceContaining("MethodlessReleasedOfOneFlag#released")
+                        .hasStackTraceContaining("MethodlessReleasedOfOneFlag#unreleased"));
+    }
+
+    @Test
+    @DisplayName("a released and an unreleased mapping of one path with different methods start: they name two flags")
+    void otherMethodOfOnePathStarts() {
+        runner.withUserConfiguration(OtherMethodOfOnePath.class).run(context ->
                 assertThat(context.getBean(FeatureGateMapping.class).registeredRoutes()).isEqualTo(List.of(
-                        new FlagRegistration.Route("route.GET./api/v1/meds/patient/c", false))));
+                        new FlagRegistration.Route("route.GET./api/v1/meds/patient/o", true),
+                        new FlagRegistration.Route("route.POST./api/v1/meds/patient/o", false))));
     }
 
     @Test

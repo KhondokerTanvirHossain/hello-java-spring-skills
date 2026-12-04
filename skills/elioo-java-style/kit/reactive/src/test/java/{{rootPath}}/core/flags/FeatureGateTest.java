@@ -87,6 +87,47 @@ class FeatureGateTest {
     }
 
     @Test
+    @DisplayName("an unreleased route whose flag a released route names too refuses startup, whatever their other predicates")
+    void unreleasedRouteSharingAReleasedFlagIsRejected() {
+        RouterFunction<ServerResponse> routes = route()
+                .GET("/t", OK)
+                .GET("/t", RequestPredicates.queryParam("draft", value -> true), OK).withAttribute(MARKER, true)
+                .build();
+
+        assertThatThrownBy(() -> FunctionalRoutes.scan(routes))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("share the route flag route.GET./t")
+                .hasMessageContaining("unreleased functional route GET /t")
+                .hasMessageContaining("released functional route GET /t");
+    }
+
+    @Test
+    @DisplayName("a route marked unreleased with a path only names every method's flag: beside a released POST it refuses startup")
+    void pathOnlyUnreleasedRouteSharingAReleasedFlagIsRejected() {
+        RouterFunction<ServerResponse> routes = route()
+                .POST("/p", OK)
+                .route(RequestPredicates.path("/p"), OK).withAttribute(MARKER, true)
+                .build();
+
+        assertThatThrownBy(() -> FunctionalRoutes.scan(routes))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("share the route flag route.POST./p");
+    }
+
+    @Test
+    @DisplayName("a released route with a path only names every method's flag: beside an unreleased GET it refuses startup")
+    void pathOnlyReleasedRouteSharingAnUnreleasedFlagIsRejected() {
+        RouterFunction<ServerResponse> routes = route()
+                .route(RequestPredicates.path("/q"), OK)
+                .GET("/q", RequestPredicates.headers(headers -> true), OK).withAttribute(MARKER, true)
+                .build();
+
+        assertThatThrownBy(() -> FunctionalRoutes.scan(routes))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("share the route flag route.GET./q");
+    }
+
+    @Test
     @DisplayName("registeredRoutes lists the functional routes: a marked route unreleased, an .add() route released, a route without a method left out")
     void registeredRoutesIncludeFunctionalRoutes() {
         RouterFunction<ServerResponse> added = route().PUT("/api/v1/meds/patient/added/{id}", OK).build();

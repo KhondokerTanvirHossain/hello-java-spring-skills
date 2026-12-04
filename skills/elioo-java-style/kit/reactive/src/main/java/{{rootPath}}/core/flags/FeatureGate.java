@@ -97,7 +97,10 @@ import reactor.core.publisher.Mono;
  *        .withAttribute(Unreleased.class.getName(), true)
  * }</pre>
  * Functional routes are read once, at startup, which refuses a marker it cannot place: one on
- * several routes at once (an {@code .add()} of a composed router) or on a route without a path.
+ * several routes at once (an {@code .add()} of a composed router) or on a route without a path. It
+ * also refuses an unreleased route whose flag a released route names too, whatever their other
+ * predicates (a route with a path and no method names every method's flag): one flag cannot keep
+ * one route hidden and the other on.
  * The flag's method is the request's; a {@code HEAD} uses the {@code GET} flag unless a
  * {@code HEAD} route exists for the pattern. The caller is the one {@code CallerContextFilter}
  * recorded on the exchange. Every decision is an in-memory lookup: no I/O, no contended lock (the
@@ -332,7 +335,8 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
          * Reads {@code routerFunction}'s routes.
          *
          * @throws IllegalStateException when an unreleased marker cannot be placed: on several
-         *     routes at once, or on a route without a path
+         *     routes at once, or on a route without a path; or when an unreleased route's flag is a
+         *     released route's too
          */
         static FunctionalRoutes scan(RouterFunction<?> routerFunction) {
             RouteScan scan = new RouteScan();
@@ -340,8 +344,48 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
             if (scan.markers > 0) {
                 MarkerCheck.check(routerFunction);
             }
+            refuseSharedFlags(scan.released, scan.unreleased);
             Set<String> shapes = scan.unreleased.stream().map(FunctionalRoutes::shapeOfKey).collect(Collectors.toSet());
             return new FunctionalRoutes(Set.copyOf(scan.all), Set.copyOf(scan.unreleased), Set.copyOf(shapes));
+        }
+
+        /**
+         * Refuses an unreleased route whose flag a released one names: the same method and pattern,
+         * or the same pattern where either takes any method. Their other predicates (query params,
+         * headers) do not count: the released route turns the flag on, and the unreleased one, more
+         * specific or simply first, would answer.
+         */
+        private static void refuseSharedFlags(Set<String> released, Set<String> unreleased) {
+            for (String hidden : unreleased) {
+                for (String on : released) {
+                    String flag = sharedFlag(hidden, on);
+                    if (flag != null) {
+                        throw new IllegalStateException("Shared route flag: the unreleased functional route " + hidden
+                                + " and the released functional route " + on + " share the route flag " + flag
+                                + " (query params and headers do not count; a route with no method names every"
+                                + " method's flag). The released route turns it on, so the unreleased route would"
+                                + " answer (P41). Give the unreleased route its own path or method.");
+                    }
+                }
+            }
+        }
+
+        /** The route flag two routes ({@code "<METHOD> <pattern>"}) both name; null when they name none in common. */
+        private static String sharedFlag(String first, String second) {
+            int firstSpace = first.indexOf(' ');
+            int secondSpace = second.indexOf(' ');
+            String pattern = first.substring(firstSpace + 1);
+            if (!pattern.equals(second.substring(secondSpace + 1))) {
+                return null;
+            }
+            String firstMethod = first.substring(0, firstSpace);
+            String secondMethod = second.substring(0, secondSpace);
+            if (!firstMethod.equals(secondMethod) && !ANY_METHOD.equals(firstMethod)
+                    && !ANY_METHOD.equals(secondMethod)) {
+                return null;
+            }
+            String method = ANY_METHOD.equals(firstMethod) ? secondMethod : firstMethod;
+            return RouteGateRule.routeFlag(ANY_METHOD.equals(method) ? "<METHOD>" : method, pattern);
         }
 
         FunctionalRoutes and(FunctionalRoutes other) {
@@ -418,6 +462,7 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
     private static final class RouteScan implements RouterFunctions.Visitor {
 
         private final Set<String> all = new HashSet<>();
+        private final Set<String> released = new HashSet<>();
         private final Set<String> unreleased = new HashSet<>();
         private final Deque<Scope> scopes = new ArrayDeque<>();
         private int markers;
@@ -458,9 +503,12 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
                     methods.add(ANY_METHOD);
                 }
                 for (String method : methods) {
-                    all.add(FunctionalRoutes.key(method, pattern));
+                    String key = FunctionalRoutes.key(method, pattern);
+                    all.add(key);
                     if (isUnreleased) {
-                        unreleased.add(FunctionalRoutes.key(method, pattern));
+                        unreleased.add(key);
+                    } else {
+                        released.add(key);
                     }
                 }
             }
