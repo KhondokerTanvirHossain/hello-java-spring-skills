@@ -279,7 +279,7 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" -name '*.sql')
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" -name '*.sql')
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -489,6 +489,38 @@ src/test/java/{{rootPath}}/core/cache/CachedLookupTest.java
 src/test/java/{{rootPath}}/core/cache/CachedLookupsTest.java
 docker-compose.yml'
 
+# The messaging layer (GUIDE §16, accepted: P50), relative to kit/common/messaging,
+# kit/reactive/messaging and kit/servlet/messaging: copied only by a service that publishes or
+# consumes, to the same paths without messaging/.
+KIT_COMMON_MESSAGING_FILES='gradle/messaging.gradle
+src/main/resources/messaging.properties
+src/main/resources/db/changelog/create-outbox-event-table.sql
+src/main/java/{{rootPath}}/core/messaging/ChangeType.java
+src/main/java/{{rootPath}}/core/messaging/TopicName.java
+src/main/java/{{rootPath}}/core/messaging/EventEnvelope.java
+src/main/java/{{rootPath}}/core/messaging/InvalidEventException.java
+src/main/java/{{rootPath}}/core/messaging/CloudEventHeaders.java
+src/main/java/{{rootPath}}/core/messaging/OutboxEvent.java
+src/main/java/{{rootPath}}/core/messaging/OutboxEventFactory.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRow.java
+src/main/java/{{rootPath}}/core/messaging/Backlog.java
+src/main/java/{{rootPath}}/core/messaging/RoundResult.java
+src/main/java/{{rootPath}}/core/messaging/MessagingProperties.java
+src/main/java/{{rootPath}}/core/messaging/TransientFailures.java
+src/main/java/{{rootPath}}/core/messaging/ViewSql.java
+src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
+src/test/java/{{rootPath}}/core/messaging/TopicNameTest.java
+src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java
+src/test/java/{{rootPath}}/core/messaging/OutboxEventFactoryTest.java
+src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
+src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
+src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java'
+
+# Empty until the stack's messaging pieces exist (the relay, the writer, the listener container).
+KIT_REACTIVE_MESSAGING_FILES=''
+
+KIT_SERVLET_MESSAGING_FILES=''
+
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
 
@@ -505,6 +537,15 @@ check_kit() {
   while IFS= read -r rel; do
     [ -f "$sv/$rel" ] || fail kit "missing servlet/$rel"
   done <<< "$KIT_SERVLET_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/messaging/$rel" ] || fail kit "missing common/messaging/$rel"
+  done <<< "$KIT_COMMON_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$r/messaging/$rel" ] || fail kit "missing reactive/messaging/$rel"
+  done <<< "$KIT_REACTIVE_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "missing servlet/messaging/$rel"
+  done <<< "$KIT_SERVLET_MESSAGING_FILES"
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \

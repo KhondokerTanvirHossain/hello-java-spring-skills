@@ -37,6 +37,7 @@ file is in one folder only.
 | `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` and the stack's flag refresher test (WireMock) | §11, §15 |
 | `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15), its `idempotency/` folder (the Idempotency-Key's test on a probe route and table it creates and drops, the same questions on both stacks), its `base/` folder on both stacks (the base layer's own test, locking reads included, on a probe table it creates and drops), its `telemetry/` folder on both stacks (the export and propagation tests: OTLP to a stand-in Collector, and `traceparent` and `userId` baggage to a stand-in downstream), and the database-unavailable and page-size tests | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
+| `common/messaging/**`, `reactive/messaging/**`, `servlet/messaging/**` | copied only by a service that publishes or consumes, to the same paths without `messaging/` (`gradle/messaging.gradle`, `core/messaging/`, `messaging.properties`, the `outbox_event` changeset), plus three appends: `apply from: rootProject.file('gradle/messaging.gradle')` to the service's `build.gradle`, `spring.config.import=classpath:messaging.properties` to its `application.properties`, and an include of `db/changelog/create-outbox-event-table.sql` at the end of the master changelog. A service without messaging carries none of it | §16 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
 second service needs it, the package moves into `shared/` as it is.
@@ -97,3 +98,6 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   with a `lock_timeout` of `'5s'`, expired after `elioo.idempotency.ttl` (24h).
 - `core/cache` (P45): the cached outbound client; every cache sets `max-size` and
   `expire-after-write` or the service refuses to start; errors and empty results are never cached.
+- Since P50: `core/messaging` (event messaging on Kafka, §16), opt-in under `messaging/`: the event
+  envelope and headers, the `outbox_event` changeset, `elioo.messaging.*` (off by default:
+  `MESSAGING_ENABLED`) and the Kafka producer and consumer settings.
