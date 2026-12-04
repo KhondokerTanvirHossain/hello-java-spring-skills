@@ -3,7 +3,6 @@ package {{root}}.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import java.util.UUID;
 
 import jakarta.validation.constraints.Min;
 
@@ -146,11 +145,11 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope; its query stays out of the logs, its message is kept")
     void filterErrorIsEnvelopedAndKeepsItsMessage(CapturedOutput output) {
-        String traceId = "t-filter-boom-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         webTestClient.get().uri("/api/v1/test/kit-a/filter-boom?mobile=01799999999")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
-                    headers.set(HeaderNames.TRACE_ID, traceId);
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                 })
                 .exchange()
                 .expectStatus().isEqualTo(500)
@@ -184,11 +183,11 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a 5xx AppException raised in a filter is logged at ERROR, a 4xx one at WARN")
     void filterServerErrorIsLoggedAtError(CapturedOutput output) {
-        String traceId = "t-filter-db-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         webTestClient.get().uri("/api/v1/test/kit-a/filter-db-down")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
-                    headers.set(HeaderNames.TRACE_ID, traceId);
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                 })
                 .exchange()
                 .expectStatus().isEqualTo(500)

@@ -256,7 +256,7 @@ grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
 Authorization: Bearer {{token.response.body.access_token}}
-Trace-Id: local-{{$uuid}}
+client-request-id: local-{{$uuid}}
 
 { "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }
 ```

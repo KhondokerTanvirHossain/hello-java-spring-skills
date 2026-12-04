@@ -3,7 +3,6 @@ package {{root}}.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import java.util.UUID;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -268,10 +267,10 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope; its query stays out of the logs, its message is kept")
     void filterErrorIsEnvelopedAndKeepsItsMessage(CapturedOutput output) {
-        String traceId = "t-filter-boom-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         JsonNode error = envelope(restTestClient.get().uri(BASE + "/filter-boom?mobile=01799999999")
                 .header("Authorization", bearer())
-                .header(HeaderNames.TRACE_ID, traceId), 500);
+                .header(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true)), 500);
 
         assertThat(error.path("code").asString()).isEqualTo("INTERNAL_ERROR");
         List<String> lines = logLines(output);
@@ -297,10 +296,10 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a 5xx AppException raised in a filter is logged at ERROR with the request's trace id, without a stack trace")
     void filterServerErrorIsLoggedAtError(CapturedOutput output) {
-        String traceId = "t-filter-db-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         JsonNode error = envelope(restTestClient.get().uri(BASE + "/filter-db-down")
                 .header("Authorization", bearer())
-                .header(HeaderNames.TRACE_ID, traceId), 500);
+                .header(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true)), 500);
 
         assertThat(error.path("code").asString()).isEqualTo("DATABASE_ERROR");
         // Filtered by this request's trace id: the captured output spans the class's earlier tests.

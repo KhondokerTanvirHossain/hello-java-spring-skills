@@ -87,7 +87,7 @@ DEBUG; at INFO each request is two to four lines.
 
 ```
 201 recorded
-  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[authorization, content-type, trace-id] contentType=application/json
+  INFO  IWebFilter                   Request received: POST /api/v2/health-record/patient/vitals headers=[authorization, content-type, traceparent] contentType=application/json
 · DEBUG VitalSignController          POST /patient/vitals
 · DEBUG VitalSignService             Recording vital sign
 · DEBUG VitalSignPersistenceAdapter  Vital sign persisted: id=3f9c…
@@ -149,11 +149,19 @@ Kit: `kit/common/src/main/java/{{rootPath}}/core/util/PiiMasker.java`.
 
 `core/filters/IWebFilter` does three things per request:
 
-1. Takes the client's `trace-id` header only if it is letters, digits and dashes, 64 at most
-   (`TraceIds.acceptOrNew`); anything else (a newline that forges a log line) is replaced by a
-   new id. Returns it in the response header.
-2. Puts `Trace-Id`, `Method` and `Uri` on every log line of the request (how depends on the
-   stack: `### Reactive` and `### Servlet` below).
+1. Takes `Trace-Id` from `traceparent`: it is the request's W3C trace id, the caller's when its
+   `traceparent` is continued (the gateway's, or another service's), else a new trace's, and the
+   same value as `traceId`. With no current span (tracing absent, as in slice tests) it is a new
+   random 32-hex id (`TraceIds.w3cOrNew`). Returns it in the `Trace-Id` response header. A
+   client's own id, `client-request-id` or, when that is absent, a bare `trace-id` (a client with
+   no gateway in front), is kept only if it is letters, digits and dashes, 64 at most
+   (`TraceIds.clientRequestId`), and is logged as `client-request-id`, never used as the trace id.
+   Anything else (a newline that forges a log line) is dropped, not replaced. No `trace-id` header
+   is added to the request or sent downstream; only W3C propagation is read and sent
+   (`management.tracing.propagation.type=W3C`), so a B3 header from outside opens no trace
+   (accepted: P42).
+2. Puts `Trace-Id`, `client-request-id`, `Method` and `Uri` on every log line of the request
+   (how depends on the stack: `### Reactive` and `### Servlet` below).
 3. Logs **one** request line at INFO with method, path, header names and content type, and
    **one** response line with status and duration. Header names only, never values.
 
@@ -170,14 +178,17 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 
 | MDC key | Set by |
 |---|---|
-| `traceId`, `spanId` | Micrometer Tracing (OpenTelemetry bridge); the W3C `traceparent` header is read automatically |
-| `Trace-Id`, `Method`, `Uri` | `IWebFilter` |
+| `traceId`, `spanId` | Micrometer Tracing on the OpenTelemetry bridge; the W3C `traceparent` header is read and continued automatically |
+| `Trace-Id` | `IWebFilter`: the same W3C trace id as `traceId`, also returned as the `Trace-Id` response header (accepted: P42) |
+| `client-request-id` | `IWebFilter`: the client's own id (`client-request-id`, or a bare `trace-id`), when it is safe; absent otherwise (accepted: P42) |
+| `Method`, `Uri` | `IWebFilter` |
 | `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
 
 ### Reactive
 
-`IWebFilter` is a `WebFilter`, first in the chain. It writes `Trace-Id`, `Method` and `Uri` into
-the Reactor context, and `CallerContextFilter` writes `userId` there.
+`IWebFilter` is a `WebFilter`, first in the chain. It reads the trace id from the request's
+observation (WebFlux starts it before any filter), writes `Trace-Id`, `client-request-id`,
+`Method` and `Uri` into the Reactor context, and `CallerContextFilter` writes `userId` there.
 
 `spring.reactor.context-propagation=auto` makes Reactor restore these around every signal on
 whichever thread runs it, and put the previous values back afterwards, so nothing leaks to the
@@ -198,6 +209,7 @@ put at the start, remove in `finally`, exactly the keys you put.
 
 ```java
 MDC.put(MDCKeys.REQUEST_TRACE_ID, traceId);
+clientRequestId.ifPresent(id -> MDC.put(MDCKeys.CLIENT_REQUEST_ID, id));
 MDC.put(MDCKeys.METHOD, request.getMethod());
 MDC.put(MDCKeys.URI, path);
 try {
@@ -210,6 +222,7 @@ try {
         logResponse(response, startedAtNanos);
     }
     MDC.remove(MDCKeys.REQUEST_TRACE_ID);
+    MDC.remove(MDCKeys.CLIENT_REQUEST_ID);
     MDC.remove(MDCKeys.METHOD);
     MDC.remove(MDCKeys.URI);
 }
@@ -245,7 +258,7 @@ There is no `LOG_DIR`, no file appender and no log volume, so P18's cap has noth
   `LogstashEncoder`. A newline or a quote in a message is escaped inside the JSON string, so one
   event is always one line and a message cannot forge another.
 - `Text`, on the root logger under the `local` profile only: the coloured pattern with app name,
-  `spanId`, `traceId`, `Method`, `Uri`, `Trace-Id` and `userId`, for a developer running the jar
+  `spanId`, `traceId`, `Method`, `Uri`, `client-request-id` and `userId`, for a developer running the jar
   in a terminal. The compose image runs without `local` and logs JSON, as production does.
 
 Every JSON line carries:
@@ -253,7 +266,7 @@ Every JSON line carries:
 | Field | From |
 |---|---|
 | `@timestamp`, `level`, `logger_name`, `thread_name`, `message`, `stack_trace` | the encoder |
-| `traceId`, `spanId`, `Trace-Id`, `userId`, `Method`, `Uri` | the MDC (the table above); a key absent from the MDC is absent from the line |
+| `traceId`, `spanId`, `Trace-Id`, `client-request-id`, `userId`, `Method`, `Uri` | the MDC (the table above); a key absent from the MDC is absent from the line |
 | `service.name` | `spring.application.name` |
 | `service.version` | `SERVICE_VERSION`, default `unknown` |
 | `deployment.environment` | `DEPLOYMENT_ENVIRONMENT`, default `unknown` |
@@ -298,7 +311,8 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Enforced (kit)** [reactive] `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
 - **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
-- **Enforced (kit)** A client's trace id is kept only if it is letters, digits and dashes, 64 at most (`TraceIds`). (decided: D18)
+- **Enforced (kit)** A client's id (`client-request-id`, or `trace-id` without a gateway) is logged only if it is letters, digits and dashes, 64 at most, and is never the trace id. (accepted: P42)
+- **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest). (accepted: P42)
 - **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.

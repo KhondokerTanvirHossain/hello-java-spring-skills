@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.ff4j.core.Feature;
@@ -47,6 +46,7 @@ import {{root}}.core.flags.FlagEngine;
 import {{root}}.core.flags.Unreleased;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.LogLines;
+import {{root}}.integration.TestTraceparents;
 import {{root}}.integration.security.TestJwts;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -229,7 +229,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                         headers.setBearerAuth(token);
                     }
                     if (traceId != null) {
-                        headers.set(HeaderNames.TRACE_ID, traceId);
+                        headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                     }
                 })
                 .exchange()
@@ -494,10 +494,9 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a switched-off route logs one WARN (flag, pattern, trace id, no request value); an unreleased one logs what a missing route logs")
     void disabledLogsOneWarnUnreleasedLogsLikeMissing(CapturedOutput output) {
-        String run = UUID.randomUUID().toString().substring(0, 8);
-        String unreleasedTrace = "t-gate-404-" + run;
-        String missingTrace = "t-gate-missing-" + run;
-        String disabledTrace = "t-gate-503-" + run;
+        String unreleasedTrace = TestTraceparents.newTraceId();
+        String missingTrace = TestTraceparents.newTraceId();
+        String disabledTrace = TestTraceparents.newTraceId();
         flags(new Feature(flagOf(RELEASED), false));
 
         assertThat(send(HttpMethod.GET, BASE + "/items/01712345678?mobile=01799999999", patient("u1"), unreleasedTrace)

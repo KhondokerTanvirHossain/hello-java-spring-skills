@@ -3,7 +3,6 @@ package {{root}}.integration.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +18,7 @@ import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.security.TokenRevocationCheck;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.LogLines;
+import {{root}}.integration.TestTraceparents;
 
 import tools.jackson.databind.JsonNode;
 
@@ -64,11 +64,11 @@ class StrictModeIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("the revocation check failing is 503 in the envelope, and the request's query never reaches a log")
     void revocationCheckDownIs503(CapturedOutput output) {
-        String traceId = "t-revocation-down-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         restTestClient.get().uri(WhoAmIRoute.PATH + "?mobile=01788888888")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-check-down", "KIT-A"));
-                    headers.set(HeaderNames.TRACE_ID, traceId);
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                 })
                 .exchange()
                 .expectStatus().isEqualTo(503)

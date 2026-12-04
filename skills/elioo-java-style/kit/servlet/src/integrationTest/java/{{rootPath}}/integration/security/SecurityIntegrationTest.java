@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
 import java.util.List;
-import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,6 +17,7 @@ import org.springframework.http.MediaType;
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.LogLines;
+import {{root}}.integration.TestTraceparents;
 
 import tools.jackson.databind.JsonNode;
 
@@ -147,9 +147,9 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
      * the chain denies: 401 instead of the reactive stack's 400.
      */
     private void firewallRejects(CapturedOutput output, URI uri, String marker) {
-        String traceId = "t-firewall-" + marker + "-" + UUID.randomUUID().toString().substring(0, 8);
+        String traceId = TestTraceparents.newTraceId();
         restTestClient.get().uri(uri)
-                .header(HeaderNames.TRACE_ID, traceId)
+                .header(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true))
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
