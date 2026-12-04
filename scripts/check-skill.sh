@@ -508,6 +508,7 @@ src/main/java/{{rootPath}}/core/messaging/RoundResult.java
 src/main/java/{{rootPath}}/core/messaging/MessagingProperties.java
 src/main/java/{{rootPath}}/core/messaging/TransientFailures.java
 src/main/java/{{rootPath}}/core/messaging/ViewSql.java
+src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
 src/test/java/{{rootPath}}/core/messaging/TopicNameTest.java
 src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java
@@ -516,10 +517,16 @@ src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
 src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java'
 
-# Empty until the stack's messaging pieces exist (the relay, the writer, the listener container).
-KIT_REACTIVE_MESSAGING_FILES=''
+# The stack's messaging pieces: the writer and its configuration, the Kafka test base.
+KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java'
 
-KIT_SERVLET_MESSAGING_FILES=''
+KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
