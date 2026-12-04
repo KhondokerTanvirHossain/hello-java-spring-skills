@@ -20,6 +20,9 @@
 - The caller is a `Caller` parameter (`@Parameter(hidden = true) Caller caller`): the verified
   token's subject and roles, resolved by the kit (see "Security" below). It is passed to the
   use case. Identity never comes from a path, a body or a header the client sets.
+- A create endpoint also takes `@Parameter(hidden = true) IdempotencyKey key` and passes
+  `key.withCommand(request)` to the use case: a retry then answers the first record instead of
+  making a second ("Idempotent endpoints" below).
 - `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
   strings).
 - The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
@@ -47,16 +50,19 @@ public class VitalSignController {
     @Operation(
         summary = "Record a vital sign",
         description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
-            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID."
+            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID.",
+        parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
+            description = "A UUID per user action; resend the same one on a retry")
     )
     @PostMapping
     public Mono<ResponseEntity<ApiResponse<VitalSignResponseDto>>> recordOwn(
             @Parameter(hidden = true) Caller caller,
+            @Parameter(hidden = true) IdempotencyKey key,
             @Valid @RequestBody RecordVitalSignRequestDto request) {
 
         log.debug("POST /patient/vitals");
 
-        return useCase.recordOwn(caller, request)
+        return useCase.recordOwn(caller, request, key.withCommand(request))
             .map(created -> ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.created(created, "Vital sign recorded successfully")))
@@ -182,6 +188,48 @@ Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `Securi
 `JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
 audience and wrong issuer are 401), `StrictModeStartupTest`.
 
+### Idempotent endpoints
+
+A phone that loses the network after the server saved a booking retries, and without protection
+the patient has two bookings. Only the service knows whether the first write committed, so the
+protection lives in the service, in the same transaction as the write (accepted: P44; design:
+`docs/superpowers/specs/2026-12-04-idempotency-design.md`).
+
+- **Marking.** A controller method marks its endpoint idempotent by taking `IdempotencyKey key`
+  (`@Parameter(hidden = true)`, like `Caller`) and passing `key.withCommand(request)` to the use
+  case: the kit adds the request's fingerprint (the method, the route pattern, the resolved path
+  variables and the body's canonical JSON, hashed). Marked means required. The kit's resolver
+  reads the `Idempotency-Key` header: missing is 400 `FIELD_REQUIRED`
+  (`Missing header: Idempotency-Key`); present but not 1–255 characters of `[A-Za-z0-9_-]` (an
+  empty value included) is 400 `FIELD_INVALID` (`Invalid header: Idempotency-Key`). The gateway
+  checks the same form. `@Operation(parameters = @Parameter(in = ParameterIn.HEADER, …))`
+  documents the header, as in the sample above. A functional handler takes the
+  key from `IdempotencyKeyArgumentResolver.from(request)`, zipped with the caller and the body.
+- **The header contract, for clients.** A UUID per user action (one tap on "Book"), made before
+  the first attempt; the same UUID, with the same body, on every retry of that action; retries
+  within minutes (a key is kept 24 hours, `elioo.idempotency.ttl`, then forgotten). A retry
+  answers what the first attempt answered: the same status and the same id, with the record as it
+  is now. The same key with another body, or under another path variable, is 422
+  `IDEMPOTENCY_KEY_REUSED`. A retry while the first attempt still runs waits for it up to 5 s,
+  then is 409 `IDEMPOTENCY_IN_PROGRESS`: retry later. Keys belong to the caller: two users never
+  share one. A first attempt that failed is not remembered, so its retry runs again.
+- **Which endpoints may be marked.** Only one whose result is one resource identified by an id: a
+  create, or an action that returns the resource it changed. Every create (`POST`) endpoint is
+  marked unless its slice states why not (the templates mark theirs). An endpoint that returns a
+  list, a batch or no body stays unmarked, its reason stated in the controller's Javadoc. `PUT`,
+  `DELETE` and reads are idempotent by nature and stay unmarked.
+- **Public routes cannot be marked.** A `public` route has no caller, so a key would be shared by
+  everyone and a replay would read a resource nobody owns: a `public` route whose method takes
+  `IdempotencyKey` refuses the service's start, naming it (`IdempotencyRouteCheck`).
+- What the use case does with the key (claim first, complete last, the replay) is §9,
+  "Idempotency: the claim inside the transaction"; the codes are in §8's catalogue.
+
+Kit, on both stacks: `core/idempotency/` (`IdempotencyKey`, `IdempotencyKeyArgumentResolver`,
+`IdempotencyWebConfig`, `RequestFingerprint`, `IdempotencyRouteCheck`); tests `IdempotencyKeyTest`,
+`RequestFingerprintTest`, `IdempotencyKeyArgumentResolverTest`, `IdempotencyRouteCheckTest`,
+`IdempotencyIntegrationTest`. A controller test that reaches a marked route imports
+`IdempotencyWebConfig` and sends the header.
+
 ### In a functional repo
 
 When the repo already routes functionally, a slice gets a router and a handler instead of a
@@ -285,6 +333,7 @@ before the controller, and `spring.data.web.pageable.max-page-size=100` stays as
 @PostMapping
 public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
         @Parameter(hidden = true) Caller caller,
+        @Parameter(hidden = true) IdempotencyKey key,
         @Valid @RequestBody RecordVitalSignRequestDto request) {
 
     log.debug("POST /patient/vitals");
@@ -292,7 +341,8 @@ public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
     try {
         ResponseEntity<ApiResponse<VitalSignResponseDto>> response = ResponseEntity
             .status(HttpStatus.CREATED)
-            .body(ApiResponse.created(useCase.recordOwn(caller, request), "Vital sign recorded successfully"));
+            .body(ApiResponse.created(useCase.recordOwn(caller, request, key.withCommand(request)),
+                "Vital sign recorded successfully"));
         log.debug("POST /patient/vitals done: status={}", response.getStatusCode());
         return response;
     } catch (RuntimeException e) {
@@ -346,6 +396,8 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** A create endpoint takes `IdempotencyKey` unless its slice states why not; only an endpoint whose result is one resource identified by an id may (a list, a batch or no body is unmarked with its reason). (accepted: P44)
+- **Enforced (kit)** A marked endpoint without `Idempotency-Key` is 400 `FIELD_REQUIRED`; a key that is not 1–255 characters of `[A-Za-z0-9_-]` is 400 `FIELD_INVALID`; a `public` route that takes `IdempotencyKey` refuses the start (`IdempotencyIntegrationTest`, `IdempotencyRouteCheckTest`). (accepted: P44)
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)

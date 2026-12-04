@@ -26,6 +26,8 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import {{root}}.core.adapter.in.web.GlobalExceptionHandler;
 import {{root}}.core.config.ClockConfig;
 import {{root}}.core.config.LoggingConfig;
+import {{root}}.core.idempotency.IdempotencyKey;
+import {{root}}.core.idempotency.IdempotencyWebConfig;
 import {{root}}.core.security.Caller;
 import {{root}}.core.security.CallerWebConfig;
 import {{root}}.core.security.SecurityConfig;
@@ -46,13 +48,14 @@ import reactor.core.publisher.Mono;
 @WebFluxTest(controllers = {{Feature}}Controller.class,
         properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class, LoggingConfig.class})
+        ClockConfig.class, LoggingConfig.class, IdempotencyWebConfig.class})
 @DisplayName("{{Feature}}Controller")
 class {{Feature}}ControllerTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
     private static final Caller CALLER = new Caller("user-a", Set.of("{{ROLE}}"));
     private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
+    private static final String KEY = "0b7c6f1e-8d2a-4c11-9f3e-5a6b7c8d9e0f";
 
     @Autowired
     private WebTestClient webTestClient;
@@ -79,9 +82,11 @@ class {{Feature}}ControllerTest {
         @Test
         @DisplayName("wraps the created record in a 201 envelope, for the token's subject")
         void returnsCreatedEnvelope() {
-            when(useCase.create(eq(CALLER), any(Create{{Feature}}RequestDto.class))).thenReturn(Mono.just(response()));
+            when(useCase.create(eq(CALLER), any(Create{{Feature}}RequestDto.class), any(IdempotencyKey.class)))
+                    .thenReturn(Mono.just(response()));
 
             asCaller().post().uri(URI)
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("""
                             { "type": "EXAMPLE", "value": 120 }
@@ -97,6 +102,7 @@ class {{Feature}}ControllerTest {
         @DisplayName("a body that breaks its shape is 400 FIELD_INVALID and never reaches the use case")
         void invalidBodyIs400() {
             asCaller().post().uri(URI)
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("""
                             { "type": "EXAMPLE", "value": -1 }
@@ -106,15 +112,16 @@ class {{Feature}}ControllerTest {
                     .expectBody()
                     .jsonPath("$.error.code").isEqualTo("FIELD_INVALID");
 
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
 
         @Test
         @DisplayName("the use case's AppException keeps its code")
         void propagatesError() {
-            when(useCase.create(eq(CALLER), any())).thenReturn(Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND)));
+            when(useCase.create(eq(CALLER), any(), any())).thenReturn(Mono.error(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND)));
 
             asCaller().post().uri(URI)
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("""
                             { "type": "EXAMPLE", "value": 120 }
@@ -126,6 +133,22 @@ class {{Feature}}ControllerTest {
         }
 
         @Test
+        @DisplayName("without an Idempotency-Key it is 400 FIELD_REQUIRED and the use case is never called (accepted: P44)")
+        void missingKeyIs400() {
+            asCaller().post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            { "type": "EXAMPLE", "value": 120 }
+                            """)
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("FIELD_REQUIRED");
+
+            verify(useCase, never()).create(any(), any(), any());
+        }
+
+        @Test
         @DisplayName("without a token it is 401 and the use case is never called")
         void noTokenIs401() {
             webTestClient.post().uri(URI)
@@ -134,7 +157,7 @@ class {{Feature}}ControllerTest {
                     .exchange()
                     .expectStatus().isUnauthorized();
 
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
 
         @Test
@@ -148,7 +171,7 @@ class {{Feature}}ControllerTest {
                     .exchange()
                     .expectStatus().isForbidden();
 
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
     }
 

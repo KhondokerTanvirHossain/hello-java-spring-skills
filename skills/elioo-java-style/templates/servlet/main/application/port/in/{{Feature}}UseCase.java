@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import {{root}}.core.idempotency.IdempotencyKey;
 import {{root}}.core.security.Caller;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
 import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}ResponseDto;
@@ -18,7 +19,11 @@ import {{root}}.{{feature}}.domain.{{Feature}}Type;
  */
 public interface {{Feature}}UseCase {
 
-    {{Feature}}ResponseDto create(Caller caller, Create{{Feature}}RequestDto request);
+    /**
+     * Idempotent (GUIDE §9, accepted: P44): a retry with the same {@code key} and request answers the
+     * record the first one created, re-read as it is now, and writes nothing.
+     */
+    {{Feature}}ResponseDto create(Caller caller, Create{{Feature}}RequestDto request, IdempotencyKey key);
 
     /**
      * One page of the caller's records of one type. A sort property the record does not map is

@@ -202,6 +202,60 @@ private AppException refused(VitalSign vitalSign, DataIntegrityViolationExceptio
 The driver's exception is dropped, not wrapped: PostgreSQL's message carries the row's values
 (`Key (mobile)=(01700000001)`). `ErrorCodes.constraintName` reads only the name.
 
+### Idempotency: the claim inside the transaction
+
+A marked endpoint's use case (§6) makes the key part of its own transaction, so either the write
+and the key both commit or neither does (accepted: P44):
+
+1. **Claim first.** `IdempotencyPort.claim(key)` is the first call inside the `@Transactional`
+   method, before the owner lookup and before any write. The kit inserts the key into
+   `idempotency_key` in that transaction with `INSERT … ON CONFLICT DO NOTHING`, which never
+   raises a unique violation, so the transaction stays usable and the constraint mapping above
+   never sees the claim. The answer is a `Claim`:
+   - `Claimed`: the key was free; the use case does its work.
+   - `Replay`: the same request already committed; the use case replays it (3.).
+   - The same key with another request (another fingerprint) is 422 `IDEMPOTENCY_KEY_REUSED`.
+2. **Complete last.** After the write, `complete(key, resultType, resultId, statusCode)` records
+   what the request produced (the template: `complete(key, RESULT_TYPE, saved.id(), 201)`, its
+   `RESULT_TYPE` the slice's name), and it commits with the write and with the outbox and audit
+   rows.
+3. **The replay.** On `Replay`, the use case reads the resource by its stored id through the same
+   owner-scoped read every other read uses (`findLiveByIdAnd{{Owner}}Id`), maps it and answers it
+   with the stored status. It writes nothing: no outbox event, no audit record, no `updated_at`.
+   The record is answered as it is now: its body may have changed since, its id has not. A record
+   deleted since answers 404, like any read of it. The service logs INFO
+   `… create replayed: id=…`.
+4. **The before-commit check.** Claim and complete are one unit: a transaction that claimed a key
+   and did not complete it fails before commit with an `IllegalStateException` (500
+   `INTERNAL_ERROR`, a bug) and rolls back. A marked use case completes or throws; a refusal is an
+   `AppException`, which rolls the claim back with everything else, so only committed results are
+   remembered and the retry of a refused request runs again. The kit also refuses a claim outside
+   an actual transaction, a `complete` for a key this transaction did not claim, and a second
+   claim of one key in one transaction.
+5. **The 5 s wait.** A key another transaction still holds (the first attempt, still running) is
+   waited for: if that one commits, this one replays; if it rolls back, this one owns the claim.
+   The claim alone runs with `lock_timeout` `'5s'` (reset right after it, so later locks keep
+   their own timeout); past it, Postgres's `55P03` is 409 `IDEMPOTENCY_IN_PROGRESS`, never
+   `DATABASE_ERROR`. The wait holds one pooled connection for up to 5 s: the pool rule below sizes
+   pools with that in mind.
+6. **Expiry.** A key is kept for `elioo.idempotency.ttl` (`24h` by default). A kit job deletes
+   older keys every `elioo.idempotency.cleanup-interval`, in batches of 1 000 chosen with
+   `FOR UPDATE SKIP LOCKED`, so replicas running it at once never wait on each other.
+
+**The `idempotency_key` exception.** The table is the kit's: its changeset ships with the kit, in
+the service's schema, and only the kit's `core/idempotency/` touches it
+(`ArchitectureTest.idempotency_store_is_the_kits`). It is a stated exception to the table rules
+(§10): a composite primary key `(scope, idem_key)` instead of a UUIDv7 id, no audit columns and no
+`deleted_at`; rows are deleted on expiry.
+
+The templates pin the order (`claimsBeforeAnyWriteAndCompletesLast`), the replay
+(`replayReadsTheStoredIdAndWritesNothing`, `replayOfDeletedResourceIs404`), the refusal that is
+never remembered (`refusedCreateIsNeverCompleted`, `retryAfterRefusalRunsAgain`), the 422 and the
+scope per user. The kit's `IdempotencyIntegrationTest`, on each stack, proves the rest: the same
+body under another path variable, a concurrent retry that waits then replays, a retry after the
+first rolls back, the 409 after 5 s, a rollback that frees the key, and a claim without
+`complete` that fails its transaction.
+
 ### N+1
 
 Never call a repository once per row of a list: not inside a `flatMap` over the rows (reactive),
@@ -352,6 +406,30 @@ public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignReques
   is part of a larger chain and cannot be a method.
 - An outside side effect (an HTTP call, a message) is not undone by a rollback: use
   `Mono.usingWhen` compensation (§8).
+
+#### Idempotency
+
+The claim, the write and `complete` are one chain in the one reactive transaction:
+
+```java
+@Override
+@Transactional
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    return idempotencyPort.claim(key)                                                  // first
+            .flatMap(claim -> resolvePatient(caller).flatMap(patient -> claim instanceof Claim.Replay replay
+                    ? persistencePort.findLiveByIdAndPatientId(replay.resultId(), patient.id())   // writes nothing
+                            .switchIfEmpty(Mono.error(() -> new AppException(ErrorCode.VITAL_SIGN_NOT_FOUND)))
+                            .map(responseMapper::toDto)
+                    : persistencePort.create(VitalSign.create(patient.id(), …))
+                            .map(responseMapper::toDto)
+                            .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201)   // last
+                                    .thenReturn(saved))));
+}
+```
+
+- A client that disconnects mid-create cancels the chain, which rolls the transaction back and
+  frees the key; the retry runs once (`IdempotencyIntegrationTest.cancelledFirstRequestReleasesTheKey`).
+- The 5 s wait is a lock wait in the database, never a blocked thread.
 
 #### Outbound HTTP adapters
 
@@ -606,6 +684,30 @@ public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto r
 - An outside side effect (an HTTP call, a message) is not undone by a rollback: undo it with a
   compensating call (§8).
 
+#### Idempotency
+
+The claim runs on the transaction's own connection, so it commits or rolls back with the write:
+
+```java
+@Override
+@Transactional
+public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    Claim claim = idempotencyPort.claim(key);                                          // first
+    PatientRefDto patient = resolvePatient(caller);
+    if (claim instanceof Claim.Replay replay) {                                        // writes nothing
+        return persistencePort.findLiveByIdAndPatientId(replay.resultId(), patient.id())
+                .map(responseMapper::toDto)
+                .orElseThrow(() -> new AppException(ErrorCode.VITAL_SIGN_NOT_FOUND));
+    }
+    VitalSignResponseDto saved = responseMapper.toDto(persistencePort.create(VitalSign.create(patient.id(), …)));
+    idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201);                       // last
+    return saved;
+}
+```
+
+- A retry waiting on the key holds its request's virtual thread and one pooled connection for up
+  to 5 s, then answers 409 `IDEMPOTENCY_IN_PROGRESS`.
+
 #### Outbound HTTP adapters
 
 Every adapter builds its `RestClient` from the kit's `RestClient.Builder`
@@ -710,6 +812,9 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
+- **Convention** In a marked use case `IdempotencyPort.claim(key)` is the first call inside its `@Transactional` method and `complete(…)` the last; a replay re-reads the resource through the owner-scoped read and writes nothing. (accepted: P44)
+- **Enforced (kit)** A transaction that claimed a key and did not complete it fails before commit and rolls back; only committed results are remembered (`IdempotencyIntegrationTest`). (accepted: P44)
+- **Enforced** Only the kit touches `idempotency_key` (`ArchitectureTest.idempotency_store_is_the_kits`; violation fixture `idempotency_store_is_the_kits`); the table is a stated exception to the table rules: no UUIDv7 id, no audit columns, no `deleted_at`. (accepted: P44)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)

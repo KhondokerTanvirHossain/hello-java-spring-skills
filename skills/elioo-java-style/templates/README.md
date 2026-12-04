@@ -47,7 +47,10 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   `Caller` and the security chain, `AppException`, `ErrorCodes`, `BaseDomain`, `OwnedEntity`,
   `OwnedRepository`, `OwnedRepositoryCustomImpl` (its fragment takes the owner property and the
   auditing beans; accepted: P21),
-  `Ids`, `ClockConfig`, `AuditingConfig`.
+  `Ids`, `ClockConfig`, `AuditingConfig`, and from `core/idempotency/` `IdempotencyKey` (with its
+  resolver, registered by `IdempotencyWebConfig`, which the controller test imports) and
+  `IdempotencyPort`, with the kit's `idempotency_key` changeset in the master changelog (GUIDE §6,
+  §9, accepted: P44).
 - Three codes added to `ErrorCode`: `{{OWNER}}_NOT_FOUND(404, "{{Owner}} not found")`,
   `{{FEATURE}}_NOT_FOUND(404, "{{Feature}} not found")` and
   `{{FEATURE}}_VALUE_INVALID(400, "FILL: the rule in words")`.
@@ -104,7 +107,7 @@ Per stack, what the same file holds:
 
 | | `reactive/` | `servlet/` |
 |---|---|---|
-| Use case, port, service | `Mono`/`Flux` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>` |
+| Use case, port, service | `Mono`/`Flux`; `create(caller, request, key)` is idempotent, one chain from `claim` to `complete` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>`; `create(caller, request, key)` is idempotent, `claim` first and `complete` last |
 | The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property, or a `size` above 100, is 400 `FIELD_INVALID` |
 | Repository | `{{Feature}}R2dbcRepository`, a hand-written `@Query` for the list | `{{Feature}}JdbcRepository`; the list through `selectOwnedByCriteria` with the `Pageable` |
 | Persistence adapter | maps every error | maps every error but an `AppException`, which passes through; a constraint is the cause of Spring Data JDBC's `DbActionExecutionException` |

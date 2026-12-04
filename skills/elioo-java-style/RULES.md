@@ -91,6 +91,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** A create endpoint takes `IdempotencyKey` unless its slice states why not; only an endpoint whose result is one resource identified by an id may (a list, a batch or no body is unmarked with its reason). (accepted: P44)
+- **Enforced (kit)** A marked endpoint without `Idempotency-Key` is 400 `FIELD_REQUIRED`; a key that is not 1–255 characters of `[A-Za-z0-9_-]` is 400 `FIELD_INVALID`; a `public` route that takes `IdempotencyKey` refuses the start (`IdempotencyIntegrationTest`, `IdempotencyRouteCheckTest`). (accepted: P44)
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
@@ -131,6 +133,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
 - **Enforced (kit)** A constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `FIELD_INVALID` naming the parameter as the client sent it, never its value (`ErrorResponseIntegrationTest`). (accepted: P37)
+- **Enforced (kit)** The same key with another request is 422 `IDEMPOTENCY_KEY_REUSED`; a key whose first request still runs after 5 s is 409 `IDEMPOTENCY_IN_PROGRESS` (`IdempotencyIntegrationTest`). (accepted: P44)
 - **Enforced (kit)** A failure to get a database connection or to start a transaction answers 500 `DATABASE_ERROR`, logged once at ERROR with the exception, whichever layer met it first (`GlobalExceptionHandlerTest`, `DatabaseUnavailableIntegrationTest`). (accepted: P38)
 - **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 - **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
@@ -162,6 +165,9 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
+- **Convention** In a marked use case `IdempotencyPort.claim(key)` is the first call inside its `@Transactional` method and `complete(…)` the last; a replay re-reads the resource through the owner-scoped read and writes nothing. (accepted: P44)
+- **Enforced (kit)** A transaction that claimed a key and did not complete it fails before commit and rolls back; only committed results are remembered (`IdempotencyIntegrationTest`). (accepted: P44)
+- **Enforced** Only the kit touches `idempotency_key` (`ArchitectureTest.idempotency_store_is_the_kits`; violation fixture `idempotency_store_is_the_kits`); the table is a stated exception to the table rules: no UUIDv7 id, no audit columns, no `deleted_at`. (accepted: P44)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)

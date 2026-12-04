@@ -5,6 +5,9 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import {{root}}.core.idempotency.Claim;
+import {{root}}.core.idempotency.IdempotencyKey;
+import {{root}}.core.idempotency.IdempotencyPort;
 import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.util.exception.ErrorCodes;
@@ -32,6 +35,12 @@ import reactor.core.publisher.Mono;
  * another slice is reached only through its use case, never its domain (decided: D16). Every
  * read is scoped to the caller's {{owner}}: another owner's record is "not found", never 403.
  *
+ * <p>{@code create} is idempotent (GUIDE §9, accepted: P44): one chain in one reactive transaction,
+ * {@link IdempotencyPort#claim} first and {@link IdempotencyPort#complete} last. A replay re-reads
+ * the first record through the owner-scoped read and writes nothing; a refusal, or a client that
+ * disconnects and cancels the chain, rolls the claim back with everything else, so the retry runs
+ * again.
+ *
  * <p>Logs follow GUIDE §7: DEBUG entry, WARN where a request is rejected, INFO outcome, DEBUG
  * pass-through with {@code ErrorCodes.of(e)}. No field of the record is logged, enums included:
  * only ids and error codes (accepted: P32).
@@ -41,29 +50,37 @@ import reactor.core.publisher.Mono;
 @Slf4j
 public class {{Feature}}Service implements {{Feature}}UseCase {
 
+    /** What {@code complete} records the key's result as. */
+    private static final String RESULT_TYPE = "{{feature}}";
+
     private final {{Owner}}UseCase {{ownerCamel}}UseCase;
     private final {{Feature}}PersistencePort {{featureCamel}}PersistencePort;
     private final {{Feature}}ResponseMapper responseMapper;
+    private final IdempotencyPort idempotencyPort;
 
     @Override
     @Transactional
-    public Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request) {
+    public Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request, IdempotencyKey key) {
         log.debug("Creating {{featureCamel}}");
-        return resolve{{Owner}}(caller)
-                .flatMap({{ownerCamel}} -> {
+        return idempotencyPort.claim(key)
+                .flatMap(claim -> resolve{{Owner}}(caller).flatMap({{ownerCamel}} -> {
+                    if (claim instanceof Claim.Replay replay) {
+                        return replay(replay, {{ownerCamel}});
+                    }
                     {{Feature}} candidate;
                     try {
                         candidate = {{Feature}}.create({{ownerCamel}}.id(), request.type(), request.value());
                     } catch (AppException e) {
                         log.warn("{{Feature}} rejected: {{ownerCamel}}Id={}, code={}",
                                 {{ownerCamel}}.id(), e.getErrorCode());
-                        return Mono.<{{Feature}}>error(e);
+                        return Mono.<{{Feature}}ResponseDto>error(e);
                     }
-                    return {{featureCamel}}PersistencePort.create(candidate);
-                })
-                .map(responseMapper::toDto)
-                .doOnSuccess(saved -> log.info("{{Feature}} created: id={}, {{ownerCamel}}Id={}",
-                        saved.id(), saved.{{ownerCamel}}Id()))
+                    return {{featureCamel}}PersistencePort.create(candidate)
+                            .map(responseMapper::toDto)
+                            .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201).thenReturn(saved))
+                            .doOnSuccess(saved -> log.info("{{Feature}} created: id={}, {{ownerCamel}}Id={}",
+                                    saved.id(), saved.{{ownerCamel}}Id()));
+                }))
                 .doOnError(e -> log.debug("Creating {{featureCamel}} failed: error={}", ErrorCodes.of(e)));
     }
 
@@ -88,6 +105,17 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                         })))
                 .map(responseMapper::toDto)
                 .doOnError(e -> log.debug("Reading {{featureCamel}} failed: id={}, error={}", id, ErrorCodes.of(e)));
+    }
+
+    /** The first request's record as it is now, read as any read of it is; nothing is written. */
+    private Mono<{{Feature}}ResponseDto> replay(Claim.Replay replay, {{Owner}}RefDto {{ownerCamel}}) {
+        return {{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(replay.resultId(), {{ownerCamel}}.id())
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("{{Feature}} replay found no record: id={}, {{ownerCamel}}Id={}", replay.resultId(), {{ownerCamel}}.id());
+                    return Mono.error(new AppException(ErrorCode.{{FEATURE}}_NOT_FOUND));
+                }))
+                .map(responseMapper::toDto)
+                .doOnSuccess(found -> log.info("{{Feature}} create replayed: id={}", found.id()));
     }
 
     private Mono<{{Owner}}RefDto> resolve{{Owner}}(Caller caller) {

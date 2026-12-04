@@ -35,6 +35,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import {{root}}.core.adapter.in.web.GlobalExceptionHandler;
 import {{root}}.core.config.ClockConfig;
 import {{root}}.core.config.LoggingConfig;
+import {{root}}.core.idempotency.IdempotencyKey;
+import {{root}}.core.idempotency.IdempotencyWebConfig;
 import {{root}}.core.security.Caller;
 import {{root}}.core.security.CallerWebConfig;
 import {{root}}.core.security.SecurityConfig;
@@ -58,13 +60,14 @@ import {{root}}.{{feature}}.domain.{{Feature}}Type;
 @WebMvcTest(controllers = {{Feature}}Controller.class,
         properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class, LoggingConfig.class})
+        ClockConfig.class, LoggingConfig.class, IdempotencyWebConfig.class})
 @DisplayName("{{Feature}}Controller")
 class {{Feature}}ControllerTest {
 
     private static final String URI = "/api/v1/{{service}}/{{role}}/{{resource}}";
     private static final Caller CALLER = new Caller("user-a", Set.of("{{ROLE}}"));
     private static final UUID RECORD_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
+    private static final String KEY = "0b7c6f1e-8d2a-4c11-9f3e-5a6b7c8d9e0f";
     private static final String VALID_BODY = """
             { "type": "EXAMPLE", "value": 120 }
             """;
@@ -94,9 +97,11 @@ class {{Feature}}ControllerTest {
         @Test
         @DisplayName("wraps the created record in a 201 envelope, for the token's subject")
         void returnsCreatedEnvelope() {
-            when(useCase.create(eq(CALLER), any(Create{{Feature}}RequestDto.class))).thenReturn(response());
+            when(useCase.create(eq(CALLER), any(Create{{Feature}}RequestDto.class), any(IdempotencyKey.class)))
+                    .thenReturn(response());
 
             MvcTestResult result = mvc.post().uri(URI).with(asCaller())
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(VALID_BODY)
                     .exchange();
@@ -111,6 +116,7 @@ class {{Feature}}ControllerTest {
         @DisplayName("a body that breaks its shape is 400 FIELD_INVALID and never reaches the use case")
         void invalidBodyIs400() {
             MvcTestResult result = mvc.post().uri(URI).with(asCaller())
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""
                             { "type": "EXAMPLE", "value": -1 }
@@ -119,21 +125,35 @@ class {{Feature}}ControllerTest {
 
             assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
             assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
 
         @Test
         @DisplayName("the use case's AppException keeps its code")
         void propagatesError() {
-            when(useCase.create(eq(CALLER), any())).thenThrow(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND));
+            when(useCase.create(eq(CALLER), any(), any())).thenThrow(new AppException(ErrorCode.{{OWNER}}_NOT_FOUND));
 
             MvcTestResult result = mvc.post().uri(URI).with(asCaller())
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(VALID_BODY)
                     .exchange();
 
             assertThat(result).hasStatus(HttpStatus.NOT_FOUND);
             assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("{{OWNER}}_NOT_FOUND");
+        }
+
+        @Test
+        @DisplayName("without an Idempotency-Key it is 400 FIELD_REQUIRED and the use case is never called (accepted: P44)")
+        void missingKeyIs400() {
+            MvcTestResult result = mvc.post().uri(URI).with(asCaller())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(VALID_BODY)
+                    .exchange();
+
+            assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+            assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_REQUIRED");
+            verify(useCase, never()).create(any(), any(), any());
         }
 
         @Test
@@ -145,7 +165,7 @@ class {{Feature}}ControllerTest {
                     .exchange();
 
             assertThat(result).hasStatus(HttpStatus.UNAUTHORIZED);
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
 
         @Test
@@ -159,7 +179,7 @@ class {{Feature}}ControllerTest {
                     .exchange();
 
             assertThat(result).hasStatus(HttpStatus.FORBIDDEN);
-            verify(useCase, never()).create(any(), any());
+            verify(useCase, never()).create(any(), any(), any());
         }
     }
 

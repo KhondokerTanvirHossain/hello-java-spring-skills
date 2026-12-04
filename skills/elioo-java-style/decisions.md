@@ -845,14 +845,14 @@ Guide section: 2, 7, 12
 
 ## P44 Idempotency-Key for endpoints a client may send twice
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-03
 Evidence: gateway discussion 2026-12-03: a mobile client that loses the network after the server
 saved a booking or payment retries and creates a duplicate; the gateway cannot prevent it, because
 only the service knows whether the write committed.
 Today: no kit support; a retried POST creates a second record.
-Change: to be designed after the gateway. Endpoints marked idempotent take an `Idempotency-Key`
+Change: as the spec. Endpoints marked idempotent take an `Idempotency-Key`
 header; the service stores the key, a hash of the request and the response in the same
 transaction as the business write; a retry with the same key and body returns the stored
 response; the same key with a different body answers 422; keys expire (for example after 24
@@ -861,6 +861,7 @@ retries a non-idempotent method.
 Cost: one table and a kit filter or aspect per service that uses it.
 Lean: accept, design later.
 Guide section: 6, 9
+Spec: `docs/superpowers/specs/2026-12-04-idempotency-design.md`
 
 ## P45 Caching and read models for data many services need
 

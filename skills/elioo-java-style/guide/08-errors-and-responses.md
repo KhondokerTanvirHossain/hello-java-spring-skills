@@ -45,6 +45,8 @@ public enum ErrorCode {
     PATIENT_NOT_FOUND(404, "Patient not found"),
     VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
     AUTH_FORBIDDEN(403, "Access denied"),
+    IDEMPOTENCY_IN_PROGRESS(409, "A request with this Idempotency-Key is still running; retry later"),
+    IDEMPOTENCY_KEY_REUSED(422, "This Idempotency-Key was used for a different request"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
     FEATURE_DISABLED(503, "Temporarily unavailable"),
     DATABASE_ERROR(500, "Database operation failed"),
@@ -63,6 +65,12 @@ own enum (§3).
 `FEATURE_DISABLED` is the kit's: the route gate answers it for a released route whose flag is
 off (§15). A route that is not released yet answers the no-route `HTTP_404` instead, never a code
 of its own.
+
+`IDEMPOTENCY_IN_PROGRESS` and `IDEMPOTENCY_KEY_REUSED` are the kit's too, answered for a marked
+endpoint (§6, §9; accepted: P44): the first when a retry waited 5 s for the same key's first
+request and it still runs (the client retries later), the second when the key arrives with
+another request. Neither is a `DATABASE_ERROR` or a `CONFLICT`: the claim's lock timeout
+(`55P03`) is mapped to the first where the kit claims, before any other handler sees it.
 
 ### Handle
 
@@ -276,6 +284,7 @@ its stack trace shows both.
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
 - **Enforced (kit)** A constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `FIELD_INVALID` naming the parameter as the client sent it, never its value (`ErrorResponseIntegrationTest`). (accepted: P37)
+- **Enforced (kit)** The same key with another request is 422 `IDEMPOTENCY_KEY_REUSED`; a key whose first request still runs after 5 s is 409 `IDEMPOTENCY_IN_PROGRESS` (`IdempotencyIntegrationTest`). (accepted: P44)
 - **Enforced (kit)** A failure to get a database connection or to start a transaction answers 500 `DATABASE_ERROR`, logged once at ERROR with the exception, whichever layer met it first (`GlobalExceptionHandlerTest`, `DatabaseUnavailableIntegrationTest`). (accepted: P38)
 - **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 - **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
