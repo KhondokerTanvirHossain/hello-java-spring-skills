@@ -137,7 +137,9 @@ class RegistrationIntegrationTest extends AbstractFlagsServerTest {
             {body(SERVICE, List.of(routeOf(good, true), routeOf(tooLong, true)), List.of()),
                 "routes[1].flag: longer than 100 characters"},
             {body(SERVICE, List.of(routeOf(good, true)), List.of(switchOf(goodSwitch, wide, "a".repeat(250)))),
-                "switches[0].variants: longer than 1000 characters joined"}}) {
+                "switches[0].variants: longer than 1000 characters as stored"},
+            {body(SERVICE, List.of(routeOf(good, true)), List.of(switchOf(goodSwitch, List.of("plain", "refund "), "plain"))),
+                "switches[0].variants[1]: must not start or end with a space"}}) {
             HttpResponse<String> answer = register(call[0]);
 
             assertThat(answer.statusCode()).as(call[1]).isEqualTo(400);
@@ -150,6 +152,59 @@ class RegistrationIntegrationTest extends AbstractFlagsServerTest {
         assertThat(json.readTree(unreadable.body()).at("/error/code").asString()).isEqualTo("REQUEST_INVALID");
 
         assertThat(counts()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("variants that fill FIXEDVALUES to exactly 1000 characters as ff4j stores them are 200; one more is 400 (Review Focus 2)")
+    void fixedValuesAtTheColumnLimit() throws Exception {
+        String fits = switchName();
+        String over = switchName();
+        Map<String, Long> before = counts();
+
+        HttpResponse<String> refused = register(body(SERVICE, List.of(),
+                List.of(switchOf(over, List.of("a".repeat(249), "b".repeat(249), "c".repeat(248), "d".repeat(249)),
+                        "a".repeat(249)))));
+
+        assertThat(refused.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(refused.body()).at("/error/detail").asString())
+                .isEqualTo("switches[0].variants: longer than 1000 characters as stored");
+        assertThat(counts()).isEqualTo(before);
+
+        HttpResponse<String> accepted = register(body(SERVICE, List.of(),
+                List.of(switchOf(fits, List.of("a".repeat(249), "b".repeat(249), "c".repeat(248), "d".repeat(248)),
+                        "a".repeat(249)))));
+
+        assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
+        assertThat(ownerJdbc().sql("SELECT length(fixedvalues) FROM flags.ff4j_properties WHERE property_id = :n")
+                .param("n", fits).query(Integer.class).single()).isEqualTo(1000);
+        assertThat(rawProperties.readProperty(fits).getFixedValues()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("new variants that would overflow an existing switch's FIXEDVALUES are 400 naming the field, and the whole registration rolls back")
+    void widenedVariantsOverTheColumnRollBack() throws Exception {
+        String full = switchName();
+        List<String> variants = List.of("a".repeat(249), "b".repeat(249), "c".repeat(248), "d".repeat(248));
+        assertThat(register(body(SERVICE, List.of(), List.of(switchOf(full, variants, variants.get(0)))))
+                .statusCode()).isEqualTo(200);
+        String route = route();
+        // The request's own variants fit; only with the switch's four do they overflow the column.
+        List<String> widened = List.of("e");
+        Map<String, Long> before = counts();
+        Object lastRegistered = lastRegisteredAt(full);
+
+        HttpResponse<String> answer = register(body(SERVICE, List.of(routeOf(route, true)),
+                List.of(switchOf(full, widened, "e"))));
+
+        assertThat(answer.statusCode()).isEqualTo(400);
+        JsonNode error = json.readTree(answer.body()).get("error");
+        assertThat(error.get("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.get("detail").asString())
+                .isEqualTo("switches[0].variants: longer than 1000 characters as stored with the switch's own");
+        assertThat(counts()).isEqualTo(before);
+        assertThat(rawFeatures.exist(route)).as("the route in the same request is rolled back").isFalse();
+        assertThat(rawProperties.readProperty(full).getFixedValues()).hasSize(4);
+        assertThat(lastRegisteredAt(full)).isEqualTo(lastRegistered);
     }
 
     @Test
@@ -290,6 +345,11 @@ class RegistrationIntegrationTest extends AbstractFlagsServerTest {
             }
         }
         throw new AssertionError("the read API does not list " + route);
+    }
+
+    private Object lastRegisteredAt(String uid) {
+        return ownerJdbc().sql("SELECT last_registered_at FROM flags.flag_registration WHERE uid = :u")
+                .param("u", uid).query().singleValue();
     }
 
     private List<Map<String, Object>> rows(String target) {

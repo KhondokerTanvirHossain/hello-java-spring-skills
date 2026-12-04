@@ -120,18 +120,33 @@ class RegistrationRequestTest {
     }
 
     @Test
-    @DisplayName("variants joined with commas over the 1000-character column are refused (Review Focus 2)")
-    void fixedValuesOver1000CharactersAreRefused() {
-        // 249 + 249 + 249 + 250 characters and 3 commas: 1000, the most the column holds.
-        List<String> fits = new ArrayList<>(List.of("a".repeat(249), "b".repeat(249), "c".repeat(249),
-                "d".repeat(250)));
-        List<String> over = new ArrayList<>(fits);
-        over.set(3, "d".repeat(251));
+    @DisplayName("a variant with a space at either end is refused: ff4j trims fixed values when it reads them")
+    void variantWithAnOuterSpaceIsRefused() {
+        List<String> variants = List.of("plain", " lead", "trail ", "\ttab", "in side");
 
+        assertThat(request(SERVICE, List.of(), List.of(new Switch("appointments.a", variants, "plain"))).violations())
+                .containsExactly(
+                        "switches[0].variants[1]: must not start or end with a space",
+                        "switches[0].variants[2]: must not start or end with a space",
+                        "switches[0].variants[3]: must not start or end with a space");
+    }
+
+    @Test
+    @DisplayName("variants over the 1000-character column as ff4j stores them (\"a, b\") are refused (Review Focus 2)")
+    void fixedValuesOver1000CharactersAreRefused() {
+        // ff4j stores "a, b": 249 + 249 + 248 + 248 characters and 3 separators of 2 is 1000, the most the column holds.
+        List<String> fits = new ArrayList<>(List.of("a".repeat(249), "b".repeat(249), "c".repeat(248),
+                "d".repeat(248)));
+        List<String> over = new ArrayList<>(fits);
+        over.set(3, "d".repeat(249));
+
+        assertThat(String.join(", ", fits)).hasSize(1000);
         assertThat(request(SERVICE, List.of(), List.of(new Switch("appointments.a", fits, fits.get(0)))).violations())
                 .isEmpty();
         assertThat(request(SERVICE, List.of(), List.of(new Switch("appointments.a", over, over.get(0)))).violations())
-                .containsExactly("switches[0].variants: longer than 1000 characters joined");
+                .containsExactly("switches[0].variants: longer than 1000 characters as stored");
+        // Joined with a bare comma, the over case would be 999 characters: the count must be ff4j's.
+        assertThat(String.join(",", over)).hasSize(998);
     }
 
     @Test

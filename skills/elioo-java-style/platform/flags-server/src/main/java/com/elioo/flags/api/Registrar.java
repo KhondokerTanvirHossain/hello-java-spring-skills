@@ -134,9 +134,9 @@ public class Registrar {
         if (!fixed.addAll(item.variants())) {
             return;
         }
-        if (RegistrationRequest.joinedLength(fixed) > RegistrationRequest.MAX_FIXED_VALUES) {
+        if (RegistrationRequest.storedLength(fixed) > RegistrationRequest.MAX_FIXED_VALUES) {
             throw new AppException(ErrorCode.FIELD_INVALID, field + ".variants: longer than "
-                    + RegistrationRequest.MAX_FIXED_VALUES + " characters joined with the switch's own");
+                    + RegistrationRequest.MAX_FIXED_VALUES + " characters as stored with the switch's own");
         }
         current.setFixedValues(fixed);
         properties.updateProperty(current);

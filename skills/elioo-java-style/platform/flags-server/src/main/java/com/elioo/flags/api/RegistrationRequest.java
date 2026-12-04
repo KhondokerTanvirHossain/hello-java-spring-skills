@@ -19,7 +19,7 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
     static final int MAX_NAME = 100;
     /** ff4j's {@code CURRENTVALUE} column: a variant may become the switch's value. */
     static final int MAX_VARIANT = 255;
-    /** ff4j's {@code FIXEDVALUES} column, where the variants are joined with commas. */
+    /** ff4j's {@code FIXEDVALUES} column, where the variants are stored as {@code "a, b"} ({@link #storedLength}). */
     static final int MAX_FIXED_VALUES = 1000;
 
     private static final Pattern SERVICE = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
@@ -112,6 +112,9 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
             String variantField = field + ".variants[" + j + "]";
             if (variant == null || variant.isBlank()) {
                 violations.add(variantField + ": must not be blank");
+            } else if (!variant.equals(variant.strip())) {
+                // ff4j trims each fixed value when it reads them back, so "x " would never match its own value.
+                violations.add(variantField + ": must not start or end with a space");
             } else if (variant.length() > MAX_VARIANT) {
                 violations.add(variantField + ": longer than " + MAX_VARIANT + " characters");
             } else if (variant.indexOf(',') >= 0) {
@@ -120,19 +123,23 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
                 violations.add(variantField + ": duplicate");
             }
         }
-        if (joinedLength(variants) > MAX_FIXED_VALUES) {
-            violations.add(field + ".variants: longer than " + MAX_FIXED_VALUES + " characters joined");
+        if (storedLength(variants) > MAX_FIXED_VALUES) {
+            violations.add(field + ".variants: longer than " + MAX_FIXED_VALUES + " characters as stored");
         }
         if (item.defaultVariant() == null || !variants.contains(item.defaultVariant())) {
             violations.add(field + ".default: must be one of the variants");
         }
     }
 
-    /** The length of the variants joined with commas, as ff4j stores them; a null counts as empty. */
-    static int joinedLength(Iterable<String> variants) {
-        int length = -1;
+    /**
+     * The length of the variants in ff4j's {@code FIXEDVALUES} column. ff4j's JDBC store writes the
+     * set's {@code toString()} without its brackets: the values separated by a comma and a space,
+     * two characters each. A null counts as empty.
+     */
+    static int storedLength(Iterable<String> variants) {
+        int length = -2;
         for (String variant : variants) {
-            length += 1 + (variant == null ? 0 : variant.length());
+            length += 2 + (variant == null ? 0 : variant.length());
         }
         return Math.max(length, 0);
     }

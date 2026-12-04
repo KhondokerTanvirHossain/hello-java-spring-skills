@@ -1,6 +1,7 @@
 package com.elioo.flags.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
@@ -27,6 +28,8 @@ import org.springframework.transaction.support.TransactionOperations;
 import com.elioo.flags.api.RegistrationRequest.Route;
 import com.elioo.flags.api.RegistrationRequest.Switch;
 import com.elioo.flags.audit.AuditTrail;
+import com.elioo.flags.core.util.exception.AppException;
+import com.elioo.flags.core.validation.ErrorCode;
 import com.elioo.flags.store.RegisteredFlags;
 import com.elioo.flags.store.RegisteredFlags.Kind;
 
@@ -143,6 +146,22 @@ class RegistrarTest {
         Property<?> kept = properties.readProperty(SWITCH);
         assertThat(kept.asString()).isEqualTo("refund");
         assertThat(fixedValues(kept)).containsExactlyInAnyOrder("plain", "refund");
+    }
+
+    @Test
+    @DisplayName("new variants that would take the switch's stored fixed values over 1000 characters are 400, the switch untouched")
+    void widenedVariantsOverTheColumnAreRefused() {
+        // Stored as "a…, b…, c…, d…": 249 + 249 + 248 + 248 + 3 separators of 2 = 1000, the column full.
+        Set<String> full = Set.of("a".repeat(249), "b".repeat(249), "c".repeat(248), "d".repeat(248));
+        properties.createProperty(new PropertyString(SWITCH, "a".repeat(249), full));
+
+        assertThatThrownBy(() -> registrar.register(switches(new Switch(SWITCH, List.of("e"), "e"))))
+                .isInstanceOfSatisfying(AppException.class, refused -> {
+                    assertThat(refused.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID);
+                    assertThat(refused.getDetails())
+                            .isEqualTo("switches[0].variants: longer than 1000 characters as stored with the switch's own");
+                });
+        assertThat(fixedValues(properties.readProperty(SWITCH))).containsExactlyInAnyOrderElementsOf(full);
     }
 
     @Test
