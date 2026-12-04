@@ -161,7 +161,12 @@ admin_do POST /admin/realms/demo/roles "$LOGS/role-patient.json"
 admin_do POST /admin/realms "$REPO/tests/keycloak/realm-other.json"
 admin_do POST /admin/realms/demo/clients "$REPO/tests/keycloak/team-gateway-client.json"
 admin_do POST /admin/realms "$REPO/tests/keycloak/realm-strict.json"
-pass team-realm "role Patient, realms demo-other and demo-strict, client demo-gateway"
+# A User Profile that requires a mobile attribute: a bare test user would fail on it.
+admin_api GET /admin/realms/demo/users/profile \
+  | jq '.attributes += [{"name": "mobile", "displayName": "Mobile", "required": {"roles": ["user"]}, "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]}}]' \
+  > "$LOGS/user-profile.json" || fail "team-realm: cannot read the User Profile of demo"
+admin_do PUT /admin/realms/demo/users/profile "$LOGS/user-profile.json"
+pass team-realm "role Patient, realms demo-other and demo-strict, client demo-gateway, a required mobile attribute"
 
 # --- step: refuse-unreachable (Review Focus 4) ----------------------------------------------
 run_overlay refuse-unreachable 1 KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK= --
@@ -191,9 +196,19 @@ expect_line refuse-other-system "'other-api-audience'"
 expect_admin /admin/realms/demo-other/roles 'map(.name) | index("doctor") == null' "demo-other was changed"
 pass refuse-other-system
 
+# --- step: refuse-prod-test-client ----------------------------------------------------------
+# The refusal comes before any call: the unreachable KC_URL is never tried.
+run_overlay refuse-prod-test-client 2 ENVIRONMENT=prod KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK= -- --test-client
+expect_line refuse-prod-test-client 'refused when ENVIRONMENT=prod'
+expect_no_line refuse-prod-test-client 'cannot sign in'
+pass refuse-prod-test-client
+
 # --- steps: run-1, run-2 and crlf (Review Focus 3) ------------------------------------------
+# run-1 is the compose one-shot; the test password reaches it through the environment only.
 TEAM_ROLES=" Patient , doctor,admin"
-run_overlay run-1 0 ROLES="$TEAM_ROLES" --
+TEST_USER_PASSWORD=$TEST_PW compose --profile overlay run --rm -T --build overlay > "$LOGS/run-1.log" 2>&1
+got=$?
+[ "$got" = 0 ] || fail "run-1: the overlay one-shot exited $got, expected 0"
 expect_line run-1 '^overlay: [1-9][0-9]* changes$'
 expect_line run-1 '^kept role Patient \(matches patient regardless of case\)$'
 expect_line run-1 '^created client-scope demo-api-audience$'
@@ -204,9 +219,11 @@ expect_line run-1 '^changed realm demo: revokeRefreshToken false -> true$'
 expect_line run-1 '^changed realm demo: bruteForceProtected false -> true$'
 expect_line run-1 '^changed realm demo: failureFactor [0-9]+ -> 5$'
 expect_line run-1 '^changed realm demo: passwordPolicy \(none\) -> length\(12\) and notUsername and notEmail and passwordHistory\(3\)$'
+expect_line run-1 '^created client demo-api-conformance$'
+expect_line run-1 '^created user conformance-user$'
 pass run-1 "$(grep -E '^overlay: ' "$LOGS/run-1.log")"
 
-run_overlay run-2 0 ROLES="$TEAM_ROLES" --
+run_overlay run-2 0 ROLES="$TEAM_ROLES" -- --test-client
 expect_line run-2 '^overlay: 0 changes$'
 pass run-2 "overlay: 0 changes"
 
@@ -227,6 +244,30 @@ expect_admin /admin/realms/demo/client-scopes \
      | .config | (.["included.custom.audience"] == "demo-api" and .["introspection.token.claim"] == "true")' \
   "the demo-api-audience mapper is not set for demo-api with introspection"
 pass realm-state
+
+# --- step: test-client-state ------------------------------------------------------------------
+# The test client uses the built-in direct grant flow through its own override; the realm's
+# binding is left as it was. The test user is complete for the realm's User Profile.
+flow=$(admin_api GET /admin/realms/demo/authentication/flows \
+  | jq -r 'first(.[] | select(.alias == "direct grant" and .builtIn) | .id) // empty')
+[ -n "$flow" ] || fail "test-client-state: realm demo has no built-in direct grant flow"
+expect_admin "/admin/realms/demo/clients?clientId=demo-api-conformance" \
+  ".[0] | (.publicClient == false and .directAccessGrantsEnabled == true and .standardFlowEnabled == false
+       and .authenticationFlowBindingOverrides.direct_grant == \"$flow\")" \
+  "demo-api-conformance is not a confidential direct-grant client bound to the built-in direct grant flow"
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-api-conformance" | jq -r '.[0].id')
+expect_admin "/admin/realms/demo/clients/$uuid/default-client-scopes" \
+  'map(.name) | (index("demo-api-audience") != null and index("basic") != null and index("roles") != null)' \
+  "demo-api-conformance lacks demo-api-audience, basic or roles as default scopes"
+expect_admin /admin/realms/demo '.directGrantFlow == "direct grant"' "realm demo's direct grant binding was changed"
+expect_admin "/admin/realms/demo/users?username=conformance-user&exact=true" \
+  '.[0] | (.enabled == true and .emailVerified == true and .requiredActions == []
+       and .attributes.mobile == ["01700000000"])' \
+  "conformance-user is not enabled and verified, with no required actions and mobile 01700000000"
+user=$(admin_api GET "/admin/realms/demo/users?username=conformance-user&exact=true" | jq -r '.[0].id')
+expect_admin "/admin/realms/demo/users/$user/role-mappings/realm" 'map(.name) | index("doctor") != null' \
+  "conformance-user lacks realm role doctor"
+pass test-client-state
 
 # --- step: team-gateway-client (Review Focus 1) -----------------------------------------------
 # The team's gateway client keeps its URI and attribute; ours is added; direct grants go off.

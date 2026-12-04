@@ -11,11 +11,18 @@
 #   - the realm's security settings, raised and never lowered: access token lifespan 300 s at most,
 #     refresh tokens revoked on use, brute-force detection (turned on only when it is off) and a
 #     password policy (set only when the realm has none).
+# With --test-client (dev and staging only), it then ensures the conformance test client
+# <SYSTEM_AUDIENCE>-conformance (confidential, direct grants through the realm's built-in
+# "direct grant" flow) and the test user TEST_USERNAME, complete for the realm's User Profile.
 #
-# Usage: apply-overlay.sh [--env FILE]
-#   --env FILE   the system's overlay file (default ./overlay.env; see overlay.env.example)
+# Usage: apply-overlay.sh [--env FILE] [--test-client | --remove-test-client]
+#   --env FILE              the system's overlay file (default ./overlay.env; see overlay.env.example)
+#   --test-client           the whole overlay, then the test client and user; refused when
+#                           ENVIRONMENT=prod
+#   --remove-test-client    only deletes the test client and user (allowed in every environment)
 # Environment (never the file): KC_ADMIN_USER and KC_ADMIN_PASSWORD (a realm admin, signed in on
-# KC_ADMIN_REALM); KCADM (a local kcadm.sh, else the stock image runs through docker run);
+# KC_ADMIN_REALM); TEST_USER_PASSWORD (the test user's password, --test-client only; set when the
+# user is created); KCADM (a local kcadm.sh, else the stock image runs through docker run);
 # KC_DOCKER_NETWORK (the docker network that reaches KC_URL); KEYCLOAK_IMAGE (the image whose
 # kcadm.sh runs, default quay.io/keycloak/keycloak:26.8.2).
 # Output: one line per action (created, changed, added, removed, kept), the client-secret hint,
@@ -31,7 +38,7 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 # shellcheck source=overlay-lib.sh
 . "$HERE/overlay-lib.sh"
 
-usage() { echo "usage: $0 [--env FILE]" >&2; exit 2; }
+usage() { echo "usage: $0 [--env FILE] [--test-client | --remove-test-client]" >&2; exit 2; }
 
 # --- preflight 1: arguments ----------------------------------------------------------------
 ENV_FILE=./overlay.env
@@ -39,6 +46,8 @@ MODE=apply
 while [ $# -gt 0 ]; do
   case $1 in
     --env) [ $# -ge 2 ] || usage; ENV_FILE=$2; shift 2 ;;
+    --test-client) [ "$MODE" = apply ] || usage; MODE=test-client; shift ;;
+    --remove-test-client) [ "$MODE" = apply ] || usage; MODE=remove-test-client; shift ;;
     *) usage ;;
   esac
 done
@@ -70,10 +79,33 @@ esac
 if [ "$MODE" = test-client ] && [ "$ENVIRONMENT" = prod ]; then
   die 2 "--test-client is refused when ENVIRONMENT=prod"
 fi
+[ "$MODE" != test-client ] || require_vars TEST_USER_PASSWORD
+# Keycloak keeps usernames in lower case. The test role defaults to the first of ROLES.
+TEST_USERNAME=$(lower "${TEST_USERNAME:-conformance-user}")
+TEST_ROLE=${TEST_ROLE:-$(split_list "$ROLES" | head -n 1)}
+TEST_CLIENT_ID=$SYSTEM_AUDIENCE-conformance
 
 command -v jq >/dev/null 2>&1 || die 1 "jq is not installed"
 if [ -z "${KCADM:-}" ]; then
   command -v docker >/dev/null 2>&1 || die 1 "docker is not installed (or set KCADM to a local kcadm.sh)"
+fi
+
+# The test user's attributes, {"key": ["value", ...]}, from TEST_USER_ATTRIBUTES (key=value,...).
+TEST_ATTRS='{}'
+if [ "$MODE" = test-client ]; then
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    case $item in
+      *=*) ;;
+      *) die 2 "TEST_USER_ATTRIBUTES: '$item' is not key=value" ;;
+    esac
+    key=${item%%=*}
+    value=${item#*=}
+    trim_var key
+    trim_var value
+    [ -n "$key" ] || die 2 "TEST_USER_ATTRIBUTES: '$item' has no key"
+    TEST_ATTRS=$(jq -c --arg k "$key" --arg v "$value" '.[$k] += [$v]' <<<"$TEST_ATTRS")
+  done <<<"$(split_list "${TEST_USER_ATTRIBUTES:-}")"
 fi
 
 # --- kcadm ----------------------------------------------------------------------------------
@@ -261,11 +293,13 @@ ensure_client_default_scopes() {
 
 # The merge plan for an existing client, as one JSON object: {changes: [[field, old, new]],
 # uris: [uri], post: [uri], body: {...}}. body holds only what changes: the enforced flags, the whole
-# attributes map (the stored one with ours laid over it) and the whole redirectUris list.
+# attributes map (the stored one with ours laid over it) and the whole redirectUris list. A flag
+# whose value is an object (authenticationFlowBindingOverrides) is laid over the stored object too.
 # shellcheck disable=SC2016 # a jq program: its $variables are jq's
 MERGE_PLAN='
   . as $c
-  | ($d | del(.attributes)) as $flags
+  | ($d | del(.attributes)
+     | with_entries(if (.value | type) == "object" then .value = (($c[.key] // {}) + .value) else . end)) as $flags
   | ($c.attributes // {}) as $have_attrs
   | [$flags | to_entries[] | select($c[.key] != .value)] as $flag_diffs
   | [($d.attributes // {}) | to_entries[] | select($have_attrs[.key] != .value)] as $attr_diffs
@@ -341,6 +375,99 @@ ensure_mobile_client() {
   uris=$(split_list "$MOBILE_REDIRECT_URIS" | jq -R . | jq -cs .)
   merge_client "$MOBILE_CLIENT_ID" "$desired" "$uris" '[]'
   ensure_client_default_scopes "$CLIENT_UUID" "$MOBILE_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+}
+
+# --- the test client and user (--test-client, --remove-test-client) ----------------------------
+# The test client is ours: confidential, direct grants on, standard flow off, and its direct grants
+# go through the realm's built-in "direct grant" flow, whatever flow the realm binds. The realm's
+# own flow bindings are never read or written.
+ensure_test_client() {
+  local flow desired
+  kc_call "read authentication flows" get authentication/flows -r "$KC_REALM" </dev/null
+  flow=$(jq -r 'first(.[] | select(.alias == "direct grant" and .builtIn) | .id) // empty' <<<"$KC_OUT")
+  [ -n "$flow" ] || die 1 "realm '$KC_REALM' has no built-in flow 'direct grant'"
+  desired=$(jq -cn --arg flow "$flow" '{publicClient: false, standardFlowEnabled: false,
+    directAccessGrantsEnabled: true, authenticationFlowBindingOverrides: {direct_grant: $flow}}')
+  merge_client "$TEST_CLIENT_ID" "$desired" '[]' '[]'
+  ensure_client_default_scopes "$CLIENT_UUID" "$TEST_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+}
+
+# USER_ID and USER_JSON: the test user (empty when there is none); set by test_user_lookup, which
+# prints nothing, so call it directly, never inside $(...).
+USER_ID=""
+USER_JSON=""
+test_user_lookup() {
+  kc_call "read user $TEST_USERNAME" get users -r "$KC_REALM" -q "username=$TEST_USERNAME" -q exact=true </dev/null
+  USER_JSON=$(jq -c 'first(.[]) // empty' <<<"$KC_OUT")
+  USER_ID=""
+  [ -z "$USER_JSON" ] || USER_ID=$(jq -r .id <<<"$USER_JSON")
+}
+
+# The fields enforced on an existing test user, from the stored user ($u) and ours ($attrs): lines
+# (field, old, new) and the body, the stored user with ours laid over it (only when a line exists).
+# shellcheck disable=SC2016 # a jq program: its $variables are jq's
+USER_PLAN='
+  def show: if . == null then "(none)" elif type == "array" then (if length == 0 then "[]" else join(",") end)
+    else tostring end;
+  . as $u
+  | ($u.attributes // {}) as $have
+  | ([{enabled: true, emailVerified: true, requiredActions: []} | to_entries[] | select($u[.key] != .value)
+      | [.key, ($u[.key] | show), (.value | show)]]
+     + [$attrs | to_entries[] | select($have[.key] != .value)
+      | ["attributes." + .key, ($have[.key] | show), (.value | show)]]) as $changes
+  | {changes: $changes,
+     body: (if ($changes | length) > 0
+            then $u + {enabled: true, emailVerified: true, requiredActions: [], attributes: ($have + $attrs)}
+            else {} end)}'
+
+# The test user, complete for the realm's User Profile. The password is set on creation only: it
+# cannot be read back. It reaches kcadm as a JSON body on stdin, built by jq from the environment.
+ensure_test_user() {
+  local body plan field old new roles role
+  test_user_lookup
+  if [ -z "$USER_ID" ]; then
+    body=$(jq -cn --arg u "$TEST_USERNAME" --arg email "$TEST_USERNAME@$SYSTEM_AUDIENCE.invalid" \
+      --argjson attrs "$TEST_ATTRS" '{username: $u, enabled: true, firstName: "Conformance", lastName: "Check",
+        email: $email, emailVerified: true, requiredActions: [], attributes: $attrs}')
+    kc_call "create user $TEST_USERNAME" create users -r "$KC_REALM" -f - -i <<<"$body"
+    USER_ID=$KC_OUT
+    created user "$TEST_USERNAME"
+    kc_call "set the password of user $TEST_USERNAME" update "users/$USER_ID/reset-password" -r "$KC_REALM" -f - \
+      < <(jq -cn '{type: "password", value: env.TEST_USER_PASSWORD, temporary: false}')
+  else
+    plan=$(jq -c --argjson attrs "$TEST_ATTRS" "$USER_PLAN" <<<"$USER_JSON")
+    while IFS=$'\t' read -r field old new; do
+      [ -z "$field" ] || changed user "$TEST_USERNAME" "$field" "$old" "$new"
+    done <<<"$(jq -r '.changes[] | @tsv' <<<"$plan")"
+    body=$(jq -c .body <<<"$plan")
+    if [ "$body" != "{}" ]; then
+      kc_call "update user $TEST_USERNAME" update "users/$USER_ID" -r "$KC_REALM" -f - <<<"$body"
+    fi
+  fi
+  # The role as the realm spells it: roles are compared regardless of case, as in ensure_roles.
+  kc_call "read realm roles" get roles -r "$KC_REALM" </dev/null
+  role=$(jq -r --arg r "$TEST_ROLE" 'first(.[] | .name | select(ascii_downcase == $r)) // empty' <<<"$KC_OUT")
+  [ -n "$role" ] || die 1 "realm '$KC_REALM' has no role '$TEST_ROLE' (TEST_ROLE)"
+  kc_call "read realm roles of user $TEST_USERNAME" get "users/$USER_ID/role-mappings/realm" -r "$KC_REALM" </dev/null
+  roles=$KC_OUT
+  jq -e --arg r "$role" 'any(.[]; .name == $r)' <<<"$roles" >/dev/null && return 0
+  kc_call "add role $role to user $TEST_USERNAME" \
+    add-roles -r "$KC_REALM" --uusername "$TEST_USERNAME" --rolename "$role" </dev/null
+  added user "$TEST_USERNAME" "realm role" "$role"
+}
+
+# Deletes only the test client and the test user, each when it exists.
+remove_test_client() {
+  client_uuid "$TEST_CLIENT_ID"
+  if [ -n "$CLIENT_UUID" ]; then
+    kc_call "delete client $TEST_CLIENT_ID" delete "clients/$CLIENT_UUID" -r "$KC_REALM" </dev/null
+    removed client "$TEST_CLIENT_ID"
+  fi
+  test_user_lookup
+  if [ -n "$USER_ID" ]; then
+    kc_call "delete user $TEST_USERNAME" delete "users/$USER_ID" -r "$KC_REALM" </dev/null
+    removed user "$TEST_USERNAME"
+  fi
 }
 
 # --- realm security -------------------------------------------------------------------------
@@ -424,12 +551,22 @@ for builtin in basic roles; do
 done
 
 # --- the overlay ----------------------------------------------------------------------------
+if [ "$MODE" = remove-test-client ]; then
+  remove_test_client
+  printf 'overlay: %s changes\n' "$CHANGES"
+  exit 0
+fi
+
 ensure_audience_scope
 ensure_realm_default_scopes
 ensure_roles
 ensure_gateway_client
 ensure_mobile_client
 ensure_realm_security
+if [ "$MODE" = test-client ]; then
+  ensure_test_client
+  ensure_test_user
+fi
 
 printf 'secret: read it in the admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or with kcadm get clients/%s/client-secret; it goes into the gateway'"'"'s secret store, never into a file in git\n' \
   "$GATEWAY_CLIENT_ID" "$GATEWAY_UUID"

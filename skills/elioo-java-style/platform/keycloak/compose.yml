@@ -6,6 +6,10 @@
 #   docker compose -f skills/elioo-java-style/platform/keycloak/compose.yml down -v
 #
 # Console: http://localhost:18080 (admin / admin). Realm "demo" is imported from ./realms.
+#
+# The overlay as a one-shot, with the test client and user (the password comes from the
+# environment, never a command line):
+#   TEST_USER_PASSWORD=... docker compose -f .../compose.yml --profile overlay run --rm -T --build overlay
 name: elioo-keycloak
 
 services:
@@ -50,3 +54,32 @@ services:
       start_period: 60s
       interval: 5s
       retries: 30
+
+  # apply-overlay.sh --test-client against the local realm demo, with kcadm.sh from the stock
+  # image (whatever KEYCLOAK_IMAGE runs the server) and jq added the way Keycloak documents
+  # adding a package to its image: installed into an empty root on ubi9, then copied over.
+  overlay:
+    profiles: ["overlay"]
+    build:
+      # ubi9:9.9 because /etc/redhat-release in quay.io/keycloak/keycloak:26.8.2 reads "Red Hat
+      # Enterprise Linux release 9.9": the copied libraries then match the image's own.
+      dockerfile_inline: |
+        FROM registry.access.redhat.com/ubi9:9.9 AS ubi-micro-build
+        RUN mkdir -p /mnt/rootfs
+        RUN dnf install --installroot /mnt/rootfs jq --releasever 9 --setopt install_weak_deps=false --nodocs -y \
+         && dnf --installroot /mnt/rootfs clean all \
+         && rpm --root /mnt/rootfs -e --nodeps setup
+        FROM quay.io/keycloak/keycloak:26.8.2
+        COPY --from=ubi-micro-build /mnt/rootfs /
+    entrypoint: ["/bin/bash", "/overlay/apply-overlay.sh", "--env", "/overlay/demo.env", "--test-client"]
+    environment:
+      KCADM: /opt/keycloak/bin/kcadm.sh
+      KC_URL: http://keycloak:8080
+      KC_ADMIN_USER: admin
+      KC_ADMIN_PASSWORD: admin # local only
+      TEST_USER_PASSWORD: ${TEST_USER_PASSWORD:-}
+    volumes:
+      - ./:/overlay:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
