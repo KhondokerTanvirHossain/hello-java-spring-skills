@@ -269,6 +269,18 @@ expect_admin "/admin/realms/demo/users/$user/role-mappings/realm" 'map(.name) | 
   "conformance-user lacks realm role doctor"
 pass test-client-state
 
+# --- step: short-password ---------------------------------------------------------------------
+# A password the realm's policy (length(12), set by run-1) refuses: the user created in this run is
+# deleted again, so no later run keeps a user without a password. A fresh username leaves
+# conformance-user alone.
+run_overlay short-password 1 TEST_USERNAME=short-pw-user TEST_USER_PASSWORD=short1 -- --test-client
+expect_line short-password '^FAIL overlay: set the password of user short-pw-user: .*the user was deleted again$'
+expect_no_line short-password '^created user short-pw-user$'
+expect_no_line short-password 'short1'
+expect_admin "/admin/realms/demo/users?username=short-pw-user&exact=true" 'length == 0' \
+  "short-pw-user still exists after its password was refused"
+pass short-password "user deleted again"
+
 # --- step: team-gateway-client (Review Focus 1) -----------------------------------------------
 # The team's gateway client keeps its URI and attribute; ours is added; direct grants go off.
 expect_admin "/admin/realms/demo/clients?clientId=demo-gateway" \

@@ -420,6 +420,23 @@ USER_PLAN='
             then $u + {enabled: true, emailVerified: true, requiredActions: [], attributes: ($have + $attrs)}
             else {} end)}'
 
+# Sets the password of the user this run just created (USER_ID). Later runs never set it, so when
+# Keycloak refuses it (most often the realm's password policy), the user is deleted again before
+# the run fails: the next run then creates it afresh instead of keeping a user without a password.
+set_new_user_password() {
+  local rc
+  KC_OUT=$(kc update "users/$USER_ID/reset-password" -r "$KC_REALM" -f - 2>"$WORK/kc.err" \
+    < <(jq -cn '{type: "password", value: env.TEST_USER_PASSWORD, temporary: false}'))
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  show_kc_error
+  if kc delete "users/$USER_ID" -r "$KC_REALM" </dev/null >/dev/null 2>"$WORK/kc.err"; then
+    die 1 "set the password of user $TEST_USERNAME: kcadm exited $rc (does TEST_USER_PASSWORD meet the realm's password policy?); the user was deleted again"
+  fi
+  show_kc_error
+  die 1 "set the password of user $TEST_USERNAME: kcadm exited $rc, and deleting the user failed too; remove it with --remove-test-client"
+}
+
 # The test user, complete for the realm's User Profile. The password is set on creation only: it
 # cannot be read back. It reaches kcadm as a JSON body on stdin, built by jq from the environment.
 ensure_test_user() {
@@ -431,9 +448,8 @@ ensure_test_user() {
         email: $email, emailVerified: true, requiredActions: [], attributes: $attrs}')
     kc_call "create user $TEST_USERNAME" create users -r "$KC_REALM" -f - -i <<<"$body"
     USER_ID=$KC_OUT
+    set_new_user_password
     created user "$TEST_USERNAME"
-    kc_call "set the password of user $TEST_USERNAME" update "users/$USER_ID/reset-password" -r "$KC_REALM" -f - \
-      < <(jq -cn '{type: "password", value: env.TEST_USER_PASSWORD, temporary: false}')
   else
     plan=$(jq -c --argjson attrs "$TEST_ATTRS" "$USER_PLAN" <<<"$USER_JSON")
     while IFS=$'\t' read -r field old new; do
