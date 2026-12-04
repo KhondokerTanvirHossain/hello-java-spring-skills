@@ -128,6 +128,16 @@ final class ConsoleSession {
                 .build());
     }
 
+    /** A request with any method and no body, carrying the session's CSRF token as a header. */
+    HttpResponse<String> request(String method, String path) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                .method(method, HttpRequest.BodyPublishers.noBody());
+        if (csrf != null) {
+            request.header("X-CSRF-TOKEN", csrf);
+        }
+        return send(request.build());
+    }
+
     /** A form post that carries no {@code _csrf}, as ff4j's console pages and a cross-site page send it. */
     HttpResponse<String> postFormWithoutCsrf(String path, Map<String, String> fields, Map<String, String> headers) {
         String body = fields.entrySet().stream()
