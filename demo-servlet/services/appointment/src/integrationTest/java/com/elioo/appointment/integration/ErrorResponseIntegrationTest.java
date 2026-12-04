@@ -285,7 +285,9 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .header(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true)), 500);
 
         assertThat(error.path("code").asString()).isEqualTo("DATABASE_ERROR");
-        assertThat(logLines(output)).filteredOn(line -> line.contains(BASE + "/filter-db-down") && line.contains("DATABASE_ERROR"))
+        // Filtered by this request's trace id: the captured output spans the class's earlier tests.
+        assertThat(logLines(output)).filteredOn(line -> line.contains(BASE + "/filter-db-down") && line.contains("DATABASE_ERROR")
+                        && line.contains(traceId))
                 .as("the handler's line for this request")
                 .singleElement()
                 .satisfies(line -> assertThat(line).contains("\"level\":\"ERROR\"")
