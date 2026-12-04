@@ -97,8 +97,9 @@ class LiquibaseMigrationTest {
         migrate();
 
         try (Connection connection = connect()) {
-            // On day one the changelog only creates the schema; a table appears with the first slice.
             assertThat(schemaExists(connection)).as("schema " + SCHEMA + " exists").isTrue();
+            // The kit's own table (P44); slice tables are asserted below it.
+            assertThat(tablesInSchema(connection)).contains("idempotency_key");
             // FILL: assert the tables each changeset adds, e.g.
             // assertThat(tablesInSchema(connection)).contains("vital_sign");
         }
