@@ -37,6 +37,8 @@ services:
       FLAGS_BOOTSTRAP_ADMIN_USERNAME: admin
       FLAGS_BOOTSTRAP_ADMIN_PASSWORD: Temporary-Pass-1
       # Plain HTTP locally; every other environment keeps the default, true.
+      FLAGS_STALE_AFTER: 30d
+      FLAGS_SESSION_IDLE: 30m
       FLAGS_COOKIE_SECURE: "false"
       TRACING_SAMPLING: "0.0"
     ports:
