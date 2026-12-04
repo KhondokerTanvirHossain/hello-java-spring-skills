@@ -41,6 +41,25 @@ public class ConsoleUsers {
                 .optional();
     }
 
+    /**
+     * Every enabled account, each row locked until the caller's transaction ends. Two transactions
+     * take the locks in the same order (by id), so they wait for each other and never deadlock; the
+     * second sees the enabled accounts as the first left them.
+     */
+    public List<ConsoleUser> lockEnabled() {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM flags.console_user WHERE enabled ORDER BY id FOR UPDATE")
+                .query(ConsoleUsers::map)
+                .list();
+    }
+
+    /** The account, its row locked until the caller's transaction ends. */
+    public Optional<ConsoleUser> lockById(UUID id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM flags.console_user WHERE id = :id FOR UPDATE")
+                .param("id", id)
+                .query(ConsoleUsers::map)
+                .optional();
+    }
+
     /** Every account, ordered by username. */
     public List<ConsoleUser> listAll() {
         return jdbc.sql("SELECT " + COLUMNS + " FROM flags.console_user ORDER BY username")
@@ -74,6 +93,17 @@ public class ConsoleUsers {
         jdbc.sql("UPDATE flags.console_user SET password_hash = :hash, must_change_password = :mustChange WHERE id = :id")
                 .param("hash", passwordHash)
                 .param("mustChange", mustChangePassword)
+                .param("id", id)
+                .update();
+    }
+
+    /** A temporary password set by another person: it must be changed, and the account is unlocked. */
+    public void resetPassword(UUID id, String passwordHash) {
+        jdbc.sql("""
+                UPDATE flags.console_user SET password_hash = :hash, must_change_password = true, failed_attempts = 0,
+                    locked_until = NULL
+                WHERE id = :id""")
+                .param("hash", passwordHash)
                 .param("id", id)
                 .update();
     }

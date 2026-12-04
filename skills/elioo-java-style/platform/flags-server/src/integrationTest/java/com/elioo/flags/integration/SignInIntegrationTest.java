@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.elioo.flags.account.AccountService;
 import com.elioo.flags.account.BootstrapAdmin;
 import com.elioo.flags.account.ConsoleUsers;
 import com.elioo.flags.config.FlagsServerProperties;
@@ -62,7 +62,7 @@ class SignInIntegrationTest extends AbstractFlagsServerTest {
 
         new ApplicationContextRunner()
                 .withBean(ConsoleUsers.class, () -> empty)
-                .withBean(PasswordEncoder.class, () -> mock(PasswordEncoder.class))
+                .withBean(AccountService.class, () -> mock(AccountService.class))
                 .withBean(FlagsServerProperties.class, () -> blank)
                 .withBean(BootstrapAdmin.class)
                 .run(context -> assertThatThrownBy(() -> context.getBean(BootstrapAdmin.class)
@@ -88,7 +88,7 @@ class SignInIntegrationTest extends AbstractFlagsServerTest {
     @Test
     @DisplayName("a signed-in admin reaches the console")
     void signedInAdminReachesTheConsole() {
-        ConsoleSession session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
+        ConsoleSession session = signInAsAdmin();
 
         assertThat(session.get("/ff4j-console/").statusCode()).isEqualTo(200);
     }

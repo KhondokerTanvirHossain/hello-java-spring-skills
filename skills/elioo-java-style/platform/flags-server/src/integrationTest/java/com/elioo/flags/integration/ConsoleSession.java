@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 final class ConsoleSession {
 
     private static final Pattern CSRF = Pattern.compile("name=\"_csrf\"\\s+value=\"([^\"]+)\"");
+    private static final String PASSWORD_PAGE = "/account/password";
 
     private final String baseUrl;
     private final HttpClient client = HttpClient.newBuilder()
@@ -39,16 +40,55 @@ final class ConsoleSession {
         return new ConsoleSession(baseUrl);
     }
 
-    /** Signs in through the login form; fails the test when the server does not accept the account. */
+    /** Signs in through the login form; fails the test when the server does not accept the account or asks for a new password. */
     static ConsoleSession signIn(String baseUrl, String user, String password) {
+        return signIn(baseUrl, user, password, null);
+    }
+
+    /**
+     * Signs in through the login form and, when the server sends the account to {@value #PASSWORD_PAGE}
+     * (a temporary password), changes it to {@code newPassword}. Fails the test when the server does not
+     * accept the account, or asks for a change and {@code newPassword} is null. Ends on a page that
+     * carries a {@code _csrf} token: sign-in rotates the token, so the sign-in page's is stale.
+     */
+    static ConsoleSession signIn(String baseUrl, String user, String password, String newPassword) {
         ConsoleSession session = anonymous(baseUrl);
-        session.get("/login");
-        HttpResponse<String> answer = session.postForm("/login", Map.of("username", user, "password", password));
-        String location = answer.headers().firstValue("Location").orElse("");
-        if (answer.statusCode() != 302 || location.contains("/login")) {
+        HttpResponse<String> answer = session.submitSignIn(user, password);
+        String location = session.location(answer);
+        if (answer.statusCode() != 302 || location.startsWith("/login")) {
             throw new IllegalStateException("sign-in as " + user + " answered " + answer.statusCode() + " " + location);
         }
+        HttpResponse<String> landing = session.get(location);
+        if (landing.statusCode() == 302 && session.location(landing).equals(PASSWORD_PAGE)) {
+            if (newPassword == null) {
+                throw new IllegalStateException("sign-in as " + user + " must change its temporary password");
+            }
+            session.get(PASSWORD_PAGE);
+            HttpResponse<String> changed = session.postForm(PASSWORD_PAGE,
+                    Map.of("current", password, "password", newPassword, "confirm", newPassword));
+            if (changed.statusCode() != 302) {
+                throw new IllegalStateException("the password change of " + user + " answered " + changed.statusCode());
+            }
+        }
+        session.get(PASSWORD_PAGE);
         return session;
+    }
+
+    /** Opens the sign-in page and posts the form; the answer is the server's, whatever it is. */
+    HttpResponse<String> submitSignIn(String user, String password) {
+        get("/login");
+        return postForm("/login", Map.of("username", user, "password", password));
+    }
+
+    /** Signs out through the form every page carries. */
+    HttpResponse<String> signOut() {
+        return postForm("/logout", Map.of());
+    }
+
+    /** A redirect's target as a path on this server (the server may name it in full). */
+    String location(HttpResponse<String> answer) {
+        String location = answer.headers().firstValue("Location").orElse("");
+        return location.startsWith(baseUrl) ? location.substring(baseUrl.length()) : location;
     }
 
     HttpResponse<String> get(String path) {

@@ -2,12 +2,14 @@ package com.elioo.flags.integration;
 
 import java.sql.SQLException;
 
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -22,7 +24,9 @@ import org.testcontainers.utility.MountableFile;
  * ({@code flags_app}, created by {@code docker/init-db.sql}, as in compose).
  *
  * <p>Nothing is swept between tests: the runtime user may not delete an audit row, so a test removes
- * what it wrote through {@link #ownerJdbc()}.
+ * what it wrote through {@link #ownerJdbc()}. The one exception is the bootstrap admin, which every
+ * test shares: after each test its row is put back as the bootstrap left it (its first password,
+ * still temporary, enabled, unlocked), so {@link #signInAsAdmin()} always meets the forced change.
  */
 // The tests reach the server over plain HTTP: a Secure session cookie would never come back, so they
 // set the environment name application.properties reads (FLAGS_COOKIE_SECURE), as a local run does. A
@@ -40,6 +44,8 @@ public abstract class AbstractFlagsServerTest {
     protected static final String REGISTER_TOKEN = "register-token-ccccccccccccccccccccccccc";
     protected static final String ADMIN_USERNAME = "admin";
     protected static final String ADMIN_PASSWORD = "first-password-123";
+    /** What {@link #signInAsAdmin()} changes the admin's temporary password to. */
+    protected static final String ADMIN_NEW_PASSWORD = "second-password-456";
 
     private static final String OWNER = "flags_owner";
     private static final String RUNTIME_USER = "flags_app";
@@ -53,6 +59,8 @@ public abstract class AbstractFlagsServerTest {
                     "/docker-entrypoint-initdb.d/init-db.sql");
 
     private static final JdbcClient OWNER_JDBC;
+    /** The bootstrap password's hash, made once: bcrypt at cost 12 takes a quarter of a second. */
+    private static String adminFirstHash;
 
     static {
         POSTGRES.start();
@@ -83,6 +91,26 @@ public abstract class AbstractFlagsServerTest {
         registry.add("elioo.flags-server.register-tokens", () -> REGISTER_TOKEN);
         registry.add("elioo.flags-server.bootstrap-admin.username", () -> ADMIN_USERNAME);
         registry.add("elioo.flags-server.bootstrap-admin.password", () -> ADMIN_PASSWORD);
+    }
+
+    /** Puts the bootstrap admin back as the bootstrap left it, whatever the test did to it. */
+    @AfterEach
+    void restoreBootstrapAdmin() {
+        if (adminFirstHash == null) {
+            adminFirstHash = new BCryptPasswordEncoder(12).encode(ADMIN_PASSWORD);
+        }
+        OWNER_JDBC.sql("""
+                UPDATE flags.console_user SET password_hash = :hash, must_change_password = true, enabled = true,
+                    failed_attempts = 0, locked_until = NULL
+                WHERE username = :name""")
+                .param("hash", adminFirstHash)
+                .param("name", ADMIN_USERNAME)
+                .update();
+    }
+
+    /** Signs in as the bootstrap admin, completing its forced password change. */
+    protected ConsoleSession signInAsAdmin() {
+        return ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_NEW_PASSWORD);
     }
 
     /** The running server, as a browser or a service reaches it. */

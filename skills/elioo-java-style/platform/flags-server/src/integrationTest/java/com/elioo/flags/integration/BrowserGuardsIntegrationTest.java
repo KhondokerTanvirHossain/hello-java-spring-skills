@@ -50,7 +50,7 @@ class BrowserGuardsIntegrationTest extends AbstractFlagsServerTest {
     }
 
     private ConsoleSession signedIn() {
-        return ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
+        return signInAsAdmin();
     }
 
     private String feature(boolean enabled) {

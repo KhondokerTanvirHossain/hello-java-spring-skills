@@ -46,7 +46,7 @@ class ConsoleTabsIntegrationTest extends AbstractFlagsServerTest {
 
     @BeforeEach
     void capture() {
-        session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
+        session = signInAsAdmin();
         logged.start();
         rootLogger.addAppender(logged);
     }

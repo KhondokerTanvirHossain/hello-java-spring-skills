@@ -10,6 +10,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
@@ -18,6 +19,10 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
+import com.elioo.flags.account.AccountStateFilter;
+import com.elioo.flags.account.ConsoleUserMdcFilter;
+import com.elioo.flags.account.ConsoleUsers;
+import com.elioo.flags.account.SignInEvents;
 import com.elioo.flags.api.StaticTokenFilter;
 import com.elioo.flags.console.ConsoleServletConfig;
 import com.elioo.flags.console.OriginCheckFilter;
@@ -36,7 +41,10 @@ import com.elioo.flags.core.validation.ErrorCode;
  * page are open. CSRF tokens guard our own pages; ff4j's console, whose pages carry none, is
  * exempt here and protected by an origin check instead. Every page answers with frame denial,
  * {@code nosniff} and a CSP that allows only this server (the console's also allows inline script
- * and style).
+ * and style). Right after authentication, {@link ConsoleUserMdcFilter} names the signed-in user on
+ * the request's log lines and {@link AccountStateFilter} applies the account's state as it is now
+ * (disabled: the session ends; temporary password: the password page). Sign-ins are audited from
+ * Spring Security's events, sign-outs by {@link SignInEvents} as a logout handler.
  */
 @Configuration
 public class SecurityConfig {
@@ -106,7 +114,8 @@ public class SecurityConfig {
 
     @Bean
     @Order(3)
-    public SecurityFilterChain consoleChain(HttpSecurity http, SecurityErrorWriter errors) {
+    public SecurityFilterChain consoleChain(HttpSecurity http, SecurityErrorWriter errors, ConsoleUsers users,
+            SignInEvents signInEvents) {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher console = paths.matcher(ConsoleServletConfig.CONSOLE_PATH + "/**");
         http.authorizeHttpRequests(requests -> requests
@@ -117,9 +126,12 @@ public class SecurityConfig {
                         .defaultSuccessUrl(ConsoleServletConfig.CONSOLE_PATH + "/"))
                 .logout(logout -> logout
                         .logoutRequestMatcher(paths.matcher(HttpMethod.POST, "/logout"))
+                        .addLogoutHandler(signInEvents)
                         .logoutSuccessUrl(LOGIN + "?logout"))
                 .csrf(csrf -> csrf.ignoringRequestMatchers(console))
                 .addFilterBefore(new OriginCheckFilter(errors), CsrfFilter.class)
+                .addFilterAfter(new ConsoleUserMdcFilter(), AnonymousAuthenticationFilter.class)
+                .addFilterAfter(new AccountStateFilter(users), ConsoleUserMdcFilter.class)
                 .httpBasic(basic -> basic.disable())
                 .headers(headers -> headers
                         .frameOptions(frames -> frames.deny())

@@ -69,7 +69,7 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
     @DisplayName("a console toggle writes before and after with the signed-in user and a trace id")
     void consoleToggleWritesBeforeAndAfterWithTheUser() {
         String uid = rawFeature(true, "console-group");
-        ConsoleSession session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
+        ConsoleSession session = signInAsAdmin();
 
         assertThat(session.get(CONSOLE + "features?op=disable&uid=" + uid).statusCode()).isLessThan(400);
 
@@ -177,16 +177,16 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
     @DisplayName("clear and createSchema are refused, in the store and in the console, and change nothing")
     void clearAndCreateSchemaAreRefused() {
         rawFeature(true, uniqueGroup());
+        // Signed in first: the sign-in and the admin's password change write audit rows of their own.
+        ConsoleSession session = signInAsAdmin();
         Map<String, Long> before = counts();
 
         assertThatThrownBy(featureStore::clear).isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("clear is not available on this server");
         assertThatThrownBy(featureStore::createSchema).isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("createSchema is not available on this server");
-        ConsoleSession session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
         for (String op : List.of("createSchema", "clearCache")) {
             HttpResponse<String> answer = session.get(CONSOLE + "?op=" + op);
-            System.out.println("CONSOLE-OP " + op + " " + answer.statusCode());
             assertThat(answer.statusCode()).as(op).isLessThan(500);
             assertThat(answer.body()).as(op).doesNotContain("UnsupportedOperationException", "java.lang.", "\tat ");
         }
@@ -242,7 +242,7 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
     @DisplayName("the console's home names the audited store and its picture is served")
     void theConsoleHomeShowsTheStoreBadges() {
         assertThat(featureStore).isInstanceOf(AuditedFeatureStore.class);
-        ConsoleSession session = ConsoleSession.signIn(baseUrl(), ADMIN_USERNAME, ADMIN_PASSWORD);
+        ConsoleSession session = signInAsAdmin();
 
         String home = session.get(CONSOLE).body();
 

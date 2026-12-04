@@ -20,3 +20,5 @@ databaseChangeLog:
       file: db/changelog/create-flag-registration-table.sql
   - include:
       file: db/changelog/grant-runtime-user.sql
+  - include:
+      file: db/changelog/constrain-console-user-username.sql
