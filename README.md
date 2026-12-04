@@ -30,6 +30,7 @@ hello-java-spring-skills/
 ├── scripts/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
+│   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
 ├── demo/                              the appointment service built with the skill, reactive stack
 ├── demo-servlet/                      the same service on the servlet stack (same endpoints, codes, tests)
@@ -40,7 +41,8 @@ hello-java-spring-skills/
 │       ├── guide/                     the guide, one file per section, §0–§15; per-stack parts under ### Reactive / ### Servlet
 │       ├── decisions.md               every proposal and verdict (P1–P41), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
-│       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       └── platform/                  what a system runs beside its services: keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
@@ -62,7 +64,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 ## Check the content
 
 ```bash
-bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene
+bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
 ```
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,

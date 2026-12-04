@@ -901,4 +901,22 @@ Cost: an outbox table and relay per service, an audit service, an activity consu
 Lean: accept, design after messaging.
 Guide section: 7, 9
 
-## Next id: P47
+## P48 Auth contract and providers
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-auth-design.md`; §6 says how a service verifies a
+token but not which auth server issues it, or what that server must issue.
+Today: services verify JWTs from any issuer; nothing sets a realm up or checks one.
+Change: the contract C1–C13 goes into guide §6; Keycloak is used for complicated systems, set up
+by the `platform/keycloak` overlay and checked by `conformance.sh`; Firebase is used for simple
+systems and proofs of concept, with its relaxations written down, plus a role tool; the kit's claim
+path and case rule (spec §5.2) and D4's audience wording are part of this decision and built by
+the kit plan.
+Cost: a second source of realm setup (settled by order and the export); Firebase's relaxations.
+Lean: accept.
+Guide section: 6
+Spec: `docs/superpowers/specs/2026-12-03-auth-design.md`
+
+## Next id: P49

@@ -193,6 +193,11 @@ Keycloak team's.
 1. **The audience scope.** A client scope `<SYSTEM_AUDIENCE>-audience` with Keycloak's audience
    mapper (`included.custom.audience = SYSTEM_AUDIENCE`, in the access token and in introspection),
    attached as a **default** scope to the gateway and mobile clients.
+   *Amended 2026-12-04 (build):* the same scope carries a second audience mapper, `gateway-audience`
+   (`included.client.audience = <GATEWAY_CLIENT_ID>`, in the access token and in introspection, not in
+   the ID token), because Keycloak 26.8.2's introspection refuses a caller that is not in the token's
+   `aud`. Tokens therefore carry the system audience and the gateway client id; the services' C4 check
+   is containment, so it is unaffected.
 2. **The gateway client** (confidential): standard flow on (BFF sign-in), direct grants off,
    implicit off, service accounts off; redirect URI `<GATEWAY_BASE_URL>/login/oauth2/code/keycloak`;
    post-logout redirect `<GATEWAY_BASE_URL>/`; no back-channel logout URL (the gateway design

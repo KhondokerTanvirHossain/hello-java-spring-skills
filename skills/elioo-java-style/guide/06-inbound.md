@@ -167,6 +167,46 @@ Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `Securi
 `JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
 audience and wrong issuer are 401), `StrictModeStartupTest`.
 
+### Auth providers: Keycloak or Firebase
+
+One contract is what the gateway and every service rely on. The provider is chosen when a system starts: Keycloak for complicated systems, Firebase for simple ones and proofs of concept. No service code branches on it. A call made for a user forwards that user's token, with no client credentials. How the kit reads roles and what the `aud` names are is under Security above.
+
+What any provider must give, and what the kit and the gateway assume:
+
+| # | The contract | Keycloak | Firebase |
+|---|---|---|---|
+| C1 | OIDC discovery at `<issuer>/.well-known/openid-configuration` and a public key set | yes | yes (`https://securetoken.google.com/<project>`) |
+| C2 | Signed JWT access tokens (RS256) | yes | the ID token is the access token |
+| C3 | `sub` on every token: the user's stable id | yes | the Firebase uid |
+| C4 | `aud` contains the **system's** audience | audience mapper (overlay) | the project id: one project per system and environment |
+| C5 | Roles at a configured claim path | `realm_access.roles`, realm roles | top-level `roles`, a custom claim |
+| C6 | Access tokens live ≤ 5 minutes | 300 s | **1 hour (relaxed)** |
+| C7 | The gateway can ask, per request, whether a token is still good | RFC 7662 introspection with the gateway's client | **Admin SDK verify with revocation check (relaxed: not RFC 7662)** |
+| C8 | Web sign-in through the gateway (authorization code, confidential client, BFF) | gateway client (overlay) | **none: web uses bearer (relaxed)** |
+| C9 | Mobile sign-in: authorization code + PKCE (S256), public client, refresh tokens | mobile client (overlay) | Firebase SDK |
+| C10 | Refresh tokens used once (rotation) | realm setting (overlay) | Firebase's own |
+| C11 | Lockout after repeated failed sign-ins | brute-force detection (overlay) | **Firebase's own abuse limits (relaxed: not configurable)** |
+| C12 | Sign-out ends the session, and C7 then says "inactive" | RP-initiated logout; session end | **sign-out does not revoke; revoking a user does (relaxed)** |
+| C13 | Roles and accounts managed outside the services | Keycloak admin console | the role tool (§5.7) |
+
+**Firebase relaxations, in one place.** The guide lists C6, C7, C8, C11 and C12 as relaxed on
+Firebase, with what each costs: a stolen token works up to an hour unless the user is revoked;
+anything in the browser can read the token (XSS); lockout is Google's, not ours; a plain sign-out
+leaves the last token valid until it expires. The rule in the guide:
+**if a system cannot accept these, it uses Keycloak.**
+
+**What the engineer sets, per system and environment:**
+
+| Setting | Where | Keycloak | Firebase |
+|---|---|---|---|
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | every service | `https://<kc-host>/realms/<realm>` | `https://securetoken.google.com/<project>` |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2) | not set |
+| `JWT_AUDIENCE` | every service | the system's audience | the project id |
+| `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
+| provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
+
+Setting up: Keycloak is set up with the overlay and proven with conformance, as `platform/keycloak/README.md` and `platform/keycloak/GO-LIVE.md` describe; Firebase is set up as `platform/firebase/README.md` describes, which also covers the role tool.
+
 ### In a functional repo
 
 When the repo already routes functionally, a slice gets a router and a handler instead of a
@@ -329,3 +369,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+- **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
+- **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
+- **Convention** A call made for a user forwards that user's token; no client credentials or other machine identity between services, and work with no user behind it goes through event messaging. (accepted: P48)
+- **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)

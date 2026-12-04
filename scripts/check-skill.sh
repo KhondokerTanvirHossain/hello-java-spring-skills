@@ -620,6 +620,13 @@ check_platform() {
     done
   fi
   [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  local g=$S/guide/06-inbound.md t
+  grep -qxF '### Auth providers: Keycloak or Firebase' "$g" || fail platform "guide/06-inbound.md: no '### Auth providers: Keycloak or Firebase'"
+  for t in 'C13' 'platform/keycloak/README.md' 'platform/firebase/README.md' 'if a system cannot accept these, it uses Keycloak'; do
+    grep -qF -- "$t" "$g" || fail platform "guide/06-inbound.md: missing '$t'"
+  done
+  grep -qF 'platform/keycloak/' "$S/SKILL.md" || fail platform "SKILL.md: no mention of platform/keycloak/"
+  awk '/^## P48 /{f=1;next} /^## /{f=0} f&&/^Status: accepted$/{ok=1} END{exit !ok}' "$S/decisions.md" || fail platform "decisions.md: no '## P48 ' with 'Status: accepted'"
   if [ -d "$d" ]; then
     hits=$(grep -rnE -e 'BEGIN PRIVATE KEY' -e 'BEGIN RSA PRIVATE KEY' -e '"private_key"' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=bin "$d" 2>/dev/null)
     [ -z "$hits" ] || while IFS= read -r f; do fail platform "private key material: ${f%%:*}"; done <<< "$hits"
