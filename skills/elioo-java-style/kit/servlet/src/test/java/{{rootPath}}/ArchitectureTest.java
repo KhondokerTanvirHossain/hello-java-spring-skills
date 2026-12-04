@@ -43,6 +43,7 @@ class ArchitectureTest {
     // By name, not by import: where {{root}} sorts among the com.* imports depends on the root.
     private static final String GENERIC_REPOSITORY = ROOT + ".core.base.GenericRepository";
     private static final String OWNED_ENTITY = ROOT + ".core.base.OwnedEntity";
+    private static final String IDEMPOTENCY_STORE = ROOT + ".core.idempotency.IdempotencyStore";
 
     @ArchTest
     static final ArchRule domain_is_free_of_framework_types =
@@ -268,6 +269,19 @@ class ArchitectureTest {
                         }
                     })
                     .because("an owned row is read and written only with its owner (accepted: P21)");
+
+    /**
+     * A use case claims and completes an Idempotency-Key through {@code IdempotencyPort} (P44); the
+     * store, its table and its SQL are the kit's, and no slice reads or writes them past the port.
+     * {@code idempotency_key} is the stated exception to the table rules (GUIDE §10): no UUIDv7 id,
+     * no audit columns, no {@code deleted_at}. It is the one such table until messaging brings
+     * {@code outbox_event}, which joins it here.
+     */
+    @ArchTest
+    static final ArchRule idempotency_store_is_the_kits =
+            noClasses().that().resideOutsideOfPackage(ROOT + ".core.idempotency..")
+                    .should().dependOnClassesThat().haveFullyQualifiedName(IDEMPOTENCY_STORE)
+                    .because("a use case holds IdempotencyPort; the key table is the kit's (P44)");
 
     /** The slice a package belongs to: the first segment under the root, or null outside it. */
     private static String sliceOf(String packageName) {

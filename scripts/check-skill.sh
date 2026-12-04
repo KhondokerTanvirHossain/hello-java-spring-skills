@@ -425,6 +425,18 @@ src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegra
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyPort.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyStore.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolver.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyWebConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyExpiry.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheck.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolverTest.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java
 docker-compose.yml'
 
 # A stack type in common/ means a file that one stack cannot compile.
@@ -503,6 +515,11 @@ check_kit() {
   # Page size cap (P39): the resolver's own cap is the second net behind PageSizeRule.
   grep -q '^spring.data.web.pageable.max-page-size=100$' "$sv/src/main/resources/application.properties" 2>/dev/null \
     || fail kit "servlet application.properties does not set spring.data.web.pageable.max-page-size=100"
+  # Idempotency-Key (P44): keys expire after a stated TTL, deleted on a stated interval.
+  grep -qx 'elioo.idempotency.ttl=${IDEMPOTENCY_TTL:24h}' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set elioo.idempotency.ttl from IDEMPOTENCY_TTL with default 24h"
+  grep -qx 'elioo.idempotency.cleanup-interval=${IDEMPOTENCY_CLEANUP_INTERVAL:10m}' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set elioo.idempotency.cleanup-interval from IDEMPOTENCY_CLEANUP_INTERVAL with default 10m"
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
