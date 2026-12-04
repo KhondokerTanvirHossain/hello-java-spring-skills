@@ -94,7 +94,7 @@ guide_phrases() {
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
     6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim|IdempotencyKey|Idempotency-Key' ;;
-    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|context-propagation|keep their exception messages|userId|decided: D17|decided: D18|stdout|one JSON object per line|accepted: P43|traceparent|client-request-id|accepted: P42' ;;
+    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|context-propagation|keep their exception messages|userId|decided: D17|decided: D18|stdout|one JSON object per line|accepted: P43|traceparent|client-request-id|accepted: P42|baggage' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException|IDEMPOTENCY_KEY_REUSED|IDEMPOTENCY_IN_PROGRESS' ;;
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key|CachedLookup|serve-stale-for|read model' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
@@ -337,6 +337,8 @@ src/main/java/{{rootPath}}/core/util/Ids.java
 src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
+src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
+src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
@@ -346,6 +348,7 @@ src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LogLines.java
 src/integrationTest/java/{{rootPath}}/integration/TestTraceparents.java
+src/test/java/{{rootPath}}/core/filters/UserIdBaggageTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
@@ -368,6 +371,7 @@ src/main/resources/application.properties
 src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
+src/main/java/{{rootPath}}/core/logging/BaggagePropagationConfig.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
@@ -390,6 +394,7 @@ src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateApiOnlyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/PropagationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -456,6 +461,7 @@ src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
 src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/PropagationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
@@ -567,6 +573,16 @@ check_kit() {
   for stack in reactive servlet; do
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
+  done
+  # userId as W3C baggage (P42): a remote field (every outbound call) and a correlation field (the
+  # MDC), never a tag field (userId is no span attribute).
+  for stack in reactive servlet; do
+    for prop in 'management.tracing.baggage.remote-fields=userId' 'management.tracing.baggage.correlation.fields=userId'; do
+      grep -qxF "$prop" "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+        || fail kit "$stack application.properties does not set $prop"
+    done
+    ! grep -qE '^management\.tracing\.baggage\.tag-fields' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties sets management.tracing.baggage.tag-fields: userId is never a span attribute"
   done
   # Telemetry (P43): OpenTelemetry with OTLP export, never Zipkin or Brave, in the kit, the
   # templates and the guide alike.

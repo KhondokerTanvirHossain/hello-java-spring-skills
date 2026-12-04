@@ -535,7 +535,7 @@ Defects fixed at once under D20, each with the test that failed on it first.
 - F7 2026-11-21: `PiiMasker.username` showed a 6-character value in full. Test:
   `PiiMaskerTest.defaultMasksEverything` (`"ABC123"` → `****`).
 - F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
-  line). Test: `TraceIdsTest.replacesHostileInput`.
+  line). Tests: `TraceIdsTest.invalidW3cIdIsReplaced`, `TraceIdsTest.clientRequestIdDropsHostileInput`.
 
 - F9 2026-11-24: the kit's integration tests replaced `elioo.security.roles` with
   `{{role}},patient,doctor`, so a slice route under `doctor` passed its tests even when

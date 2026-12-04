@@ -1,5 +1,7 @@
 package {{root}}.core.security;
 
+import java.util.Map;
+
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
@@ -7,8 +9,12 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 
+import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
+import {{root}}.core.filters.UserIdBaggage;
 
+import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
@@ -21,7 +27,25 @@ import reactor.util.context.Context;
  * is: the issuer must use an opaque id there. A subject that is an email, a username or a phone
  * number (or a trust-gateway header holding one) puts personal data on every line; nothing here
  * can tell the difference.
+ *
+ * <p>The subject is also the request's {@code userId} W3C baggage (accepted: P42), written into the
+ * Reactor context with {@link ReactorBaggage}, so every outbound call carries
+ * {@code baggage: userId=<subject>}. Baggage is logging only: the token wins over a caller's
+ * baggage, and a caller's {@code userId} that differs is one WARN ({@link UserIdBaggage#WARNING})
+ * that logs neither value. Baggage never authenticates; this filter reads it only after a token
+ * has, and the caller's entry never enters the trace context ({@code core/config/BaggageConfig}).
+ * Two writers put {@code userId} in the MDC, the kit's context accessor and Boot's baggage
+ * correlation, always with the same value, so neither can contradict the other.
+ *
+ * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
+ * thread-local, opened on the thread that subscribes and closed on the one that completes. When
+ * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
+ * thread keeps the request's baggage and span for whatever runs on it next. {@link ReactorBaggage}
+ * needs Micrometer's baggage accessor to reach the outbound call, registered by
+ * {@code core/logging/BaggagePropagationConfig}; with it, the baggage is opened and closed around
+ * every signal on the same thread.
  */
+@Slf4j
 public class CallerContextFilter implements WebFilter {
 
     /** Exchange attribute holding the request's {@link Caller}; absent for an anonymous request. */
@@ -35,12 +59,23 @@ public class CallerContextFilter implements WebFilter {
                 && !(authentication instanceof AnonymousAuthenticationToken))
             .flatMap(authentication -> {
                 exchange.getAttributes().put(CALLER_ATTRIBUTE, CallerArgumentResolver.toCaller(authentication));
-                return chain.filter(exchange)
-                    .contextWrite(Context.of(MDCKeys.USER_ID, authentication.getName()))
+                String subject = authentication.getName();
+                return warnIfBaggageDiffers(exchange, subject)
+                    .then(chain.filter(exchange))
+                    .contextWrite(Context.of(MDCKeys.USER_ID, subject))
+                    .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, subject)))
                     .thenReturn(true);
             })
             .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
             .then();
+    }
+
+    /** One WARN, inside the request's context (so the line carries the subject as userId), when the caller's baggage names another. */
+    private static Mono<Void> warnIfBaggageDiffers(ServerWebExchange exchange, String subject) {
+        boolean differs = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE))
+            .filter(claimed -> !claimed.equals(subject))
+            .isPresent();
+        return differs ? Mono.fromRunnable(() -> log.warn(UserIdBaggage.WARNING)) : Mono.empty();
     }
 
     /** The request's caller, as this filter recorded it; {@code null} for an anonymous request. */

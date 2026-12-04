@@ -182,7 +182,23 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 | `Trace-Id` | `IWebFilter`: the same W3C trace id as `traceId`, also returned as the `Trace-Id` response header (accepted: P42) |
 | `client-request-id` | `IWebFilter`: the client's own id (`client-request-id`, or a bare `trace-id`), when it is safe; absent otherwise (accepted: P42) |
 | `Method`, `Uri` | `IWebFilter` |
-| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is, put into W3C baggage, so it reaches the MDC (correlation field) and every outbound call (remote field); a gateway in front sets it first. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+
+`userId` baggage is logging only (accepted: P42). The token wins: after authentication
+`CallerContextFilter` puts the token's subject into baggage, and that is the `userId` every line
+logs and every outbound call carries (`baggage: userId=<sub>`; Boot also sends a remote field as a
+header of its own name). A caller's baggage that names another `userId` is one WARN per request,
+`Baggage userId differs from the token's subject; the token wins`, without either value: the
+subject is already the line's `userId`. Baggage never authenticates and never authorizes: a request
+with baggage and no token is 401 like any other. The caller's entry never enters the request's
+trace context either: `core/config/BaggageConfig` drops it as the headers are read, so it cannot
+reach a line before authentication, return when an earlier span is current again, or be sent on.
+The baggage properties are `management.tracing.baggage.remote-fields=userId` and
+`management.tracing.baggage.correlation.fields=userId`, never `tag-fields`: `userId` is no span
+attribute. On the reactive stack the subject is written with `ReactorBaggage.append`, which needs
+Micrometer's baggage accessor (`core/logging/BaggagePropagationConfig`); on the servlet stack it is
+a baggage scope around the rest of the chain. `PropagationIntegrationTest` proves both against a
+stand-in downstream.
 
 ### Reactive
 
@@ -312,7 +328,8 @@ Kit: `kit/common/src/main/resources/logback-spring.xml`.
 - **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's id (`client-request-id`, or `trace-id` without a gateway) is logged only if it is letters, digits and dashes, 64 at most, and is never the trace id. (accepted: P42)
-- **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest). (accepted: P42)
+- **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest, PropagationIntegrationTest). (accepted: P42)
+- **Enforced (kit)** userId travels as W3C baggage on every outbound call; the token's subject wins over incoming baggage, with one WARN on a mismatch; baggage never authenticates (PropagationIntegrationTest). (accepted: P42)
 - **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.

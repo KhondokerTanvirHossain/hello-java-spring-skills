@@ -47,6 +47,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import {{root}}.core.validation.ErrorCode;
 
 import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -88,6 +89,7 @@ public class SecurityConfig {
                                                    SecurityErrorWriter errorWriter,
                                                    ObjectProvider<TokenRevocationCheck> revocationCheck,
                                                    ObjectProvider<JwtDecoder> jwtDecoder,
+                                                   ObjectProvider<Tracer> tracer,
                                                    Environment environment) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, ex) ->
             errorWriter.write(request, response, ErrorCode.AUTH_REQUIRED);
@@ -129,7 +131,7 @@ public class SecurityConfig {
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(), authentication);
+        http.addFilterAfter(new CallerContextFilter(tracer), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {

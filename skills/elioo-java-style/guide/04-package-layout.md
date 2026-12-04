@@ -19,10 +19,12 @@ services/health-record/                  (or the repo root, single module)
 │   │   │                                GenericRepositoryCustom, BaseRepositoryCustomImpl,
 │   │   │                                OwnedEntity, OwnedRepository, OwnedRepositoryCustom,
 │   │   │                                OwnedRepositoryCustomImpl, DynamicCriteriaBuilder
-│   │   ├── config/                      ClockConfig, AuditingConfig, LoggingConfig, WebClientConfig,
-│   │   │                                R2dbcConfig, TransactionalConfig, JacksonConfig, OpenApiConfig
-│   │   ├── filters/                     IWebFilter, TraceIds, RequestLogProperties, MDCKeys, HeaderNames
-│   │   ├── logging/                     ContextPropagationConfig
+│   │   ├── config/                      ClockConfig, BaggageConfig, AuditingConfig, LoggingConfig,
+│   │   │                                WebClientConfig, R2dbcConfig, TransactionalConfig, JacksonConfig,
+│   │   │                                OpenApiConfig
+│   │   ├── filters/                     IWebFilter, TraceIds, UserIdBaggage, RequestLogProperties,
+│   │   │                                MDCKeys, HeaderNames
+│   │   ├── logging/                     ContextPropagationConfig, BaggagePropagationConfig
 │   │   ├── security/                    SecurityConfig, Caller, CallerArgumentResolver, … (§6)
 │   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
 │   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
