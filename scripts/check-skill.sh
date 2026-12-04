@@ -571,6 +571,12 @@ src/main/resources/db/changelog/create-flag-registration-table.sql
 src/main/resources/db/changelog/grant-runtime-user.sql
 src/integrationTest/java/com/elioo/flags/integration/AbstractFlagsServerTest.java
 src/integrationTest/java/com/elioo/flags/integration/SchemaIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/integration/SecurityChainsIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/ReadContractIntegrationTest.java
+src/main/java/com/elioo/flags/api/FlagReadController.java
+src/main/java/com/elioo/flags/api/StaticTokenFilter.java
+src/test/java/com/elioo/flags/api/StaticTokenFilterTest.java
 src/integrationTest/java/com/elioo/flags/integration/ConsoleTabsIntegrationTest.java
 src/test/java/com/elioo/flags/ClasspathTest.java
 src/test/java/com/elioo/flags/config/FlagsServerPropertiesTest.java'
@@ -621,6 +627,13 @@ check_platform() {
       fail platform "flags-server core/$core differs from kit/$layer/.../core/$core (rendered with {{root}} = com.elioo.flags)"
     fi
   done <<< "$PLATFORM_FLAGS_SERVER_CORE"
+  # The contract test parses the server's answers with the clients' own parser: its copy of
+  # FlagDocument must be the kit's file, rendered with {{root}} = com.elioo.flags.kit.
+  copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java"
+  kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/FlagDocument.java"
+  if [ -f "$copy" ] && ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+    fail platform "flags-server FlagDocument copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
+  fi
   for lib in spring-boot ff4j; do
     v_kit=$(catalog_version "$S/kit/common/gradle/libs.versions.toml" "$lib")
     v_server=$(catalog_version "$p/gradle/libs.versions.toml" "$lib" 2>/dev/null)
