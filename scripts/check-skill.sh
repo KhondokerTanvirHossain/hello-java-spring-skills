@@ -185,7 +185,9 @@ Version catalog||common/gradle/libs.versions.toml'
       insec && $0 == h { on = 1; next }
       on && /^```/ { if (inb) exit; inb = 1; next }
       on && inb { print }' "$f")
-    [ -n "$block" ] && [ "$block" = "$(cat "$S/kit/$rel")" ] || fail guide "§2 '$heading' block differs from kit/$rel"
+    if [ -z "$block" ] || [ "$block" != "$(cat "$S/kit/$rel")" ]; then
+      fail guide "§2 '$heading' block differs from kit/$rel"
+    fi
   done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
@@ -469,6 +471,7 @@ check_kit() {
   done
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do
+    # shellcheck disable=SC2016 # the property line holds a literal ${...}
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
   done
@@ -584,8 +587,8 @@ check_hygiene() {
 # --- platform ----------------------------------------------------------------
 # $S/platform holds the Keycloak overlay scripts and the Firebase role tool. Later tasks append
 # their paths (relative to $S/platform) to PLATFORM_FILES. Shell scripts must be executable,
-# start with the env-bash shebang, set -u -o pipefail, pass bash -n and (when installed)
-# shellcheck -x. A file named *-lib.sh is a sourced library: it starts with
+# start with the env-bash shebang, set -u -o pipefail, pass bash -n and (when installed) the
+# linter run as "shellcheck -x". A file named *-lib.sh is a sourced library: it starts with
 # "# shellcheck shell=bash" and is exempt from the executable, shebang and set checks.
 # No private key material, and no secret-named key in an env file.
 PLATFORM_FILES=(keycloak/compose.yml keycloak/realms/demo-realm.json keycloak/demo.env

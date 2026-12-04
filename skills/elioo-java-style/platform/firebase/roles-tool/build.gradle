@@ -33,5 +33,6 @@ application {
 
 test {
     useJUnitPlatform()
-    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
+    // -Xshare:off: with a -javaagent on the boot class path, class data sharing only warns.
+    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}", '-Xshare:off'
 }

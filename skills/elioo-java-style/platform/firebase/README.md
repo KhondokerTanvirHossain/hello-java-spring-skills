@@ -55,10 +55,15 @@ cd roles-tool
 |---|---|
 | `set <email> <role,role>` | Writes the claim `roles` as a list. Names are trimmed and lower-cased, duplicates dropped, each must match `[a-z][a-z0-9-]*`. Every other claim of the user is kept. |
 | `show <email>` | Prints the roles, or `(none)`. |
-| `revoke <email>` | Revokes the user's refresh tokens, so the gateway's revocation check refuses their tokens from now on. |
+| `revoke <email>` | Revokes the user's refresh tokens, so the gateway's revocation check refuses the tokens they hold now. It does not disable the account: the user can sign in again and get new tokens. |
 
-Exit codes: 0 done, 1 Firebase error or unknown user, 2 usage. On a Firebase error it prints the
-error codes, never the message.
+Exit codes: 0 done, 1 Firebase error or unknown user, 2 usage (a blank email included). On a
+Firebase error it prints the error codes, never the message.
+
+**Removing access.** `set` refuses an empty list, so the tool cannot take every role away, and
+`revoke` ends only the tokens the user holds now. To keep a user out, disable the user in the
+Firebase console (Authentication › Users › Disable account), then run `revoke` so the tokens they
+already hold stop working too.
 
 **When a change takes effect.** `revoke` takes effect at once. A change from `set` reaches the
 user's token at its next refresh (up to 1 hour), or when the app forces one
@@ -68,6 +73,11 @@ user's token at its next refresh (up to 1 hour), or when the app forces one
 
 ## Conformance
 
-`../keycloak/conformance.sh --firebase <project> --token <id-token>` checks the token level
-only: the issuer, `aud` equal to the project, `sub`, and `roles` present. Copy the token from the
-app. It needs a real project, so it is not part of the build.
+```bash
+../keycloak/conformance.sh --firebase <project> --token -   # the ID token on stdin
+```
+
+It checks the token level only: the issuer, `aud` equal to the project, `sub`, and `roles`
+present. Copy the token from the app and paste it on stdin (or redirect it from a file you delete
+afterwards); a token given as `--token <id-token>` would sit in the shell history and the process
+list. It needs a real project, so it is not part of the build.

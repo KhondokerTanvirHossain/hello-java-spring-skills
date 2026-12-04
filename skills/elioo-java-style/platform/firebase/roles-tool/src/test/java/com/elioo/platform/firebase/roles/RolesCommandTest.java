@@ -214,5 +214,16 @@ class RolesCommandTest {
             assertThat(command.run("show")).isEqualTo(2);
             assertThat(command.run("set", EMAIL)).isEqualTo(2);
         }
+
+        @Test
+        @DisplayName("a blank email is exit 2, before any Firebase call")
+        void blankEmail() throws FirebaseAuthException {
+            assertThat(command.run("show", "")).isEqualTo(2);
+            assertThat(command.run("set", "  ", "doctor")).isEqualTo(2);
+            assertThat(command.run("revoke", " ")).isEqualTo(2);
+
+            assertThat(err()).contains("no email given");
+            verify(auth, never()).getUserByEmail(anyString());
+        }
     }
 }

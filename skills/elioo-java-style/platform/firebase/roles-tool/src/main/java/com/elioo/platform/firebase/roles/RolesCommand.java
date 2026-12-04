@@ -18,7 +18,7 @@ import com.google.firebase.auth.UserRecord;
 /**
  * Sets, shows and revokes the {@value #ROLES_CLAIM} custom claim of a Firebase user.
  *
- * <p>Exit codes: 0 done, 1 Firebase error or unknown user, 2 usage.
+ * <p>Exit codes: 0 done, 1 Firebase error or unknown user, 2 usage (a blank email included).
  */
 public final class RolesCommand {
 
@@ -57,6 +57,9 @@ public final class RolesCommand {
     }
 
     private int set(String email, String rolesArgument) throws FirebaseAuthException {
+        if (email.isBlank()) {
+            return noEmail();
+        }
         Optional<List<String>> roles = parseRoles(rolesArgument);
         if (roles.isEmpty()) {
             return EXIT_USAGE;
@@ -74,6 +77,9 @@ public final class RolesCommand {
     }
 
     private int show(String email) throws FirebaseAuthException {
+        if (email.isBlank()) {
+            return noEmail();
+        }
         UserRecord user = auth.getUserByEmail(email);
         Object claim = user.getCustomClaims() == null ? null : user.getCustomClaims().get(ROLES_CLAIM);
         List<String> roles = new ArrayList<>();
@@ -85,6 +91,9 @@ public final class RolesCommand {
     }
 
     private int revoke(String email) throws FirebaseAuthException {
+        if (email.isBlank()) {
+            return noEmail();
+        }
         UserRecord user = auth.getUserByEmail(email);
         auth.revokeRefreshTokens(user.getUid());
         out.println("revoked refresh tokens of " + email + " (uid " + user.getUid() + "); "
@@ -126,6 +135,12 @@ public final class RolesCommand {
             err.println("firebase error: " + e.getErrorCode() + "/" + e.getAuthErrorCode());
         }
         return EXIT_FIREBASE;
+    }
+
+    /** Firebase refuses a blank email with an unchecked exception; it is a usage error here. */
+    private int noEmail() {
+        err.println("no email given");
+        return EXIT_USAGE;
     }
 
     private int usage() {
