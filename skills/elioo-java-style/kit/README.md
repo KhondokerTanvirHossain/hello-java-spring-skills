@@ -87,7 +87,8 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `PoolSettingsCheck` refuses to start without them, as on the servlet stack.
 - Page cap (P39): a `size` above 100 answers 400 `FIELD_INVALID` naming `size`; the servlet
   `max-page-size` and the reactive resolver's `setMaxPageSize(100)` stay as a second net.
-- Reads across owners (P40): the base layer has `findOwnedForUpdate`, and the locking reads
+- Reads across owners (P40): the base layer has `selectAcrossOwnersByCriteria` and
+  `countAcrossOwnersByCriteria` (live rows only, sort allow-list applied), and the locking reads
   `findByIdForUpdate` and `findOwnedForUpdate` refuse to run outside a transaction.
 - Roles come from `elioo.security.roles-claim`, a claim name or a dotted path
   (`realm_access.roles`); each role is stripped and upper-cased with `Locale.ROOT`.

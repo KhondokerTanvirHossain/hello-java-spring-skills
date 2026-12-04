@@ -196,5 +196,5 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 - Never a flag read in `domain` or `application`, and never a flag as authorization, a contract change or a permanent business rule (§15).
 - `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
-  router, the JDK `HttpClient` as the HTTP engine; never an
+  router, or the JDK `HttpClient` as the HTTP engine; never an
   outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).

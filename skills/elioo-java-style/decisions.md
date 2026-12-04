@@ -739,7 +739,8 @@ that takes a `Pageable`; a test per stack. The property clamps (a `size` of 500 
 whether a `size` above the cap should answer 400, as the demos do, is part of this decision.
 Decided 2026-12-04: a `size` above the cap answers 400 `FIELD_INVALID` naming `size` (as the demos
 do), not a silent clamp; the kit's resolver setting stays as the second net.
-Cost: a client that asked for more than 100 rows gets 100 (or a 400), and pages through the rest.
+Cost: a client that asks for more than 100 rows gets 400 `FIELD_INVALID` naming `size`, and pages
+through the rest 100 at a time.
 Lean: accept.
 Guide section: 6, 9
 
@@ -852,14 +853,21 @@ Evidence: gateway discussion 2026-12-03: a mobile client that loses the network 
 saved a booking or payment retries and creates a duplicate; the gateway cannot prevent it, because
 only the service knows whether the write committed.
 Today: no kit support; a retried POST creates a second record.
-Change: as the spec. Endpoints marked idempotent take an `Idempotency-Key`
-header; the service stores the key, a hash of the request and the response in the same
-transaction as the business write; a retry with the same key and body returns the stored
-response; the same key with a different body answers 422; keys expire (for example after 24
-hours). The gateway only passes the header through, checked for length and characters, and never
-retries a non-idempotent method.
-Cost: one table and a kit filter or aspect per service that uses it.
-Lean: accept, design later.
+Change: as the spec. A marked endpoint takes the kit's `IdempotencyKey`, resolved from the
+`Idempotency-Key` header (missing: 400 `FIELD_REQUIRED`; another form: 400 `FIELD_INVALID`); the
+template's create is marked. The use case calls the kit's `claim(key)` explicitly, first inside its
+own transaction, and `complete(key, resultType, resultId, statusCode)` last, so the claim commits
+or rolls back with the business write; no filter or aspect. The kit stores the key, the caller's
+subject, a fingerprint of the request and the result's id, type and status, never the response. A
+retry with the same key and request re-reads the resource by that id as it is now and answers the
+stored status; the same key with another request answers 422 `IDEMPOTENCY_KEY_REUSED`; a retry
+while the first still runs waits up to 5 s, then 409 `IDEMPOTENCY_IN_PROGRESS`; keys expire after
+24 hours (`elioo.idempotency.ttl`). The gateway only passes the header through, checked for length
+and characters, and never retries a non-idempotent method. The spec's `elioo.idempotency.enabled`
+switch is dropped (ruling R13): the changeset and the expiry job ship in every service, because
+every slice's create is marked by default.
+Cost: one table, its expiry job and two explicit calls in each marked use case, per service.
+Lean: accept.
 Guide section: 6, 9
 Spec: `docs/superpowers/specs/2026-12-04-idempotency-design.md`
 
@@ -878,8 +886,10 @@ consumer keeps its own table of only the fields it uses); where it does not, a c
 in-process cache with a stated expiry and size limit in front of the outbound adapter). Small,
 stable fields that decide access may travel as token claims. A Redis cache is private to the
 service that owns it; no service reads another service's Redis or database.
-Cost: a kit cached-client pattern, and a read-model pattern once messaging exists.
-Lean: accept, design after messaging.
+Cost: a kit cached-client pattern (Caffeine inside the outbound adapter, every cache declaring
+its size and expiry, stale values served for transient failures only), and a read-model pattern
+with messaging.
+Lean: accept.
 Guide section: 9
 Spec: `docs/superpowers/specs/2026-12-04-cached-client-design.md` (the cached client), `docs/superpowers/specs/2026-12-04-messaging-design.md` (read models)
 

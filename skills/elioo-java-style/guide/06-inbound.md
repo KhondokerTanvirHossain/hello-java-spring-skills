@@ -162,7 +162,7 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | the identity provider's public issuer |
 | `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL |
 | `JWT_AUDIENCE` | the system's audience |
-| `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`) |
+| `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`); every dot separates names, so a claim whose own name holds a dot (a URL-style name) is read as a path and cannot be named |
 
 **Your day as a developer**
 
@@ -218,9 +218,11 @@ protection lives in the service, in the same transaction as the write (accepted:
   marked unless its slice states why not (the templates mark theirs). An endpoint that returns a
   list, a batch or no body stays unmarked, its reason stated in the controller's Javadoc. `PUT`,
   `DELETE` and reads are idempotent by nature and stay unmarked.
-- **Public routes cannot be marked.** A `public` route has no caller, so a key would be shared by
-  everyone and a replay would read a resource nobody owns: a `public` route whose method takes
-  `IdempotencyKey` refuses the service's start, naming it (`IdempotencyRouteCheck`).
+- **Public routes are never marked.** A `public` route has no caller, so a key would be shared by
+  everyone and a replay would read a resource nobody owns: a `public` controller route whose method
+  takes `IdempotencyKey` refuses the service's start, naming it (`IdempotencyRouteCheck`). On the
+  reactive stack a functional route is not checked at start (its handler's parameters are not
+  visible): one that resolves the key with no caller answers 401 `AUTH_REQUIRED` at runtime instead.
 - What the use case does with the key (claim first, complete last, the replay) is §9,
   "Idempotency: the claim inside the transaction"; the codes are in §8's catalogue.
 
@@ -397,7 +399,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
 - **Convention** A create endpoint takes `IdempotencyKey` unless its slice states why not; only an endpoint whose result is one resource identified by an id may (a list, a batch or no body is unmarked with its reason). (accepted: P44)
-- **Enforced (kit)** A marked endpoint without `Idempotency-Key` is 400 `FIELD_REQUIRED`; a key that is not 1–255 characters of `[A-Za-z0-9_-]` is 400 `FIELD_INVALID`; a `public` route that takes `IdempotencyKey` refuses the start (`IdempotencyIntegrationTest`, `IdempotencyRouteCheckTest`). (accepted: P44)
+- **Enforced (kit)** A marked endpoint without `Idempotency-Key` is 400 `FIELD_REQUIRED`; a key that is not 1–255 characters of `[A-Za-z0-9_-]` is 400 `FIELD_INVALID`; a `public` controller route that takes `IdempotencyKey` refuses the start, while a reactive functional route is not checked at start and answers 401 at runtime instead (`IdempotencyIntegrationTest`, `IdempotencyRouteCheckTest`). (accepted: P44)
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)

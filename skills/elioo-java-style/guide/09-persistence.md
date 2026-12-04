@@ -27,6 +27,8 @@ Read with the lock, `findOwnedForUpdate(id, ownerId)` (or `findByIdForUpdate(id)
 "before" values matter, such as the audit trail's old values (P46's design §5.1). It runs one
 `SELECT … FOR UPDATE` on the live row, then reads the row, so a second writer waits and reads the first
 writer's values; the lock holds until the transaction ends, and outside a transaction the call is refused.
+A writer waiting on a locking read waits without a bound unless its transaction sets `lock_timeout` or a
+statement timeout.
 
 Deleting is soft: `updateOwned(id, ownerId, Map.of("deletedAt", Instant.now(clock)))` (or `update(id, …)`
 for an entity with no owner); both stamp `updated_at` and `updated_by` themselves.
@@ -230,8 +232,9 @@ and the key both commit or neither does (accepted: P44):
    `INTERNAL_ERROR`, a bug) and rolls back. A marked use case completes or throws; a refusal is an
    `AppException`, which rolls the claim back with everything else, so only committed results are
    remembered and the retry of a refused request runs again. The kit also refuses a claim outside
-   an actual transaction, a `complete` for a key this transaction did not claim, and a second
-   claim of one key in one transaction.
+   an actual transaction, a `complete` for a key this transaction did not claim or with no result
+   type, no result id or a status outside 100–599, and a second claim of one key in one
+   transaction.
 5. **The 5 s wait.** A key another transaction still holds (the first attempt, still running) is
    waited for: if that one commits, this one replays; if it rolls back, this one owns the claim.
    The claim alone runs with `lock_timeout` `'5s'` (reset right after it, so later locks keep
@@ -243,8 +246,9 @@ and the key both commit or neither does (accepted: P44):
    `FOR UPDATE SKIP LOCKED`, so replicas running it at once never wait on each other.
 
 **The `idempotency_key` exception.** The table is the kit's: its changeset ships with the kit, in
-the service's schema, and only the kit's `core/idempotency/` touches it
-(`ArchitectureTest.idempotency_store_is_the_kits`). It is a stated exception to the table rules
+the service's schema, and only the kit's `core/idempotency/` touches it: ArchUnit proves no class
+outside it depends on `IdempotencyStore` (`ArchitectureTest.idempotency_store_is_the_kits`); a
+query on the table written elsewhere is not caught, so never write one. It is a stated exception to the table rules
 (§10): a composite primary key `(scope, idem_key)` instead of a UUIDv7 id, no audit columns and no
 `deleted_at`; rows are deleted on expiry.
 
@@ -318,6 +322,8 @@ elioo.cache.<remote>.expire-after-write=5m
 
 A cache without `max-size` or `expire-after-write` (or with one blank) refuses the service's start:
 `Cache setting missing: elioo.cache.<name>.<property> (GUIDE §9: every cache declares its size and expiry)`.
+A value present but malformed (`10k`, `5 minutes`), a size below 1, an expiry of zero or a negative
+duration refuses it too, as `Cache setting invalid: elioo.cache.<name>.<property> (…)`.
 
 **Stale on error.** A value older than `expire-after-write` is loaded again. When that call fails
 transiently (the remote unreachable or too slow, a 5xx, its circuit open) and the old value is
@@ -325,9 +331,10 @@ younger than `expire-after-write` plus `serve-stale-for`, the old value answers 
 `cache.stale.served` (tag `cache=<name>`) counts it. Any other failure, or a value past that
 window, goes on to the adapter's usual `DOWNSTREAM_UNAVAILABLE`.
 
-**Never cached:** errors, a 404 or any other not-found, empty results. A 404 or an empty result
-also forgets the value from before it, so a later outage never brings back what the remote said is
-gone. Metrics per cache, tagged `cache=<name>`: Micrometer's Caffeine binder (`cache.gets` by
+**Never cached:** errors, a 404 or any other not-found, empty results. Any failure that is not
+transient (a 4xx such as 400, 401, 403, 404 or 429, an answer that cannot be decoded) also forgets
+the value from before it, and so does an empty result, so a later outage never brings back what the
+remote said is gone or refused. Metrics per cache, tagged `cache=<name>`: Micrometer's Caffeine binder (`cache.gets` by
 `result`, a hit being a fresh value; `cache.size`; `cache.evictions`) and `cache.stale.served`.
 
 **Personal data** may be cached in memory only, with a short expiry; it is never written to a
@@ -870,8 +877,11 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 #### Cached client
 
 `CachedLookup<K, V>.get(key, load)` returns an `Optional<V>`; an empty `Optional` from `load` is
-answered and not cached. The cache wraps the breaker call inside the adapter's `try`, so a failure
-it does not cover is mapped as before:
+answered and not cached (`Optional.ofNullable`, so a remote that answers no body is empty, not a
+`NullPointerException`). The cache wraps the breaker call inside the adapter's `try`, so a failure
+it does not cover is mapped as before. Key it by everything the call depends on, and only where that
+key repeats: a key that changes on every call (a `since` computed from now) never hits. An adapter
+with a package-private test constructor takes `CachedLookups` there too:
 
 ```java
 // Device readings per patient: the hub updates them hourly, so 5 minutes old is fine, and up to
@@ -879,7 +889,7 @@ it does not cover is mapped as before:
 this.readings = cachedLookups.create("device-hub");   // CachedLookup<String, List<DeviceReadingDto>>
 
 try {
-    List<DeviceReadingDto> found = readings.get(patientId, id -> Optional.of(deviceHubCircuitBreaker
+    List<DeviceReadingDto> found = readings.get(patientId, id -> Optional.ofNullable(deviceHubCircuitBreaker
                     .executeSupplier(() -> withinTimeout(() -> client.readings(id))))
                     .filter(dtos -> !dtos.isEmpty()))
             .orElse(List.of());
@@ -900,7 +910,7 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Enforced** An `OwnedEntity`'s repository is never a `GenericRepository`, so no owned row is read or updated by id alone (`ArchitectureTest.owned_entities_use_owned_repositories`). (accepted: P21)
 - **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
 - **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
-- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `findByIdForUpdate`, `selectByCriteria`, `countByCriteria` or a hand-written query.
 - **Enforced (kit)** [servlet] `update`/`updateOwned` build their `UPDATE` with `JdbcClient` from the entity mapping only: columns quoted as Spring Data JDBC quotes them, values bound, `updated_at`/`updated_by` stamped, the owner and `deleted_at IS NULL` in the `WHERE`; the id, an audit column or an unmapped key is `FIELD_INVALID` and nothing is written (`BaseRepositoryIntegrationTest`).
 - **Enforced (kit)** [servlet] Every sort property is resolved through the entity mapping before any SQL is built; an unmapped one is `FIELD_INVALID` naming it, never written into `ORDER BY` (`BaseRepositoryIntegrationTest`).
 - **Enforced (kit)** `selectAcrossOwnersByCriteria`/`countAcrossOwnersByCriteria` read every owner's rows through the live filter and resolve every sort property through the entity mapping (`BaseRepositoryIntegrationTest`). (accepted: P40)
@@ -922,11 +932,11 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
 - **Convention** In a marked use case `IdempotencyPort.claim(key)` is the first call inside its `@Transactional` method and `complete(…)` the last; a replay re-reads the resource through the owner-scoped read and writes nothing. (accepted: P44)
 - **Enforced (kit)** A transaction that claimed a key and did not complete it fails before commit and rolls back; only committed results are remembered (`IdempotencyIntegrationTest`). (accepted: P44)
-- **Enforced** Only the kit touches `idempotency_key` (`ArchitectureTest.idempotency_store_is_the_kits`; violation fixture `idempotency_store_is_the_kits`); the table is a stated exception to the table rules: no UUIDv7 id, no audit columns, no `deleted_at`. (accepted: P44)
+- **Enforced** Only the kit's store is used for `idempotency_key`: no class outside `core.idempotency` depends on `IdempotencyStore` (`ArchitectureTest.idempotency_store_is_the_kits`; violation fixture `idempotency_store_is_the_kits`); raw SQL on the table elsewhere is not caught. The table is a stated exception to the table rules: no UUIDv7 id, no audit columns, no `deleted_at`. (accepted: P44)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
-- **Enforced (kit)** Every cache declares its size and expiry: `elioo.cache.<name>.max-size` and `.expire-after-write` are set, or the service refuses to start naming them (`CachedLookupsTest`). (accepted: P45)
+- **Enforced (kit)** Every cache declares its size and expiry: `elioo.cache.<name>.max-size` and `.expire-after-write` are set, or the service refuses to start naming them; a malformed or out-of-range value is refused the same way (`CachedLookupsTest`). (accepted: P45)
 - **Enforced (kit)** Errors, not-found and empty results are never cached; a stale value is served only for a transient failure, within `serve-stale-for` (default 1 h), and counted (`CachedLookupTest`). (accepted: P45)
 - **Convention** A cache lives inside the outbound adapter (`adapter/out/api/<Remote>ClientAdapter`), never in the port or the application layer; a comment at it says what it caches and why it may be that stale. (accepted: P45)
 - **Convention** Data many services need: a read model where the service consumes its events, a cached client where it does not, neither where it must never be stale. No service reads another service's Redis or database; personal data is cached in memory only. (accepted: P45)
