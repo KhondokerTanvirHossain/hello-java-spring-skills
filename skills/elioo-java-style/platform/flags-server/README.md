@@ -118,8 +118,9 @@ the console over HTTPS (keep `FLAGS_COOKIE_SECURE` at `true`); behind a TLS-term
 
 ff4j's console is used as shipped, except its navigation fragment (`views/view-navbar.html`): the
 donation form, external images and language menu are removed, links to this server's own pages are
-added, and the one tab that cannot work here is hidden: **About** (`infos`), which links to and
-loads images from other sites, while the console may reference only this server. The monitoring
+added, and the one tab that cannot work here is unlinked from the navigation bar: **About** (`infos`),
+which links to and loads images from other sites, while the console may reference only this server
+(its link stays only in the back bar of ff4j's About page itself). The monitoring
 tabs (feature usage, time series, ff4j's audit) read ff4j's in-memory event repository, which stays
 empty because ff4j's event audit is off; the audit trail is `/audit`.
 

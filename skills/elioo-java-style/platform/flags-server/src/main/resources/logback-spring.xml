@@ -10,7 +10,7 @@
     <!-- stdout: readable, coloured. Keep this form: log collectors parse it. -->
     <appender name="Console" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [Request-Trace-Id: %X{Trace-Id}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [Request-Trace-Id: %X{Trace-Id}] [user: %X{consoleUser:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
         </encoder>
     </appender>
 
@@ -43,7 +43,7 @@
             <level>ERROR</level>
         </filter>
         <encoder>
-            <pattern>%d [%X{traceId:-}] [%X{Trace-Id:-}] [user: %X{userId:-}] %-5level %class{0} - %msg%n%ex</pattern>
+            <pattern>%d [%X{traceId:-}] [%X{Trace-Id:-}] [user: %X{consoleUser:-}] %-5level %class{0} - %msg%n%ex</pattern>
         </encoder>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/archived/error-%d{yyyy-MM-dd}.log.gz</fileNamePattern>

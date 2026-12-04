@@ -13,9 +13,10 @@ import org.springframework.context.annotation.Configuration;
  * {@code views/view-*.html} from the class path, where the application's own resources come first.
  *
  * <p>The override drops the donation form, the external images and the language menu, adds links to
- * the server's own pages, and hides the one tab that fails here ({@code ConsoleTabsIntegrationTest}):
- * <b>About</b> ({@code infos}), which links to and loads images from a dozen other sites, while the
- * console may reference only this server. Every other tab answers. The monitoring tabs
+ * the server's own pages, and unlinks from the navigation bar the one tab that fails here
+ * ({@code ConsoleTabsIntegrationTest}): <b>About</b> ({@code infos}), which links to and loads images
+ * from a dozen other sites, while the console may reference only this server. Its link stays only in
+ * the {@code subnavbarback} fragment, which ff4j's About page itself uses. Every other tab answers. The monitoring tabs
  * ({@code featureUsage}, {@code timeSeries}, {@code audit}) read ff4j's in-memory event repository;
  * with ff4j's event audit off it stays empty, so they show no data. The server's own audit trail is
  * {@code /audit}.

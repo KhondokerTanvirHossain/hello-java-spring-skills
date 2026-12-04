@@ -162,6 +162,62 @@ class RegistrationRequestTest {
     }
 
     @Test
+    @DisplayName("a route flag may hold any character a path pattern uses: { } * . - _ / : ~ + ( ) [ ] = ? ! ; @ $ , and |")
+    void routeFlagAdmitsPathPatternCharacters() {
+        List<Route> routes = List.of(new Route("route.GET./api/v1/appointment/patient/doctors/{id}", true),
+                new Route("route.POST./api/v1/files/**", false), new Route("route.GET./a-b_c/{id:[0-9]+}/x~y.z", true),
+                new Route("route.PUT./api/v1/a+b/(c)/d=e?f!g;h@i$j,k|l", true));
+
+        assertThat(request(SERVICE, routes, List.of()).violations()).isEmpty();
+    }
+
+    @ParameterizedTest(name = "character {index}")
+    @ValueSource(strings = {"<", ">", "\"", "'", "\\", "&", "`", "\n", "\u0000", "\u007f"})
+    @DisplayName("a route flag with markup, a quote, a backslash or a control character is refused: ff4j's console writes it into HTML")
+    void routeFlagWithMarkupIsRefused(String character) {
+        Route route = new Route("route.GET./x" + character + "y", true);
+
+        assertThat(request(SERVICE, List.of(route), List.of()).violations())
+                .containsExactly("routes[0].flag: " + RegistrationRequest.UNSAFE_RULE);
+    }
+
+    @ParameterizedTest(name = "character {index}")
+    @ValueSource(strings = {"<", ">", "\"", "'", "\\", "&", "`", "\n", "\u0000", "\u007f"})
+    @DisplayName("a switch name with markup, a quote, a backslash or a control character is refused")
+    void switchNameWithMarkupIsRefused(String character) {
+        Switch item = new Switch(SERVICE + ".x" + character + "y", List.of("a"), "a");
+
+        assertThat(request(SERVICE, List.of(), List.of(item)).violations())
+                .containsExactly("switches[0].name: " + RegistrationRequest.UNSAFE_RULE);
+    }
+
+    @ParameterizedTest(name = "character {index}")
+    @ValueSource(strings = {"<", ">", "\"", "'", "\\", "&", "`", "\n", "\u0000", "\u007f"})
+    @DisplayName("a variant with markup, a quote, a backslash or a control character is refused")
+    void variantWithMarkupIsRefused(String character) {
+        Switch item = new Switch(SERVICE + ".a", List.of("plain", "x" + character + "y"), "plain");
+
+        assertThat(request(SERVICE, List.of(), List.of(item)).violations())
+                .containsExactly("switches[0].variants[1]: " + RegistrationRequest.UNSAFE_RULE);
+    }
+
+    @Test
+    @DisplayName("a script in a route flag, a switch name or a variant is refused, and no violation repeats it")
+    void scriptIsRefusedWithoutEcho() {
+        String script = "<img src=x onerror=alert(1)>";
+        List<Route> routes = List.of(new Route("route.x\"><img src=x onerror=alert(1)>", true));
+        List<Switch> switches = List.of(new Switch(SERVICE + "." + script, List.of(script), script));
+
+        List<String> violations = request(SERVICE, routes, switches).violations();
+
+        assertThat(violations).containsExactly(
+                "routes[0].flag: " + RegistrationRequest.UNSAFE_RULE,
+                "switches[0].name: " + RegistrationRequest.UNSAFE_RULE,
+                "switches[0].variants[0]: " + RegistrationRequest.UNSAFE_RULE);
+        assertThat(violations).allSatisfy(violation -> assertThat(violation).doesNotContain("img", "onerror", "alert"));
+    }
+
+    @Test
     @DisplayName("no violation repeats a submitted value")
     void violationsNeverEchoValues() {
         String secretish = "route.GET./api/v1/secret-" + "s".repeat(100);

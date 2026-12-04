@@ -22,6 +22,15 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
     /** ff4j's {@code FIXEDVALUES} column, where the variants are stored as {@code "a, b"} ({@link #storedLength}). */
     static final int MAX_FIXED_VALUES = 1000;
 
+    /**
+     * The rule for a character ff4j's console could run as markup or script: its web pages write route
+     * flags, switch names and variants into HTML and {@code onclick} strings unescaped, under a CSP
+     * that allows inline script, so a registered name must never carry one.
+     */
+    static final String UNSAFE_RULE = "must not contain < > \" ' \\ & ` or a control character";
+
+    private static final String UNSAFE_CHARACTERS = "<>\"'\\&`";
+
     private static final Pattern SERVICE = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
     private static final String ROUTE_PREFIX = "route.";
 
@@ -68,6 +77,8 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
             String flag = route.flag();
             if (flag == null || !flag.startsWith(ROUTE_PREFIX)) {
                 violations.add(field + ".flag: must start with " + ROUTE_PREFIX);
+            } else if (hasUnsafe(flag)) {
+                violations.add(field + ".flag: " + UNSAFE_RULE);
             } else if (flag.length() > MAX_NAME) {
                 violations.add(field + ".flag: longer than " + MAX_NAME + " characters");
             } else if (!seen.add(flag)) {
@@ -91,6 +102,8 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
             String name = item.name();
             if (name == null || service == null || !name.startsWith(service + ".")) {
                 violations.add(field + ".name: must start with the service and a dot");
+            } else if (hasUnsafe(name)) {
+                violations.add(field + ".name: " + UNSAFE_RULE);
             } else if (name.length() > MAX_NAME) {
                 violations.add(field + ".name: longer than " + MAX_NAME + " characters");
             } else if (!seen.add(name)) {
@@ -115,6 +128,8 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
             } else if (!variant.equals(variant.strip())) {
                 // ff4j trims each fixed value when it reads them back, so "x " would never match its own value.
                 violations.add(variantField + ": must not start or end with a space");
+            } else if (hasUnsafe(variant)) {
+                violations.add(variantField + ": " + UNSAFE_RULE);
             } else if (variant.length() > MAX_VARIANT) {
                 violations.add(variantField + ": longer than " + MAX_VARIANT + " characters");
             } else if (variant.indexOf(',') >= 0) {
@@ -129,6 +144,17 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
         if (item.defaultVariant() == null || !variants.contains(item.defaultVariant())) {
             violations.add(field + ".default: must be one of the variants");
         }
+    }
+
+    /** Whether the value holds a character {@link #UNSAFE_RULE} refuses. */
+    private static boolean hasUnsafe(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (UNSAFE_CHARACTERS.indexOf(c) >= 0 || Character.isISOControl(c)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

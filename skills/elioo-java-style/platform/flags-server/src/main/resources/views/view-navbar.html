@@ -4,7 +4,8 @@
   resolver reads views/view-*.html from the class path, where this file comes first. Changes from
   ff4j's copy, and nothing else: the donation form, the external images and the language menu are
   removed; the server's own pages are linked; the About tab, which links to other sites, is
-  removed (console/ConsoleServletConfig says why).
+  unlinked from the navigation bar (console/ConsoleServletConfig says why). Its link stays only in
+  the subnavbarback fragment, which ff4j's own About (infos) page uses.
 -->
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org">
 <body>

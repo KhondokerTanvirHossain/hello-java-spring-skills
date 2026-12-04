@@ -139,7 +139,10 @@ class RegistrationIntegrationTest extends AbstractFlagsServerTest {
             {body(SERVICE, List.of(routeOf(good, true)), List.of(switchOf(goodSwitch, wide, "a".repeat(250)))),
                 "switches[0].variants: longer than 1000 characters as stored"},
             {body(SERVICE, List.of(routeOf(good, true)), List.of(switchOf(goodSwitch, List.of("plain", "refund "), "plain"))),
-                "switches[0].variants[1]: must not start or end with a space"}}) {
+                "switches[0].variants[1]: must not start or end with a space"},
+            {body(SERVICE, List.of(routeOf(good, true)),
+                List.of(switchOf(goodSwitch, List.of("plain", "<img src=x onerror=alert(1)>"), "plain"))),
+                "switches[0].variants[1]: must not contain < > \" ' \\ & ` or a control character"}}) {
             HttpResponse<String> answer = register(call[0]);
 
             assertThat(answer.statusCode()).as(call[1]).isEqualTo(400);
