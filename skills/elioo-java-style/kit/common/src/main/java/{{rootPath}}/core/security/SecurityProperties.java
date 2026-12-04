@@ -13,7 +13,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param mode           trust-gateway, standard (default) or strict
  * @param identityHeader the header trust-gateway mode reads
- * @param rolesClaim     the JWT claim holding the caller's roles
+ * @param rolesClaim     where the JWT holds the caller's roles: a claim name ({@code roles}, the default) or a
+ *                       dotted path ({@code realm_access.roles}); matched regardless of case
  * @param roles          every role segment this service's routes use ({@code /api/v<n>/<service>/<role>/…}),
  *                       lower case; each needs the matching role ({@code patient} needs {@code PATIENT}).
  *                       {@code public} is reserved: its routes need no token (accepted: P20)
@@ -31,8 +32,13 @@ public record SecurityProperties(
     public static final String PUBLIC_SEGMENT = "public";
 
     private static final Pattern ROLE = Pattern.compile("[a-z0-9-]+");
+    private static final Pattern CLAIM_PATH = Pattern.compile("[^.\\s]+(\\.[^.\\s]+)*");
 
     public SecurityProperties {
+        if (rolesClaim == null || !CLAIM_PATH.matcher(rolesClaim).matches()) {
+            throw new IllegalArgumentException("elioo.security.roles-claim: '" + rolesClaim
+                    + "' is not a claim path (names separated by dots)");
+        }
         roles = roles == null ? List.of() : roles.stream().map(String::strip).filter(role -> !role.isEmpty()).distinct().toList();
         for (String role : roles) {
             if (!ROLE.matcher(role).matches() || PUBLIC_SEGMENT.equals(role)) {

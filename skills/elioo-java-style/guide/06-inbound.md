@@ -106,7 +106,8 @@ Three questions, all answered in every service (decided: D4, accepted: P20):
 3. **May your role call this route?** The service checks it, in its own security chain, before
    any controller runs; a gateway may check as well, as a second layer. `elioo.security.roles`
    lists the role segments the service's routes use (`patient,doctor`). Each becomes a matcher:
-   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the token's `roles` claim holding `DOCTOR`.
+   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the roles from `elioo.security.roles-claim` (a claim name, or a
+   dotted path such as `realm_access.roles`) holding `DOCTOR`, matched regardless of case.
    `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
    role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
    service with such a route, naming it, so it never gets that far. A public route takes no
@@ -127,11 +128,16 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 - Health, info, the API docs and `public` routes are open; a role route needs its role; every
   other request is denied.
 - The issuer and the audience are Spring Boot's own properties, from the environment:
-  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). In
-  `standard` and `strict` the app **refuses to start without an audience**: without it, a token the
-  same issuer minted for any other service would pass. Locally the mock issuer puts `default` in
-  `aud`, and `application-local.properties` expects it. Roles come from the `roles` claim
-  (`elioo.security.roles-claim`).
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). The
+  `aud` names **the system** (for example `health-api`), not the service: one user token is
+  forwarded from service to service, so every service of the system accepts it, while the check
+  still refuses a token the same issuer made for another system. In `standard` and `strict` the
+  app **refuses to start without an audience**: without it, a token the same issuer minted for any
+  other system would pass. Locally the mock issuer puts `default` in `aud`, and
+  `application-local.properties` expects it. Roles come from `elioo.security.roles-claim`
+  (`roles` by default).
+- Roles the service does not know (`offline_access`, `default-roles-<realm>`) are harmless: they
+  match no route.
 - A token must name its caller: one without a `sub` is 401. The subject is the `userId` on every
   log line and the auditor of every write.
 - Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired, wrong
@@ -142,6 +148,15 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 - Origin or CORS checks are not security for an API: browsers enforce them, Postman and scripts
   do not. mTLS proves the caller is one of our services, not who the user is; it is
   infrastructure (a service mesh), not application code.
+
+**Per system and environment.** Set on every service of the system:
+
+| Setting | Value |
+|---|---|
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | the identity provider's public issuer |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL |
+| `JWT_AUDIENCE` | the system's audience |
+| `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`) |
 
 **Your day as a developer**
 
@@ -161,7 +176,7 @@ curl -s -X POST localhost:8090/default/token \
 
 Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
-`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
+`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`, `RolesClaim`); tests `RolesClaimTest`, `RolesClaimPathIntegrationTest`, `SecurityIntegrationTest`,
 `RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
 `StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
 `JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
@@ -324,6 +339,8 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
+- **Enforced (kit)** Roles come from `elioo.security.roles-claim`, a claim name or a dotted path (`realm_access.roles`); a missing path or a non-list value means no roles, never an error; role names match regardless of case, from a token or the trust-gateway roles header (`RolesClaimPathIntegrationTest`, `TrustGatewayModeIntegrationTest`). (decided: D4)
+- **Convention** A token's audience names the system, not the service (`JWT_AUDIENCE`); every service of the system checks it. (decided: D4)
 - **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
 - **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). The owner in the query is enforced (§9, P21); answering 404 rather than 403 is not. (decided: D4)
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)

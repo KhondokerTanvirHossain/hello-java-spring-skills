@@ -93,7 +93,7 @@ guide_phrases() {
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
-    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size' ;;
+    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException' ;;
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE' ;;
@@ -317,11 +317,13 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
+src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
+src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
 src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
@@ -364,6 +366,7 @@ src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateApiOnlyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
@@ -411,6 +414,7 @@ src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
 src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java

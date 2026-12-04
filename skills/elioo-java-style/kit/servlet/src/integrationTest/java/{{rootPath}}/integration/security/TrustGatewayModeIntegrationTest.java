@@ -49,4 +49,16 @@ class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
                 .expectBody()
                 .jsonPath("$.roles.length()").isEqualTo(2);
     }
+
+    @Test
+    @DisplayName("a lower-case role in the roles header matches (decided: D4)")
+    void lowerCaseRolesHeaderMatches() {
+        restTestClient.get().uri(WhoAmIRoute.PATH)
+                .header("x-identity", "user-a")
+                .header("x-roles", "kit-a")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.roles[0]").isEqualTo("KIT-A");
+    }
 }

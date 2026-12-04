@@ -491,7 +491,7 @@ argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 | D1 | RFC 9457; does the error response change? | Keep the envelope: an RFC 9457 problem inside `error`; Spring's own errors keep their status | §8 |
 | D2 | Instant or LocalDateTime? | Type per job; time from an injected `Clock` (P16) | §5 |
 | D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch. Confirmed 2026-11-29: 90 days of security fixes for the previous major, one library owner approves | §3 |
-| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally | §6 |
+| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally; `aud` names the system (amended 2026-12-03) | §6 |
 | D5 | `@Data` on domain classes | By layer: always-valid domain, record DTOs, Lombok entities; ArchUnit and Checkstyle | §5 |
 | D6 | Anemic or rich domain | L1 always valid mandatory; L2 where a rule exists; L3 opt-in | §5 |
 | D7 | Spring's benefits; where DTOs live | DTOs in `port/in`; no web types in `application` | §5 |
@@ -576,6 +576,7 @@ Defects fixed at once under D20, each with the test that failed on it first.
 
 ## Amendments
 
+- D4, 2026-12-03 (auth design §5.2): a token's `aud` names the system, not the service — one user token is forwarded between the system's services, and the audience check still refuses another system's tokens; roles are read from `elioo.security.roles-claim`, a claim name or a dotted path, and match regardless of case (token and trust-gateway header).
 - D17, 2026-11-24 (Tanvir, on P24): "Developers must see everything except PII. No exception can
   be cut. If that means an error prints PII, then be it, but I can't lose important error info."
   Stack traces in every appender keep their exception messages; `MessageFreeThrowableConverter`

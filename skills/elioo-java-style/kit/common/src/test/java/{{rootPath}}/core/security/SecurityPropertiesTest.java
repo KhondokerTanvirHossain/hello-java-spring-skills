@@ -12,6 +12,10 @@ import org.junit.jupiter.api.Test;
 @DisplayName("SecurityProperties")
 class SecurityPropertiesTest {
 
+    private static SecurityProperties withRolesClaim(String claim) {
+        return new SecurityProperties(SecurityMode.STANDARD, "x-identity", claim, List.of(), "x-roles");
+    }
+
     private static SecurityProperties withRoles(List<String> roles) {
         return new SecurityProperties(SecurityMode.STANDARD, "x-identity", "roles", roles, "x-roles");
     }
@@ -51,5 +55,22 @@ class SecurityPropertiesTest {
     @DisplayName("a role segment needs the upper-case authority of the same name")
     void authorityIsUpperCase() {
         assertThat(SecurityProperties.authorityOf("night-nurse")).isEqualTo("NIGHT-NURSE");
+    }
+
+    @Test
+    @DisplayName("the roles claim is a name or a dotted path")
+    void rolesClaimAcceptsADottedPath() {
+        assertThat(withRolesClaim("realm_access.roles").rolesClaim()).isEqualTo("realm_access.roles");
+        assertThat(withRolesClaim("roles").rolesClaim()).isEqualTo("roles");
+    }
+
+    @Test
+    @DisplayName("a roles claim with an empty segment is refused")
+    void rolesClaimWithAnEmptySegmentIsRefused() {
+        for (String bad : List.of("realm_access..roles", ".roles", "roles.", "", "a b")) {
+            assertThatThrownBy(() -> withRolesClaim(bad))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("elioo.security.roles-claim: '" + bad + "' is not a claim path (names separated by dots)");
+        }
     }
 }
