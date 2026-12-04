@@ -89,7 +89,7 @@ GUIDE_HEADINGS='## 0. How to use this guide
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3|spring-boot-starter-opentelemetry' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
@@ -387,6 +387,7 @@ src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateApiOnlyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -452,6 +453,7 @@ src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
 src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
 src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
@@ -564,6 +566,10 @@ check_kit() {
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
   done
+  # Telemetry (P43): OpenTelemetry with OTLP export, never Zipkin or Brave, in the kit, the
+  # templates and the guide alike.
+  hits=$(grep -rniE 'zipkin|brave' "$d" "$S/templates" "$S/guide" --exclude-dir=build --exclude-dir=.gradle 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail kit "Zipkin/Brave is gone (P43, OTLP): $h"; done <<< "$hits"
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
   # red on day one (archunit.properties, the core/ tests).

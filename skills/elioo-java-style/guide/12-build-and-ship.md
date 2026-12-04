@@ -131,7 +131,6 @@ services:
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
     ports:
       - "${APP_PORT:-8080}:8080"
     volumes:
@@ -152,7 +151,6 @@ The service's environment is then:
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
 ```
 
 Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.

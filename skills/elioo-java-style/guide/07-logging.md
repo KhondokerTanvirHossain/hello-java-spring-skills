@@ -170,7 +170,7 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 
 | MDC key | Set by |
 |---|---|
-| `traceId`, `spanId` | Micrometer Tracing (Brave); the W3C `traceparent` header is read automatically |
+| `traceId`, `spanId` | Micrometer Tracing (OpenTelemetry bridge); the W3C `traceparent` header is read automatically |
 | `Trace-Id`, `Method`, `Uri` | `IWebFilter` |
 | `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
 
