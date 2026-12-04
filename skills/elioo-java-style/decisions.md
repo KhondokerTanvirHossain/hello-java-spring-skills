@@ -918,4 +918,33 @@ Cost: an outbox table and relay per service, an audit service, an activity consu
 Lean: accept, design after messaging.
 Guide section: 7, 9
 
-## Next id: P47
+## P50 Event messaging on Kafka
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-04
+Evidence: discussion 2026-12-04: services copy each other's data through events (P45's read
+models); a publish inside the request or after the commit can be lost or can contradict the
+database; a listener that returns a `Mono` processes a partition's records concurrently and
+loses their order.
+Today: no messaging in the guide or the kit; P45 names read models "with messaging".
+Change: as the spec. Kafka carries the events. A service publishes a change through an outbox table
+written in the same transaction, relayed by one instance at a time; a consumer keeps its own
+`*_view` copy with one conditional upsert by the owner's version, and offsets are committed after
+the write. Failures retry in place when a dependency is down and dead-letter after 3 attempts
+otherwise. The kit's messaging pieces are opt-in and copied only by a service that publishes or
+consumes. Four architecture rules and a Checkstyle split keep Kafka types in the kit and the
+inbound messaging adapters, listeners returning `void`, copies out of `BaseEntity`, and `block()`
+only in a `*Listener` class of `adapter/in/messaging`.
+Cost: an outbox table and relay per publishing service, a view table and listener per consuming
+service, a Kafka cluster with its topics, and a dead-letter procedure.
+Lean: accept.
+Guide section: 4, 5, 9, 10, 12, 16
+Spec: `docs/superpowers/specs/2026-12-04-messaging-design.md`
+Versions: Boot 4.1.3's BOM manages `kafka.version` 4.2.2 (clients) and `spring-kafka.version`
+4.1.3, used as they are; Kafka auto-configuration comes from `spring-boot-starter-kafka`, not a bare
+`spring-kafka`. Docker image `apache/kafka:4.2.2`. Strimzi `1.3.1` (2026-11-04). kafbat
+`ghcr.io/kafbat/kafka-ui:v1.5.1` (2026-11-20). `mikefarah/yq` `v4.54.3` (2026-11-09).
+Testcontainers' `testcontainers-kafka` follows the catalog's `testcontainers` version.
+
+## Next id: P51

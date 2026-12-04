@@ -2,6 +2,7 @@ package {{root}};
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noConstructors;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
@@ -35,6 +36,9 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 /**
  * Layer and placement rules (GUIDE §4, §5). The rules are the ones the source repos enforce
  * today; a new rule is proposed in decisions.md first.
+ *
+ * <p>{@code outbox_event} has no entity class: the kit writes it with SQL. The {@code *_view}
+ * tables are copies of another service's rows, not owned entities (GUIDE §16).
  */
 @AnalyzeClasses(packages = "{{root}}", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
@@ -44,6 +48,7 @@ class ArchitectureTest {
     private static final String GENERIC_REPOSITORY = ROOT + ".core.base.GenericRepository";
     private static final String OWNED_ENTITY = ROOT + ".core.base.OwnedEntity";
     private static final String IDEMPOTENCY_STORE = ROOT + ".core.idempotency.IdempotencyStore";
+    private static final String BASE_ENTITY = ROOT + ".core.base.BaseEntity";
 
     @ArchTest
     static final ArchRule domain_is_free_of_framework_types =
@@ -261,14 +266,47 @@ class ArchitectureTest {
      * A use case claims and completes an Idempotency-Key through {@code IdempotencyPort} (P44); the
      * store, its table and its SQL are the kit's, and no slice reads or writes them past the port.
      * {@code idempotency_key} is the stated exception to the table rules (GUIDE §10): no UUIDv7 id,
-     * no audit columns, no {@code deleted_at}. It is the one such table until messaging brings
-     * {@code outbox_event}, which joins it here.
+     * no audit columns, no {@code deleted_at}. {@code outbox_event} is the other (P50).
      */
     @ArchTest
     static final ArchRule idempotency_store_is_the_kits =
             noClasses().that().resideOutsideOfPackage(ROOT + ".core.idempotency..")
                     .should().dependOnClassesThat().haveFullyQualifiedName(IDEMPOTENCY_STORE)
                     .because("a use case holds IdempotencyPort; the key table is the kit's (P44)");
+
+    /** A data change reaches Kafka through the outbox only (P50); the kit's messaging package is the one sender. */
+    @ArchTest
+    static final ArchRule kafka_producers_only_in_core_messaging =
+            noClasses().that().resideOutsideOfPackage(ROOT + ".core.messaging..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "org.springframework.kafka.core..", "org.apache.kafka.clients.producer..")
+                    .because("a data change reaches Kafka only through the outbox (P50)");
+
+    /** Kafka types stay in the kit's messaging package and the inbound messaging adapters (P50). */
+    @ArchTest
+    static final ArchRule kafka_types_only_in_core_and_inbound_messaging =
+            noClasses().that().resideOutsideOfPackages(ROOT + ".core.messaging..", "..adapter.in.messaging..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "org.springframework.kafka..", "org.apache.kafka..")
+                    .because("Kafka stays in the kit and the inbound messaging adapters (P50)");
+
+    /**
+     * The annotation is named, not imported, so the rule compiles in a service without Kafka on its
+     * classpath; with no such method the rule passes.
+     */
+    @ArchTest
+    static final ArchRule kafka_listeners_return_void =
+            methods().that().areAnnotatedWith("org.springframework.kafka.annotation.KafkaListener")
+                    .should().haveRawReturnType(void.class)
+                    .because("a Mono-returning listener processes a partition's records concurrently (P50)");
+
+    /** A {@code *_view} row is a copy of the owner's row (GUIDE §16). */
+    @ArchTest
+    static final ArchRule view_entities_are_copies =
+            classes().that().haveSimpleNameEndingWith("ViewEntity")
+                    .should().resideInAPackage("..adapter.out.persistence.entity..")
+                    .andShould().notBeAssignableTo(BASE_ENTITY)
+                    .because("a copy has the owner's id and no audit columns (P50)");
 
     /** The slice a package belongs to: the first segment under the root, or null outside it. */
     private static String sliceOf(String packageName) {
