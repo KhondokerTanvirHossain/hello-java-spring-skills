@@ -6,7 +6,8 @@
 # Usage: bash scripts/build-flags-server.sh [--up | --demo <dir>]
 #   (no flag)    ./gradlew build: unit and integration tests, Checkstyle, Spotless, JaCoCo
 #   --up         builds, then the image, and runs the compose smoke test (tests/flags-server/up.sh)
-#   --demo DIR   runs the demo in DIR against the server (not yet)
+#   --demo DIR   builds, then the image, and runs the demo in DIR against the server in compose
+#                (tests/flags-server/demo-up.sh): it registers, and a route goes off and on
 # Logs: build/flags-server-logs/<mode>.log.
 # Exit 0 on success ("ok   flags-server <mode> ..."); otherwise "FAIL flags-server: <reason>" and
 # the log path, exit 1; usage errors exit 2.
@@ -41,9 +42,10 @@ LOG=$LOGS/$MODE.log
 fail() { echo "FAIL flags-server: $1"; echo "      log: $LOG"; exit 1; }
 
 [ -d "$SRC" ] || fail "no $SRC"
-case $MODE in
-  demo) fail "--demo not implemented (demo: $DEMO)" ;;
-esac
+if [ "$MODE" = demo ]; then
+  case $DEMO in /*) ;; *) DEMO=$REPO/$DEMO ;; esac
+  [ -f "$DEMO/docker-compose.yml" ] || fail "no docker-compose.yml in $DEMO"
+fi
 
 # --- lay out the project (no build output, no Finder litter) ---------------------------
 rm -rf "$OUT"
@@ -85,13 +87,20 @@ skipped=${tests#* }
 [ "$skipped" -eq 0 ] || fail "$skipped test(s) skipped"
 echo "ok   flags-server build ($total tests)"
 
-# --- image and compose smoke test (--up) -------------------------------------------------
+# --- image, then the compose smoke test (--up) or the demo's (--demo) --------------------
+[ "$MODE" = build ] && exit 0
+cd "$REPO" || exit 2
+docker build -t elioo-flags-server:local "$OUT" >>"$LOG" 2>&1 || fail "docker build failed"
 if [ "$MODE" = up ]; then
-  cd "$REPO" || exit 2
-  docker build -t elioo-flags-server:local "$OUT" >>"$LOG" 2>&1 || fail "docker build failed"
   bash tests/flags-server/up.sh "$OUT" >>"$LOG" 2>&1 || {
     tail -15 "$LOG"
     fail "smoke test failed"
   }
   echo "ok   flags-server --up"
+else
+  bash tests/flags-server/demo-up.sh "$DEMO" >>"$LOG" 2>&1 || {
+    tail -15 "$LOG"
+    fail "demo smoke test failed"
+  }
+  echo "ok   flags-server --demo ${DEMO#"$REPO"/}"
 fi

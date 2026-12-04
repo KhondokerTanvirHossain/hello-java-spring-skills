@@ -6,3 +6,5 @@ The appointment service of `demo/` on the servlet stack: Spring MVC on virtual t
 JDBC + `JdbcClient`, built with the elioo-java-style skill from `kit/common` + `kit/servlet` and
 `templates/common` + `templates/servlet`. Same endpoints, error codes, changesets and test
 scenarios as the reactive `demo/`.
+
+The service reads its feature flags from the flags server (`skills/elioo-java-style/platform/flags-server`, run by `docker compose --profile app up -d`); its smoke test, from the repository root: `bash scripts/build-flags-server.sh --demo demo-servlet`.
