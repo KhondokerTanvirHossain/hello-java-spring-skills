@@ -24,10 +24,10 @@ import org.testcontainers.utility.MountableFile;
  * <p>Nothing is swept between tests: the runtime user may not delete an audit row, so a test removes
  * what it wrote through {@link #ownerJdbc()}.
  */
-// The tests reach the server over plain HTTP: a Secure session cookie would never come back. Set here,
-// not in configureProperties, so that a subclass can turn it back on with its own @DynamicPropertySource.
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "server.servlet.session.cookie.secure=false")
+// The tests reach the server over plain HTTP: a Secure session cookie would never come back, so they
+// set the environment name application.properties reads (FLAGS_COOKIE_SECURE), as a local run does. A
+// subclass that wants the production default declares its own @SpringBootTest without it.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "FLAGS_COOKIE_SECURE=false")
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
 public abstract class AbstractFlagsServerTest {

@@ -18,8 +18,8 @@ import org.springframework.boot.web.server.autoconfigure.ServerProperties;
 
 /**
  * What a browser is held to (§6.3, §6.4): the origin check on the console, CSRF tokens on our own
- * pages, the session cookie's flags, the security headers and the idle timeout. The base class turns
- * the cookie's {@code Secure} off, as a local run over plain HTTP does; {@link SecureCookieIntegrationTest}
+ * pages, the session cookie's flags, the security headers and the idle timeout. The base class sets
+ * {@code FLAGS_COOKIE_SECURE=false}, as a local run over plain HTTP does; {@link SecureCookieIntegrationTest}
  * runs the default.
  */
 @DisplayName("Browser guards")

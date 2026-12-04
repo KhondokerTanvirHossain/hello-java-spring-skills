@@ -6,21 +6,16 @@ import java.net.http.HttpResponse;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * The session cookie with {@code FLAGS_COOKIE_SECURE} at its default, {@code true}: the base class
- * switches {@code Secure} off (an inlined test property) so the other tests can use plain HTTP; this class
- * puts it back with a dynamic property, which ranks higher (its own context).
+ * The session cookie with {@code FLAGS_COOKIE_SECURE} unset: what application.properties defaults to.
+ * Its own {@code @SpringBootTest} replaces the base class's, which sets {@code FLAGS_COOKIE_SECURE=false}
+ * for plain-HTTP tests, and adds no override.
  */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DisplayName("Session cookie in production")
 class SecureCookieIntegrationTest extends AbstractFlagsServerTest {
-
-    @DynamicPropertySource
-    static void secureCookie(DynamicPropertyRegistry registry) {
-        registry.add("server.servlet.session.cookie.secure", () -> "true");
-    }
 
     @Test
     @DisplayName("the session cookie is HttpOnly, Secure and SameSite=Strict")
