@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -102,6 +103,8 @@ import reactor.core.publisher.Mono;
  * recorded on the exchange. Every decision is an in-memory lookup: no I/O, no contended lock (the
  * OpenFeature SDK's read lock is contended only at its startup and shutdown), nothing
  * blocking on the event loop.
+ *
+ * <p>{@link #registeredRoutes()} lists the functional routes for the flags server (P47).
  */
 @Slf4j
 public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextAware, SmartInitializingSingleton {
@@ -149,6 +152,16 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         mappings = List.copyOf(found);
         functionalRoutes = FunctionalRoutes.of(found.stream()
                 .filter(RouterFunctionMapping.class::isInstance).map(RouterFunctionMapping.class::cast));
+    }
+
+    /**
+     * The functional routes, for the service's registration with the flags server (P47, spec §5.4):
+     * each route's flag, released unless it is marked unreleased, sorted by flag. Read once the
+     * context is up; empty before. A route that takes any method, or has no path, is left out, with
+     * one DEBUG line: its flag is only known per request, or it has none.
+     */
+    public List<FlagRegistration.Route> registeredRoutes() {
+        return functionalRoutes.registered();
     }
 
     /**
@@ -334,6 +347,25 @@ public class FeatureGate implements HandlerMapping, Ordered, ApplicationContextA
         FunctionalRoutes and(FunctionalRoutes other) {
             return new FunctionalRoutes(union(all, other.all), union(unreleased, other.unreleased),
                     union(unreleasedShapes, other.unreleasedShapes));
+        }
+
+        /** Every route with a method and a path, as its flag; unreleased as {@link #isUnreleased} decides. */
+        List<FlagRegistration.Route> registered() {
+            Map<String, Boolean> released = new TreeMap<>();
+            for (String route : all) {
+                int space = route.indexOf(' ');
+                String method = route.substring(0, space);
+                String pattern = route.substring(space + 1);
+                if (ANY_METHOD.equals(method) || pattern.isEmpty()) {
+                    log.debug("Functional route not registered, it declares no method or no path: route={}", route);
+                    continue;
+                }
+                released.merge(RouteGateRule.routeFlag(method, pattern), !isUnreleased(method, pattern),
+                        Boolean::logicalAnd);
+            }
+            return released.entrySet().stream()
+                    .map(flag -> new FlagRegistration.Route(flag.getKey(), flag.getValue()))
+                    .toList();
         }
 
         boolean isUnreleased(String method, String pattern) {

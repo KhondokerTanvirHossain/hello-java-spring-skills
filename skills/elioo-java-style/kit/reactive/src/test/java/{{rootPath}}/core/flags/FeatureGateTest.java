@@ -4,20 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
+import java.time.Clock;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.reactive.function.server.HandlerFunction;
 import org.springframework.web.reactive.function.server.RequestPredicates;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 
 import {{root}}.core.flags.FeatureGate.FunctionalRoutes;
+import {{root}}.core.security.SecurityErrorWriter;
+
+import dev.openfeature.sdk.OpenFeatureAPI;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * How the reactive gate reads functional routes at startup (P41, spec §4): the {@code Unreleased}
  * route attribute marks the route it follows or the nested group it was set on, and a marker it
- * cannot place refuses startup instead of releasing a route by mistake.
+ * cannot place refuses startup instead of releasing a route by mistake. It also lists the
+ * functional routes a service registers with the flags server (P47).
  */
 @DisplayName("FeatureGate, functional routes")
 class FeatureGateTest {
@@ -75,5 +84,32 @@ class FeatureGateTest {
         assertThatThrownBy(() -> FunctionalRoutes.scan(routes))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("without a path");
+    }
+
+    @Test
+    @DisplayName("registeredRoutes lists the functional routes: a marked route unreleased, an .add() route released, a route without a method left out")
+    void registeredRoutesIncludeFunctionalRoutes() {
+        RouterFunction<ServerResponse> added = route().PUT("/api/v1/meds/patient/added/{id}", OK).build();
+        RouterFunction<ServerResponse> routes = route()
+                .GET("/api/v1/meds/patient/marked", OK).withAttribute(MARKER, true)
+                .add(added)
+                .route(RequestPredicates.path("/api/v1/meds/patient/any"), OK)
+                .route(RequestPredicates.method(HttpMethod.DELETE), OK)
+                .build();
+        OpenFeatureAPI api = OpenFeatureAPI.createIsolated();
+        try (GenericApplicationContext context = new GenericApplicationContext()) {
+            context.registerBean(RouterFunctionMapping.class, () -> new RouterFunctionMapping(routes));
+            context.refresh();
+            FeatureGate gate = new FeatureGate(api.getClient("meds"), new SecurityErrorWriter(Clock.systemUTC(),
+                    JsonMapper.builder().build(), "https://example.org/errors/"));
+            gate.setApplicationContext(context);
+            gate.afterSingletonsInstantiated();
+
+            assertThat(gate.registeredRoutes()).containsExactly(
+                    new FlagRegistration.Route("route.GET./api/v1/meds/patient/marked", false),
+                    new FlagRegistration.Route("route.PUT./api/v1/meds/patient/added/{id}", true));
+        } finally {
+            api.shutdown();
+        }
     }
 }

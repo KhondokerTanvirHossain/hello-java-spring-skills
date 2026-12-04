@@ -3,6 +3,7 @@ package {{root}}.core.flags;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Clock;
+import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,11 +13,17 @@ import org.springframework.boot.webflux.autoconfigure.WebFluxAutoConfiguration;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.util.StopWatch;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.reactive.HandlerMapping;
 import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.reactive.result.method.RequestMappingInfo;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 
 import {{root}}.core.config.ClockConfig;
@@ -32,7 +39,8 @@ import tools.jackson.databind.json.JsonMapper;
  * than {@link FeatureGateMapping}, duplicate unreleased mappings, or an unreleased mapping equal to
  * a released one refuse startup, and an
  * {@code @Unreleased} route that reached the gate without {@link FeatureGateMapping} answers like
- * a route that does not exist.
+ * a route that does not exist. It also lists the routes a service registers with the flags server
+ * (P47).
  */
 @DisplayName("Route gate wiring")
 class FeatureGateWiringTest {
@@ -94,6 +102,68 @@ class FeatureGateWiringTest {
         String unreleased() {
             return "unreleased";
         }
+    }
+
+    /** The routes a service registers: one released, one unreleased, one that names no method. */
+    @RestController
+    static class RegisteredRoutes {
+
+        @GetMapping("/api/v1/meds/patient/a")
+        String a() {
+            return "a";
+        }
+
+        @Unreleased
+        @PostMapping("/api/v1/meds/patient/b/{id}")
+        String b(@PathVariable String id) {
+            return id;
+        }
+
+        @RequestMapping("/api/v1/meds/patient/any")
+        String any() {
+            return "any";
+        }
+    }
+
+    /** One route flag from a released mapping and an unreleased one that differ only in their params. */
+    @RestController
+    static class ReleasedAndUnreleasedOfOneFlag {
+
+        @GetMapping("/api/v1/meds/patient/c")
+        String released() {
+            return "released";
+        }
+
+        @Unreleased
+        @GetMapping(path = "/api/v1/meds/patient/c", params = "draft")
+        String unreleased() {
+            return "unreleased";
+        }
+    }
+
+    @Test
+    @DisplayName("registeredRoutes lists every controller route by method and pattern; no-method mappings and framework handlers are left out")
+    void registeredRoutesListEveryControllerRoute() {
+        runner.withUserConfiguration(RegisteredRoutes.class).run(context -> {
+            FeatureGateMapping mapping = context.getBean(FeatureGateMapping.class);
+            // A handler of a type under org.springframework., as a library's controller would be.
+            mapping.registerMapping(RequestMappingInfo.paths("/api/v1/meds/patient/framework")
+                    .methods(RequestMethod.GET).build(), new StopWatch(), StopWatch.class.getMethod("prettyPrint"));
+            assertThat(mapping.getHandlerMethods().values()).as("the framework's handler is mapped")
+                    .anyMatch(handler -> handler.getBeanType() == StopWatch.class);
+
+            assertThat(mapping.registeredRoutes()).containsExactly(
+                    new FlagRegistration.Route("route.GET./api/v1/meds/patient/a", true),
+                    new FlagRegistration.Route("route.POST./api/v1/meds/patient/b/{id}", false));
+        });
+    }
+
+    @Test
+    @DisplayName("a route flag both released and unreleased (mappings that differ in params) is registered once, unreleased")
+    void oneFlagReleasedAndUnreleasedIsRegisteredUnreleased() {
+        runner.withUserConfiguration(ReleasedAndUnreleasedOfOneFlag.class).run(context ->
+                assertThat(context.getBean(FeatureGateMapping.class).registeredRoutes()).isEqualTo(List.of(
+                        new FlagRegistration.Route("route.GET./api/v1/meds/patient/c", false))));
     }
 
     @Test

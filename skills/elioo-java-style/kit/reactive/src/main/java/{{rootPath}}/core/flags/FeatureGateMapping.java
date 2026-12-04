@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -50,6 +51,8 @@ import lombok.extern.slf4j.Slf4j;
  * without subscribing: the caller is the one {@link CallerContextFilter} recorded on the exchange,
  * in the security chain, which has run before any mapping. The decision is an in-memory lookup:
  * nothing blocks the event loop.
+ *
+ * <p>{@link #registeredRoutes()} lists the service's own routes for the flags server (P47).
  */
 @Slf4j
 public class FeatureGateMapping extends RequestMappingHandlerMapping {
@@ -103,6 +106,49 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
         withIt.put(mapping, createHandlerMethod(handler, method));
         refuseShadowing(withIt);
         super.registerMapping(mapping, handler, method);
+    }
+
+    /**
+     * The service's routes, for its registration with the flags server (P47, spec §5.4): each path
+     * pattern of each mapping, once per declared method, as its route flag, sorted by flag.
+     *
+     * <ul>
+     *   <li>Released when the mapping has no {@code @Unreleased}. A flag that both a released and an
+     *       {@code @Unreleased} mapping name (they differ only in params, headers or media types) is
+     *       registered unreleased: the server never creates it on, so the unreleased route stays
+     *       hidden; its released twin answers 503 until someone turns the flag on.</li>
+     *   <li>Only the service's own controllers: a handler whose type is under
+     *       {@code org.springframework.} or {@code org.springdoc.} (springdoc's
+     *       {@code /v3/api-docs}) is left out.</li>
+     *   <li>A mapping that declares no method is left out, with one DEBUG line: its flag's method is
+     *       only known per request.</li>
+     * </ul>
+     */
+    public List<FlagRegistration.Route> registeredRoutes() {
+        Map<String, Boolean> released = new TreeMap<>();
+        getHandlerMethods().forEach((info, handler) -> {
+            if (isFrameworks(handler.getBeanType())) {
+                return;
+            }
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            RequestMappingInfo route = condition == null ? info : condition.route;
+            Set<RequestMethod> methods = route.getMethodsCondition().getMethods();
+            if (methods.isEmpty()) {
+                log.debug("Route not registered, it declares no method: handler={}", handler);
+                return;
+            }
+            route.getPatternsCondition().getPatterns().forEach(pattern -> methods.forEach(method -> released.merge(
+                    RouteGateRule.routeFlag(method.name(), pattern.getPatternString()), condition == null,
+                    Boolean::logicalAnd)));
+        });
+        return released.entrySet().stream()
+                .map(flag -> new FlagRegistration.Route(flag.getKey(), flag.getValue()))
+                .toList();
+    }
+
+    private static boolean isFrameworks(Class<?> handlerType) {
+        String name = handlerType.getName();
+        return name.startsWith("org.springframework.") || name.startsWith("org.springdoc.");
     }
 
     /**

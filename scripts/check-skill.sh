@@ -352,6 +352,7 @@ src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ReactiveFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
