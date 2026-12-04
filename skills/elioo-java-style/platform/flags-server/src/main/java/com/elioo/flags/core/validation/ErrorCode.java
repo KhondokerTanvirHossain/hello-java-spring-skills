@@ -17,6 +17,8 @@ public enum ErrorCode {
     FIELD_REQUIRED(400, "Field is required"),
     FIELD_INVALID(400, "Field has invalid value"),
     REQUEST_INVALID(400, "Request could not be read"),
+    // A body over the endpoint's limit, refused before it is read whole
+    REQUEST_TOO_LARGE(413, "Request too large"),
 
     // Access
     AUTH_REQUIRED(401, "Authentication required"),

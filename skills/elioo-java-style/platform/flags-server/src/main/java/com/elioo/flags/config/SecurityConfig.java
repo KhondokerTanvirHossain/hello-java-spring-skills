@@ -10,6 +10,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.csrf.CsrfFilter;
@@ -23,6 +24,7 @@ import com.elioo.flags.account.AccountStateFilter;
 import com.elioo.flags.account.ConsoleUserMdcFilter;
 import com.elioo.flags.account.ConsoleUsers;
 import com.elioo.flags.account.SignInEvents;
+import com.elioo.flags.api.BodyLimitFilter;
 import com.elioo.flags.api.StaticTokenFilter;
 import com.elioo.flags.console.ConsoleServletConfig;
 import com.elioo.flags.console.OriginCheckFilter;
@@ -81,7 +83,11 @@ public class SecurityConfig {
         return tokenChain(http, new StaticTokenFilter(properties.readTokens(), READ), errors);
     }
 
-    /** Chain 2: client registration. Only {@code POST} with a register token passes; any other method is 404. */
+    /**
+     * Chain 2: client registration. Only {@code POST} with a register token passes; any other method is
+     * 404. The body is capped ({@link BodyLimitFilter}) after authorization, so it is read only for a
+     * caller that passed the token check.
+     */
     @Bean
     @Order(2)
     public SecurityFilterChain registrationChain(HttpSecurity http, FlagsServerProperties properties,
@@ -90,7 +96,8 @@ public class SecurityConfig {
         http.securityMatcher(paths.matcher("/flags/registrations"))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(paths.matcher(HttpMethod.POST, "/flags/registrations")).hasAuthority(REGISTER)
-                        .anyRequest().denyAll());
+                        .anyRequest().denyAll())
+                .addFilterAfter(new BodyLimitFilter(errors), AuthorizationFilter.class);
         return tokenChain(http, new StaticTokenFilter(properties.registerTokens(), REGISTER), errors);
     }
 
