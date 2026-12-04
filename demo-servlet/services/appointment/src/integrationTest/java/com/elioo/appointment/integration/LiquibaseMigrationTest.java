@@ -98,7 +98,7 @@ class LiquibaseMigrationTest {
 
         try (Connection connection = connect()) {
             assertThat(schemaExists(connection)).as("schema " + SCHEMA + " exists").isTrue();
-            assertThat(tablesInSchema(connection)).contains("patient", "doctor", "appointment");
+            assertThat(tablesInSchema(connection)).contains("idempotency_key", "patient", "doctor", "appointment");
         }
     }
 

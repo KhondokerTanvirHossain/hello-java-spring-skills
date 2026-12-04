@@ -16,6 +16,9 @@ import com.elioo.appointment.appointment.application.port.in.dto.response.Appoin
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.Claim;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
+import com.elioo.appointment.core.idempotency.IdempotencyPort;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.util.exception.ErrorCodes;
@@ -37,6 +40,12 @@ import reactor.core.publisher.Mono;
  * addressed to. That is this service's doctor–patient rule: a doctor reaches only appointments
  * patients sent to them, and nothing else about those patients.
  *
+ * <p>{@code request} is idempotent (GUIDE §9, accepted: P44): one chain in one reactive transaction,
+ * {@link IdempotencyPort#claim} first and {@link IdempotencyPort#complete} last. A replay re-reads
+ * the first appointment through the patient-scoped read and writes nothing; a refusal, or a client
+ * that disconnects and cancels the chain, rolls the claim back with everything else, so the retry
+ * runs again.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -45,16 +54,29 @@ import reactor.core.publisher.Mono;
 @Slf4j
 public class AppointmentService implements AppointmentUseCase {
 
+    /** What {@code complete} records the key's result as. */
+    private static final String RESULT_TYPE = "appointment";
+
     private final PatientUseCase patientUseCase;
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
+    private final IdempotencyPort idempotencyPort;
 
     @Override
     @Transactional
-    public Mono<AppointmentResponseDto> request(Caller caller, RequestAppointmentRequestDto request) {
+    public Mono<AppointmentResponseDto> request(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key) {
         log.debug("Requesting appointment: doctorId={}", request.doctorId());
+        return idempotencyPort.claim(key)
+                .flatMap(claim -> claim instanceof Claim.Replay replay
+                        ? resolvePatient(caller).flatMap(patient -> replay(replay, patient))
+                        : book(caller, request, key))
+                .doOnError(e -> log.debug("Requesting appointment failed: error={}", ErrorCodes.of(e)));
+    }
+
+    /** Books the appointment, then records it as the key's result, last, in the same transaction. */
+    private Mono<AppointmentResponseDto> book(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key) {
         return resolvePatient(caller)
                 .zipWith(resolveDoctorById(request.doctorId()))
                 .flatMap(both -> {
@@ -72,9 +94,20 @@ public class AppointmentService implements AppointmentUseCase {
                     return appointmentPersistencePort.create(candidate);
                 })
                 .map(responseMapper::toDto)
+                .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201).thenReturn(saved))
                 .doOnSuccess(saved -> log.info("Appointment requested: id={}, patientId={}, doctorId={}",
-                        saved.id(), saved.patientId(), saved.doctorId()))
-                .doOnError(e -> log.debug("Requesting appointment failed: error={}", ErrorCodes.of(e)));
+                        saved.id(), saved.patientId(), saved.doctorId()));
+    }
+
+    /** The first request's appointment as it is now, read as any read of it is; nothing is written. */
+    private Mono<AppointmentResponseDto> replay(Claim.Replay replay, PatientRefDto patient) {
+        return appointmentPersistencePort.findLiveByIdAndPatient(replay.resultId(), patient.id())
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("Appointment replay found no appointment: id={}, patientId={}", replay.resultId(), patient.id());
+                    return Mono.error(new AppException(ErrorCode.APPOINTMENT_NOT_FOUND));
+                }))
+                .map(responseMapper::toDto)
+                .doOnSuccess(found -> log.info("Appointment request replayed: id={}", found.id()));
     }
 
     @Override

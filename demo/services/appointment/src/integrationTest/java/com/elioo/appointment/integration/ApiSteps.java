@@ -2,8 +2,11 @@ package com.elioo.appointment.integration;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -16,6 +19,8 @@ import com.elioo.appointment.integration.security.TestJwts;
 public final class ApiSteps {
 
     public static final String BASE = "/api/v1/appointment";
+    /** A booking is idempotent (accepted: P44): each one sends its own key. */
+    public static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
     private final WebTestClient client;
 
@@ -50,17 +55,28 @@ public final class ApiSteps {
                 """.formatted(subject, specialty));
     }
 
-    /** {@code patientSubject} requests an appointment with {@code doctorId} tomorrow; returns its id. */
+    /**
+     * {@code patientSubject} requests an appointment with {@code doctorId} tomorrow, with a fresh
+     * Idempotency-Key; returns its id.
+     */
     public String requestAppointment(String patientSubject, String doctorId) {
         return post(BASE + "/patient/appointments", patientToken(patientSubject), """
                 { "doctorId": "%s", "startsAt": "%s", "reason": "Follow-up" }
-                """.formatted(doctorId, tomorrow()));
+                """.formatted(doctorId, tomorrow()),
+                headers -> headers.set(IDEMPOTENCY_KEY, UUID.randomUUID().toString()));
     }
 
     private String post(String uri, String token, String body) {
+        return post(uri, token, body, headers -> { });
+    }
+
+    private String post(String uri, String token, String body, Consumer<HttpHeaders> moreHeaders) {
         AtomicReference<String> id = new AtomicReference<>();
         client.post().uri(uri)
-                .headers(headers -> headers.setBearerAuth(token))
+                .headers(headers -> {
+                    headers.setBearerAuth(token);
+                    moreHeaders.accept(headers);
+                })
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
                 .exchange()

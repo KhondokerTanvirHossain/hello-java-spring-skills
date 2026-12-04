@@ -1,6 +1,7 @@
 package com.elioo.appointment.integration.appointment;
 
 import static com.elioo.appointment.integration.ApiSteps.BASE;
+import static com.elioo.appointment.integration.ApiSteps.IDEMPOTENCY_KEY;
 import static com.elioo.appointment.integration.ApiSteps.doctorToken;
 import static com.elioo.appointment.integration.ApiSteps.patientToken;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -8,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +48,13 @@ class AppointmentApiIntegrationTest extends AbstractIntegrationTest {
         return restTestClient.post().uri(PATIENT_URI + "/" + id + "/cancel")
                 .headers(headers -> headers.setBearerAuth(patientToken(subject)))
                 .exchange();
+    }
+
+    private long count(String sql, String name, Object value) {
+        return jdbcClient.sql(sql)
+                .param(name, value)
+                .query(Long.class)
+                .single();
     }
 
     private String statusInDatabase(String id) {
@@ -191,6 +200,7 @@ class AppointmentApiIntegrationTest extends AbstractIntegrationTest {
         private RestTestClient.ResponseSpec request(String subject, String doctor, Instant startsAt) {
             return restTestClient.post().uri(PATIENT_URI)
                     .headers(headers -> headers.setBearerAuth(patientToken(subject)))
+                    .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body("""
                             { "doctorId": "%s", "startsAt": "%s" }
@@ -257,6 +267,82 @@ class AppointmentApiIntegrationTest extends AbstractIntegrationTest {
                     .jsonPath("$.data.length()").isEqualTo(1)
                     .jsonPath("$.meta.pagination.totalElements").isEqualTo(2)
                     .jsonPath("$.meta.pagination.totalPages").isEqualTo(2);
+        }
+    }
+
+    @Nested
+    @DisplayName("Idempotency-Key (GUIDE §6, §9, accepted: P44)")
+    class IdempotentBooking {
+
+        private RestTestClient.ResponseSpec book(String key, String body) {
+            return restTestClient.post().uri(PATIENT_URI)
+                    .headers(headers -> {
+                        headers.setBearerAuth(patientToken("patient-a"));
+                        if (key != null) {
+                            headers.set(IDEMPOTENCY_KEY, key);
+                        }
+                    })
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .exchange();
+        }
+
+        private String body(String reason) {
+            return """
+                    { "doctorId": "%s", "startsAt": "%s", "reason": "%s" }
+                    """.formatted(doctorId, ApiSteps.tomorrow(), reason);
+        }
+
+        /** Asserts a 201 and returns the booked id. */
+        private String bookedId(RestTestClient.ResponseSpec response) {
+            AtomicReference<String> id = new AtomicReference<>();
+            response.expectStatus().isCreated()
+                    .expectBody()
+                    .jsonPath("$.data.id").value(value -> id.set(value.toString()));
+            return id.get();
+        }
+
+        @Test
+        @DisplayName("the same booking twice with one key books once: both 201 with the same id, one row")
+        void sameBookingTwiceWithOneKeyBooksOnce() {
+            String key = UUID.randomUUID().toString();
+            String body = body("Follow-up");
+
+            String first = bookedId(book(key, body));
+            String retry = bookedId(book(key, body));
+
+            assertThat(retry).isEqualTo(first);
+            assertThat(count("SELECT count(*) FROM appointment.appointment WHERE doctor_id = :d", "d",
+                    UUID.fromString(doctorId))).isEqualTo(1L);
+            assertThat(count("SELECT count(*) FROM appointment.idempotency_key WHERE idem_key = :k", "k", key))
+                    .isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("a booking without Idempotency-Key is 400 FIELD_REQUIRED, and nothing is stored")
+        void missingKeyIs400() {
+            book(null, body("Follow-up"))
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("FIELD_REQUIRED")
+                    .jsonPath("$.error.detail").isEqualTo("Missing header: Idempotency-Key");
+
+            assertThat(count("SELECT count(*) FROM appointment.appointment WHERE doctor_id = :d", "d",
+                    UUID.fromString(doctorId))).isZero();
+        }
+
+        @Test
+        @DisplayName("the same key with another booking is 422 IDEMPOTENCY_KEY_REUSED")
+        void differentBodyIs422() {
+            String key = UUID.randomUUID().toString();
+            bookedId(book(key, body("Follow-up")));
+
+            book(key, body("Second opinion"))
+                    .expectStatus().isEqualTo(422)
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
+            assertThat(count("SELECT count(*) FROM appointment.appointment WHERE doctor_id = :d", "d",
+                    UUID.fromString(doctorId))).isEqualTo(1L);
         }
     }
 }

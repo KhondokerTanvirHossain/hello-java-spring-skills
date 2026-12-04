@@ -75,6 +75,7 @@ class AppointmentAuditingIntegrationTest extends AbstractIntegrationTest {
         AtomicReference<String> id = new AtomicReference<>();
         restTestClient.post().uri(BASE + "/patient/appointments")
                 .headers(headers -> headers.setBearerAuth(ApiSteps.patientToken("patient-a")))
+                .header(ApiSteps.IDEMPOTENCY_KEY, UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("""
                         { "doctorId": "%s", "startsAt": "2026-12-01T10:00:00Z" }

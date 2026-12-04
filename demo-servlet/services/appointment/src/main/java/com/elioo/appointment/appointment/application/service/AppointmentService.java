@@ -17,6 +17,9 @@ import com.elioo.appointment.appointment.application.port.in.dto.response.Appoin
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.Claim;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
+import com.elioo.appointment.core.idempotency.IdempotencyPort;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.util.exception.ErrorCodes;
@@ -39,6 +42,11 @@ import lombok.extern.slf4j.Slf4j;
  * a doctor through that slice's use case, which refuses an unknown caller itself
  * ({@code PATIENT_NOT_FOUND}, {@code DOCTOR_NOT_FOUND}).
  *
+ * <p>{@code request} is idempotent (GUIDE §9, accepted: P44): {@link IdempotencyPort#claim} is its
+ * first call, inside its transaction, and {@link IdempotencyPort#complete} its last. A replay
+ * re-reads the first appointment through the patient-scoped read and writes nothing; a refusal rolls
+ * the claim back with everything else, so the retry runs again.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -47,18 +55,26 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class AppointmentService implements AppointmentUseCase {
 
+    /** What {@code complete} records the key's result as. */
+    private static final String RESULT_TYPE = "appointment";
+
     private final PatientUseCase patientUseCase;
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
+    private final IdempotencyPort idempotencyPort;
 
     @Override
     @Transactional
-    public AppointmentResponseDto request(Caller caller, RequestAppointmentRequestDto request) {
+    public AppointmentResponseDto request(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key) {
         log.debug("Requesting appointment: doctorId={}", request.doctorId());
         try {
+            Claim claim = idempotencyPort.claim(key);
             PatientRefDto patient = patientUseCase.findByIdentity(caller.userId());
+            if (claim instanceof Claim.Replay replay) {
+                return replay(replay, patient);
+            }
             DoctorRefDto doctor = doctorUseCase.findLive(request.doctorId());
             Appointment candidate;
             try {
@@ -70,6 +86,7 @@ public class AppointmentService implements AppointmentUseCase {
                 throw e;
             }
             AppointmentResponseDto saved = responseMapper.toDto(appointmentPersistencePort.create(candidate));
+            idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201);
             log.info("Appointment requested: id={}, patientId={}, doctorId={}", saved.id(), saved.patientId(), saved.doctorId());
             return saved;
         } catch (RuntimeException e) {
@@ -185,6 +202,18 @@ public class AppointmentService implements AppointmentUseCase {
             throw e;
         }
         return appointmentPersistencePort.changeStatus(next, current.getStatus());
+    }
+
+    /** The first request's appointment as it is now, read as any read of it is; nothing is written. */
+    private AppointmentResponseDto replay(Claim.Replay replay, PatientRefDto patient) {
+        AppointmentResponseDto found = appointmentPersistencePort.findLiveByIdAndPatient(replay.resultId(), patient.id())
+                .map(responseMapper::toDto)
+                .orElseThrow(() -> {
+                    log.warn("Appointment replay found no appointment: id={}, patientId={}", replay.resultId(), patient.id());
+                    return new AppException(ErrorCode.APPOINTMENT_NOT_FOUND);
+                });
+        log.info("Appointment request replayed: id={}", found.id());
+        return found;
     }
 
     private Appointment ownedBy(PatientRefDto patient, UUID id) {

@@ -4,6 +4,8 @@ import static com.elioo.appointment.integration.ApiSteps.BASE;
 import static com.elioo.appointment.integration.ApiSteps.doctorToken;
 import static com.elioo.appointment.integration.ApiSteps.patientToken;
 
+import java.util.UUID;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -82,6 +84,7 @@ class DoctorApiIntegrationTest extends AbstractIntegrationTest {
                 .expectBody().jsonPath("$.error.code").isEqualTo("DOCTOR_NOT_FOUND");
         restTestClient.post().uri(BASE + "/patient/appointments")
                 .headers(headers -> headers.setBearerAuth(patientToken("patient-a")))
+                .header(ApiSteps.IDEMPOTENCY_KEY, UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("""
                         { "doctorId": "%s", "startsAt": "%s" }

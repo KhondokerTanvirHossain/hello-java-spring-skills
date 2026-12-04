@@ -6,6 +6,7 @@ import com.elioo.appointment.appointment.application.port.in.dto.request.Request
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentPageDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.security.Caller;
 
 import reactor.core.publisher.Mono;
@@ -24,8 +25,12 @@ import reactor.core.publisher.Mono;
  */
 public interface AppointmentUseCase {
 
-    /** The calling patient asks {@code doctorId} for an appointment; it starts as REQUESTED. */
-    Mono<AppointmentResponseDto> request(Caller caller, RequestAppointmentRequestDto request);
+    /**
+     * The calling patient asks {@code doctorId} for an appointment; it starts as REQUESTED.
+     * Idempotent (GUIDE §9, accepted: P44): a retry with the same {@code key} and request answers the
+     * appointment the first one booked, re-read as it is now, and writes nothing.
+     */
+    Mono<AppointmentResponseDto> request(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key);
 
     /** The calling patient's appointments, latest start first; {@code status} may be null. */
     Mono<AppointmentPageDto> listOwn(Caller caller, AppointmentStatus status, int page, int size);

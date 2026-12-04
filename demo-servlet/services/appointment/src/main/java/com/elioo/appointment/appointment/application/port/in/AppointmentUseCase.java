@@ -8,6 +8,7 @@ import org.springframework.data.domain.Pageable;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.security.Caller;
 
 /**
@@ -25,8 +26,12 @@ import com.elioo.appointment.core.security.Caller;
  */
 public interface AppointmentUseCase {
 
-    /** The calling patient asks {@code doctorId} for an appointment; it starts as REQUESTED. */
-    AppointmentResponseDto request(Caller caller, RequestAppointmentRequestDto request);
+    /**
+     * The calling patient asks {@code doctorId} for an appointment; it starts as REQUESTED.
+     * Idempotent (GUIDE §9, accepted: P44): a retry with the same {@code key} and request answers the
+     * appointment the first one booked, re-read as it is now, and writes nothing.
+     */
+    AppointmentResponseDto request(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key);
 
     /** One page of the calling patient's appointments, latest start first; {@code status} may be null. */
     Page<AppointmentResponseDto> listOwn(Caller caller, AppointmentStatus status, Pageable pageable);

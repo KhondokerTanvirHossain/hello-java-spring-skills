@@ -2,7 +2,10 @@ package com.elioo.appointment.appointment.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -10,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -28,6 +33,9 @@ import com.elioo.appointment.appointment.application.port.in.dto.request.Request
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.Claim;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
+import com.elioo.appointment.core.idempotency.IdempotencyPort;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.validation.ErrorCode;
@@ -50,6 +58,9 @@ class AppointmentServiceTest {
     private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
     private static final UUID DOCTOR_ID = UUID.fromString("00000000-0000-7000-8000-000000000002");
     private static final UUID APPOINTMENT_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
+    /** The port is mocked, so the key needs no fingerprint: the service only hands it on. */
+    private static final IdempotencyKey KEY = IdempotencyKey.of(PATIENT.userId(), "key-1", "POST",
+            "/api/v1/appointment/patient/appointments", Map.of(), null);
 
     @Mock
     private PatientUseCase patientUseCase;
@@ -57,13 +68,15 @@ class AppointmentServiceTest {
     private DoctorUseCase doctorUseCase;
     @Mock
     private AppointmentPersistencePort port;
+    @Mock
+    private IdempotencyPort idempotencyPort;
 
     private AppointmentService service;
 
     @BeforeEach
     void setUp() {
         service = new AppointmentService(patientUseCase, doctorUseCase, port,
-                Mappers.getMapper(AppointmentResponseMapper.class), Clock.fixed(NOW, ZoneOffset.UTC));
+                Mappers.getMapper(AppointmentResponseMapper.class), Clock.fixed(NOW, ZoneOffset.UTC), idempotencyPort);
     }
 
     private static Appointment stored(AppointmentStatus status) {
@@ -83,6 +96,14 @@ class AppointmentServiceTest {
         return ((AppException) e).getErrorCode();
     }
 
+    private void keyIsFree() {
+        when(idempotencyPort.claim(KEY)).thenReturn(Mono.just(new Claim.Claimed()));
+    }
+
+    private void keyReplays() {
+        when(idempotencyPort.claim(KEY)).thenReturn(Mono.just(new Claim.Replay("appointment", APPOINTMENT_ID, 201)));
+    }
+
     @Nested
     @DisplayName("request()")
     class Request {
@@ -90,12 +111,14 @@ class AppointmentServiceTest {
         @Test
         @DisplayName("stores a REQUESTED appointment for the caller's patient and the chosen doctor")
         void storesRequested() {
+            keyIsFree();
             patientResolves();
             when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.just(new DoctorRefDto(DOCTOR_ID)));
             when(port.create(any(Appointment.class))).thenAnswer(call -> Mono.just(call.getArgument(0)));
+            when(idempotencyPort.complete(eq(KEY), eq("appointment"), any(UUID.class), eq(201))).thenReturn(Mono.empty());
 
             StepVerifier.create(service.request(PATIENT,
-                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup")))
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY))
                     .assertNext(response -> assertThat(response.status()).isEqualTo(AppointmentStatus.REQUESTED))
                     .verifyComplete();
 
@@ -108,24 +131,27 @@ class AppointmentServiceTest {
         @Test
         @DisplayName("refuses a start at the Clock's now and never touches the port")
         void refusesStartAtNow() {
+            keyIsFree();
             patientResolves();
             when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.just(new DoctorRefDto(DOCTOR_ID)));
 
-            StepVerifier.create(service.request(PATIENT, new RequestAppointmentRequestDto(DOCTOR_ID, NOW, null)))
+            StepVerifier.create(service.request(PATIENT, new RequestAppointmentRequestDto(DOCTOR_ID, NOW, null), KEY))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_START_NOT_IN_FUTURE))
                     .verify();
 
             verify(port, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
 
         @Test
         @DisplayName("is DOCTOR_NOT_FOUND for an unknown doctor and never touches the port")
         void unknownDoctor() {
+            keyIsFree();
             patientResolves();
             when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.empty());
 
             StepVerifier.create(service.request(PATIENT,
-                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null)))
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null), KEY))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.DOCTOR_NOT_FOUND))
                     .verify();
 
@@ -135,12 +161,71 @@ class AppointmentServiceTest {
         @Test
         @DisplayName("is PATIENT_NOT_FOUND when the caller has no patient profile")
         void noPatientProfile() {
+            keyIsFree();
             when(patientUseCase.findByIdentity("user-p")).thenReturn(Mono.empty());
             when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.just(new DoctorRefDto(DOCTOR_ID)));
 
             StepVerifier.create(service.request(PATIENT,
-                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null)))
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), null), KEY))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.PATIENT_NOT_FOUND))
+                    .verify();
+
+            verify(port, never()).create(any());
+        }
+
+        // Idempotency-Key (GUIDE §9, accepted: P44): the claim is the first call inside the
+        // transaction, complete(…) the last; a replay re-reads through the patient-scoped read.
+
+        @Test
+        @DisplayName("claims the key before anything else and completes it last, with the new id and 201")
+        void claimsBeforeAnyWriteAndCompletesLast() {
+            keyIsFree();
+            patientResolves();
+            when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.just(new DoctorRefDto(DOCTOR_ID)));
+            when(port.create(any(Appointment.class))).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
+            when(idempotencyPort.complete(KEY, "appointment", APPOINTMENT_ID, 201)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY))
+                    .expectNextCount(1)
+                    .verifyComplete();
+
+            InOrder order = inOrder(idempotencyPort, patientUseCase, doctorUseCase, port);
+            order.verify(idempotencyPort).claim(KEY);
+            order.verify(patientUseCase).findByIdentity("user-p");
+            order.verify(doctorUseCase).findLive(DOCTOR_ID);
+            order.verify(port).create(any(Appointment.class));
+            order.verify(idempotencyPort).complete(KEY, "appointment", APPOINTMENT_ID, 201);
+            order.verifyNoMoreInteractions();
+        }
+
+        @Test
+        @DisplayName("a replay reads the stored id through the patient-scoped read and writes nothing")
+        void replayReadsTheStoredIdAndWritesNothing() {
+            keyReplays();
+            patientResolves();
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID))
+                    .thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
+
+            StepVerifier.create(service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY))
+                    .assertNext(response -> assertThat(response.id()).isEqualTo(APPOINTMENT_ID))
+                    .verifyComplete();
+
+            verify(port, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
+        }
+
+        @Test
+        @DisplayName("a replay of an appointment gone since is APPOINTMENT_NOT_FOUND, like any read of it")
+        void replayOfAGoneAppointmentIs404() {
+            keyReplays();
+            patientResolves();
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY))
+                    .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND))
                     .verify();
 
             verify(port, never()).create(any());
