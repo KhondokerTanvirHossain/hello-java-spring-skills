@@ -13,8 +13,9 @@ never sees a flag type. (accepted: P41)
 | 2. Switch off a misbehaving API during an incident | nothing: every route has a flag name already | 503 `FEATURE_DISABLED` while its flag is off |
 | 3. Switch one port between two implementations at runtime, for every caller | one `@Bean` calling `FeatureSwitches.choose(…)` in the slice's `config/` | the variant the flag names, from the next call on |
 
-**When not to use a flag.** A flag is for a release or an operational decision, and it goes
-away once that decision is made. So a flag is:
+**When not to use a flag.** A flag is for a release or an operational decision. A switch goes
+away once that decision is made; a route flag lives as long as its route, as its incident switch
+(Removing a flag, below). So a flag is:
 - **never authorization.** The security chain (deny by default, the route's role, §6) is the only
   thing that decides who may call what. A flag can only narrow what the chain already allows; a
   role without access to an API never gains it through a flag.
