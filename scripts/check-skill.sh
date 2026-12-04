@@ -93,7 +93,7 @@ guide_phrases() {
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
-    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
+    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size' ;;
     7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException' ;;
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
@@ -291,6 +291,8 @@ src/main/java/{{rootPath}}/core/response/ApiMeta.java
 src/main/java/{{rootPath}}/core/response/ProblemDetail.java
 src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+src/main/java/{{rootPath}}/core/validation/PageSizeRule.java
+src/test/java/{{rootPath}}/core/validation/PageSizeRuleTest.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/flags/FlagDocument.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
@@ -347,6 +349,9 @@ src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/PageableConfig.java
+src/main/java/{{rootPath}}/core/adapter/in/web/CappedPageableArgumentResolver.java
+src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
@@ -384,6 +389,9 @@ src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/PageSizeConfig.java
+src/main/java/{{rootPath}}/core/adapter/in/web/PageSizeInterceptor.java
+src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
@@ -481,6 +489,9 @@ check_kit() {
         || fail kit "$stack application.properties does not set elioo.http-client.$prop from an environment variable with a default"
     done
   done
+  # Page size cap (P39): the resolver's own cap is the second net behind PageSizeRule.
+  grep -q '^spring.data.web.pageable.max-page-size=100$' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.data.web.pageable.max-page-size=100"
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \

@@ -93,6 +93,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
+- **Enforced (kit)** A page `size` above 100 answers 400 `FIELD_INVALID` naming `size`, never a silent clamp; the resolver's own cap of 100 stays as a second net (`PageSizeIntegrationTest`). (accepted: P39)
+- **Convention** [reactive] A functional handler that reads `size` itself calls `PageSizeRule.check` before building its `Pageable`. (accepted: P39)
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 
 ## §7 Logging (`guide/07-logging.md`)

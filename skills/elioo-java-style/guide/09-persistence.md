@@ -119,6 +119,8 @@ The repository, its `{Name}Impl` fragment and a filtered, paged read for each st
   every database error into
   `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
   once, here.
+- A page is at most 100 rows: a request for more is refused at the door (§6, `PageSizeRule`), and
+  the port never returns more than the `Pageable` it was given.
 - Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never
   the object.
 

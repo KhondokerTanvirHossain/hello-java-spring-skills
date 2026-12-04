@@ -105,7 +105,7 @@ Per stack, what the same file holds:
 | | `reactive/` | `servlet/` |
 |---|---|---|
 | Use case, port, service | `Mono`/`Flux` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>` |
-| The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property is 400 `FIELD_INVALID` |
+| The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property, or a `size` above 100, is 400 `FIELD_INVALID` |
 | Repository | `{{Feature}}R2dbcRepository`, a hand-written `@Query` for the list | `{{Feature}}JdbcRepository`; the list through `selectOwnedByCriteria` with the `Pageable` |
 | Persistence adapter | maps every error | maps every error but an `AppException`, which passes through; a constraint is the cause of Spring Data JDBC's `DbActionExecutionException` |
 | Client adapter | `.timeout(…)` and `CircuitBreakerOperator` | the call on its own virtual thread for at most the timeout, inside `CircuitBreaker.executeSupplier` |

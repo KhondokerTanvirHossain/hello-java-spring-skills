@@ -200,6 +200,10 @@ returns `Mono<Boolean>`.
 |---|---|---|
 | Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
 
+A controller taking `Pageable` gets the kit's `CappedPageableArgumentResolver` (registered by
+`PageableConfig`): a `size` above 100 is 400 `FIELD_INVALID`, and the resolver's own cap of 100 stays
+as a second net. A functional handler that reads `size` itself calls `PageSizeRule.check`.
+
 Kit: `kit/reactive/src/main/java/{{rootPath}}/core/security/`.
 
 ### Servlet
@@ -259,7 +263,8 @@ A controller, with plain return types: the request runs on its own virtual threa
 is thrown to `GlobalExceptionHandler`. A list takes Spring Data's `Pageable` (`page`, `size`,
 `sort` from the query; `@PageableDefault` for the defaults) and answers one page with
 `PaginationMeta.of(page, size, total)`; a sort property the record does not map is 400
-`FIELD_INVALID` (§9). The DEBUG lines are the same as on the reactive stack (§7).
+`FIELD_INVALID` (§9), and so is a `size` above 100: `PageSizeInterceptor` runs `PageSizeRule.check`
+before the controller, and `spring.data.web.pageable.max-page-size=100` stays as the second net. The DEBUG lines are the same as on the reactive stack (§7).
 
 ```java
 @PostMapping
@@ -328,4 +333,6 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
+- **Enforced (kit)** A page `size` above 100 answers 400 `FIELD_INVALID` naming `size`, never a silent clamp; the resolver's own cap of 100 stays as a second net (`PageSizeIntegrationTest`). (accepted: P39)
+- **Convention** [reactive] A functional handler that reads `size` itself calls `PageSizeRule.check` before building its `Pageable`. (accepted: P39)
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
