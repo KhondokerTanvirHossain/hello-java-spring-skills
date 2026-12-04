@@ -25,6 +25,7 @@ file is in one folder only.
 | `common/gradle/spotless.gradle` | `gradle/spotless.gradle` (applied by the root build) | §12 |
 | `common/gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
 | `reactive/config/checkstyle/checkstyle.xml`, `servlet/config/checkstyle/checkstyle.xml`, `common/config/checkstyle/domain-checkstyle.xml` | `config/checkstyle/` (`domain-checkstyle.xml` is the `checkstyleDomain` task's) | §5, §12 |
+| `common/config/otel/collector.yaml` | `config/otel/collector.yaml` (mounted by compose's `otel-collector`) | §7, §12 |
 | `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
 | `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the master changelog and the two kit changesets: the schema and `idempotency_key`) | §10 |
 | `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |

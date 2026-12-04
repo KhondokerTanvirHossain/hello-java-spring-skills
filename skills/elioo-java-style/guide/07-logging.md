@@ -313,6 +313,34 @@ logging.level.com.elioo.healthrecord=${APP_LOG_LEVEL:INFO}
 
 Kit: `kit/common/src/main/resources/logback-spring.xml`.
 
+### Telemetry
+
+Traces and metrics leave the service over OTLP; logs stay on stdout (accepted: P43). Every service
+applies the same contract:
+
+- **Endpoint:** OTLP over HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT`, default `http://localhost:4318`:
+  traces to `<endpoint>/v1/traces`, metrics to `<endpoint>/v1/metrics`. OTLP log export is off.
+- **Export never touches a request:** spans go through Boot's batching processor (queue 2048, batch
+  512, every 5 s; dropped when the queue is full) and the OTLP meter registry pushes on its own
+  thread every step (1 min). A slow or absent Collector never slows or fails a request.
+- **Resource:** `service.name` (= `spring.application.name`), `service.version` (`SERVICE_VERSION`)
+  and `deployment.environment` (`DEPLOYMENT_ENVIRONMENT`), default `unknown`, on every span, metric
+  and JSON log line, so all three signals are found by the same service, version and environment.
+- **Metrics:** Micrometer's standard names (`http.server.requests`, `http.client.requests`, …), with
+  latency histograms on for both, so the backend computes percentiles across replicas.
+- **Propagation:** W3C only. Sampling is parent-based: a service follows its caller's decision, and
+  a root trace (no gateway in front) is kept at `TRACING_SAMPLING`, default `1.0`.
+- **Data:** no personal or health data in a span attribute or a metric tag (P32, P33); `userId` is
+  baggage and an MDC key, never a span tag.
+
+The service sends to a Collector and knows nothing past it. The Collector receives OTLP, protects
+itself (`memory_limiter`), batches, and forwards to whichever backend the environment uses; the
+backend, its retention and any sampling beyond the parent's decision are the Collector's concern,
+not the service's. Swapping the backend changes the Collector's configuration, never the service.
+
+Locally, compose's `telemetry` profile runs a Collector and a development backend (Grafana with
+Tempo and Prometheus) beside the service (§12).
+
 ### Rules
 
 - **Convention** Levels: INFO for outcomes, WARN where a request is rejected, ERROR where a failure is caught (exception last), DEBUG for everything else.

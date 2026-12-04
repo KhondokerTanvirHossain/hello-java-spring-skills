@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # Smoke test for the rendered sample (build-sample.sh --up): the image, the compose stack, a real
 # token from the mock issuer, a create, its retry with the same Idempotency-Key (P44), a read
-# through the API, JSON logs on stdout (P43).
+# through the API, a continued traceparent whose trace and metrics reach the development backend
+# through the local Collector, JSON logs on stdout (P42, P43).
 # Usage: bash tests/sample/up.sh <rendered sample dir>
-# The compose project, the image tag and the three host ports can be set from the environment, so
-# two checkouts can run the smoke test side by side on one Docker daemon:
-#   SMOKE_PROJECT, SMOKE_IMAGE, POSTGRES_PORT, AUTH_PORT, APP_PORT (defaults below).
+# The compose project, the image tag and the host ports can be set from the environment, so two
+# checkouts can run the smoke test side by side on one Docker daemon:
+#   SMOKE_PROJECT, SMOKE_IMAGE, POSTGRES_PORT, AUTH_PORT, APP_PORT,
+#   OTLP_GRPC_PORT, OTLP_HTTP_PORT, GRAFANA_PORT, TEMPO_PORT, PROMETHEUS_PORT (defaults below).
 set -euo pipefail
 cd "$1"
 
 export IMAGE=${SMOKE_IMAGE:-elioo-sample-meds:smoke}
 export POSTGRES_PORT=${POSTGRES_PORT:-55433} AUTH_PORT=${AUTH_PORT:-58090} APP_PORT=${APP_PORT:-58080}
+export OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-54317} OTLP_HTTP_PORT=${OTLP_HTTP_PORT:-54318} \
+  GRAFANA_PORT=${GRAFANA_PORT:-53000} TEMPO_PORT=${TEMPO_PORT:-53200} PROMETHEUS_PORT=${PROMETHEUS_PORT:-59090}
 PROJECT=${SMOKE_PROJECT:-elioo-sample-smoke}
-compose() { docker compose -p "$PROJECT" --profile app "$@"; }
+compose() { docker compose -p "$PROJECT" --profile app --profile telemetry "$@"; }
 cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 step() { echo "== $*"; }
+# A telemetry failure shows what the Collector and the backend said.
+telemetry_fail() { echo "FAIL: $*"; compose logs --tail 80 otel-collector lgtm || true; exit 1; }
 
 step "image"
 docker build -q -t "$IMAGE" . >/dev/null
@@ -70,11 +76,43 @@ step "list contains it"
 listed=$(curl -s "localhost:$APP_PORT/api/v1/meds/patient/readings?type=EXAMPLE" -H "Authorization: Bearer $token")
 echo "$listed" | grep -q "$id" || { echo "FAIL: list does not contain $id: $listed"; exit 1; }
 
+step "traceparent continues"
+# The caller's W3C trace (the gateway's, in production) is continued: its trace id is Trace-Id (P42).
+T=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+traced=$(curl -s -o /dev/null -D - "localhost:$APP_PORT/api/v1/meds/patient/readings?type=EXAMPLE" \
+  -H "Authorization: Bearer $token" -H "traceparent: 00-$T-00f067aa0ba902b7-01" \
+  | tr -d '\r' | awk -F': ' 'tolower($1) == "trace-id" { print $2 }')
+[ "$traced" = "$T" ] || telemetry_fail "Trace-Id is '$traced', not the traceparent's trace id $T"
+echo "Trace-Id=$T"
+
+step "the trace reached the backend"
+# app -> OTLP/HTTP -> otel-collector -> OTLP/gRPC -> lgtm (Tempo).
+for i in $(seq 1 30); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "localhost:$TEMPO_PORT/api/traces/$T" || true)
+  [ "$code" = "200" ] && break
+  sleep 2
+done
+[ "$code" = "200" ] || telemetry_fail "Tempo never found trace $T (last answer: $code)"
+echo "trace $T in Tempo"
+
+step "metrics reached the backend"
+# The OTLP meter registry pushes every MANAGEMENT_OTLP_METRICS_EXPORT_STEP (10s in compose).
+for i in $(seq 1 30); do
+  series=$(curl -s "localhost:$PROMETHEUS_PORT/api/v1/query" \
+    --data-urlencode 'query=count({__name__=~"http_server_requests.*",job="meds"})' \
+    | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["data"]["result"]))' 2>/dev/null || echo 0)
+  [ "$series" != "0" ] && break
+  sleep 2
+done
+[ "$series" != "0" ] || telemetry_fail "Prometheus has no http_server_requests series for job meds"
+echo "http_server_requests series in Prometheus"
+
 step "JSON logs on stdout"
 # The image runs without the local profile, as production does: every line it logs is one JSON
 # object (GUIDE §7, P43). Other output (the JVM's, a library's own stderr) is not checked.
 compose logs --no-log-prefix meds | python3 -c '
 import json, sys
+trace_id = sys.argv[1]
 lines = []
 for raw in sys.stdin:
     raw = raw.strip()
@@ -91,6 +129,8 @@ if not any(str(line.get("message", "")).startswith("Request received") for line 
     fail.append("no JSON line whose message starts with Request received")
 if not any(line.get("userId") == "smoke-user" for line in lines):
     fail.append("no JSON line carries the caller userId smoke-user")
+if not any(line.get("Trace-Id") == trace_id for line in lines):
+    fail.append("no JSON line carries the continued Trace-Id " + trace_id)
 expected = {"service.name": "meds", "service.version": "local", "deployment.environment": "local"}
 for line in lines:
     wrong = {k: line.get(k) for k, v in expected.items() if line.get(k) != v}
@@ -102,6 +142,6 @@ for f in fail:
 if fail:
     sys.exit(1)
 print("json lines=%d" % len(lines))
-' || { compose logs --tail 40 meds; exit 1; }
+' "$T" || { compose logs --tail 40 meds; exit 1; }
 
 echo "SMOKE OK"

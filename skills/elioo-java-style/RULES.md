@@ -224,7 +224,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
-- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume. (decided: D4, accepted: P43)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume; and the OpenTelemetry Collector (`otel-collector`, configured by `config/otel/collector.yaml`) and the development backend (`grafana/otel-lgtm`) under the `telemetry` profile, both images pinned to an exact version, the app sending to `OTEL_EXPORTER_OTLP_ENDPOINT` and depending on the Collector with `required: false`. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.

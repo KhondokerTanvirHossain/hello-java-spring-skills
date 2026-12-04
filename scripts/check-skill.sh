@@ -99,7 +99,7 @@ guide_phrases() {
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key|CachedLookup|serve-stale-for|read model' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
-    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
+    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14|otel-collector|grafana/otel-lgtm|OTEL_EXPORTER_OTLP_ENDPOINT' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
   esac
@@ -293,6 +293,7 @@ gradle/wrapper/gradle-wrapper.properties
 gradle/libs.versions.toml
 gradle/spotless.gradle
 config/checkstyle/domain-checkstyle.xml
+config/otel/collector.yaml
 src/main/java/{{rootPath}}/{{Application}}.java
 src/main/resources/logback-spring.xml
 src/main/resources/application-local.properties
@@ -589,6 +590,13 @@ check_kit() {
   # templates and the guide alike.
   hits=$(grep -rniE 'zipkin|brave' "$d" "$S/templates" "$S/guide" --exclude-dir=build --exclude-dir=.gradle 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "Zipkin/Brave is gone (P43, OTLP): $h"; done <<< "$hits"
+  # The local Collector and development backend (P43) run pinned images: a moving tag (:latest, or
+  # none) changes what --up proves without a change in the repository.
+  for stack in reactive servlet; do
+    hits=$(grep -nE '^[[:space:]]*image:[[:space:]]*"?(otel|grafana)/' "$d/$stack/docker-compose.yml" 2>/dev/null \
+             | grep -vE 'image:[[:space:]]*"?[^[:space:]":]+:[0-9][^[:space:]"]*"?[[:space:]]*(#.*)?$')
+    [ -z "$hits" ] || while IFS= read -r h; do fail kit "$stack docker-compose.yml: an otel/ or grafana/ image has no exact version tag (:latest or none): $h"; done <<< "$hits"
+  done
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
   # red on day one (archunit.properties, the core/ tests).

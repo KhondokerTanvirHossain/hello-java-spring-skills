@@ -88,10 +88,31 @@ the IDE; `--profile app` also runs the service's image. The image runs as produc
 `SERVICE_VERSION` and `DEPLOYMENT_ENVIRONMENT` set to `local` and the mock issuer's audience in
 `JWT_AUDIENCE`. There is no log volume: the service writes no file (§7, accepted: P43).
 
+`--profile telemetry` adds the local OpenTelemetry Collector and a development backend
+(accepted: P43); Grafana answers on `localhost:3000`.
+
+- `otel-collector` (`otel/opentelemetry-collector-contrib:0.165.0`) is configured by
+  `config/otel/collector.yaml`: OTLP in on 4317 (gRPC) and 4318 (HTTP), then `memory_limiter`,
+  then `batch`, then OTLP out to `lgtm:4317`. Traces and metrics only; logs stay on stdout.
+- `lgtm` (`grafana/otel-lgtm:0.41.0`) is the one development backend. It is a single, widely used
+  image from Grafana Labs, made for local OpenTelemetry work, with Grafana plus Tempo (traces),
+  Prometheus (metrics) and Loki in one container, and OTLP in. Jaeger all-in-one shows traces
+  only; SigNoz and ClickStack need several containers. The production backends stay the
+  observability skill's choice.
+- The app sends to the Collector: `OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318`, with
+  spans every second and metrics every 10 s for fast feedback
+  (`MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s`, `MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s`).
+  It depends on the Collector with `required: false`, so `--profile app` alone still starts; its
+  exports then find no one, which never slows or fails a request (§7).
+- Both images are pinned to an exact version; `scripts/check-skill.sh` refuses `:latest` or no tag.
+
 ```yaml
 # GUIDE §6, §12. Local only.
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
+#   docker compose --profile telemetry up -d
+#                                        the same, plus the OpenTelemetry Collector and the development
+#                                        backend (traces, metrics); Grafana on localhost:3000
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
@@ -124,6 +145,10 @@ services:
         condition: service_healthy
       mock-auth:
         condition: service_started
+      # Optional: without the telemetry profile the app still starts; its exports just find no one.
+      otel-collector:
+        condition: service_started
+        required: false
     environment:
       JWT_AUDIENCE: default
       SERVICE_VERSION: local
@@ -133,8 +158,57 @@ services:
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
     ports:
       - "${APP_PORT:-8080}:8080"
+
+  # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
+  # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./config/otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "${OTLP_GRPC_PORT:-4317}:4317"
+      - "${OTLP_HTTP_PORT:-4318}:4318"
+    depends_on: [lgtm]
+
+  # The development backend: Grafana with Tempo (traces), Prometheus (metrics) and Loki in one
+  # container, OTLP in. Production backends are the observability skill's choice.
+  lgtm:
+    profiles: ["telemetry"]
+    image: grafana/otel-lgtm:0.41.0
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+      - "${TEMPO_PORT:-3200}:3200"
+      - "${PROMETHEUS_PORT:-9090}:9090"
+```
+
+```yaml
+# config/otel/collector.yaml
+# Local only (GUIDE §12, P43). The Collector per environment belongs to the observability skill.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+  batch: {}
+exporters:
+  # otlp_grpc: OTLP over gRPC (0.165.0 warns that the older name, otlp, is deprecated).
+  otlp_grpc/backend:
+    endpoint: lgtm:4317
+    tls: { insecure: true }
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
 ```
 
 On the servlet stack the file is the same without `DB_R2DBC_URL`: the app and Liquibase share one
@@ -150,13 +224,20 @@ The service's environment is then:
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
 ```
 
-Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.
+Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`,
+`kit/common/config/otel/collector.yaml`.
 
 Kit check: `scripts/build-sample.sh --up` builds the image, checks it runs as uid 10001, starts
-this stack, fetches a token from the mock issuer, creates and lists a record through the API, and
-finds the request lines, with the caller's `userId`, in the JSON logs on the container's stdout,
+this stack with the `app` and `telemetry` profiles, fetches a token from the mock issuer, creates
+and lists a record through the API, and sends one request with a `traceparent` whose trace id comes
+back as `Trace-Id`. It then finds that trace in the backend (Tempo) and the service's
+`http_server_requests` metrics in Prometheus, both through the Collector, and finds the request
+lines, with the caller's `userId` and that `Trace-Id`, in the JSON logs on the container's stdout,
 every line carrying `service.name`, `service.version` and `deployment.environment`.
 
 ### GitHub Actions
@@ -270,7 +351,7 @@ client-request-id: local-{{$uuid}}
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
-- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume. (decided: D4, accepted: P43)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume; and the OpenTelemetry Collector (`otel-collector`, configured by `config/otel/collector.yaml`) and the development backend (`grafana/otel-lgtm`) under the `telemetry` profile, both images pinned to an exact version, the app sending to `OTEL_EXPORTER_OTLP_ENDPOINT` and depending on the Collector with `required: false`. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.
