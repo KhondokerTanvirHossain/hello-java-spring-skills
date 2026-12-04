@@ -300,6 +300,53 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Nested
+    @DisplayName("reads across owners (accepted: P40)")
+    class AcrossOwners {
+
+        @Test
+        @DisplayName("read every owner's live rows, sorted, and leave soft-deleted rows out")
+        void acrossOwnersReadsEveryOwnersLiveRows() {
+            live(OWNER, "a");
+            live(OTHER_OWNER, "b");
+            deleted(OTHER_OWNER, "c");
+
+            assertThat(labels(probes.selectAcrossOwnersByCriteria(Criteria.empty(),
+                    PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("a", "b");
+        }
+
+        @Test
+        @DisplayName("count what the read returns")
+        void acrossOwnersCountMatchesTheRead() {
+            live(OWNER, "a");
+            live(OTHER_OWNER, "b");
+            deleted(OTHER_OWNER, "c");
+
+            assertThat(probes.countAcrossOwnersByCriteria(Criteria.empty())).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("refuse a sort property the entity does not map, a column name included")
+        void acrossOwnersRefusesAnUnmappedSort() {
+            live(OWNER, "a");
+
+            assertRefused(() -> probes.selectAcrossOwnersByCriteria(Criteria.empty(),
+                    PageRequest.of(0, 10, Sort.by("deleted_at"))), ErrorCode.FIELD_INVALID, "deleted_at");
+        }
+
+        @Test
+        @DisplayName("keep an OR in the caller's criteria inside the live filter")
+        void acrossOwnersKeepsAnOrInsideTheLiveFilter() {
+            live(OWNER, "a");
+            deleted(OTHER_OWNER, "c");
+            Criteria either = Criteria.where("label").is("a").or("label").is("c");
+
+            assertThat(labels(probes.selectAcrossOwnersByCriteria(either, PageRequest.of(0, 10, Sort.by("label")))))
+                    .containsExactly("a");
+            assertThat(probes.countAcrossOwnersByCriteria(either)).isEqualTo(1);
+        }
+    }
+
+    @Nested
     @DisplayName("update")
     class Update {
 

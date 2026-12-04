@@ -53,6 +53,16 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     }
 
     @Override
+    public List<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable) {
+        return selectByCriteria(criteria, pageable);
+    }
+
+    @Override
+    public long countAcrossOwnersByCriteria(Criteria criteria) {
+        return countByCriteria(criteria);
+    }
+
+    @Override
     public T updateOwned(UUID id, UUID ownerId, Map<String, Object> fields) {
         if (fields.containsKey(ownerProperty)) {
             throw new AppException(ErrorCode.FIELD_INVALID, ownerProperty);

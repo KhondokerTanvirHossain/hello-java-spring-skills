@@ -28,6 +28,15 @@ public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
 
     /**
+     * Every owner's live rows matching the criteria, one page, sorted by the pageable (accepted: P40).
+     * For a non-owner role's use case only; the port method that wraps it says so in its name.
+     */
+    Flux<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable);
+
+    /** Number of every owner's live rows matching the criteria (accepted: P40). */
+    Mono<Long> countAcrossOwnersByCriteria(Criteria criteria);
+
+    /**
      * {@code update(id, fields)} for this owner's row only; the owner column itself is refused as a
      * key ({@code FIELD_INVALID}), so a row cannot be moved to another owner.
      */

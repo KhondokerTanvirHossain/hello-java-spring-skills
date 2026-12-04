@@ -52,6 +52,16 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     }
 
     @Override
+    public Flux<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable) {
+        return selectByCriteria(criteria, pageable);
+    }
+
+    @Override
+    public Mono<Long> countAcrossOwnersByCriteria(Criteria criteria) {
+        return countByCriteria(criteria);
+    }
+
+    @Override
     public Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields) {
         if (fields.containsKey(ownerProperty)) {
             return Mono.error(new AppException(ErrorCode.FIELD_INVALID, ownerProperty));

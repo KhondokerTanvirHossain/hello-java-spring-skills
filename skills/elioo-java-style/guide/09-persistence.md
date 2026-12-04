@@ -11,7 +11,7 @@ end of the section.
 |---|---|---|
 | `OwnedRepository<E>` + `{Name}Impl extends OwnedRepositoryCustomImpl<E>` | Every entity whose rows belong to someone (`implements OwnedEntity`) | Every read and write names the owner; there is no `findLiveById(id)` or `update(id, …)` to reach another owner's row (accepted: P21) |
 | `GenericRepository<E>` + `{Name}Impl extends BaseRepositoryCustomImpl<E>` | Entities with no owner (reference data, the owner table itself) | Reads, counts and paging are scoped to live rows in one place |
-| `findLiveByIdAndOwner` / `selectOwnedByCriteria` / `countOwnedByCriteria` (owned); `selectByCriteria` / `countByCriteria` / `findLiveById` (not owned) | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
+| `findLiveByIdAndOwner` / `selectOwnedByCriteria` / `countOwnedByCriteria` / `selectAcrossOwnersByCriteria` / `countAcrossOwnersByCriteria` (owned); `selectByCriteria` / `countByCriteria` / `findLiveById` (not owned) | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
 | `updateOwned(id, ownerId, fields)` / `update(id, fields)` | Partial updates | Every key is resolved through the entity mapping; unknown keys, audit columns and the owner column are rejected; deleted rows are not touched |
 | `DynamicCriteriaBuilder` | Filters that come from a request | Takes the endpoint's allow-list of keys; rejects any other key, the owner column included (accepted: P21) |
 | A narrow, slice-specific port + hand-written adapter | Always | The port says what the slice does, nothing more |
@@ -243,6 +243,8 @@ public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
     Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
     Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Flux<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable);   // accepted: P40
+    Mono<Long> countAcrossOwnersByCriteria(Criteria criteria);
     Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
 }
 
@@ -307,6 +309,21 @@ Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(entityTempla
 return repository.selectOwnedByCriteria(patient.id(), criteria,
         PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
+
+A pharmacist's pending-refill queue spans every patient, so it reads across owners. The port
+method says so in its name, and only the pharmacist's use case calls it (accepted: P40):
+
+```java
+// PendingRefillPersistencePort
+Flux<Refill> findPendingRefillsAcrossPatients(Pageable pageable);
+
+// the adapter
+Criteria pending = Criteria.where("status").is(RefillStatus.PENDING.name());
+return repository.selectAcrossOwnersByCriteria(pending, pageable).map(mapper::toDomain);
+```
+
+The use case sits behind the `pharmacist` route; a test signs in as a patient and asserts that
+route answers 403.
 
 #### Transactions
 
@@ -377,6 +394,8 @@ public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
     List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
     long countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    List<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable);   // accepted: P40
+    long countAcrossOwnersByCriteria(Criteria criteria);
     T updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
 }
 
@@ -474,6 +493,22 @@ Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(jdbcAggregat
 return repository.selectOwnedByCriteria(patient.id(), criteria,
         PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
+
+A pharmacist's pending-refill queue spans every patient, so it reads across owners. The port
+method says so in its name, and only the pharmacist's use case calls it (accepted: P40):
+
+```java
+// PendingRefillPersistencePort
+Page<Refill> findPendingRefillsAcrossPatients(Pageable pageable);
+
+// the adapter
+Criteria pending = Criteria.where("status").is(RefillStatus.PENDING.name());
+List<Refill> rows = repository.selectAcrossOwnersByCriteria(pending, pageable).stream().map(mapper::toDomain).toList();
+return PageableExecutionUtils.getPage(rows, pageable, () -> repository.countAcrossOwnersByCriteria(pending));
+```
+
+The use case sits behind the `pharmacist` route; a test signs in as a patient and asserts that
+route answers 403.
 
 #### Port and adapter
 
@@ -649,6 +684,8 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 - **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
 - **Enforced (kit)** [servlet] `update`/`updateOwned` build their `UPDATE` with `JdbcClient` from the entity mapping only: columns quoted as Spring Data JDBC quotes them, values bound, `updated_at`/`updated_by` stamped, the owner and `deleted_at IS NULL` in the `WHERE`; the id, an audit column or an unmapped key is `FIELD_INVALID` and nothing is written (`BaseRepositoryIntegrationTest`).
 - **Enforced (kit)** [servlet] Every sort property is resolved through the entity mapping before any SQL is built; an unmapped one is `FIELD_INVALID` naming it, never written into `ORDER BY` (`BaseRepositoryIntegrationTest`).
+- **Enforced (kit)** `selectAcrossOwnersByCriteria`/`countAcrossOwnersByCriteria` read every owner's rows through the live filter and resolve every sort property through the entity mapping (`BaseRepositoryIntegrationTest`). (accepted: P40)
+- **Convention** A read across owners is called only from a use case behind a non-owner role's route, through a port method whose name says so (`findPendingRefillsAcrossPatients`), with a test that the owner's route cannot reach it. (accepted: P40)
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
 - **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
