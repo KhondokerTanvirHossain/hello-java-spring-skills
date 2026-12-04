@@ -1,0 +1,202 @@
+package {{root}}.integration.messaging;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.reactivestreams.Publisher;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import {{root}}.core.messaging.RelayLock;
+
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.PoolMetrics;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
+import reactor.core.publisher.Mono;
+
+/**
+ * {@link RelayLock} on the reactive stack against real Postgres (P50, spec §5.3): one instance
+ * holds the relay's advisory lock at a time, on its own connection outside the pool, and a lock
+ * connection the server ends loses the leadership on its owner's next round (Review Focus 2). The
+ * servlet stack's test of the same name asks the same questions and expects the same answers.
+ */
+@DisplayName("RelayLock on the reactive stack")
+class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
+
+    /** Not the service's own lock id, so a running relay never competes with these tests. */
+    private static final long LOCK_ID = 5_005_050L;
+    private static final String NAME_A = "{{service}}-outbox-relay-lock-a";
+    private static final String NAME_B = "{{service}}-outbox-relay-lock-b";
+    private static final Duration WAIT = Duration.ofSeconds(10);
+
+    @Autowired
+    private ConnectionFactory connectionFactory;
+
+    private ConnectionPool pool;
+    private ConnectionFactory unpooled;
+    private RelayLock lockA;
+    private RelayLock lockB;
+
+    @BeforeEach
+    void locks() {
+        pool = (ConnectionPool) connectionFactory;
+        unpooled = pool.unwrap();
+        lockA = new RelayLock(unpooled, LOCK_ID, NAME_A);
+        lockB = new RelayLock(unpooled, LOCK_ID, NAME_B);
+    }
+
+    @AfterEach
+    void releaseBoth() {
+        lockA.release().block();
+        lockB.release().block();
+    }
+
+    /** The pid of the session holding the lock, or null when none does. */
+    private Integer holderPid() {
+        return databaseClient.sql("""
+                        SELECT pid FROM pg_locks
+                        WHERE locktype = 'advisory' AND granted AND objsubid = 1
+                          AND ((classid::bigint << 32) | objid::bigint) = :id
+                        """)
+                .bind("id", LOCK_ID)
+                .map(row -> row.get("pid", Integer.class))
+                .one().block();
+    }
+
+    private String applicationNameOf(int pid) {
+        return databaseClient.sql("SELECT application_name FROM pg_stat_activity WHERE pid = :pid")
+                .bind("pid", pid)
+                .map(row -> row.get("application_name", String.class))
+                .one().block();
+    }
+
+    /** Ends the lock holder's session from a test session, as a DBA or a failover would. */
+    private void terminateHolder() {
+        Integer pid = holderPid();
+        assertThat(pid).as("a session holds the lock").isNotNull();
+        // With a timeout, pg_terminate_backend waits until the session has ended and its locks are gone.
+        Boolean terminated = databaseClient.sql("SELECT pg_terminate_backend(:pid, 5000) AS done")
+                .bind("pid", pid)
+                .map(row -> row.get("done", Boolean.class))
+                .one().block();
+        assertThat(terminated).isTrue();
+        assertThat(holderPid()).isNull();
+    }
+
+    private long poolConnections() {
+        PoolMetrics metrics = pool.getMetrics().orElseThrow();
+        return metrics.allocatedSize();
+    }
+
+    @Test
+    @DisplayName("of two instances on one lock id, the first holds it and the second does not")
+    void onlyOneHolds() {
+        assertThat(lockA.holdOrTry().block()).isTrue();
+        assertThat(lockB.holdOrTry().block()).isFalse();
+
+        assertThat(lockA.held()).isTrue();
+        assertThat(lockB.held()).isFalse();
+        // The holder keeps it round after round; the other keeps asking.
+        assertThat(lockA.holdOrTry().block()).isTrue();
+        assertThat(lockB.holdOrTry().block()).isFalse();
+    }
+
+    @Test
+    @DisplayName("once the holder releases the lock, the other instance's next try takes it")
+    void releaseLetsTheOtherTakeOver() {
+        assertThat(lockA.holdOrTry().block()).isTrue();
+        assertThat(lockB.holdOrTry().block()).isFalse();
+
+        lockA.release().block();
+
+        assertThat(lockA.held()).isFalse();
+        assertThat(lockB.holdOrTry().block()).isTrue();
+        assertThat(lockB.held()).isTrue();
+        assertThat(lockA.holdOrTry().block()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a closed leader connection frees the lock: the other takes it, and the old leader learns it lost")
+    void closedLeaderConnectionFreesTheLock() {
+        AtomicReference<Connection> opened = new AtomicReference<>();
+        ConnectionFactory capturing = new ConnectionFactory() {
+            @Override
+            public Publisher<? extends Connection> create() {
+                return Mono.from(unpooled.create()).doOnNext(opened::set);
+            }
+
+            @Override
+            public ConnectionFactoryMetadata getMetadata() {
+                return unpooled.getMetadata();
+            }
+        };
+        lockA = new RelayLock(capturing, LOCK_ID, NAME_A);
+        assertThat(lockA.holdOrTry().block()).isTrue();
+
+        Mono.from(opened.get().close()).block();
+        // The server ends the session once it reads the close; its lock goes with it.
+        await().atMost(WAIT).until(() -> holderPid() == null);
+
+        assertThat(lockB.holdOrTry().block()).isTrue();
+        assertThat(lockA.holdOrTry().block()).isFalse();
+        assertThat(lockA.held()).isFalse();
+        assertThat(lockB.held()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a lock connection the server ends loses the leadership: never two holders, over 20 alternating calls")
+    void terminatedLockConnectionLosesLeadership() {
+        assertThat(lockA.holdOrTry().block()).isTrue();
+        assertThat(lockB.holdOrTry().block()).isFalse();
+
+        // Ten rounds of two calls each. Every round the leader's session is ended first; the round's
+        // first caller alternates between the old leader (it reacquires: nobody else is trying) and
+        // the follower (it takes over, and the old leader's next call answers false).
+        for (int round = 0; round < 10; round++) {
+            RelayLock leader = lockA.held() ? lockA : lockB;
+            RelayLock follower = leader == lockA ? lockB : lockA;
+            terminateHolder();
+
+            if (round % 2 == 0) {
+                assertThat(leader.holdOrTry().block()).as("round %d: the old leader reacquires", round).isTrue();
+                assertThat(follower.holdOrTry().block()).as("round %d: the follower stays out", round).isFalse();
+            } else {
+                assertThat(follower.holdOrTry().block()).as("round %d: the follower takes over", round).isTrue();
+                assertThat(leader.holdOrTry().block()).as("round %d: the old leader learns it lost", round).isFalse();
+            }
+
+            assertThat(lockA.held() && lockB.held()).as("round %d: two holders", round).isFalse();
+            assertThat(lockA.held() || lockB.held()).as("round %d: no holder", round).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("the lock's connection is its own session, named apart from the pool's, and takes nothing from the pool")
+    void lockIsNotAPoolConnection() {
+        String poolName = databaseClient.sql("SELECT current_setting('application_name') AS name")
+                .map(row -> row.get("name", String.class))
+                .one().block();
+        long before = poolConnections();
+
+        assertThat(lockA.holdOrTry().block()).isTrue();
+
+        assertThat(poolConnections()).as("pool connections").isEqualTo(before);
+        Integer pid = holderPid();
+        assertThat(pid).isNotNull();
+        assertThat(applicationNameOf(pid)).isEqualTo(NAME_A).isNotEqualTo(poolName);
+        List<Integer> poolPids = databaseClient.sql("SELECT pid FROM pg_stat_activity WHERE application_name = :name")
+                .bind("name", poolName)
+                .map(row -> row.get("pid", Integer.class))
+                .all().collectList().block();
+        assertThat(poolPids).isNotEmpty().doesNotContain(pid);
+    }
+}

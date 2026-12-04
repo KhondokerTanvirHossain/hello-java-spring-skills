@@ -520,13 +520,21 @@ src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java'
 # The stack's messaging pieces: the writer and its configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
+src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
+src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
