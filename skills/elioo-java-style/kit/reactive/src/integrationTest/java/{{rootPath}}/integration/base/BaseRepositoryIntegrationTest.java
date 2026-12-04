@@ -20,7 +20,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.ReactiveTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.reactive.TransactionalOperator;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
 
 import {{root}}.core.util.Ids;
 import {{root}}.core.util.exception.AppException;
@@ -214,6 +217,9 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
         @Autowired
         private TransactionalOperator transaction;
 
+        @Autowired
+        private ReactiveTransactionManager transactionManager;
+
         @Test
         @DisplayName("findByIdForUpdate reads the live row, inside a transaction")
         void findByIdForUpdateReadsTheLiveRow() {
@@ -277,6 +283,20 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             assertThatThrownBy(() -> probes.findByIdForUpdate(id).block()).isInstanceOf(IllegalStateException.class)
                 .hasMessage("findByIdForUpdate needs a transaction: the lock ends with it");
             assertThatThrownBy(() -> repository.findOwnedForUpdate(id, OWNER).block()).isInstanceOf(IllegalStateException.class)
+                .hasMessage("findOwnedForUpdate needs a transaction: the lock ends with it");
+        }
+        @Test
+        @DisplayName("a transaction context without an actual transaction is refused too")
+        void aContextWithoutATransactionIsRefused() {
+            UUID id = live(OWNER, "a");
+            TransactionalOperator supports = TransactionalOperator.create(transactionManager,
+                new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_SUPPORTS));
+
+            assertThatThrownBy(() -> probes.findByIdForUpdate(id).as(supports::transactional).block())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("findByIdForUpdate needs a transaction: the lock ends with it");
+            assertThatThrownBy(() -> repository.findOwnedForUpdate(id, OWNER).as(supports::transactional).block())
+                .isInstanceOf(IllegalStateException.class)
                 .hasMessage("findOwnedForUpdate needs a transaction: the lock ends with it");
         }
     }

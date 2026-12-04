@@ -91,11 +91,17 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         Criteria match = ownerProperty == null
             ? Criteria.where(ID).is(id)
             : Criteria.where(ID).is(id).and(ownerProperty).is(ownerId);
+        // A transaction context is not a transaction (PROPAGATION_SUPPORTS, NOT_SUPPORTED): ask for an actual one.
         return TransactionSynchronizationManager.forCurrentTransaction()
-            .onErrorMap(NoTransactionException.class,
-                e -> new IllegalStateException(method + " needs a transaction: the lock ends with it"))
+            .onErrorMap(NoTransactionException.class, e -> noTransaction(method))
+            .filter(TransactionSynchronizationManager::isActualTransactionActive)
+            .switchIfEmpty(Mono.error(() -> noTransaction(method)))
             .then(Mono.defer(() -> lockRow(id, ownerProperty, ownerId)))
             .flatMap(locked -> selectOneLive(match));
+    }
+
+    private static IllegalStateException noTransaction(String method) {
+        return new IllegalStateException(method + " needs a transaction: the lock ends with it");
     }
 
     /** Emits once when the live row is locked, and is empty when no live row matches. */

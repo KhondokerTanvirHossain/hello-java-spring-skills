@@ -46,6 +46,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.util.Ids;
@@ -550,6 +552,9 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
         @Autowired
         private TransactionTemplate transaction;
 
+        @Autowired
+        private PlatformTransactionManager transactionManager;
+
         @Test
         @DisplayName("findByIdForUpdate reads the live row, inside a transaction")
         void findByIdForUpdateReadsTheLiveRow() {
@@ -617,6 +622,21 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             assertThatThrownBy(() -> probes.findByIdForUpdate(id)).isInstanceOf(IllegalStateException.class)
                     .hasMessage("findByIdForUpdate needs a transaction: the lock ends with it");
             assertThatThrownBy(() -> repository.findOwnedForUpdate(id, OWNER)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("findOwnedForUpdate needs a transaction: the lock ends with it");
+        }
+
+        @Test
+        @DisplayName("a transaction context without an actual transaction is refused too")
+        void aContextWithoutATransactionIsRefused() {
+            UUID id = live(OWNER, "a");
+            TransactionTemplate supports = new TransactionTemplate(transactionManager);
+            supports.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS);
+
+            assertThatThrownBy(() -> supports.execute(status -> probes.findByIdForUpdate(id)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("findByIdForUpdate needs a transaction: the lock ends with it");
+            assertThatThrownBy(() -> supports.execute(status -> repository.findOwnedForUpdate(id, OWNER)))
+                    .isInstanceOf(IllegalStateException.class)
                     .hasMessage("findOwnedForUpdate needs a transaction: the lock ends with it");
         }
 
