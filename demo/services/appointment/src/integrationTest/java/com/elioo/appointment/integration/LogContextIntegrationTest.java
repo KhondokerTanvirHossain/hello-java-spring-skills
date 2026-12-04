@@ -256,7 +256,10 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
 
         // No HTTP client puts CR/LF in a header value on the wire (Netty refuses it), so this one is
         // handed to the service in-process, where the value arrives exactly as written.
-        String forged = "00-" + traceId + "-00f067aa0ba902b7-01\r\nINFO forged";
+        // The forged line is this run's own: the class's earlier lines (a message with a newline) hold
+        // "INFO forged" on purpose, and the captured output spans them.
+        String forgedLine = "INFO forged-crlf-" + RUN;
+        String forged = "00-" + traceId + "-00f067aa0ba902b7-01\r\n" + forgedLine;
         String answered = WebTestClient.bindToApplicationContext(applicationContext).build()
                 .get().uri(HOP + "?marker=m-hostile-crlf-" + RUN)
                 .headers(headers -> {
@@ -271,7 +274,11 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
                 .getFirst(HeaderNames.TRACE_ID);
 
         assertThat(answered).matches(W3C_TRACE_ID).isNotEqualTo(traceId);
-        assertThat(output.getOut().lines()).noneMatch(line -> line.startsWith("INFO forged"));
+        // Nothing hostile reaches the output: not as a line of its own, nor inside a JSON line.
+        assertThat(output.getOut().lines()).noneMatch(line -> line.contains(forgedLine));
+        for (String traceparent : overTheWire) {
+            assertThat(output.getOut()).as("the output").doesNotContain(traceparent);
+        }
     }
 
     @Test

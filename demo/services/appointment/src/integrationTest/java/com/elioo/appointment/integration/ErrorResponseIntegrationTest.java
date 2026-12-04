@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.WebFilter;
 
@@ -24,6 +25,7 @@ import com.elioo.appointment.integration.security.TestJwts;
 
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Spring's own errors keep their status and arrive in the envelope (GUIDE §8, decided: D1). Runs
@@ -34,6 +36,9 @@ import tools.jackson.databind.JsonNode;
 @ExtendWith(OutputCaptureExtension.class)
 @Import(ErrorResponseIntegrationTest.FailingFilter.class)
 class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
+
+    private static final String BASE = "/api/v1/test/kit-a";
+    private static final JsonMapper JSON = new JsonMapper();
 
     @Test
     @DisplayName("an unknown route is 404 in the envelope, with an Instant timestamp")
@@ -152,5 +157,28 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .as("the handler's line for this request")
                 .isNotEmpty()
                 .allSatisfy(line -> assertThat(line.path("level").asString()).isEqualTo("ERROR"));
+    }
+
+    @Test
+    @DisplayName("the envelope's meta.requestId is the Trace-Id response header: refused, routed and filter errors alike (P42)")
+    void requestIdIsTheTraceIdHeader() {
+        for (String path : List.of(BASE + "/nope", BASE + "/filter-boom")) {
+            for (boolean withToken : List.of(true, false)) {
+                EntityExchangeResult<String> result = webTestClient.get().uri(path)
+                        .headers(headers -> {
+                            if (withToken) {
+                                headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
+                            }
+                        })
+                        .exchange()
+                        .expectBody(String.class)
+                        .returnResult();
+
+                String traceId = result.getResponseHeaders().getFirst(HeaderNames.TRACE_ID);
+                assertThat(traceId).as("Trace-Id of %s (token: %s)", path, withToken).matches("[0-9a-f]{32}");
+                assertThat(JSON.readTree(result.getResponseBody()).path("meta").path("requestId").asString())
+                        .as("meta.requestId of %s (token: %s)", path, withToken).isEqualTo(traceId);
+            }
+        }
     }
 }

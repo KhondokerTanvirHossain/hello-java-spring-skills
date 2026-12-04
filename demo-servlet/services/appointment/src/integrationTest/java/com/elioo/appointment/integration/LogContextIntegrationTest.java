@@ -269,7 +269,10 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         // arrives exactly as written.
         DefaultMockMvcBuilder inProcess = MockMvcBuilders.webAppContextSetup(applicationContext);
         new SpringBootMockMvcBuilderCustomizer(applicationContext).customize(inProcess);
-        String forged = "00-" + traceId + "-00f067aa0ba902b7-01\r\nINFO forged";
+        // The forged line is this run's own: the class's earlier lines (a message with a newline) hold
+        // "INFO forged" on purpose, and the captured output spans them.
+        String forgedLine = "INFO forged-crlf-" + RUN;
+        String forged = "00-" + traceId + "-00f067aa0ba902b7-01\r\n" + forgedLine;
         String answered = RestTestClient.bindTo(inProcess.build()).build()
                 .get().uri(HOP + "?marker=m-hostile-crlf-" + RUN)
                 .headers(headers -> {
@@ -283,7 +286,11 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
                 .getFirst(HeaderNames.TRACE_ID);
 
         assertThat(answered).matches(W3C_TRACE_ID).isNotEqualTo(traceId);
-        assertThat(output.getOut().lines()).noneMatch(line -> line.startsWith("INFO forged"));
+        // Nothing hostile reaches the output: not as a line of its own, nor inside a JSON line.
+        assertThat(output.getOut().lines()).noneMatch(line -> line.contains(forgedLine));
+        for (String traceparent : overTheWire) {
+            assertThat(output.getOut()).as("the output").doesNotContain(traceparent);
+        }
     }
 
     @Test
