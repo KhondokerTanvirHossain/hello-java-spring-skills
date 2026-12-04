@@ -19,8 +19,10 @@
 # Usage: apply-overlay.sh [--env FILE] [--test-client | --remove-test-client]
 #   --env FILE              the system's overlay file (default ./overlay.env; see overlay.env.example)
 #   --test-client           the whole overlay, then the test client and user; refused when
-#                           ENVIRONMENT=prod
+#                           ENVIRONMENT=prod in the file or the environment, or when the two differ
 #   --remove-test-client    only deletes the test client and user (allowed in every environment)
+# A variable set in the environment wins over the file; each one that differs from the file prints
+# "note: <KEY> from the environment overrides <file>" (never the value).
 # Environment (never the file): KC_ADMIN_USER and KC_ADMIN_PASSWORD (a realm admin, signed in on
 # KC_ADMIN_REALM); TEST_USER_PASSWORD (the test user's password, --test-client only; set when the
 # user is created); KCADM (a local kcadm.sh, else the stock image runs through docker run);
@@ -77,9 +79,8 @@ esac
 [ -n "$(split_list "$ROLES")" ] || die 2 "ROLES holds no role"
 
 # --- preflight 5: the test client is never made in prod ---------------------------------------
-if [ "$MODE" = test-client ] && [ "$ENVIRONMENT" = prod ]; then
-  die 2 "--test-client is refused when ENVIRONMENT=prod"
-fi
+# Refused when the file or the environment says prod, or when the two disagree.
+[ "$MODE" != test-client ] || refuse_prod --test-client
 [ "$MODE" != test-client ] || require_vars TEST_USER_PASSWORD
 test_user_defaults
 

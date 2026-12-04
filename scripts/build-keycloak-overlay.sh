@@ -58,7 +58,7 @@ ADMIN_TOKEN_AT=0
 admin_token() {
   if [ -n "$ADMIN_TOKEN" ] && [ $(( $(date +%s) - ADMIN_TOKEN_AT )) -lt 30 ]; then return 0; fi
   local body
-  body=$(printf 'url = "http://localhost:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
+  body=$(printf 'url = "http://127.0.0.1:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
     | curl -sS -f -K -) || fail "cannot sign in as the master admin"
   ADMIN_TOKEN=$(printf '%s' "$body" | jq -r .access_token)
   if [ -z "$ADMIN_TOKEN" ] || [ "$ADMIN_TOKEN" = null ]; then fail "the master admin token is empty"; fi
@@ -74,7 +74,7 @@ admin_api() {
   for attempt in 1 2; do
     admin_token
     code=$({
-      printf 'url = "http://localhost:%s%s"\n' "$PORT" "$path"
+      printf 'url = "http://127.0.0.1:%s%s"\n' "$PORT" "$path"
       printf 'request = "%s"\n' "$method"
       printf 'header = "Authorization: Bearer %s"\n' "$ADMIN_TOKEN"
       printf 'header = "Content-Type: application/json"\n'
@@ -134,7 +134,7 @@ run_conformance() {
   local vars=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  env KC_URL="http://localhost:$PORT" KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
+  env KC_URL="http://127.0.0.1:$PORT" KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
     TEST_USER_PASSWORD="$TEST_PW" ${vars[@]+"${vars[@]}"} \
     bash "$KC_DIR/conformance.sh" --env "$KC_DIR/demo.env" "$@" > "$LOGS/$step.log" 2>&1
   got=$?
@@ -152,7 +152,7 @@ expect_no_line() {
 [ -f "$KC_DIR/compose.yml" ] || fail "$KC_DIR/compose.yml is missing"
 compose up -d --wait --wait-timeout 240 postgres keycloak > "$LOGS/up.log" 2>&1 \
   || fail "the stack did not come up (see $LOGS/up.log)"
-curl -fsS "localhost:$PORT/realms/demo/.well-known/openid-configuration" 2>>"$LOGS/up.log" \
+curl -fsS "127.0.0.1:$PORT/realms/demo/.well-known/openid-configuration" 2>>"$LOGS/up.log" \
   | jq -e .issuer >/dev/null 2>>"$LOGS/up.log" || fail "realm demo is not served"
 pass up "realm demo"
 
@@ -402,6 +402,27 @@ expect_line refuse-prod-tokens 'refused when ENVIRONMENT=prod'
 expect_no_line refuse-prod-tokens '^(ok   |FAIL discovery)'
 pass refuse-prod-tokens
 
+# --- step: refuse-prod-env-override ------------------------------------------------------------
+# A file that says prod is not lifted by an exported ENVIRONMENT=dev, and a file and environment
+# that disagree are refused too; both before any call (the unreachable KC_URL is never tried).
+sed 's/^ENVIRONMENT=.*/ENVIRONMENT=prod/' "$KC_DIR/demo.env" > "$LOGS/prod.env"
+sed 's/^ENVIRONMENT=.*/ENVIRONMENT=staging/' "$KC_DIR/demo.env" > "$LOGS/staging.env"
+UNREACHABLE=(ENVIRONMENT=dev KC_URL=http://127.0.0.1:9 KC_DOCKER_NETWORK=)
+run_overlay refuse-prod-env-override 2 "${UNREACHABLE[@]}" -- --env "$LOGS/prod.env" --test-client
+expect_line refuse-prod-env-override '^note: ENVIRONMENT from the environment overrides '
+expect_line refuse-prod-env-override '^FAIL overlay: --test-client is refused when ENVIRONMENT=prod$'
+expect_no_line refuse-prod-env-override 'cannot sign in'
+run_conformance refuse-prod-env-override 2 "${UNREACHABLE[@]}" -- --env "$LOGS/prod.env" --tokens
+expect_line refuse-prod-env-override '^FAIL conformance: the token level is refused when ENVIRONMENT=prod$'
+expect_no_line refuse-prod-env-override '^(ok   |FAIL discovery)|cannot sign in'
+run_overlay refuse-env-mismatch 2 "${UNREACHABLE[@]}" -- --env "$LOGS/staging.env" --test-client
+expect_line refuse-env-mismatch "^FAIL overlay: --test-client is refused: ENVIRONMENT is 'dev' in the environment but 'staging' in "
+expect_no_line refuse-env-mismatch 'cannot sign in'
+run_conformance refuse-env-mismatch 2 "${UNREACHABLE[@]}" -- --env "$LOGS/staging.env" --tokens
+expect_line refuse-env-mismatch "^FAIL conformance: the token level is refused: ENVIRONMENT is 'dev' in the environment but 'staging' in "
+expect_no_line refuse-env-mismatch '^(ok   |FAIL discovery)|cannot sign in'
+pass refuse-prod-env-override "prod file with ENVIRONMENT=dev exported, and staging file with dev, refused"
+
 # --- steps: firebase-good, firebase-bad -------------------------------------------------------
 # A hand-made token: the payload is checked, the signature is not (the gateway's adapter
 # verifies it). Discovery needs the internet, so firebase-good does not assert the exit code.
@@ -409,7 +430,8 @@ b64url() { jq -nc "$1" | base64 | tr '+/' '-_' | tr -d '=\n'; }
 FB_HEAD=$(b64url '{"alg": "RS256"}')
 FB_GOOD="$FB_HEAD.$(b64url '{"iss": "https://securetoken.google.com/demo-project", "aud": "demo-project", "sub": "u1", "roles": ["doctor"]}').x"
 FB_BAD="$FB_HEAD.$(b64url '{"iss": "https://securetoken.google.com/demo-project", "aud": "other"}').x"
-run_conformance firebase-good any -- --firebase demo-project --token "$FB_GOOD"
+# firebase-good reads the token from stdin (the documented form); firebase-bad from the command line.
+run_conformance firebase-good any -- --firebase demo-project --token - <<<"$FB_GOOD"
 for check in firebase-iss firebase-aud firebase-sub firebase-roles; do
   expect_line firebase-good "^ok   $check\$"
 done

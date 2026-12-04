@@ -9,10 +9,11 @@
 #   discovery, key-set, roles-exist, audience-scope, audience-scope-default-gateway,
 #   audience-scope-default-mobile, realm-default-scopes, gateway-client, mobile-client,
 #   token-lifespan, refresh-rotation, brute-force.
-# Token level (--tokens; dev and staging only, refused when ENVIRONMENT=prod): the configuration
-# checks, then the test user TEST_USERNAME signs in through <SYSTEM_AUDIENCE>-conformance (made by
-# apply-overlay.sh --test-client), the gateway client introspects the token, and the user's
-# sessions are ended through the admin API (the one change this script makes):
+# Token level (--tokens; dev and staging only, refused when ENVIRONMENT=prod in the file or the
+# environment, or when the two differ): the configuration checks, then the test user
+# TEST_USERNAME signs in through <SYSTEM_AUDIENCE>-conformance (made by apply-overlay.sh
+# --test-client), the gateway client introspects the token, and the user's sessions are ended
+# through the admin API (the one change this script makes):
 #   token-sub, token-aud, token-roles, token-lifetime, introspection-active,
 #   introspection-claims, introspection-after-logout.
 # Firebase mode (--firebase): no Keycloak and no overlay file; the claims of a Firebase ID token:
@@ -20,12 +21,15 @@
 #   The signature is not checked here: the gateway's Firebase adapter verifies it.
 #
 # Usage: conformance.sh [--env FILE] [--tokens]
-#        conformance.sh --firebase PROJECT --token TOKEN
+#        conformance.sh --firebase PROJECT --token - < token-file
 #   --env FILE         the system's overlay file (default ./overlay.env when it exists; the
-#                      variables may also all come from the environment; see overlay.env.example)
+#                      variables may also all come from the environment; see overlay.env.example).
+#                      A variable set in the environment wins over the file; each one that
+#                      differs prints "note: <KEY> from the environment overrides <file>"
 #   --tokens           the token level as well
 #   --firebase PROJECT the Firebase project id; never reads an overlay file
-#   --token TOKEN      a Firebase ID token of a user with a role; "-" reads it from stdin
+#   --token -          reads a Firebase ID token of a user with a role from stdin; use this
+#                      form, so the token stays off the command line ("--token TOKEN" also works)
 # Environment (never the file): KC_ADMIN_USER and KC_ADMIN_PASSWORD (a realm admin, signed in on
 # KC_ADMIN_REALM, default KC_REALM or the file's value); TEST_USER_PASSWORD (the test user's
 # password, --tokens only).
@@ -44,7 +48,7 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 
 usage() {
   echo "usage: $0 [--env FILE] [--tokens]" >&2
-  echo "       $0 --firebase PROJECT --token TOKEN" >&2
+  echo "       $0 --firebase PROJECT --token -   (the token on stdin)" >&2
   exit 2
 }
 
@@ -221,10 +225,11 @@ else
   ROLES=$(lower "${ROLES:-}")
 fi
 
-# The token level makes a test user sign in: never in prod, refused before any call.
+# The token level makes a test user sign in: never in prod, refused before any call. Prod in the
+# file or in the environment refuses it, and so does a file and environment that disagree.
 if [ "$TOKENS" = 1 ]; then
+  refuse_prod "the token level"
   case ${ENVIRONMENT:-} in
-    prod) die 2 "the token level is refused when ENVIRONMENT=prod" ;;
     dev | staging) ;;
     *) die 2 "the token level needs ENVIRONMENT dev or staging, not '${ENVIRONMENT:-}'" ;;
   esac
@@ -278,13 +283,21 @@ done
 if [ -z "$missing" ]; then check roles-exist 0 ""; else check roles-exist 1 "missing realm roles:$missing"; fi
 
 scopes=$(admin_get "/client-scopes") || scopes='[]'
-# Both audiences: SYSTEM_AUDIENCE for the services, the gateway client for its introspection calls.
+# Both audiences, each from its own mapper, in the access token and in introspection:
+# SYSTEM_AUDIENCE for the services, the gateway client for its introspection calls. The first
+# mapper carries no client audience, so the two are distinct mappers.
+# shellcheck disable=SC2016 # jq variables
+AUD_MAPPERS='any(.[]; .name == $n
+  and any(.protocolMappers[]?; .config["included.custom.audience"] == $a
+    and (.config["included.client.audience"] // "") == ""
+    and .config["access.token.claim"] == "true" and .config["introspection.token.claim"] == "true")
+  and any(.protocolMappers[]?; .config["included.client.audience"] == $g
+    and .config["access.token.claim"] == "true" and .config["introspection.token.claim"] == "true"))'
 if printf '%s' "$scopes" | jq -e --arg n "$AUD_SCOPE" --arg a "$SYSTEM_AUDIENCE" --arg g "$GATEWAY_CLIENT_ID" \
-  'any(.[]; .name == $n and any(.protocolMappers[]?; .config["included.custom.audience"] == $a)
-     and any(.protocolMappers[]?; .config["included.client.audience"] == $g))' >/dev/null 2>&1; then
+  "$AUD_MAPPERS" >/dev/null 2>&1; then
   check audience-scope 0 ""
 else
-  check audience-scope 1 "client scope $AUD_SCOPE is missing, or its audience mappers do not include $SYSTEM_AUDIENCE and the client $GATEWAY_CLIENT_ID"
+  check audience-scope 1 "client scope $AUD_SCOPE is missing, or lacks one mapper for audience $SYSTEM_AUDIENCE (and no client audience) and another for the client $GATEWAY_CLIENT_ID, each in the access token and introspection"
 fi
 
 for pair in "gateway:$GATEWAY_CLIENT_ID" "mobile:$MOBILE_CLIENT_ID"; do

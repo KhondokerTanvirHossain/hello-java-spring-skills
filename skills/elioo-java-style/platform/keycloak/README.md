@@ -35,7 +35,8 @@ team's.
    every request, so a session ended in Keycloak stops the next call anyway. The same client
    authenticates the gateway's introspection calls.
 3. **The mobile client** (public). Standard flow on, PKCE S256, direct grants and implicit off,
-   redirect URIs from `MOBILE_REDIRECT_URIS`, no web origins.
+   redirect URIs from `MOBILE_REDIRECT_URIS`, and no web origins when the overlay creates it (an
+   existing client keeps its web origins).
 4. **Realm roles** from `ROLES`. Compared regardless of case, created in lower case, never
    deleted. A role the realm has in another case (`Patient`) is kept.
 5. **Realm security settings**, raised and never lowered:
@@ -62,14 +63,29 @@ scope (a scope named `*-audience` other than `<SYSTEM_AUDIENCE>-audience`), befo
 ## Admin access
 
 Ask the Keycloak team for an admin account scoped to the system's realm: a user of that realm with
-the `realm-admin` role of its `realm-management` client. Do not use the master admin. The account signs in on `KC_ADMIN_REALM`,
-which is the system's realm by default.
+the `realm-admin` role of its `realm-management` client. Do not use the master admin. The account
+signs in on `KC_ADMIN_REALM`, which is the system's realm by default.
+
+Both `kcadm.sh` and `conformance.sh` sign in with a password grant on the `admin-cli` client of
+`KC_ADMIN_REALM`. If that realm's direct grant flow asks for an OTP or a captcha, the account
+cannot sign in. Two ways out, both the Keycloak team's to set up:
+
+- a direct grant flow override on that realm's `admin-cli` client, to a flow with username and
+  password only;
+- an account in the `master` realm that holds only the management roles of the system's realm
+  (the `<realm>-realm` client's roles), with `KC_ADMIN_REALM=master`.
 
 ## `overlay.env`
 
 Copy `overlay.env.example` to `overlay.env`, one per system and environment. The file holds
-`KEY=value` lines, `#` comments and blank lines. It is parsed, never sourced. A variable already
-set in the environment wins over the file.
+`KEY=value` lines, `#` comments and blank lines. It is parsed, never sourced.
+
+A variable already set in the environment wins over the file. Each one whose value differs from
+the file prints `note: <KEY> from the environment overrides <file>`, without the value; notes are
+not changes. `ENVIRONMENT` is the exception for the test client and the token level: they are
+refused when the file or the environment says `prod`, so an exported `ENVIRONMENT=dev` does not
+lift a file's `prod`, and they are refused when the file and the environment both set it and
+disagree.
 
 | Key | Example | Meaning |
 |---|---|---|
@@ -80,12 +96,12 @@ set in the environment wins over the file.
 | `ROLES` | `patient,doctor,admin` | the union of the services' `elioo.security.roles` |
 | `GATEWAY_CLIENT_ID`, `GATEWAY_BASE_URL` | `health-gateway`, `https://app.dev.example` | the gateway's client, and the address users reach the gateway on |
 | `MOBILE_CLIENT_ID`, `MOBILE_REDIRECT_URIS` | `health-mobile`, `com.example.health:/oauth2redirect` | the mobile client, and its redirect URIs |
-| `ENVIRONMENT` | `dev`, `staging` or `prod` | `prod` refuses the test client and the token level |
+| `ENVIRONMENT` | `dev`, `staging` or `prod` | the test client and the token level run in `dev` and `staging` only; any other value refuses them |
 | `TEST_USERNAME`, `TEST_ROLE`, `TEST_USER_ATTRIBUTES` | `conformance-user`, `patient`, `mobile=01700000000` | the test user (dev and staging only) |
 
 **Never in the file.** Admin credentials and secrets come from the environment only. The overlay
 refuses a key named `KC_ADMIN_USER`, or one containing `PASSWORD` or `SECRET`, and names the key
-without its value.
+without its value. It also refuses any key that is not in the table above.
 
 | Environment variable | Meaning |
 |---|---|
@@ -107,6 +123,10 @@ Nothing is installed: by default each `kcadm.sh` call runs in the stock Keycloak
 (`docker run --rm … --entrypoint /opt/keycloak/bin/kcadm.sh`). Set `KCADM` to use a local
 `kcadm.sh` instead. When Keycloak is only reachable on a docker network, set `KC_DOCKER_NETWORK`.
 The password reaches `kcadm` through `KC_CLI_PASSWORD`, never a command line.
+
+In that container, `localhost` is the container itself. For a Keycloak on your own machine, set
+`KC_URL` to `http://host.docker.internal:<port>` (Docker Desktop), set `KC_DOCKER_NETWORK=host`
+(Linux), or set `KCADM` to a local `kcadm.sh`.
 
 **Re-running.** Every object is looked up by name, so a second run prints `overlay: 0 changes`.
 To change something later, change `overlay.env`, run the overlay again, and export the realm
@@ -142,8 +162,9 @@ The shapes are `created <kind> <name>`, `changed <kind> <name>: <field> <old> ->
 
 Exit 0 when done. Exit 1 with `FAIL overlay: <reason>`: the server is unreachable, the realm is
 missing, the realm holds another system's audience scope, or a `kcadm` call failed (the line
-names the step). Exit 2 for usage or a refused input: a secret in the file, a missing variable,
-`--test-client` in prod.
+names the step). Exit 2 for usage or a refused input: a secret or unknown key in the file, a
+missing variable, `--test-client` in prod or with an `ENVIRONMENT` the file and the environment
+disagree on.
 
 ## The test client (dev and staging only)
 
@@ -161,7 +182,8 @@ first of `ROLES`), and the password from `TEST_USER_PASSWORD`. Set `TEST_USER_AT
 whatever the realm's User Profile requires, or the sign-in fails with "Account is not fully set
 up". The password must meet the realm's password policy.
 
-`--test-client` is refused when `ENVIRONMENT=prod`. `./apply-overlay.sh --remove-test-client`
+`--test-client` is refused, before any call, when `ENVIRONMENT=prod` in the file or the
+environment, or when the two disagree. `./apply-overlay.sh --remove-test-client`
 deletes the client and the user, and nothing else. It works in every environment. Run it before
 prod.
 
@@ -180,8 +202,9 @@ refusal.
   `audience-scope`, `audience-scope-default-gateway`, `audience-scope-default-mobile`,
   `realm-default-scopes`, `gateway-client`, `mobile-client`, `token-lifespan`,
   `refresh-rotation`, `brute-force`.
-- **Tokens** (7 more; needs `--test-client` first and `TEST_USER_PASSWORD`; refused when
-  `ENVIRONMENT=prod` before any call): the test user signs in through the test client.
+- **Tokens** (7 more; needs `--test-client` first and `TEST_USER_PASSWORD`; runs only when
+  `ENVIRONMENT` is `dev` or `staging`, and is refused before any call when the file or the
+  environment says `prod` or the two disagree): the test user signs in through the test client.
   `token-sub`, `token-aud`, `token-roles` and `token-lifetime` check the access token.
   `introspection-active` and `introspection-claims` check the gateway client's introspection
   answer. Then the user's sessions are ended through the admin API, and

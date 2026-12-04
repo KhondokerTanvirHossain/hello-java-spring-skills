@@ -1,6 +1,6 @@
 # Local Keycloak 26.8.2 with Postgres, the target of the overlay script and its integration test
-# (scripts/build-keycloak-overlay.sh). Local only: the passwords below are throwaway and the
-# stack is never exposed beyond this machine.
+# (scripts/build-keycloak-overlay.sh). Local only: the passwords below are throwaway, and the
+# port is published on 127.0.0.1 only, so the stack is never exposed beyond this machine.
 #
 #   docker compose -f skills/elioo-java-style/platform/keycloak/compose.yml up -d --wait
 #   docker compose -f skills/elioo-java-style/platform/keycloak/compose.yml down -v
@@ -40,7 +40,7 @@ services:
     volumes:
       - ./realms:/opt/keycloak/data/import:ro
     ports:
-      - "${KEYCLOAK_PORT:-18080}:8080"
+      - "127.0.0.1:${KEYCLOAK_PORT:-18080}:8080"
     depends_on:
       postgres:
         condition: service_healthy

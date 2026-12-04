@@ -5,6 +5,7 @@
 # The sourcing script sets PROG (overlay | conformance) first; die prints "FAIL $PROG: ...".
 #
 #   load_overlay_env FILE   reads FILE (KEY=value lines, # comments, blank lines); never sources it
+#   refuse_prod WHAT        exit 2 unless the test client or token level may run (see below)
 #   require_vars VAR...     exit 2 naming the first empty one
 #   split_list STRING       one trimmed, non-empty item per line of a comma list
 #   lower STRING            the string in lower case
@@ -53,11 +54,19 @@ require_vars() {
   done
 }
 
+# ENVIRONMENT as the environment set it, before any file; the file's value, once loaded.
+ENVIRONMENT_FROM_ENV=${ENVIRONMENT:-}
+ENVIRONMENT_FROM_FILE=""
+ENVIRONMENT_FILE=""
+
 # load_overlay_env FILE: sets each allowed key that the environment leaves empty; a non-empty
-# environment value wins over the file. A refused key exits 2 naming the key, never its value.
-# Then KC_ADMIN_REALM defaults to KC_REALM, and ROLES and TEST_ROLE are lower-cased.
+# environment value wins over the file, and a value that differs prints
+# "note: KEY from the environment overrides FILE" (never the value). A refused key exits 2 naming
+# the key, never its value. Then KC_ADMIN_REALM defaults to KC_REALM, and ROLES and TEST_ROLE are
+# lower-cased.
 load_overlay_env() {
   local file=$1 line key value n=0 seen=" "
+  ENVIRONMENT_FILE=$file
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then die 2 "$file: no such readable file"; fi
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -91,11 +100,34 @@ load_overlay_env() {
       \"*\") value=${value#\"}; value=${value%\"} ;;
       \'*\') value=${value#\'}; value=${value%\'} ;;
     esac
-    [ -n "${!key:-}" ] || printf -v "$key" '%s' "$value"
+    [ "$key" != ENVIRONMENT ] || ENVIRONMENT_FROM_FILE=$value
+    if [ -z "${!key:-}" ]; then
+      printf -v "$key" '%s' "$value"
+    elif [ "${!key}" != "$value" ]; then
+      printf 'note: %s from the environment overrides %s\n' "$key" "$file"
+    fi
   done < "$file"
   KC_ADMIN_REALM=${KC_ADMIN_REALM:-${KC_REALM:-}}
   ROLES=$(lower "${ROLES:-}")
   TEST_ROLE=$(lower "${TEST_ROLE:-}")
+}
+
+# refuse_prod WHAT: the test client and the token level make a test user sign in, so they never run
+# in prod. Exit 2 before any call when the file's or the environment's ENVIRONMENT is prod (an
+# exported ENVIRONMENT=dev does not lift a file's prod), or when both are set and differ.
+refuse_prod() {
+  local from_env from_file
+  from_env=$(lower "$ENVIRONMENT_FROM_ENV")
+  from_file=$(lower "$ENVIRONMENT_FROM_FILE")
+  trim_var from_env
+  trim_var from_file
+  if [ "$from_env" = prod ] || [ "$from_file" = prod ]; then
+    die 2 "$1 is refused when ENVIRONMENT=prod"
+  fi
+  if [ -n "$ENVIRONMENT_FROM_ENV" ] && [ -n "$ENVIRONMENT_FROM_FILE" ] \
+    && [ "$ENVIRONMENT_FROM_ENV" != "$ENVIRONMENT_FROM_FILE" ]; then
+    die 2 "$1 is refused: ENVIRONMENT is '$ENVIRONMENT_FROM_ENV' in the environment but '$ENVIRONMENT_FROM_FILE' in $ENVIRONMENT_FILE; make them agree, or unset one"
+  fi
 }
 
 # test_user_defaults: the test user and client, the same for the overlay and the conformance check.
