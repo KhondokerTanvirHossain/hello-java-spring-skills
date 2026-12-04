@@ -51,9 +51,11 @@ Configuration, in the kit's `application.properties`, each from an environment v
 | Property | Variable, default | Means |
 |---|---|---|
 | `elioo.flags.enabled` | `FLAGS_ENABLED`, `false` | `false`: no server is called and only `elioo.flags.local.*` apply, so a service runs safely without ff4j. The `local` profile sets it `false` explicitly |
-| `elioo.flags.server.base-url` | `FLAGS_SERVER_BASE_URL`, none | the ff4j REST API; required when enabled, or the service refuses to start |
+| `elioo.flags.server.base-url` | `FLAGS_SERVER_BASE_URL`, none | the flags server (below), the part before `/ff4j/…`; required when enabled, or the service refuses to start |
 | `elioo.flags.server.token` | `FLAGS_SERVER_TOKEN`, none | sent as `Authorization: Bearer <token>` when set |
+| `elioo.flags.server.register-token` | `FLAGS_SERVER_REGISTER_TOKEN`, none | sent as `Authorization: Bearer <token>` with the registration (below); absent: nothing is registered, and one INFO line says so |
 | `elioo.flags.refresh-interval` | `FLAGS_REFRESH_INTERVAL`, `10s` | how often the flags are fetched |
+| `elioo.flags.registration-interval` | `FLAGS_REGISTRATION_INTERVAL`, `24h` | how often the registration is sent again while the service runs |
 | `elioo.flags.server.connect-timeout`, `…response-timeout` | `FLAGS_SERVER_CONNECT_TIMEOUT` `1s`, `FLAGS_SERVER_RESPONSE_TIMEOUT` `3s` | the fetch's limits |
 | `elioo.flags.local.<name>` | none | flags for a local run, loaded once when not enabled: `true`/`false` is a feature, any other value a switch |
 
@@ -95,8 +97,9 @@ with the caller's id and roles in the evaluation context.
 public ResponseEntity<ApiResponse<RoundedReadingResponseDto>> round(@RequestParam("value") BigDecimal value) { … }
 ```
 
-To release it: create `route.GET./api/v1/meds/patient/rounded-readings` in the service's group,
-on (or narrowed by a rule below); remove `@Unreleased` in the next release, and the flag after it.
+To release it: switch `route.GET./api/v1/meds/patient/rounded-readings` on in the console
+(registration has created it, off), or narrow it with a rule below first; then remove
+`@Unreleased` in the next release. The flag stays: it is now the route's incident switch.
 
 ### ff4j's rules, evaluated in the service
 
@@ -115,7 +118,9 @@ The caller's id and roles go into ff4j's execution context.
   whitelist.
 - **Expressions** are evaluated over every feature in the service's group. A referenced feature
   is read without its permissions, which never widens that feature itself. A whitelist feature in
-  an expression makes the expression off for an anonymous caller.
+  an expression makes the expression off for an anonymous caller. ff4j 3.0.0's JDBC store splits
+  a strategy's parameters on `&`, so an expression with `&` loses its tail on the server: write it
+  with `|` and `!` (`!(!a|!b)` for `a&b`), or use one flag per condition.
 - **Office hours** are judged by the service's `Clock` (§5), in its zone (UTC by default): the
   hours, the weekday and the holiday dates.
 - **A custom strategy class the service does not have** cannot run: the feature answers its
@@ -242,15 +247,68 @@ private void flags(String routeFlag, String rounding) {
 
 ### Removing a flag
 
-A flag is removed once its decision is permanent; one left behind is a second code path nobody
+A route flag lives as long as its route: registration creates one for every mapped route. A
+switch is removed once its decision is permanent; one left behind is a second code path nobody
 tests.
-- **Released:** remove `@Unreleased` (the route then answers by default), then delete the flag.
-- **An incident is over:** switch the flag on, or delete it; default on gives the same answer.
+- **Released:** switch the flag on in the console, then remove `@Unreleased` in the next release.
+  The flag stays as the route's incident switch.
+- **An incident is over:** switch the flag on.
 - **A variant has won:** declare the winner as the port's bean (or, for an outbound choice, drop
-  the losing adapter), delete the losing variant, its tests and the switch bean, then delete the
-  property.
-- **A route pattern changes:** the flag's name changes with it. Create the new flag before the
-  release; the old one stops matching anything and is deleted.
+  the losing adapter), delete the losing variant, its tests and the switch bean; the property
+  goes once it is on the stale list.
+- **A route pattern changes:** the flag's name changes with it. Registration creates the new
+  flag; the old one stops matching anything and is deleted from the stale list.
+
+Delete a flag only from the stale list (below). A flag deleted while its route still exists comes
+back at the service's next registration, on for a released route and off for an unreleased one;
+that is the intended state, not a bug.
+
+### The flags server
+
+The ff4j server every service reads is the skill's own, `platform/flags-server/`: a servlet
+service built from the kit, with ff4j's console behind local sign-in, an audit trail of every
+change, and two endpoints of its own. To set up the flags server (or an ff4j console) for a
+platform, copy `platform/flags-server/` whole; its
+[README](../platform/flags-server/README.md) is the deploy reference: environment variables, the
+two database users, the first sign-in, token rotation. (accepted: P47)
+
+| Contract | Request | Answers |
+|---|---|---|
+| Read | `GET /ff4j/store/groups/{group}` and `GET /ff4j/propertyStore/properties`, with the read token (`elioo.flags.server.token`) | what the refresher already reads; any other `/ff4j/**` path is 404, and nothing there writes |
+| Registration | `POST /flags/registrations`, with the register token (`elioo.flags.server.register-token`); the service, every mapped route (its flag, and whether it is `@Unreleased`) and every switch (name, variants, default); at most 256 KB | 200 `{"created":n,"released":n,"unchanged":n}`, or 400 in the envelope with nothing written |
+
+**Registration is create-only**, one transaction per request:
+- A missing route flag is created in the service's group: on for a released route, off for an
+  `@Unreleased` one. That is what the gate does without a flag, so registering changes nothing.
+- A missing switch is created as a string property on its default, its variants as the choices.
+- An existing flag or switch is never changed, with two exceptions: a switch gains the variants
+  the service added, and **the release rule**: a route now registered released, whose flag
+  registration created off and no person has changed since, is switched on. So removing
+  `@Unreleased` before anyone switched the flag on never makes the release answer 503.
+- 400 for a service that is not a valid group name, a flag not starting with `route.`, a switch
+  not starting with `<service>.`, a flag or switch name over 100 characters, a variant with a
+  comma or a leading or trailing space, or variants over 1000 characters as stored (`a, b`).
+- Two mappings that share a route flag (same method and pattern, other params or headers)
+  register it once, as unreleased: never let a released and an `@Unreleased` mapping share one.
+
+**The kit registers**, only with `elioo.flags.enabled=true` and `FLAGS_SERVER_REGISTER_TOKEN`
+set: after the context starts, then every `elioo.flags.registration-interval` (24 h), from the
+refresher's own thread after that refresh's fetch. A failure (server down, non-2xx, timeout) logs
+one WARN with the status only and is retried on every refresh until it succeeds; it never blocks
+startup, a request or the fetch. `Flag registration failing ... error=HTTP_400` means the
+service's own registration is invalid (a switch not starting with `<service>.`, say): fix the
+code, as no retry will.
+
+- **Internal network only, and never routed by the gateway.** Services reach it by name with
+  their token; people reach the console through the internal network or a VPN.
+- **The stale page**, `/flags/stale`, lists flags not registered for 30 days (`FLAGS_STALE_AFTER`:
+  probably removed from the code), flags never registered (created by hand) and released routes
+  switched off (usually an incident switch left off). The daily registration keeps a healthy
+  service off it.
+- **A group switch never releases an unfinished API.** Enabling a service's group in the console
+  switches its flags on one by one and skips every route whose latest registration is
+  `@Unreleased`; releasing one is always a single switch on its own flag. Disabling the group is
+  the whole service's incident switch.
 
 ### Reactive
 
@@ -305,4 +363,7 @@ return route()
 - **Convention** A switch is one port picked by `FeatureSwitches.choose(…)` in the slice's `config/*SwitchConfig`, one switch per port type: a domain policy's interface and variants are plain Java in `domain/`, built in the `*SwitchConfig` (no `@Primary`); an outbound choice is a `*ClientPort` with one `*ClientAdapter` per variant and a `@Primary` switch bean. Switches are global, never per caller. (accepted: P41)
 - **Enforced (kit)** A switch with no flag uses its default; a value that names no variant uses the default, with one WARN per distinct value (`FeatureSwitchesTest`). (accepted: P41)
 - **Convention** Tests set flags through OpenFeature's in-memory provider (a switch alone) or the context's `FlagEngine`, reset after each test, never an ff4j server; each variant has its own tests; an `@Unreleased` endpoint is tested off (404 `HTTP_404`) and on. (accepted: P41)
-- **Convention** A flag is removed once its decision is permanent: `@Unreleased` and then the flag at release, the losing variant and the switch bean once one wins; a changed route pattern renames its flag. (accepted: P41)
+- **Convention** A route flag lives as long as its route: to release, switch the flag on in the console, then remove `@Unreleased` in the next release, and the flag stays as the route's incident switch; a flag is deleted only from the stale list (one deleted while its route exists comes back at the next registration); the losing variant and the switch bean go once one wins; a changed route pattern renames its flag. (accepted: P41, P47)
+- **Enforced (kit)** With a register token, a service registers its route flags and switches after start and every `elioo.flags.registration-interval`; a failure logs one WARN with the status only and is retried on the next refresh, never blocking startup, a request or the fetch (the stack's `*FlagRegistrationTest`). (accepted: P47)
+- **Convention** Registration is create-only: a missing route flag is created on when released and off when `@Unreleased`, a missing switch on its default; an existing one is never changed, except for new variants and the release rule (a released route whose flag registration created off, untouched by a person, is switched on) (`RegistrarTest` in `platform/flags-server`). (accepted: P47)
+- **Convention** The flags server is internal-network only and never routed by the gateway: services reach it by name with their own tokens. (accepted: P47)
