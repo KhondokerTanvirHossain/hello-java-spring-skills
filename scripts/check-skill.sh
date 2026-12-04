@@ -304,6 +304,8 @@ src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
 src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
 src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistration.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistrar.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -324,6 +326,8 @@ src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
 src/test/resources/flags/features.json
 src/test/resources/flags/features-group.json

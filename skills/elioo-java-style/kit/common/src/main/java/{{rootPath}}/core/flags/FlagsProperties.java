@@ -9,6 +9,8 @@ import jakarta.validation.constraints.NotNull;
 
 import org.ff4j.core.Feature;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -19,20 +21,32 @@ import org.springframework.validation.annotation.Validated;
  * @param enabled         whether the refresher fetches flags from the ff4j server
  * @param server          the ff4j server; its base URL is required when {@code enabled}
  * @param refreshInterval how often the refresher fetches (never on a request thread)
+ * @param registrationInterval how often the service registers its routes and switches with the
+ *                        server (P47), after that refresh's fetch; at least 1 ms
  * @param local           flags for local runs, name to value ({@code true}/{@code false} for a
  *                        feature, any string for a switch)
  */
 @ConfigurationProperties("elioo.flags")
 @Validated
 public record FlagsProperties(boolean enabled, @Valid Server server, @NotNull Duration refreshInterval,
-        Map<String, String> local) {
+        @NotNull @DefaultValue("24h") Duration registrationInterval, Map<String, String> local) {
 
+    /** How often a service registers when {@code elioo.flags.registration-interval} is not set. */
+    static final Duration DEFAULT_REGISTRATION_INTERVAL = Duration.ofHours(24);
+
+    /** Without a registration interval: every 24 hours. */
+    public FlagsProperties(boolean enabled, Server server, Duration refreshInterval, Map<String, String> local) {
+        this(enabled, server, refreshInterval, DEFAULT_REGISTRATION_INTERVAL, local);
+    }
+
+    @ConstructorBinding
     public FlagsProperties {
         if (enabled && (server == null || server.baseUrl() == null)) {
             throw new IllegalArgumentException(
                     "elioo.flags.server.base-url is required when elioo.flags.enabled=true");
         }
         requireAtLeastOneMilli("elioo.flags.refresh-interval", refreshInterval);
+        requireAtLeastOneMilli("elioo.flags.registration-interval", registrationInterval);
         local = local == null ? Map.of() : Map.copyOf(local);
     }
 
@@ -64,13 +78,23 @@ public record FlagsProperties(boolean enabled, @Valid Server server, @NotNull Du
      *                        Never shown by {@link #toString()}
      * @param connectTimeout  how long a connection may take to open
      * @param responseTimeout the longest the server may stay silent
+     * @param registerToken   sent as {@code Authorization: Bearer <registerToken>} when the service
+     *                        registers its flags (P47); blank is none, and then nothing registers.
+     *                        Never shown by {@link #toString()}
      */
     public record Server(String baseUrl, String token, @NotNull Duration connectTimeout,
-            @NotNull Duration responseTimeout) {
+            @NotNull Duration responseTimeout, String registerToken) {
 
+        /** Without a register token: the service does not register. */
+        public Server(String baseUrl, String token, Duration connectTimeout, Duration responseTimeout) {
+            this(baseUrl, token, connectTimeout, responseTimeout, null);
+        }
+
+        @ConstructorBinding
         public Server {
             baseUrl = baseUrl == null || baseUrl.isBlank() ? null : baseUrl.strip();
             token = token == null || token.isBlank() ? null : token.strip();
+            registerToken = registerToken == null || registerToken.isBlank() ? null : registerToken.strip();
             // Netty takes whole milliseconds and reads 0 as no timeout at all.
             requireAtLeastOneMilli("elioo.flags.server.connect-timeout", connectTimeout);
             requireAtLeastOneMilli("elioo.flags.server.response-timeout", responseTimeout);
@@ -79,7 +103,8 @@ public record FlagsProperties(boolean enabled, @Valid Server server, @NotNull Du
         @Override
         public String toString() {
             return "Server[baseUrl=" + baseUrl + ", token=" + (token == null ? "none" : "***")
-                    + ", connectTimeout=" + connectTimeout + ", responseTimeout=" + responseTimeout + "]";
+                    + ", connectTimeout=" + connectTimeout + ", responseTimeout=" + responseTimeout
+                    + ", registerToken=" + (registerToken == null ? "none" : "***") + "]";
         }
     }
 
