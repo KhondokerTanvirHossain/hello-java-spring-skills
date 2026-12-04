@@ -338,7 +338,6 @@ src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
-src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
@@ -374,6 +373,7 @@ src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
 src/main/java/{{rootPath}}/core/logging/BaggagePropagationConfig.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
@@ -437,6 +437,7 @@ src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
 src/main/java/{{rootPath}}/core/config/PageSizeConfig.java

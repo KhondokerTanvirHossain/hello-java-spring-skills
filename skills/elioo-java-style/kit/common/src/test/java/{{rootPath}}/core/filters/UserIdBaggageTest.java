@@ -45,11 +45,12 @@ class UserIdBaggageTest {
     }
 
     @Test
-    @DisplayName("a caller's userId never enters the trace context; other entries do, and what is sent is unchanged")
-    void callerUserIdIsNotExtracted() {
-        TextMapPropagator propagator = UserIdBaggage.notExtracted(W3CBaggagePropagator.getInstance());
+    @DisplayName("an HTTP caller's userId never enters the trace context; other entries do, and what is sent is unchanged")
+    void httpCallerUserIdIsNotExtracted() {
+        TextMapPropagator propagator = UserIdBaggage.notExtracted(W3CBaggagePropagator.getInstance(), HttpRequest.class);
 
-        Context extracted = propagator.extract(Context.root(), Map.of("baggage", "userId=other,tenant=t1"), MAP);
+        Context extracted = propagator.extract(Context.root(),
+                new HttpRequest(Map.of("baggage", "userId=other,tenant=t1")), HttpRequest.GETTER);
 
         assertThat(Baggage.fromContext(extracted).getEntryValue("userId")).isNull();
         assertThat(Baggage.fromContext(extracted).getEntryValue("tenant")).isEqualTo("t1");
@@ -60,6 +61,34 @@ class UserIdBaggageTest {
         assertThat(propagator.fields()).isEqualTo(W3CBaggagePropagator.getInstance().fields());
     }
 
+    @Test
+    @DisplayName("any other carrier (a Kafka record's headers) keeps its userId: a consumer has no token")
+    void otherCarriersKeepUserId() {
+        TextMapPropagator propagator = UserIdBaggage.notExtracted(W3CBaggagePropagator.getInstance(), HttpRequest.class);
+
+        Context extracted = propagator.extract(Context.root(), Map.of("baggage", "userId=u1,tenant=t1"), MAP);
+
+        assertThat(Baggage.fromContext(extracted).getEntryValue("userId")).isEqualTo("u1");
+        assertThat(Baggage.fromContext(extracted).getEntryValue("tenant")).isEqualTo("t1");
+    }
+
+    /** Stands for the stack's server request type: the one carrier whose userId is dropped. */
+    private record HttpRequest(Map<String, String> headers) {
+
+        static final TextMapGetter<HttpRequest> GETTER = new TextMapGetter<>() {
+            @Override
+            public Iterable<String> keys(HttpRequest carrier) {
+                return carrier.headers().keySet();
+            }
+
+            @Override
+            public String get(HttpRequest carrier, String key) {
+                return carrier == null ? null : carrier.headers().get(key);
+            }
+        };
+    }
+
+    /** A carrier that is no HTTP request, as a Kafka record's headers are. */
     private static final TextMapGetter<Map<String, String>> MAP = new TextMapGetter<>() {
         @Override
         public Iterable<String> keys(Map<String, String> carrier) {

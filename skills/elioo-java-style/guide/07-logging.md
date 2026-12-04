@@ -182,7 +182,7 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 | `Trace-Id` | `IWebFilter`: the same W3C trace id as `traceId`, also returned as the `Trace-Id` response header (accepted: P42) |
 | `client-request-id` | `IWebFilter`: the client's own id (`client-request-id`, or a bare `trace-id`), when it is safe; absent otherwise (accepted: P42) |
 | `Method`, `Uri` | `IWebFilter` |
-| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is, put into W3C baggage, so it reaches the MDC (correlation field) and every outbound call (remote field); a gateway in front sets it first. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is, put into W3C baggage, so it reaches the MDC (correlation field) and every outbound call (remote field). A gateway in front sends the same subject as baggage; the service drops an HTTP caller's `userId` baggage and logs its own token's. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
 
 `userId` baggage is logging only (accepted: P42). The token wins: after authentication
 `CallerContextFilter` puts the token's subject into baggage, and that is the `userId` every line
@@ -190,9 +190,11 @@ logs and every outbound call carries (`baggage: userId=<sub>`; Boot also sends a
 header of its own name). A caller's baggage that names another `userId` is one WARN per request,
 `Baggage userId differs from the token's subject; the token wins`, without either value: the
 subject is already the line's `userId`. Baggage never authenticates and never authorizes: a request
-with baggage and no token is 401 like any other. The caller's entry never enters the request's
-trace context either: `core/config/BaggageConfig` drops it as the headers are read, so it cannot
-reach a line before authentication, return when an earlier span is current again, or be sent on.
+with baggage and no token is 401 like any other. An HTTP caller's entry never enters the request's
+trace context either: `core/config/BaggageConfig` drops it as an inbound request's headers are read
+(the stack's server request is the only carrier it touches), so it cannot reach a line before
+authentication, return when an earlier span is current again, or be sent on. Every other carrier
+keeps it: a Kafka listener has no token, so the producer's `userId` baggage is what its lines carry.
 The baggage properties are `management.tracing.baggage.remote-fields=userId` and
 `management.tracing.baggage.correlation.fields=userId`, never `tag-fields`: `userId` is no span
 attribute. On the reactive stack the subject is written with `ReactorBaggage.append`, which needs

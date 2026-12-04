@@ -20,11 +20,13 @@ import io.opentelemetry.context.propagation.TextMapSetter;
  * {@link #WARNING} once, without either value: the subject is already the line's {@code userId}, and
  * the caller's claim is not logged. Baggage never authenticates and never authorizes.
  *
- * <p>So the caller's claim never enters the request's trace context either
+ * <p>So an HTTP caller's claim never enters the request's trace context either
  * ({@link #notExtracted}): extracted, it would reach the MDC through the baggage correlation field
  * before authentication (a request without a token would log the claimed {@code userId}), come back
  * whenever a span opened before authentication is current again (the handler's own line), and be sent
- * on downstream when no token replaced it.
+ * on downstream when no token replaced it. Only an inbound HTTP request has a token to win. Any other
+ * carrier (a Kafka record, an outbox row's stored headers) keeps its {@code userId}: a consumer has no
+ * token, and the producer's baggage is the only {@code userId} its lines can carry.
  */
 public final class UserIdBaggage {
 
@@ -47,11 +49,12 @@ public final class UserIdBaggage {
     }
 
     /**
-     * The service's propagator, except that a caller's {@code userId} baggage entry is dropped as it
-     * is read: only the token's subject, put after authentication, is ever the request's
-     * {@code userId} baggage. Every other entry, and everything sent downstream, is unchanged.
+     * The service's propagator, except that reading an inbound HTTP request (a carrier of type
+     * serverRequest: the stack's server request) drops its {@code userId} baggage entry: only the
+     * token's subject, put after authentication, is ever the request's {@code userId} baggage. Every
+     * other carrier, every other entry, and everything sent downstream are unchanged.
      */
-    public static TextMapPropagator notExtracted(TextMapPropagator propagator) {
+    public static TextMapPropagator notExtracted(TextMapPropagator propagator, Class<?> serverRequest) {
         return new TextMapPropagator() {
             @Override
             public Collection<String> fields() {
@@ -67,7 +70,7 @@ public final class UserIdBaggage {
             public <C> Context extract(Context context, C carrier, TextMapGetter<C> getter) {
                 Context extracted = propagator.extract(context, carrier, getter);
                 Baggage baggage = Baggage.fromContext(extracted);
-                if (baggage.getEntryValue(MDCKeys.USER_ID) == null) {
+                if (!serverRequest.isInstance(carrier) || baggage.getEntryValue(MDCKeys.USER_ID) == null) {
                     return extracted;
                 }
                 return extracted.with(baggage.toBuilder().remove(MDCKeys.USER_ID).build());
