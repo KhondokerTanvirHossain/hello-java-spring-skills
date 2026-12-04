@@ -13,7 +13,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -40,6 +46,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.util.Ids;
 import {{root}}.core.util.exception.AppException;
@@ -531,6 +538,103 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("mine", "shared");
             assertThat(repository.countOwnedByCriteria(OWNER, Criteria.empty())).isEqualTo(2);
             assertThat(repository.countOwnedByCriteria(OWNER, Criteria.where("label").is("theirs"))).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("locking reads")
+    class LockingReads {
+
+        private static final Duration HELD = Duration.ofMillis(500);
+
+        @Autowired
+        private TransactionTemplate transaction;
+
+        @Test
+        @DisplayName("findByIdForUpdate reads the live row, inside a transaction")
+        void findByIdForUpdateReadsTheLiveRow() {
+            UUID id = live(OWNER, "a");
+
+            Optional<ProbeEntity> row = lockedById(id);
+
+            assertThat(row).get().extracting(ProbeEntity::getLabel).isEqualTo("a");
+        }
+
+        @Test
+        @DisplayName("a soft-deleted row is empty")
+        void softDeletedRowIsEmpty() {
+            UUID id = deleted(OWNER, "a");
+
+            assertThat(lockedById(id)).isEmpty();
+            assertThat(lockedOwned(id, OWNER)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("findOwnedForUpdate needs the owner: another owner's id is empty")
+        void findOwnedForUpdateNeedsTheOwner() {
+            UUID id = live(OWNER, "a");
+
+            assertThat(lockedOwned(id, OWNER)).isPresent();
+            assertThat(lockedOwned(id, OTHER_OWNER)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("a second writer waits for the first and sees the first writer's value")
+        void secondWriterWaitsAndSeesTheFirstWritersValue() throws Exception {
+            UUID id = live(OWNER, "before");
+            CountDownLatch locked = new CountDownLatch(1);
+            ExecutorService executor = Executors.newFixedThreadPool(2);
+            try {
+                Future<?> first = executor.submit(() -> transaction.executeWithoutResult(status -> {
+                    repository.findOwnedForUpdate(id, OWNER);
+                    repository.updateOwned(id, OWNER, Map.of("label", "after-a"));
+                    locked.countDown();
+                    pause(HELD);
+                }));
+                assertThat(locked.await(10, TimeUnit.SECONDS)).as("A holds the lock").isTrue();
+                pause(Duration.ofMillis(100));
+
+                Future<Duration> second = executor.submit(() -> {
+                    long start = System.nanoTime();
+                    ProbeEntity row = lockedOwned(id, OWNER).orElseThrow();
+                    Duration waited = Duration.ofNanos(System.nanoTime() - start);
+                    assertThat(row.getLabel()).isEqualTo("after-a");
+                    return waited;
+                });
+
+                first.get(10, TimeUnit.SECONDS);
+                assertThat(second.get(10, TimeUnit.SECONDS)).isGreaterThanOrEqualTo(Duration.ofMillis(350));
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+
+        @Test
+        @DisplayName("outside a transaction both methods are refused, naming the method")
+        void outsideATransactionIsRefused() {
+            UUID id = live(OWNER, "a");
+
+            assertThatThrownBy(() -> probes.findByIdForUpdate(id)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("findByIdForUpdate needs a transaction: the lock ends with it");
+            assertThatThrownBy(() -> repository.findOwnedForUpdate(id, OWNER)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("findOwnedForUpdate needs a transaction: the lock ends with it");
+        }
+
+        private Optional<ProbeEntity> lockedById(UUID id) {
+            return transaction.execute(status -> probes.findByIdForUpdate(id));
+        }
+
+        private Optional<ProbeEntity> lockedOwned(UUID id, UUID owner) {
+            return transaction.execute(status -> repository.findOwnedForUpdate(id, owner));
+        }
+
+        private static void pause(Duration duration) {
+            try {
+                Thread.sleep(duration);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
         }
     }
 

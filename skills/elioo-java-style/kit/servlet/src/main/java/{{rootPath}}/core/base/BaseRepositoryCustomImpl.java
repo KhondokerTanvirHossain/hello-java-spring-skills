@@ -31,6 +31,7 @@ import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.sql.IdentifierProcessing;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
@@ -49,6 +50,8 @@ import {{root}}.core.validation.ErrorCode;
  * bound. Only a live row is updated. The update goes around Spring Data's auditing, so it stamps
  * the {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same
  * providers, and refuses an audit column as a key (decided: D11).
+ *
+ * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
@@ -83,6 +86,29 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     @Override
     public Optional<T> findLiveById(UUID id) {
         return selectOneLive(Criteria.where(ID).is(id));
+    }
+
+    @Override
+    public Optional<T> findByIdForUpdate(UUID id) {
+        return lockThenRead(Criteria.where(ID).is(id), "findByIdForUpdate");
+    }
+
+    /**
+     * The locking read behind {@link #findByIdForUpdate}: refuses outside a transaction, locks the
+     * live row {@code match} picks with one {@code SELECT id … FOR UPDATE} (table and columns from the
+     * mapping, values bound), then reads it through the live read in the same transaction, so a
+     * writer that waited on the lock reads the values the first writer committed.
+     */
+    protected Optional<T> lockThenRead(Criteria match, String method) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(method + " needs a transaction: the lock ends with it");
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String sql = "SELECT " + column(mapping.getRequiredIdProperty())
+            + " FROM " + mapping.getQualifiedTableName().toSql(IDENTIFIERS)
+            + " WHERE " + where(match, params) + " FOR UPDATE";
+        boolean locked = !jdbcClient.sql(sql).paramSource(params).query((rs, row) -> row).list().isEmpty();
+        return locked ? selectOneLive(match) : Optional.empty();
     }
 
     /** The one live row matching the criteria, if any. */

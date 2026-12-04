@@ -17,6 +17,12 @@ public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     /** The live row with this id, if it belongs to this owner. */
     Optional<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
 
+    /**
+     * {@code findByIdForUpdate} for this owner's row only: another owner's id reads as empty, with no
+     * lock taken on it. Refuses to run outside a transaction ({@code IllegalStateException}).
+     */
+    Optional<T> findOwnedForUpdate(UUID id, UUID ownerId);
+
     /** This owner's live rows matching the criteria, one page, sorted by the pageable. */
     List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
 

@@ -18,6 +18,12 @@ public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     /** The live row with this id, if it belongs to this owner. */
     Mono<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
 
+    /**
+     * {@code findByIdForUpdate} for this owner's row only: another owner's id reads as empty, with no
+     * lock taken on it. Errors with {@code IllegalStateException} outside a transaction.
+     */
+    Mono<T> findOwnedForUpdate(UUID id, UUID ownerId);
+
     /** This owner's live rows matching the criteria, one page, sorted by the pageable. */
     Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
 

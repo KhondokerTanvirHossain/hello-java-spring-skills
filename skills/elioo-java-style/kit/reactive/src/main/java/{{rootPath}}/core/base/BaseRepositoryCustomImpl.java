@@ -14,11 +14,16 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.ReactiveAuditorAware;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
+import org.springframework.data.r2dbc.dialect.PostgresDialect;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 import org.springframework.data.relational.core.mapping.RelationalPersistentProperty;
 import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.query.Update;
+import org.springframework.data.relational.core.sql.IdentifierProcessing;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.NoTransactionException;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
@@ -37,11 +42,15 @@ import reactor.core.publisher.Mono;
  * and refuses an audit column as a key (decided: D11). A sort property is resolved through the
  * entity mapping before any SQL is built. Queries go through
  * {@link R2dbcEntityTemplate} with bound values.
+ *
+ * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
     protected static final String ID = "id";
     private static final String SOFT_DELETE_FIELD = "deletedAt";
+    /** PostgreSQL is the service's database (GUIDE §9): its identifier rules, as Spring Data applies them. */
+    private static final IdentifierProcessing IDENTIFIERS = PostgresDialect.INSTANCE.getIdentifierProcessing();
 
     private final R2dbcEntityTemplate entityTemplate;
     private final Class<T> entityClass;
@@ -64,6 +73,53 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     @Override
     public Mono<T> findLiveById(UUID id) {
         return selectOneLive(Criteria.where(ID).is(id));
+    }
+
+    @Override
+    public Mono<T> findByIdForUpdate(UUID id) {
+        return lockThenRead("findByIdForUpdate", id, null, null);
+    }
+
+    /**
+     * The locking read behind {@link #findByIdForUpdate}: errors outside a transaction, locks the live
+     * row with one {@code SELECT id … FOR UPDATE} on the template's {@link DatabaseClient}, which joins
+     * the reactive transaction (table and columns from the mapping, values bound), then reads it
+     * through the live read in the same transaction, so a writer that waited on the lock reads the
+     * values the first writer committed. {@code ownerProperty} is null for a row with no owner.
+     */
+    protected Mono<T> lockThenRead(String method, UUID id, String ownerProperty, UUID ownerId) {
+        Criteria match = ownerProperty == null
+            ? Criteria.where(ID).is(id)
+            : Criteria.where(ID).is(id).and(ownerProperty).is(ownerId);
+        return TransactionSynchronizationManager.forCurrentTransaction()
+            .onErrorMap(NoTransactionException.class,
+                e -> new IllegalStateException(method + " needs a transaction: the lock ends with it"))
+            .then(Mono.defer(() -> lockRow(id, ownerProperty, ownerId)))
+            .flatMap(locked -> selectOneLive(match));
+    }
+
+    /** Emits once when the live row is locked, and is empty when no live row matches. */
+    private Mono<Boolean> lockRow(UUID id, String ownerProperty, UUID ownerId) {
+        StringBuilder sql = new StringBuilder("SELECT ").append(column(mapping.getRequiredIdProperty()))
+            .append(" FROM ").append(mapping.getQualifiedTableName().toSql(IDENTIFIERS))
+            .append(" WHERE ").append(column(mapping.getRequiredIdProperty())).append(" = :id");
+        if (ownerProperty != null) {
+            sql.append(" AND ").append(column(mapping.getRequiredPersistentProperty(ownerProperty))).append(" = :owner");
+        }
+        if (softDeletable) {
+            sql.append(" AND ").append(column(mapping.getRequiredPersistentProperty(SOFT_DELETE_FIELD))).append(" IS NULL");
+        }
+        DatabaseClient.GenericExecuteSpec spec = entityTemplate.getDatabaseClient()
+            .sql(sql.append(" FOR UPDATE").toString())
+            .bind("id", id);
+        if (ownerProperty != null) {
+            spec = spec.bind("owner", ownerId);
+        }
+        return spec.fetch().first().map(row -> Boolean.TRUE);
+    }
+
+    private static String column(RelationalPersistentProperty property) {
+        return property.getColumnName().toSql(IDENTIFIERS);
     }
 
     /** The one live row matching the criteria, if any. */
