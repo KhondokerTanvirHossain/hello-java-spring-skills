@@ -1,14 +1,19 @@
 package {{root}}.integration.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.awaitility.Awaitility.await;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -171,6 +176,38 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(lockA.holdOrTry()).isFalse();
         assertThat(lockA.held()).isFalse();
         assertThat(lockB.held()).isTrue();
+    }
+
+    @Test
+    @DisplayName("the lock session has the server end it within 45 s of its leader going silent: TCP keepalives and a user timeout")
+    void lockSessionEndsWithinASilentLeadersMinute() throws SQLException {
+        AtomicReference<Connection> opened = new AtomicReference<>();
+        DataSource capturing = new DelegatingDataSource(unpooled) {
+            @Override
+            public Connection getConnection() throws SQLException {
+                Connection connection = super.getConnection();
+                opened.set(connection);
+                return connection;
+            }
+        };
+        lockA = new RelayLock(capturing, LOCK_ID, NAME_A);
+        assertThat(lockA.holdOrTry()).isTrue();
+
+        // SHOW answers what the server's socket has: a leader whose host vanished (a half-open
+        // connection) is found after 30 s idle and 3 probes 5 s apart, or 45 s of unacknowledged
+        // data, not after the kernel's two hours; its lock goes with the session.
+        Map<String, String> settings = new LinkedHashMap<>();
+        try (Statement statement = opened.get().createStatement()) {
+            for (String name : List.of("tcp_keepalives_idle", "tcp_keepalives_interval", "tcp_keepalives_count",
+                    "tcp_user_timeout")) {
+                try (ResultSet result = statement.executeQuery("SHOW " + name)) {
+                    result.next();
+                    settings.put(name, result.getString(1));
+                }
+            }
+        }
+        assertThat(settings).containsExactly(entry("tcp_keepalives_idle", "30"), entry("tcp_keepalives_interval", "5"),
+                entry("tcp_keepalives_count", "3"), entry("tcp_user_timeout", "45000"));
     }
 
     @Test

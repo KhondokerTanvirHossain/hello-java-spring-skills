@@ -27,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
@@ -66,6 +68,10 @@ import {{root}}.core.messaging.RoundResult;
 import {{root}}.core.messaging.TraceContextCodec;
 import {{root}}.core.util.Ids;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.pool.ConnectionPool;
@@ -384,6 +390,65 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(ofK.get(ofK.size() - 1)).isEqualTo(3L);
         assertThat(ofL.get(ofL.size() - 1)).isEqualTo(2L);
         assertThat(unpublished()).isZero();
+    }
+
+    /** The seq of {@code key}'s one outbox row. */
+    private long seqOf(UUID key) {
+        return databaseClient.sql("SELECT seq FROM " + OUTBOX + " WHERE event_key = :key")
+                .bind("key", key.toString())
+                .map(row -> row.get("seq", Long.class))
+                .one().block();
+    }
+
+    @Test
+    @DisplayName("a row Kafka keeps refusing logs one WARN naming its topic and seq, not one a round; the next stuck row warns again")
+    void aStuckRowWarnsOnce() {
+        String topic = topic("relay-stuck");
+        UUID k = Ids.newId();
+        UUID l = Ids.newId();
+        write(topic, k, ChangeType.CREATED, 1);
+        write(topic, l, ChangeType.CREATED, 1);
+        AtomicReference<String> refusedKey = new AtomicReference<>(k.toString());
+        KafkaOperations<String, String> refusingOne = intercepting(kafkaTemplate, record ->
+                record.key().equals(refusedKey.get())
+                        ? CompletableFuture.failedFuture(new KafkaException("refused by the test"))
+                        : kafkaTemplate.send(record));
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        OutboxRelay relay = relay(LOCK_ID, "a", 500, refusingOne, meters, Clock.systemUTC());
+        Logger relayLog = (Logger) LoggerFactory.getLogger(OutboxRelay.class);
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        logged.start();
+        relayLog.addAppender(logged);
+        try {
+            for (int round = 0; round < 5; round++) {
+                assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 2, 0, true));
+            }
+            assertThat(meters.get("elioo.outbox.send.failures").counter().count()).as("every failed send counted")
+                    .isEqualTo(5.0);
+            assertThat(warnings(logged)).singleElement().asString()
+                    .contains("topic=" + topic, "seq=" + seqOf(k));
+
+            refusedKey.set(l.toString());
+            assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 2, 1, true));
+            assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 1, 0, true));
+            assertThat(warnings(logged)).hasSize(2).last().asString().contains("seq=" + seqOf(l));
+
+            refusedKey.set(null);
+            assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 1, 1, false));
+            assertThat(warnings(logged)).hasSize(2);
+            assertThat(logged.list).anySatisfy(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.INFO);
+                assertThat(event.getFormattedMessage()).contains("Outbox sends work again");
+            });
+        } finally {
+            relayLog.detachAppender(logged);
+        }
+        assertThat(unpublished()).isZero();
+    }
+
+    private static List<String> warnings(ListAppender<ILoggingEvent> logged) {
+        return logged.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
     }
 
     /** The sessions on the test database that hold a transaction open while idle, seen from a session of its own. */

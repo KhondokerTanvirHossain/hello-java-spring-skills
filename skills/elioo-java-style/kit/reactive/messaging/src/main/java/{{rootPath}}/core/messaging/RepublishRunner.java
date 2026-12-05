@@ -133,7 +133,6 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
         exitWith(code);
     }
 
-    /** Closes the context and exits; a code of 0 becomes 1 if closing fails. */
     /**
      * Every republisher by its topic, taken now.
      *
@@ -149,6 +148,7 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
         return byTopic;
     }
 
+    /** Closes the context and exits; a code of 0 becomes 1 if closing fails. */
     private void exitWith(int code) {
         int status = code == 0 ? FAILED : code;
         try {

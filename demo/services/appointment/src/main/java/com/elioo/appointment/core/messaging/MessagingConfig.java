@@ -56,6 +56,12 @@ public class MessagingConfig {
         return new OutboxWriter(databaseClient, outboxEventFactory, jsonMapper, messagingProperties);
     }
 
+    /** One WARN at start-up when {@code elioo.messaging.enabled} is false: the outbox fills, nothing is sent. */
+    @Bean
+    public MessagingOffWarning messagingOffWarning(MessagingProperties messagingProperties) {
+        return new MessagingOffWarning(messagingProperties);
+    }
+
     /**
      * No Kafka send logs its record: Boot's default listener logs a failed send's key and value at
      * ERROR, and a value is the entity's data. The relay logs each failed send itself, once, naming

@@ -39,6 +39,11 @@ import reactor.core.scheduler.Schedulers;
  *       always its newest version;</li>
  *   <li>at most every {@value #BACKLOG_REFRESH_SECONDS} s, count the backlog for its gauges.</li>
  * </ol>
+ * A row Kafka keeps refusing (its topic missing, or this service not allowed to write it) holds up
+ * every row behind it: that is the order's price. It is logged at WARN once, naming its topic, key,
+ * event id and seq, then at DEBUG each round it fails again; once the rows go out again one INFO
+ * line says so. {@code elioo.outbox.send.failures} counts every failure, and
+ * {@code elioo.outbox.oldest.age} keeps rising (GUIDE §16, Publishing).
  * No transaction or pooled connection is held while Kafka is waited for. The sends are issued on
  * the relay's own thread ({@value #THREAD_NAME}, a single daemon), never on an event loop: a send
  * may block for {@code max.block.ms}. The acknowledgements are read with {@code Mono.fromFuture},
@@ -81,6 +86,8 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     private static final long BACKLOG_REFRESH_NANOS = Duration.ofSeconds(BACKLOG_REFRESH_SECONDS).toNanos();
 
     private static final RoundResult NOT_LEADER = new RoundResult(false, 0, 0, false);
+    /** No row is stuck. */
+    private static final long NONE = -1;
 
     private final OutboxStore store;
     private final RelayLock lock;
@@ -102,6 +109,8 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     private volatile boolean ledLastRound;
     /** When a leader round last counted the backlog, by {@link System#nanoTime()}. */
     private volatile long backlogCounted;
+    /** The seq of the row whose send failed last, or {@link #NONE}: a stuck row logs WARN once, then DEBUG. */
+    private volatile long stuckSeq = NONE;
     /** Whether the last round failed: a failing round logs WARN once, then DEBUG until one works. */
     private volatile boolean failing;
 
@@ -211,14 +220,32 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
             }
             prefix.add(outcome.row().seq());
         }
+        if (prefix.size() == outcomes.size()) {
+            sendsWork();
+        }
         return prefix;
     }
 
+    /** Counts a failed send; logs WARN the first time a row fails, DEBUG while the same row keeps failing. */
     private void sendFailed(OutboxRow row, Throwable failure) {
         metrics.sendFailed();
+        if (row.seq() == stuckSeq) {
+            log.debug("Outbox send failed again: topic={} key={} eventId={} seq={} error={}",
+                    row.topic(), row.key(), row.id(), row.seq(), OutboxSender.failureOf(failure));
+            return;
+        }
+        stuckSeq = row.seq();
         log.warn("Outbox send failed, the round stops here and the next one sends it again:"
-                        + " topic={} key={} eventId={} seq={} error={}",
+                        + " topic={} key={} eventId={} seq={} error={}; the rows after it wait until it goes",
                 row.topic(), row.key(), row.id(), row.seq(), OutboxSender.failureOf(failure));
+    }
+
+    /** A round sent its whole batch: a row that was stuck has gone. */
+    private void sendsWork() {
+        if (stuckSeq != NONE) {
+            stuckSeq = NONE;
+            log.info("Outbox sends work again");
+        }
     }
 
     /**

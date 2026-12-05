@@ -33,6 +33,13 @@ import reactor.core.publisher.Sinks;
  * does not answer, half-open after a network fault, is dropped like an invalid one and this
  * instance does not lead, instead of waiting out the kernel's TCP timeout.
  *
+ * <p>The server, too, finds a leader that vanished: the lock session sets TCP keepalives
+ * ({@value #KEEPALIVE_IDLE_SECONDS} s idle, then {@value #KEEPALIVE_COUNT} probes
+ * {@value #KEEPALIVE_INTERVAL_SECONDS} s apart) and a {@value #USER_TIMEOUT_MILLIS} ms
+ * {@code tcp_user_timeout}, so a half-open connection of a leader whose host or network is gone ends
+ * within 45 s, and its lock with it, instead of after the kernel's two hours. 45 s is above a
+ * round's longest wait (35 s), and a live leader answers the probes whatever its round is doing.
+ *
  * <p>Calls run one at a time: {@link #holdOrTry()} and {@link #release()} may be called from any
  * thread and may overlap (a stop during a round), and each waits for the one before it, so there
  * is only ever one lock session and a release is never undone by a round already in flight.
@@ -42,6 +49,20 @@ public final class RelayLock {
 
     static final long VALIDATE_SECONDS = 1;
     static final long STATEMENT_SECONDS = 2;
+    /** Seconds the lock session may be idle before the server's first keepalive probe. */
+    static final int KEEPALIVE_IDLE_SECONDS = 30;
+    /** Seconds between two unanswered keepalive probes. */
+    static final int KEEPALIVE_INTERVAL_SECONDS = 5;
+    /** Unanswered probes after which the server ends the session. */
+    static final int KEEPALIVE_COUNT = 3;
+    /** Milliseconds data the server sent may stay unacknowledged before it ends the session. */
+    static final int USER_TIMEOUT_MILLIS = 45_000;
+    /** Names the session and sets its keepalives, in one round trip. */
+    private static final String SESSION_SETTINGS = "SELECT set_config('application_name', $1, false),"
+            + " set_config('tcp_keepalives_idle', '" + KEEPALIVE_IDLE_SECONDS + "', false),"
+            + " set_config('tcp_keepalives_interval', '" + KEEPALIVE_INTERVAL_SECONDS + "', false),"
+            + " set_config('tcp_keepalives_count', '" + KEEPALIVE_COUNT + "', false),"
+            + " set_config('tcp_user_timeout', '" + USER_TIMEOUT_MILLIS + "', false)";
     private static final Duration VALIDATE_LIMIT = Duration.ofSeconds(VALIDATE_SECONDS);
     private static final Duration STATEMENT_LIMIT = Duration.ofSeconds(STATEMENT_SECONDS);
 
@@ -146,7 +167,7 @@ public final class RelayLock {
     private Mono<Boolean> onFreshConnection() {
         return open().flatMap(fresh -> {
             connection = fresh;
-            return select(fresh, "SELECT set_config('application_name', $1, false)", applicationName)
+            return select(fresh, SESSION_SETTINGS, applicationName)
                     .then(tryLock(fresh));
         });
     }
