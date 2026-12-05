@@ -15,7 +15,7 @@ import io.opentelemetry.context.propagation.ContextPropagators;
  * accepted: P42): Boot's propagators, as Boot builds them from {@code management.tracing.*}, are
  * wrapped so that reading an inbound request (the server observation hands the propagator the
  * {@link HttpServletRequest}) drops that one entry ({@link UserIdBaggage#notExtracted}). The token's
- * subject, put by {@code CallerContextFilter} after authentication, is the only {@code userId} a
+ * subject, put by {@code CallerBaggageFilter} after authentication, is the only {@code userId} a
  * request logs and sends on. Every other carrier keeps it: a Kafka listener has no token, and
  * continues the producer's {@code userId}. Without tracing (a slice test) there is nothing to wrap.
  */

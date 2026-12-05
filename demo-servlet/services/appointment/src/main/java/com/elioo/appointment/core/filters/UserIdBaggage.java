@@ -14,9 +14,10 @@ import io.opentelemetry.context.propagation.TextMapSetter;
 /**
  * The {@code userId} a caller's W3C {@code baggage} header claims (GUIDE §7, accepted: P42).
  *
- * <p>Baggage is logging only. After authentication {@code CallerContextFilter} puts the token's
- * subject into baggage as {@code userId}, so it reaches the MDC and every outbound call; the value
- * read here is only compared with that subject. When they differ the token wins, and the filter logs
+ * <p>Baggage is logging only. After authentication the token's subject is put into baggage as
+ * {@code userId} ({@code CallerContextFilter} on the reactive stack, {@code CallerBaggageFilter} on
+ * the servlet stack), so it reaches the MDC and every outbound call; the value read here is only
+ * compared with that subject. When they differ the token wins, and {@code CallerContextFilter} logs
  * {@link #WARNING} once, without either value: the subject is already the line's {@code userId}, and
  * the caller's claim is not logged. Baggage never authenticates and never authorizes.
  *
