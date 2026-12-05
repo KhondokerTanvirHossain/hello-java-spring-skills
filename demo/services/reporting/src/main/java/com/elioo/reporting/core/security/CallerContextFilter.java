@@ -1,0 +1,73 @@
+package com.elioo.reporting.core.security;
+
+import java.util.Map;
+
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+
+import com.elioo.reporting.core.filters.HeaderNames;
+import com.elioo.reporting.core.filters.MDCKeys;
+import com.elioo.reporting.core.filters.UserIdBaggage;
+
+import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
+
+/**
+ * Puts the authenticated caller's id into the Reactor context as {@code userId}, so every log
+ * line after authentication carries it without anyone writing it (GUIDE §7, decided: D17). Runs in
+ * the security chain, right after authentication. The id is the token's subject, logged as it
+ * is: the issuer must use an opaque id there. A subject that is an email, a username or a phone
+ * number (or a trust-gateway header holding one) puts personal data on every line; nothing here
+ * can tell the difference.
+ *
+ * <p>The subject is also the request's {@code userId} W3C baggage (accepted: P42), written into the
+ * Reactor context with {@link ReactorBaggage}, so every outbound call carries
+ * {@code baggage: userId=<subject>}. Baggage is logging only: the token wins over a caller's
+ * baggage, and a caller's {@code userId} that differs is one WARN ({@link UserIdBaggage#WARNING})
+ * that logs neither value. Baggage never authenticates; this filter reads it only after a token
+ * has, and the caller's entry never enters the trace context ({@code core/config/BaggageConfig}).
+ * Two writers put {@code userId} in the MDC, the kit's context accessor and Boot's baggage
+ * correlation, always with the same value, so neither can contradict the other.
+ *
+ * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
+ * thread-local, opened on the thread that subscribes and closed on the one that completes. When
+ * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
+ * thread keeps the request's baggage and span for whatever runs on it next. {@link ReactorBaggage}
+ * needs Micrometer's baggage accessor to reach the outbound call, registered by
+ * {@code core/logging/BaggagePropagationConfig}; with it, the baggage is opened and closed around
+ * every signal on the same thread.
+ */
+@Slf4j
+public class CallerContextFilter implements WebFilter {
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        return ReactiveSecurityContextHolder.getContext()
+            .map(SecurityContext::getAuthentication)
+            .filter(authentication -> authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken))
+            .map(Authentication::getName)
+            .flatMap(subject -> warnIfBaggageDiffers(exchange, subject)
+                .then(chain.filter(exchange))
+                .contextWrite(Context.of(MDCKeys.USER_ID, subject))
+                .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, subject)))
+                .thenReturn(true))
+            .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
+            .then();
+    }
+
+    /** One WARN, inside the request's context (so the line carries the subject as userId), when the caller's baggage names another. */
+    private static Mono<Void> warnIfBaggageDiffers(ServerWebExchange exchange, String subject) {
+        boolean differs = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE))
+            .filter(claimed -> !claimed.equals(subject))
+            .isPresent();
+        return differs ? Mono.fromRunnable(() -> log.warn(UserIdBaggage.WARNING)) : Mono.empty();
+    }
+}
