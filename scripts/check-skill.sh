@@ -531,7 +531,9 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrat
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
@@ -543,7 +545,9 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrat
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
