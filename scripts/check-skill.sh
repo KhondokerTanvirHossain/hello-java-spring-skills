@@ -885,12 +885,29 @@ check_platform() {
     case $img in *:latest|*:) fail platform "image on :latest: $img" ;; esac
     case ${img##*/} in *:*) ;; *) fail platform "image without a tag: $img" ;; esac
   done < <(grep -rhE '^\s*-?\s*image:' "$k" --include='*.yml' --include='*.yaml' | sed -E 's/^[^:]*image:[[:space:]]*//; s/["'\'']//g')
-  # One apache/kafka tag across platform compose and the kits' integration tests (M15).
-  tags=$(grep -rhoE 'apache/kafka:[A-Za-z0-9._-]+' "$k/compose.yml" "$S"/kit/*/messaging/src/integrationTest --include='*.yml' --include='AbstractMessagingIntegrationTest.java' 2>/dev/null | sort -u)
+  # One apache/kafka tag across platform compose, the kits' integration tests, both demos' compose files
+  # and the demos' copies of the integration test (M15).
+  tags=$(grep -rhoE 'apache/kafka:[A-Za-z0-9._-]+' "$k/compose.yml" "$S"/kit/*/messaging/src/integrationTest \
+    demo/docker-compose.yml demo-servlet/docker-compose.yml demo/services demo-servlet/services \
+    --include='*.yml' --include='AbstractMessagingIntegrationTest.java' 2>/dev/null | sort -u)
   n=$(printf '%s\n' "$tags" | grep -c .)
   for t in reactive servlet; do
     [ -f "$S/kit/$t/messaging/src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
       || fail platform "kit/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
+  done
+  for d in demo demo-servlet; do
+    grep -q 'image: apache/kafka:' "$d/docker-compose.yml" 2>/dev/null \
+      || fail platform "$d/docker-compose.yml has no apache/kafka image for the tag check"
+    for t in appointment reporting; do
+      [ -f "$d/services/$t/src/integrationTest/java/com/elioo/$t/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
+        || fail platform "$d/services/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
+    done
+    # The demos' kafka/ holds copies of the platform's scripts and their two topics; a copy never drifts.
+    for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
+               topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml; do
+      case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
+      cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
+    done
   done
   [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
   for f in "$k"/*.sh "$k"/compose/*.sh; do

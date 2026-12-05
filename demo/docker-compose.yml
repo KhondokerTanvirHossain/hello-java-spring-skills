@@ -1,13 +1,16 @@
-# GUIDE §6, §12. Local only.
-#   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
-#   docker compose --profile app up -d   the same, plus the service's image
+# GUIDE §6, §12, §16. Local only.
+#   docker compose up -d                 Postgres (one per service), the mock OAuth2 issuer and Kafka with
+#                                        its topics and a read-only UI (localhost:8085); run the apps
+#                                        from the IDE
+#   docker compose --profile app up -d   the same, plus both services' images, messaging on:
+#                                        appointment (localhost:8080) and reporting (localhost:8081)
 #   docker compose --profile telemetry up -d
 #                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
 #                                        and the development backend (traces, metrics); Grafana on
 #                                        localhost:3000; run the app from the IDE
 #   docker compose --profile app --profile telemetry up -d
 #                                        all of it: the service's image, with telemetry
-# A token for any caller (the subject is the client_id):
+# A token for any caller (the subject is the client_id) and any role (PATIENT, DOCTOR, ADMIN):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
 # in compose is fetched with -H "Host: mock-auth:8080".
@@ -37,15 +40,102 @@ services:
         "requestMappings": [{"requestParam": "role", "match": "*",
         "claims": {"sub": "$${clientId}", "aud": ["default"], "roles": ["$${role}"]}}]}]}
 
+  # reporting's own database: each service owns its schema and its Liquibase history (GUIDE §10).
+  reporting-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: reporting
+      POSTGRES_USER: elioo
+      POSTGRES_PASSWORD: elioo            # local only
+    ports:
+      - "${REPORTING_POSTGRES_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U elioo -d reporting"]
+      interval: 2s
+      retries: 30
+
+  # GUIDE §16 (accepted: P50), as platform/kafka/compose.yml: one KRaft node (plain text, no
+  # authentication), the topics from kafka/topics/ (copies of platform/kafka/strimzi/topics/, one
+  # replica) and a read-only UI. Services reach it at kafka:9092, the host at localhost:${KAFKA_PORT:-9094}.
+  # No profile: the apps depend on it. kafka/dlt-replay.sh runs where the Kafka tools are:
+  #   docker compose exec -T kafka bash -s -- <dead-letter-topic> --bootstrap kafka:9092 < kafka/dlt-replay.sh
+  kafka:
+    image: apache/kafka:4.2.2
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9094}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_PORT:-9094}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  kafka-topics-render:
+    image: mikefarah/yq:4.54.3
+    entrypoint: ["/bin/sh", "-c", "/compose/render-topics.sh /topics > /out/topics.txt"]
+    user: "0:0"
+    volumes:
+      - ./kafka/topics:/topics:ro
+      - ./kafka/compose:/compose:ro
+      - topic-list:/out
+
+  kafka-topics:
+    image: apache/kafka:4.2.2
+    entrypoint: ["/bin/sh", "/compose/create-topics.sh", "/out/topics.txt"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-topics-render:
+        condition: service_completed_successfully
+    volumes:
+      - ./kafka/compose:/compose:ro
+      - topic-list:/out:ro
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8085}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      DYNAMIC_CONFIG_ENABLED: "false"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   appointment:
     profiles: ["app"]
-    build: .
+    build:
+      context: .
+      args:
+        SERVICE: appointment
     image: ${IMAGE:-appointment:local}
+    # The relay's shutdown phase takes up to 50 s (messaging.properties): a stop must not kill it sooner.
+    stop_grace_period: 60s
     depends_on:
       postgres:
         condition: service_healthy
       mock-auth:
         condition: service_started
+      kafka-topics:
+        condition: service_completed_successfully
       # Optional: without the telemetry profile the app still starts; its exports just find no one.
       otel-collector:
         condition: service_started
@@ -63,8 +153,48 @@ services:
       # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
       MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
       MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+      MESSAGING_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     ports:
       - "${APP_PORT:-8080}:8080"
+
+  # Keeps its copy of appointment.appointment.v1 (appointment_view) and serves the admin reports.
+  # The same Dockerfile, its own database.
+  reporting:
+    profiles: ["app"]
+    build:
+      context: .
+      args:
+        SERVICE: reporting
+    image: ${REPORTING_IMAGE:-reporting:local}
+    # As appointment: the same 50 s shutdown phase limit (messaging.properties).
+    stop_grace_period: 60s
+    depends_on:
+      reporting-postgres:
+        condition: service_healthy
+      mock-auth:
+        condition: service_started
+      kafka-topics:
+        condition: service_completed_successfully
+      otel-collector:
+        condition: service_started
+        required: false
+    environment:
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+      DB_R2DBC_URL: r2dbc:postgresql://reporting-postgres:5432/reporting
+      DB_JDBC_URL: jdbc:postgresql://reporting-postgres:5432/reporting
+      DB_USERNAME: elioo
+      DB_PASSWORD: elioo
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+      MESSAGING_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "${REPORTING_PORT:-8081}:8080"
 
   # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
   # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
@@ -88,3 +218,6 @@ services:
       - "${GRAFANA_PORT:-3000}:3000"
       - "${TEMPO_PORT:-3200}:3200"
       - "${PROMETHEUS_PORT:-9090}:9090"
+
+volumes:
+  topic-list:

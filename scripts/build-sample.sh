@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up] [--messaging]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -15,6 +15,9 @@
 #                    succeeds only when the build FAILS and its output contains the text in
 #                    the fixture's EXPECT
 #   --up             builds the image and runs the compose smoke test (Task 10)
+#   --demo-messaging renders nothing: runs tests/messaging/demo-smoke.sh on the stack's demo (demo/,
+#                    or demo-servlet/ with --stack servlet), the messaging smoke of GUIDE §16 (spec
+#                    §5.8) against its compose stack: Kafka, appointment and reporting
 #   --messaging      a modifier, with the default mode, --kit-only or --violation: the service also
 #                    publishes or consumes (GUIDE §16). Lays down kit/common/messaging/ then
 #                    kit/<stack>/messaging/ (the messaging/ prefix stripped), applies
@@ -46,7 +49,7 @@ STACK=reactive
 MODE=full
 RULE=""
 MESSAGING=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up] [--messaging]" >&2; exit 2; }
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -56,6 +59,7 @@ while [ $# -gt 0 ]; do
     --functional) set_mode functional; shift ;;
     --violation) set_mode violation; [ $# -ge 2 ] && [ -n "$2" ] || usage; RULE=$2; shift 2 ;;
     --up) set_mode up; shift ;;
+    --demo-messaging) set_mode demo-messaging; shift ;;
     --messaging) MESSAGING=1; shift ;;
     *) usage ;;
   esac
@@ -83,6 +87,18 @@ mkdir -p "$LOGS"
 LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}.log
 : > "$LOG"
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
+
+# The demos carry their own build and compose stack: nothing is rendered.
+if [ "$MODE" = demo-messaging ]; then
+  DEMO=demo
+  [ "$STACK" = servlet ] && DEMO=demo-servlet
+  bash "$REPO/tests/messaging/demo-smoke.sh" "$REPO/$DEMO" >>"$LOG" 2>&1 || {
+    grep -E '^(==|FAIL)' "$LOG" | tail -3
+    fail "messaging smoke failed ($DEMO)"
+  }
+  echo "ok   demo-messaging ($STACK)"
+  exit 0
+fi
 
 KIT=$SKILL/kit
 TPL=$SKILL/templates

@@ -15,7 +15,10 @@ WORKDIR /workspace
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle ./gradle
 COPY config ./config
-COPY services/${SERVICE}/build.gradle services/${SERVICE}/build.gradle
+# Every service's build file, not only this one's: settings.gradle includes them all, and Gradle 9
+# refuses a project whose directory is missing. A new service adds its line here.
+COPY services/appointment/build.gradle services/appointment/build.gradle
+COPY services/reporting/build.gradle services/reporting/build.gradle
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew :services:${SERVICE}:dependencies --no-daemon -q > /dev/null
 

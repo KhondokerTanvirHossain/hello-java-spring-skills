@@ -1,0 +1,15 @@
+# Data topic, owned by appointment. Compacted: it holds every live entity's latest state.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: appointment.appointment.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: appointment.appointment.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2
+    delete.retention.ms: 604800000
