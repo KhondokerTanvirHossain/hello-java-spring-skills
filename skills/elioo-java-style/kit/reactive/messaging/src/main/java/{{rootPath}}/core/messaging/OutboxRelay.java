@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeoutException;
 
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
@@ -29,13 +28,16 @@ import reactor.core.scheduler.Schedulers;
  * <ol>
  *   <li>{@link RelayLock#holdOrTry()}: an instance that does not hold the lock does nothing more;</li>
  *   <li>read up to {@code batch-size} unpublished rows in {@code seq} order, with no transaction;</li>
- *   <li>issue every send in that order without waiting for each acknowledgement, then read the
- *       acknowledgements in order. The first failure is counted and logged, and the round stops
- *       there. A send Kafka refuses at once (no metadata within {@code max.block.ms}) stops the
- *       issuing too: the rows after it would each wait as long;</li>
+ *   <li>issue every send in that order without waiting for each acknowledgement, then wait until
+ *       every send issued has settled (within {@code delivery.timeout.ms}, 30 s): a round never
+ *       ends with a send of its own still pending. The first failure is counted and logged. A send
+ *       Kafka refuses at once (no metadata within {@code max.block.ms}) stops the issuing: the rows
+ *       after it would each wait as long. So a round with Kafka down ends within about 6 s while
+ *       the producer knows no metadata, and within 35 s once it does;</li>
  *   <li>mark only the unbroken run of acknowledged rows from the start of the batch, in one short
  *       transaction. A row after a failure goes again next round, so a key's last record is
- *       always its newest version.</li>
+ *       always its newest version;</li>
+ *   <li>at most every {@value #BACKLOG_REFRESH_SECONDS} s, count the backlog for its gauges.</li>
  * </ol>
  * No transaction or pooled connection is held while Kafka is waited for. The sends are issued on
  * the relay's own thread ({@value #THREAD_NAME}, a single daemon), never on an event loop: a send
@@ -47,9 +49,12 @@ import reactor.core.scheduler.Schedulers;
  * {@value #HOUSEKEEPING_CHUNK} at a time, and refreshes the backlog gauges. Not started in a run
  * that republishes a topic.
  *
- * <p>{@link #stop} lets the round in flight finish, so what it sent is marked and no statement or
- * transaction is cut off while the pool closes; it gives up waiting after
- * {@value #STOP_WAIT_SECONDS} s. Then it releases the lock.
+ * <p>{@link #stop} lets the round in flight finish, so every send it issued has settled and what it
+ * sent is marked, then releases the lock. Only then may another instance lead: a send of this one
+ * still pending could otherwise land after the next leader's newer events of the same key. A round
+ * that has not ended after {@value #STOP_WAIT_SECONDS} s is cancelled and the lock is not released:
+ * its session, and the lock with it, ends with the process. {@code messaging.properties} gives the
+ * shutdown phase the time this needs ({@code spring.lifecycle.timeout-per-shutdown-phase}).
  */
 @Slf4j
 public final class OutboxRelay implements SmartLifecycle, DisposableBean {
@@ -63,9 +68,16 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     /** {@code delivery.timeout.ms} (30 s) and a margin: Kafka fails a send by then. */
     static final Duration ACKNOWLEDGEMENT_LIMIT = Duration.ofSeconds(35);
 
-    /** How long a stop waits for the round in flight before it cancels it. */
-    static final long STOP_WAIT_SECONDS = 10;
+    /**
+     * How long a stop waits for the round in flight: the acknowledgement limit, plus the lock
+     * check, the read and the marking.
+     */
+    static final long STOP_WAIT_SECONDS = 45;
     private static final Duration STOP_WAIT = Duration.ofSeconds(STOP_WAIT_SECONDS);
+
+    /** The least time between two backlog counts of a leader's rounds. */
+    static final long BACKLOG_REFRESH_SECONDS = 10;
+    private static final long BACKLOG_REFRESH_NANOS = Duration.ofSeconds(BACKLOG_REFRESH_SECONDS).toNanos();
 
     private static final RoundResult NOT_LEADER = new RoundResult(false, 0, 0, false);
 
@@ -85,6 +97,8 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     private volatile boolean stopping;
     /** When housekeeping is next due, by {@link System#nanoTime()}; read and written by the loop only. */
     private volatile long housekeepingDue;
+    /** When a leader round last counted the backlog, by {@link System#nanoTime()}. */
+    private volatile long backlogCounted;
     /** Whether the last round failed: a failing round logs WARN once, then DEBUG until one works. */
     private volatile boolean failing;
 
@@ -98,6 +112,7 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
         this.republishing = properties.republishing();
         this.clock = Objects.requireNonNull(clock, "clock");
         this.scheduler = Schedulers.newSingle(THREAD_NAME, true);
+        this.backlogCounted = System.nanoTime() - BACKLOG_REFRESH_NANOS;
     }
 
     /**
@@ -110,18 +125,38 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
                 .doOnError(e -> metrics.leader(false))
                 .flatMap(leads -> {
                     metrics.leader(leads);
-                    return leads ? lead() : Mono.just(NOT_LEADER);
+                    return leads ? lead().flatMap(result -> countBacklogWhenDue().thenReturn(result))
+                            : Mono.just(NOT_LEADER);
                 });
+    }
+
+    /** Counts the backlog for its gauges, at most every {@value #BACKLOG_REFRESH_SECONDS} s; a failed count is skipped. */
+    private Mono<Void> countBacklogWhenDue() {
+        return Mono.defer(() -> {
+            long now = System.nanoTime();
+            if (now - backlogCounted < BACKLOG_REFRESH_NANOS) {
+                return Mono.empty();
+            }
+            backlogCounted = now;
+            return store.backlog()
+                    .doOnNext(metrics::backlog)
+                    .doOnError(e -> log.debug("Counting the outbox backlog failed: {}", ErrorCodes.of(e)))
+                    .onErrorComplete()
+                    .then();
+        });
     }
 
     private Mono<RoundResult> lead() {
         return store.unpublished(settings.batchSize())
                 .collectList()
                 .publishOn(scheduler)
-                .flatMap(rows -> acknowledgedPrefix(rows, issue(rows))
+                .flatMap(rows -> settled(rows, issue(rows))
                         .publishOn(scheduler)
-                        .flatMap(prefix -> store.markPublished(prefix)
-                                .thenReturn(new RoundResult(true, rows.size(), prefix.size(), prefix.size() < rows.size()))));
+                        .flatMap(outcomes -> {
+                            List<Long> prefix = acknowledgedPrefix(outcomes);
+                            return store.markPublished(prefix)
+                                    .thenReturn(new RoundResult(true, rows.size(), prefix.size(), prefix.size() < rows.size()));
+                        }));
     }
 
     /** Issues the sends in order, on the relay's thread; stops after one Kafka refused at once. */
@@ -137,23 +172,39 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
         return sends;
     }
 
-    /** The seqs acknowledged in an unbroken run from the first send; the first failure is counted and logged. */
-    private Mono<List<Long>> acknowledgedPrefix(List<OutboxRow> rows,
+    /**
+     * Every issued send's outcome, in order, once all have settled. Kafka settles each within
+     * {@code delivery.timeout.ms}; one still pending at the acknowledgement limit counts as failed.
+     */
+    private Mono<List<Acknowledgement>> settled(List<OutboxRow> rows,
             List<CompletableFuture<SendResult<String, String>>> sends) {
+        long deadline = System.nanoTime() + ACKNOWLEDGEMENT_LIMIT.toNanos();
         return Flux.range(0, sends.size())
-                .concatMap(i -> Mono.fromFuture(sends.get(i), true)
-                        .timeout(ACKNOWLEDGEMENT_LIMIT, scheduler)
+                .concatMap(i -> Mono.defer(() -> Mono.fromFuture(sends.get(i), true)
+                                .timeout(untilDeadline(deadline), scheduler))
                         .then(Mono.just(new Acknowledgement(rows.get(i), null)))
                         .onErrorResume(e -> Mono.just(new Acknowledgement(rows.get(i), e))))
-                .takeUntil(acknowledgement -> acknowledgement.failure() != null)
-                .doOnNext(acknowledgement -> {
-                    if (acknowledgement.failure() != null) {
-                        sendFailed(acknowledgement.row(), acknowledgement.failure());
-                    }
-                })
-                .filter(acknowledgement -> acknowledgement.failure() == null)
-                .map(acknowledgement -> acknowledgement.row().seq())
                 .collectList();
+    }
+
+    private static Duration untilDeadline(long deadline) {
+        return Duration.ofNanos(Math.max(deadline - System.nanoTime(), 1_000_000));
+    }
+
+    /**
+     * The seqs acknowledged in an unbroken run from the first send. The first failure is counted
+     * and logged; what follows it is not marked, whatever its outcome.
+     */
+    private List<Long> acknowledgedPrefix(List<Acknowledgement> outcomes) {
+        List<Long> prefix = new ArrayList<>(outcomes.size());
+        for (Acknowledgement outcome : outcomes) {
+            if (outcome.failure() != null) {
+                sendFailed(outcome.row(), outcome.failure());
+                break;
+            }
+            prefix.add(outcome.row().seq());
+        }
+        return prefix;
     }
 
     private void sendFailed(OutboxRow row, Throwable failure) {
@@ -253,10 +304,10 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * Ends the loop once the round in flight has finished (at most {@value #STOP_WAIT_SECONDS} s,
-     * then the round is cancelled: its rows are not marked, and the next leader sends them again),
-     * then releases the lock, so another instance leads on its next round; {@code callback} runs
-     * once the lock is released.
+     * Ends the loop once the round in flight has finished, every send it issued settled, then
+     * releases the lock, so another instance leads on its next round; {@code callback} runs after.
+     * A round still running after {@value #STOP_WAIT_SECONDS} s is cancelled and the lock is kept:
+     * a send of its own may still be pending, and the lock's session ends with the process.
      */
     @Override
     public void stop(Runnable callback) {
@@ -271,12 +322,17 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
             }
             rounds = null;
         }
-        ended.timeout(STOP_WAIT)
-                .onErrorResume(TimeoutException.class, e -> {
+        ended.then(Mono.just(true))
+                .timeout(STOP_WAIT, Mono.just(false))
+                .flatMap(finished -> {
+                    if (finished) {
+                        return lock.release().onErrorComplete();
+                    }
                     running.dispose();
+                    log.warn("Outbox relay round still running after {} s at stop: cancelled, and the relay lock"
+                            + " is kept until this process ends", STOP_WAIT_SECONDS);
                     return Mono.empty();
                 })
-                .then(lock.release().onErrorComplete())
                 .doFinally(signal -> {
                     metrics.leader(false);
                     callback.run();

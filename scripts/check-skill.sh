@@ -517,7 +517,8 @@ src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java
 src/test/java/{{rootPath}}/core/messaging/OutboxEventFactoryTest.java
 src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
 src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
-src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java'
+src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
+src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java

@@ -91,8 +91,8 @@ public class MessagingConfig {
         }
 
         @Bean
-        public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry) {
-            return new OutboxMetrics(meterRegistry);
+        public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry, Clock clock) {
+            return new OutboxMetrics(meterRegistry, clock);
         }
 
         @Bean

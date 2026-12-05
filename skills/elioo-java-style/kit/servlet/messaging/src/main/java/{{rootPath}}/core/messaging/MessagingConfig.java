@@ -85,7 +85,7 @@ public class MessagingConfig {
                 @Value("${spring.application.name}") String serviceName,
                 @Value("${spring.datasource.url}") String url,
                 @Value("${spring.datasource.username}") String username,
-                @Value("${spring.datasource.password}") String password) throws SQLException {
+                @Value("${spring.datasource.password:}") String password) throws SQLException {
             DataSource unpooled = new SimpleDriverDataSource(DriverManager.getDriver(url), url, username, password);
             return new RelayLock(unpooled, messagingProperties.lockId(serviceName), serviceName + LOCK_SESSION_SUFFIX);
         }
@@ -97,8 +97,8 @@ public class MessagingConfig {
         }
 
         @Bean
-        public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry) {
-            return new OutboxMetrics(meterRegistry);
+        public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry, Clock clock) {
+            return new OutboxMetrics(meterRegistry, clock);
         }
 
         @Bean

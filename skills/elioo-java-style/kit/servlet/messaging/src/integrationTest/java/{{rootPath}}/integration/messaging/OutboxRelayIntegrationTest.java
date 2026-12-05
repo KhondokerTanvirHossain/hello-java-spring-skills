@@ -146,7 +146,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         MessagingProperties properties = new MessagingProperties(true, OUTBOX, new MessagingProperties.Relay(
                 true, Duration.ofMillis(200), batchSize, lockId, Duration.ofDays(7), Duration.ofHours(1)), null);
         OutboxRelay relay = new OutboxRelay(store, lock, new OutboxSender(kafka, traceContextCodec),
-                new OutboxMetrics(registry), properties, clock);
+                new OutboxMetrics(registry, clock), properties, clock);
         relays.add(relay);
         return relay;
     }
@@ -463,6 +463,60 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     @Test
+    @DisplayName("a stop never releases the lock while a send of its own is unsettled: no other relay leads until it settles")
+    void stopNeverReleasesTheLockWhileASendIsUnsettled() throws InterruptedException {
+        String topic = topic("relay-stop-pending");
+        write(topic, Ids.newId(), ChangeType.CREATED, 1);
+        CountDownLatch sending = new CountDownLatch(1);
+        CompletableFuture<Void> settle = new CompletableFuture<>();
+        // A's acknowledgement waits for the test, longer than a stop used to wait (10 s).
+        OutboxRelay a = relay("a", 500, intercepting(kafkaTemplate, record -> {
+            sending.countDown();
+            return kafkaTemplate.send(record).thenCombine(settle, (result, settled) -> result);
+        }));
+        OutboxRelay b = relay("b", 500, kafkaTemplate);
+        a.start();
+        assertThat(sending.await(10, TimeUnit.SECONDS)).as("A is sending").isTrue();
+
+        CountDownLatch stopped = new CountDownLatch(1);
+        Thread.ofVirtual().start(() -> {
+            a.stop();
+            stopped.countDown();
+        });
+
+        await().during(Duration.ofSeconds(12)).atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(500))
+                .until(() -> !b.round().leader());
+        assertThat(stopped.getCount()).as("A still stopping").isEqualTo(1);
+
+        settle.complete(null);
+
+        assertThat(stopped.await(15, TimeUnit.SECONDS)).as("A stopped once its send settled").isTrue();
+        assertThat(b.round().leader()).isTrue();
+        assertThat(unpublished()).as("A marked what it sent").isZero();
+    }
+
+    @Test
+    @DisplayName("a leader's round counts the backlog for its gauges; a follower's does not")
+    void leaderRoundsRefreshTheBacklog() {
+        String topic = topic("relay-gauge");
+        write(topic, Ids.newId(), ChangeType.CREATED, 1);
+        write(topic, Ids.newId(), ChangeType.CREATED, 1);
+        KafkaOperations<String, String> refusing = intercepting(kafkaTemplate,
+                record -> CompletableFuture.failedFuture(new KafkaException("refused by the test")));
+        SimpleMeterRegistry metersA = new SimpleMeterRegistry();
+        SimpleMeterRegistry metersB = new SimpleMeterRegistry();
+        OutboxRelay a = relay(LOCK_ID, "a", 500, refusing, metersA, Clock.systemUTC());
+        OutboxRelay b = relay(LOCK_ID, "b", 500, refusing, metersB, Clock.systemUTC());
+
+        assertThat(a.round()).isEqualTo(new RoundResult(true, 2, 0, true));
+        assertThat(b.round().leader()).isFalse();
+
+        assertThat(metersA.get("elioo.outbox.backlog").gauge().value()).isEqualTo(2.0);
+        assertThat(metersA.get("elioo.outbox.oldest.age").gauge().value()).isGreaterThanOrEqualTo(0.0);
+        assertThat(metersB.get("elioo.outbox.backlog").gauge().value()).isZero();
+    }
+
+    @Test
     @DisplayName("housekeeping deletes rows published before the retention and keeps recent and unpublished ones")
     void housekeepingDeletesOnlyOldPublishedRows() {
         String topic = "{{service}}.relay-housekeeping.v1";
@@ -516,7 +570,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
                 new MessagingProperties.Relay(true, Duration.ofMillis(200), 500, null, Duration.ofDays(7),
                         Duration.ofHours(1)), "{{service}}.probe.v1");
         OutboxRelay relay = new OutboxRelay(store, lock, new OutboxSender(kafkaTemplate, traceContextCodec),
-                new OutboxMetrics(new SimpleMeterRegistry()), republishing, Clock.systemUTC());
+                new OutboxMetrics(new SimpleMeterRegistry(), Clock.systemUTC()), republishing, Clock.systemUTC());
 
         assertThat(relay.isAutoStartup()).isFalse();
         assertThat(relay.isRunning()).isFalse();
