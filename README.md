@@ -30,6 +30,7 @@ hello-java-spring-skills/
 ├── scripts/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
+│   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
 ├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
 ├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests)
@@ -38,10 +39,10 @@ hello-java-spring-skills/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
 │       ├── guide/                     the guide, one file per section, §0–§16; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P46, P50), and the fixed defects
+│       ├── decisions.md               every proposal and verdict (P1–P46, P48, P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/kafka/            running Kafka: Strimzi manifests, compose, the dead-letter replay script (§16)
+│       └── platform/                  what a system runs beside its services: kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
@@ -63,7 +64,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 ## Check the content
 
 ```bash
-bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene
+bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
 ```
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,

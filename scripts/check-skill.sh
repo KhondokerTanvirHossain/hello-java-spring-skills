@@ -24,7 +24,7 @@ check_names() {
   local before=$FAILS targets=() hits
   for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
   [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
+  hits=$(grep -rniE 'niramoy|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
   if [ -n "$hits" ]; then
     while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
   fi
@@ -187,7 +187,9 @@ Version catalog||common/gradle/libs.versions.toml'
       insec && $0 == h { on = 1; next }
       on && /^```/ { if (inb) exit; inb = 1; next }
       on && inb { print }' "$f")
-    [ -n "$block" ] && [ "$block" = "$(cat "$S/kit/$rel")" ] || fail guide "§2 '$heading' block differs from kit/$rel"
+    if [ -z "$block" ] || [ "$block" != "$(cat "$S/kit/$rel")" ]; then
+      fail guide "§2 '$heading' block differs from kit/$rel"
+    fi
   done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
@@ -712,6 +714,7 @@ check_kit() {
   done
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do
+    # shellcheck disable=SC2016 # the property line holds a literal ${...}
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
   done
@@ -809,7 +812,7 @@ check_skill() {
 # allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
   local before=$FAILS dirs=() hits
-  for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
+  for t in "$S/templates" "$S/kit" "$S/platform"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
   # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
   # driver message and never logs or returns the message (P17).
@@ -847,8 +850,8 @@ check_hygiene() {
 
 # --- platform ----------------------------------------------------------------
 # platform/kafka/: Strimzi manifests, compose, replay script. Plain text checks (no yq, no kubectl).
-check_platform() {
-  local before=$FAILS k=$S/platform/kafka f rel t name tn img tags tag n
+check_platform_kafka() {
+  local k=$S/platform/kafka f rel t name tn img tags tag n
   for rel in strimzi/kafka.yaml strimzi/metrics/kafka-metrics.yaml \
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
@@ -920,6 +923,66 @@ check_platform() {
     awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
       || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
   fi
+}
+
+# platform/keycloak/ and platform/firebase/: the Keycloak overlay scripts and the Firebase role tool. Later tasks append
+# their paths (relative to $S/platform) to PLATFORM_FILES. Their shell scripts (and scripts/build-keycloak-overlay.sh) must be executable,
+# start with the env-bash shebang, set -u -o pipefail, pass bash -n and (when installed) the
+# linter run as "shellcheck -x". A file named *-lib.sh is a sourced library: it starts with
+# "# shellcheck shell=bash" and is exempt from the executable, shebang and set checks.
+# No private key material, and no secret-named key in an env file.
+PLATFORM_FILES=(keycloak/compose.yml keycloak/realms/demo-realm.json keycloak/demo.env
+  keycloak/overlay-lib.sh keycloak/apply-overlay.sh keycloak/conformance.sh
+  keycloak/overlay.env.example keycloak/README.md keycloak/GO-LIVE.md
+  firebase/README.md firebase/roles-tool/build.gradle firebase/roles-tool/gradlew
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesCommand.java
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesTool.java)
+
+check_platform_auth() {
+  local d=$S/platform f rel hits lint=0 scripts=()
+  if [ ${#PLATFORM_FILES[@]} -gt 0 ]; then
+    for rel in "${PLATFORM_FILES[@]}"; do
+      [ -f "$d/$rel" ] || fail platform "$rel missing"
+    done
+  fi
+  # The kafka/ scripts keep their own checks (bash -n; two are POSIX sh run inside a container).
+  [ -d "$d" ] && while IFS= read -r f; do scripts+=("$f"); done < <(find "$d/keycloak" "$d/firebase" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' | sort)
+  [ -f scripts/build-keycloak-overlay.sh ] && scripts+=(scripts/build-keycloak-overlay.sh)
+  command -v shellcheck >/dev/null 2>&1 && lint=1
+  if [ ${#scripts[@]} -gt 0 ]; then
+    for f in "${scripts[@]}"; do
+      case $f in
+        *-lib.sh)
+          [ "$(head -n 1 "$f")" = "# shellcheck shell=bash" ] || fail platform "$f: first line is not '# shellcheck shell=bash'" ;;
+        *)
+          [ -x "$f" ] || fail platform "$f: not executable"
+          [ "$(head -n 1 "$f")" = "#!/usr/bin/env bash" ] || fail platform "$f: first line is not '#!/usr/bin/env bash'"
+          grep -qF 'set -u -o pipefail' "$f" || fail platform "$f: no 'set -u -o pipefail'" ;;
+      esac
+      bash -n "$f" 2>/dev/null || fail platform "$f: bash -n fails"
+      if [ $lint -eq 1 ]; then shellcheck -x "$f" >/dev/null 2>&1 || fail platform "$f: shellcheck -x fails"; fi
+    done
+  fi
+  [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  local g=$S/guide/06-inbound.md t
+  grep -qxF '### Auth providers: Keycloak or Firebase' "$g" || fail platform "guide/06-inbound.md: no '### Auth providers: Keycloak or Firebase'"
+  for t in 'C13' 'platform/keycloak/README.md' 'platform/firebase/README.md' 'if a system cannot accept these, it uses Keycloak'; do
+    grep -qF -- "$t" "$g" || fail platform "guide/06-inbound.md: missing '$t'"
+  done
+  grep -qF 'platform/keycloak/' "$S/SKILL.md" || fail platform "SKILL.md: no mention of platform/keycloak/"
+  awk '/^## P48 /{f=1;next} /^## /{f=0} f&&/^Status: accepted$/{ok=1} END{exit !ok}' "$S/decisions.md" || fail platform "decisions.md: no '## P48 ' with 'Status: accepted'"
+  if [ -d "$d" ]; then
+    hits=$(grep -rnE -e 'BEGIN PRIVATE KEY' -e 'BEGIN RSA PRIVATE KEY' -e '"private_key"' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=bin "$d" 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "private key material: ${f%%:*}"; done <<< "$hits"
+    hits=$(find "$d" \( -name '*.env' -o -name '*.env.example' \) -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' -exec grep -HnE '^[[:space:]]*[A-Za-z0-9_]*(PASSWORD|SECRET|KC_ADMIN_USER)[A-Za-z0-9_]*[[:space:]]*=' {} + 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "secret key in env file: ${f%%:*}"; done <<< "$hits"
+  fi
+}
+
+check_platform() {
+  local before=$FAILS
+  check_platform_kafka
+  check_platform_auth
   [ $FAILS -eq $before ] && ok platform
 }
 

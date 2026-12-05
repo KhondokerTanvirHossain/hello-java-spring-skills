@@ -1,6 +1,6 @@
 ---
 name: elioo-java-style
-description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, publishing events to Kafka or keeping a copy of another service's data, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Not for other languages or front-end code.
+description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, publishing events to Kafka or keeping a copy of another service's data, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Also for setting up auth: a Keycloak realm (overlay, conformance) or Firebase auth. Not for other languages or front-end code.
 ---
 
 # elioo Java style
@@ -15,7 +15,7 @@ Files next to this one:
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
-- `platform/`: what runs beside the services, so far Kafka (`platform/kafka/`, §16)
+- `platform/`: what runs beside the services: Kafka (`platform/kafka/`, §16), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
 
 ## First, read the repo
 
