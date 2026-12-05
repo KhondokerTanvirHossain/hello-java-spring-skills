@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -31,8 +32,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 
 import {{root}}.core.filters.HeaderNames;
+import {{root}}.core.filters.MDCKeys;
 import {{root}}.integration.security.TestJwts;
 
+import io.micrometer.tracing.Baggage;
+import io.micrometer.tracing.Tracer;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -66,6 +70,9 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private WebApplicationContext applicationContext;
 
+    @Autowired
+    private Tracer tracer;
+
     /**
      * A handler that logs one line, one that logs a message with quotes and a newline, and one
      * that fails with nothing to catch it.
@@ -89,6 +96,22 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         String boom() {
             throw new IllegalStateException("boom-detail-" + RUN);
         }
+    }
+
+    /** Built once: Boot's customizer registers a bean in the context, and a second one would clash. */
+    private static RestTestClient inProcessClient;
+
+    /**
+     * A client that hands requests to the service in-process, through the same servlet filters: each
+     * request runs on the calling thread.
+     */
+    private RestTestClient inProcessClient() {
+        if (inProcessClient == null) {
+            DefaultMockMvcBuilder inProcess = MockMvcBuilders.webAppContextSetup(applicationContext);
+            new SpringBootMockMvcBuilderCustomizer(applicationContext).customize(inProcess);
+            inProcessClient = RestTestClient.bindTo(inProcess.build()).build();
+        }
+        return inProcessClient;
     }
 
     private static List<JsonNode> hopLines(CapturedOutput output, String marker) {
@@ -267,13 +290,11 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         // No HTTP client puts CR/LF in a header value on the wire (the client refuses it), so this one
         // is handed to the service in-process, through the same servlet filters, where the value
         // arrives exactly as written.
-        DefaultMockMvcBuilder inProcess = MockMvcBuilders.webAppContextSetup(applicationContext);
-        new SpringBootMockMvcBuilderCustomizer(applicationContext).customize(inProcess);
         // The forged line is this run's own: the class's earlier lines (a message with a newline) hold
         // "INFO forged" on purpose, and the captured output spans them.
         String forgedLine = "INFO forged-crlf-" + RUN;
         String forged = "00-" + traceId + "-00f067aa0ba902b7-01\r\n" + forgedLine;
-        String answered = RestTestClient.bindTo(inProcess.build()).build()
+        String answered = inProcessClient()
                 .get().uri(HOP + "?marker=m-hostile-crlf-" + RUN)
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
@@ -320,5 +341,27 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
         });
 
         assertThat(answered).matches(W3C_TRACE_ID).isNotEqualTo(traceId);
+    }
+
+    @Test
+    @DisplayName("a request leaves no span, baggage or userId on its thread: a pooled thread's next request starts clean (P42)")
+    void aRequestLeavesNothingOnItsThread() throws Exception {
+        RestTestClient inProcess = inProcessClient();
+        // A thread of its own: the test worker's thread may hold what an earlier test left there.
+        try (ExecutorService worker = Executors.newSingleThreadExecutor()) {
+            worker.submit(() -> {
+                assertThat(tracer.currentSpan()).as("a span before the request").isNull();
+                inProcess.get().uri(HOP + "?marker=m-thread-" + RUN)
+                        .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+                        .exchange()
+                        .expectStatus().isOk();
+
+                assertThat(tracer.currentSpan()).as("a span left on the thread").isNull();
+                Baggage userId = tracer.getBaggage(MDCKeys.USER_ID);
+                assertThat(userId == null ? null : userId.get()).as("userId baggage left on the thread").isNull();
+                assertThat(MDC.get(MDCKeys.USER_ID)).as("userId left in the MDC").isNull();
+                return null;
+            }).get();
+        }
     }
 }

@@ -8,7 +8,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.slf4j.MDC;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -18,8 +17,6 @@ import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.filters.UserIdBaggage;
 
-import io.micrometer.tracing.BaggageInScope;
-import io.micrometer.tracing.Tracer;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -31,46 +28,41 @@ import lombok.extern.slf4j.Slf4j;
  * username or a phone number (or a trust-gateway header holding one) puts personal data on every
  * line; nothing here can tell the difference.
  *
- * <p>The subject is also the request's {@code userId} W3C baggage while the chain runs (accepted:
- * P42), so every outbound call carries {@code baggage: userId=<subject>}. Baggage is logging only:
- * the token wins over a caller's baggage, and a caller's {@code userId} that differs is one WARN
- * ({@link UserIdBaggage#WARNING}) that logs neither value. Baggage never authenticates; this filter
- * reads it only after a token has, and the caller's entry never enters the trace context
- * ({@code core/config/BaggageConfig}). With no {@link Tracer} (a slice test) there is no baggage,
- * only the MDC.
+ * <p>The subject is also the request's {@code userId} W3C baggage (accepted: P42), opened by
+ * {@link CallerBaggageFilter} once the request has left the chain: a tracing scope opened here would
+ * close out of order with Spring Security's own and leave its span on the thread. Baggage is logging
+ * only: the token wins over a caller's baggage, and a caller's {@code userId} that differs is one
+ * WARN ({@link UserIdBaggage#WARNING}) that logs neither value. Baggage never authenticates; this
+ * filter reads it only after a token has, and the caller's entry never enters the trace context
+ * ({@code core/config/BaggageConfig}).
  */
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
 
-    private final ObjectProvider<Tracer> tracer;
-
-    public CallerContextFilter(ObjectProvider<Tracer> tracer) {
-        this.tracer = tracer;
+    /** The authenticated caller's id (the token's subject), or null for none or an anonymous caller. */
+    static String authenticatedSubject() {
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        return authentication.getName();
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || authentication instanceof AnonymousAuthenticationToken) {
+        String subject = authenticatedSubject();
+        if (subject == null) {
             chain.doFilter(request, response);
             return;
         }
-        String subject = authentication.getName();
         MDC.put(MDCKeys.USER_ID, subject);
         try {
             UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
                 .filter(claimed -> !claimed.equals(subject))
                 .ifPresent(claimed -> log.warn(UserIdBaggage.WARNING));
-            Tracer current = tracer.getIfAvailable();
-            if (current == null) {
-                chain.doFilter(request, response);
-                return;
-            }
-            try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, subject)) {
-                chain.doFilter(request, response);
-            }
+            chain.doFilter(request, response);
         } finally {
             MDC.remove(MDCKeys.USER_ID);
         }

@@ -11,6 +11,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -69,7 +71,8 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Stateless: no session, no saved request; every request authenticates itself. The filters this
  * chain adds ({@link CallerContextFilter}, strict mode's revocation check) are not beans, or the
- * servlet container would run them a second time, outside the chain.
+ * servlet container would run them a second time, outside the chain. {@link CallerBaggageFilter}
+ * is the one filter registered outside it, on purpose: right after the chain.
  */
 @Configuration
 @EnableWebSecurity
@@ -89,7 +92,6 @@ public class SecurityConfig {
                                                    SecurityErrorWriter errorWriter,
                                                    ObjectProvider<TokenRevocationCheck> revocationCheck,
                                                    ObjectProvider<JwtDecoder> jwtDecoder,
-                                                   ObjectProvider<Tracer> tracer,
                                                    Environment environment) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, ex) ->
             errorWriter.write(request, response, ErrorCode.AUTH_REQUIRED);
@@ -131,7 +133,7 @@ public class SecurityConfig {
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(tracer), authentication);
+        http.addFilterAfter(new CallerContextFilter(), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {
@@ -142,6 +144,20 @@ public class SecurityConfig {
         }
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
+    }
+
+    /**
+     * The caller's {@code userId} baggage for the rest of the request, opened right after the security
+     * chain (Boot runs it at {@link SecurityFilterProperties#DEFAULT_FILTER_ORDER}) has passed the
+     * request on: inside the chain its scope would close out of order with Spring Security's span
+     * ({@link CallerBaggageFilter}).
+     */
+    @Bean
+    public FilterRegistrationBean<CallerBaggageFilter> callerBaggageFilter(ObjectProvider<Tracer> tracer) {
+        FilterRegistrationBean<CallerBaggageFilter> registration =
+            new FilterRegistrationBean<>(new CallerBaggageFilter(tracer));
+        registration.setOrder(SecurityFilterProperties.DEFAULT_FILTER_ORDER + 1);
+        return registration;
     }
 
     /**

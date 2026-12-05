@@ -10,12 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
@@ -54,6 +50,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import io.micrometer.tracing.BaggageInScope;
+import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
@@ -153,56 +151,38 @@ class MessagingTracingIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     /**
-     * Runs {@code work} on a thread of its own, as a request's thread starts: with nothing in scope. The
-     * test worker's thread may still hold a span and baggage an earlier test of the run left there.
-     */
-    private static <T> T onNewThread(Supplier<T> work) {
-        try (ExecutorService thread = Executors.newSingleThreadExecutor()) {
-            return CompletableFuture.supplyAsync(work, thread).orTimeout(WAIT.toSeconds(), TimeUnit.SECONDS).join();
-        }
-    }
-
-    /**
      * Writes {@code id}'s CREATED event in a transaction, as a request's use case does: the server
      * observation and the caller's {@code userId} baggage in the Reactor context, not in thread-locals.
      *
      * @return the request span's context
      */
     private TraceContext writeInRequest(UUID id, String label) {
-        return onNewThread(() -> {
-            Observation request = Observation.start("messaging-tracing-test", observations);
-            TraceContext requestSpan;
-            try (Observation.Scope scope = request.openScope()) {
-                requestSpan = tracer.currentSpan().context();
-            }
-            try {
-                writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe(label))
-                        .as(transaction::transactional)
-                        .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, USER)))
-                        .contextWrite(Context.of(ObservationThreadLocalAccessor.KEY, request))
-                        .block();
-            } finally {
-                request.stop();
-            }
-            return requestSpan;
-        });
+        Observation request = Observation.start("messaging-tracing-test", observations);
+        TraceContext requestSpan;
+        try (Observation.Scope scope = request.openScope()) {
+            requestSpan = tracer.currentSpan().context();
+        }
+        try {
+            writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe(label))
+                    .as(transaction::transactional)
+                    .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, USER)))
+                    .contextWrite(Context.of(ObservationThreadLocalAccessor.KEY, request))
+                    .block();
+        } finally {
+            request.stop();
+        }
+        return requestSpan;
     }
 
     /** Writes {@code id}'s CREATED event in a transaction, with no span or baggage in scope. */
     private void writeOutsideAnyRequest(UUID id) {
-        onNewThread(() -> {
-            assertThat(tracer.currentSpan()).as("a span in scope").isNull();
-            writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe("one")).as(transaction::transactional).block();
-            return id;
-        });
+        assertThat(tracer.currentSpan()).as("a span in scope").isNull();
+        writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe("one")).as(transaction::transactional).block();
     }
 
-    /**
-     * Sends every unpublished row in one round, on a thread of its own as the service's relay does,
-     * then waits until the listener has applied {@code id}'s.
-     */
+    /** Sends every unpublished row in one round, then waits until the listener has applied {@code id}'s. */
     private Recorder.Call sendAndConsume(UUID id) {
-        assertThat(onNewThread(() -> relay().round().block())).isEqualTo(new RoundResult(true, 1, 1, false));
+        assertThat(relay().round().block()).isEqualTo(new RoundResult(true, 1, 1, false));
         await().atMost(WAIT).until(() -> recorder.appliedFor(id).size() >= 1);
         return recorder.callsFor(id).getFirst();
     }
@@ -242,16 +222,25 @@ class MessagingTracingIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     @Test
-    @DisplayName("a row stored without a trace context is sent in a new trace, and carries no userId")
+    @DisplayName("a row stored without a trace context is sent in a new trace with no userId, whatever the sending thread holds")
     void rowWithoutStoredContextStartsANewTrace() {
         UUID id = Ids.newId();
         writeOutsideAnyRequest(id);
         assertThat(storedHeaders(id)).doesNotContain(CloudEventHeaders.TRACEPARENT)
                 .doesNotContain(CloudEventHeaders.BAGGAGE);
 
-        Recorder.Call call = sendAndConsume(id);
+        // Another span and userId in scope where the round runs: neither is the row's.
+        Span sender = tracer.nextSpan().name("sender-context").start();
+        Recorder.Call call;
+        try (Tracer.SpanInScope span = tracer.withSpan(sender);
+             BaggageInScope baggage = tracer.createBaggageInScope(MDCKeys.USER_ID, "u-sender")) {
+            call = sendAndConsume(id);
+        } finally {
+            sender.end();
+        }
 
-        assertThat(call.mdc().get(MDCKeys.TRACE_ID)).as("the consumer's traceId").isNotBlank();
+        assertThat(call.mdc().get(MDCKeys.TRACE_ID)).as("the consumer's traceId").isNotBlank()
+                .isNotEqualTo(sender.context().traceId());
         assertThat(call.mdc()).doesNotContainKey(MDCKeys.USER_ID);
         assertThat(header(sentRecord(id), CloudEventHeaders.TRACEPARENT))
                 .matches("00-" + call.mdc().get(MDCKeys.TRACE_ID) + "-[0-9a-f]{16}-[0-9a-f]{2}");

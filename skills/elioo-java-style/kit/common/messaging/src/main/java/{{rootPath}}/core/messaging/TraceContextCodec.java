@@ -11,7 +11,6 @@ import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.micrometer.tracing.BaggageInScope;
 import io.micrometer.tracing.CurrentTraceContext;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
@@ -35,7 +34,6 @@ public final class TraceContextCodec {
     private static final String NO_TRACE = "0".repeat(32);
     private static final String NO_SPAN = "0".repeat(16);
     private static final int SAMPLED = 0x01;
-    private static final Scope NOTHING_OPENED = () -> { };
 
     private final Tracer tracer;
     private final Propagator propagator;
@@ -70,35 +68,39 @@ public final class TraceContextCodec {
     /**
      * Opens the stored context as the current one, for the relay's producer span: the span the
      * {@code traceparent} names becomes the parent, and each stored {@code baggage} entry is in
-     * scope, so the producer observation sends both on. A row with no stored context, or one that
-     * is not valid W3C, opens nothing: the send starts a new trace. Closing the scope restores what
-     * was current before.
+     * scope, so the producer observation sends both on. Only the row's context: whatever span or
+     * baggage the sending thread holds is put aside first (an empty context is opened), so a row with
+     * no stored context, or one that is not valid W3C, starts a new trace with no baggage, and a row's
+     * baggage is its own. Closing the scope restores what was current before.
+     *
+     * <p>The tracer's context only: an {@code Observation} current on the sending thread would still be
+     * the producer observation's parent. The relay's own thread never holds one.
      *
      * @param stored the row's headers
      */
     public Scope openStored(Map<String, String> stored) {
+        CurrentTraceContext.Scope empty = tracer.currentTraceContext().maybeScope(null);
         TraceContext parent = parentOf(stored == null ? null : stored.get(CloudEventHeaders.TRACEPARENT));
         if (parent == null) {
-            return NOTHING_OPENED;
+            return empty::close;
         }
-        CurrentTraceContext.Scope context = tracer.currentTraceContext().newScope(parent);
-        List<BaggageInScope> baggage = new ArrayList<>();
+        List<Runnable> opened = new ArrayList<>(List.of(empty::close));
         try {
-            baggageOf(stored.get(CloudEventHeaders.BAGGAGE))
-                    .forEach((name, value) -> baggage.add(tracer.createBaggageInScope(parent, name, value)));
+            opened.add(tracer.currentTraceContext().newScope(parent)::close);
+            baggageOf(stored.get(CloudEventHeaders.BAGGAGE)).forEach((name, value) ->
+                    opened.add(tracer.createBaggageInScope(parent, name, value)::close));
         } catch (RuntimeException e) {
-            close(baggage, context);
+            close(opened);
             throw e;
         }
-        return () -> close(baggage, context);
+        return () -> close(opened);
     }
 
-    /** Closes the baggage scopes in reverse order of opening, then the context's. */
-    private static void close(List<BaggageInScope> baggage, CurrentTraceContext.Scope context) {
-        for (int i = baggage.size() - 1; i >= 0; i--) {
-            baggage.get(i).close();
+    /** Closes the scopes in reverse order of opening: the baggage's, the context's, the empty one. */
+    private static void close(List<Runnable> opened) {
+        for (int i = opened.size() - 1; i >= 0; i--) {
+            opened.get(i).run();
         }
-        context.close();
     }
 
     /** The context a valid W3C {@code traceparent} names, or null. */

@@ -299,7 +299,8 @@ as there. Where the servlet chain differs:
   authentication filter (`BearerTokenAuthenticationFilter`, or trust-gateway's
   `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and strict mode's revocation
   check right after it, so the refusals' log lines carry `userId` too. As beans, the servlet
-  container would run them a second time, outside the chain.
+  container would run them a second time, outside the chain. `CallerBaggageFilter` is the exception,
+  on purpose: registered right after the chain, it opens the caller's `userId` baggage there (§7).
 - **An anonymous caller is no caller.** The servlet chain marks a request without a token as
   anonymous, and Spring counts that as authenticated. `CallerArgumentResolver`, a
   `HandlerMethodArgumentResolver` that reads `SecurityContextHolder` (registered by

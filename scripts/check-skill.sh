@@ -433,6 +433,7 @@ src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/security/CallerBaggageFilter.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java

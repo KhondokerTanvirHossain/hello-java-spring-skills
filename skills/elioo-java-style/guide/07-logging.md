@@ -182,10 +182,10 @@ Each log line carries, without anyone writing it (decided: D17, D18):
 | `Trace-Id` | `IWebFilter`: the same W3C trace id as `traceId`, also returned as the `Trace-Id` response header (accepted: P42) |
 | `client-request-id` | `IWebFilter`: the client's own id (`client-request-id`, or a bare `trace-id`), when it is safe; absent otherwise (accepted: P42) |
 | `Method`, `Uri` | `IWebFilter` |
-| `userId` | `CallerContextFilter`, right after authentication: the token's subject, as it is, put into W3C baggage, so it reaches the MDC (correlation field) and every outbound call (remote field). A gateway in front sends the same subject as baggage; the service drops an HTTP caller's `userId` baggage and logs its own token's. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
+| `userId` | Right after authentication: the token's subject, as it is, put in the MDC by `CallerContextFilter` and into W3C baggage (on the servlet stack by `CallerBaggageFilter`, right after the security chain), so it reaches the MDC (correlation field) and every outbound call (remote field). A gateway in front sends the same subject as baggage; the service drops an HTTP caller's `userId` baggage and logs its own token's. The issuer must use an opaque id as the subject; an email or phone number there would be personal data on every line |
 
 `userId` baggage is logging only (accepted: P42). The token wins: after authentication
-`CallerContextFilter` puts the token's subject into baggage, and that is the `userId` every line
+the token's subject is put into baggage, and that is the `userId` every line
 logs and every outbound call carries (`baggage: userId=<sub>`; Boot also sends a remote field as a
 header of its own name). A caller's baggage that names another `userId` is one WARN per request,
 `Baggage userId differs from the token's subject; the token wins`, without either value: the
@@ -201,9 +201,13 @@ The baggage properties are `management.tracing.baggage.remote-fields=userId` and
 `management.tracing.baggage.correlation.fields=userId`, never `tag-fields`: `userId` is no span
 attribute. On the reactive stack the subject is written with `ReactorBaggage.append`, which needs
 Micrometer's baggage accessor (`core/logging/BaggagePropagationConfig`); on the servlet stack it is
-a baggage scope around the rest of the chain. `PropagationIntegrationTest` proves both against a
-stand-in downstream, with forged `baggage` and a plain `userId` header, with a token and on a
-public route without one.
+a baggage scope that `CallerBaggageFilter`, a servlet filter right after Spring Security's chain,
+opens around the rest of the request. Not inside the chain: Spring Security observes its chain with
+a span whose scope closes when the request leaves the chain, so a scope opened inside it would close
+out of order and leave that span, and the caller's `userId`, on a pooled thread for its next
+request (`LogContextIntegrationTest` proves a request leaves nothing on its thread).
+`PropagationIntegrationTest` proves both against a stand-in downstream, with forged `baggage` and
+a plain `userId` header, with a token and on a public route without one.
 
 ### Reactive
 
@@ -266,7 +270,8 @@ its `traceId` and `Trace-Id`, the `Trace-Id` response header is the logged one, 
 carries `userId`, 20 concurrent callers never see each other's, and the next request, made without
 a token, logs no `userId`.
 Kit: `kit/servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java` and
-`kit/servlet/src/main/java/{{rootPath}}/core/security/CallerContextFilter.java`.
+`kit/servlet/src/main/java/{{rootPath}}/core/security/CallerContextFilter.java` (with
+`CallerBaggageFilter.java` beside it).
 
 ### logback-spring.xml
 
@@ -365,7 +370,7 @@ Tempo and Prometheus) beside the service (§12).
 - **Convention** The issuer's subject (`sub`, the `userId` on every line and in `created_by`) is an opaque id, never an email, phone number or username; the subject is logged as it is, not hashed. (accepted: P30)
 - **Convention** The request filter logs one request line and one response line with header names only, never values. (accepted: P1)
 - **Enforced (kit)** [reactive] `traceId`, `Trace-Id` and `userId` reach every line on every thread through Boot's context propagation, and do not leak to the next request (`LogContextIntegrationTest`). (decided: D18)
-- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
+- **Enforced (kit)** [servlet] `IWebFilter` and `CallerContextFilter` put their MDC keys when the request starts and remove exactly those keys in `finally`; `traceId`, `Trace-Id` and `userId` reach every line of the request and do not leak to the next one, and no span or baggage is left on the request's thread (`IWebFilterTest`, `CallerContextFilterTest`, `LogContextIntegrationTest`). (decided: D18)
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's id (`client-request-id`, or `trace-id` without a gateway) is logged only if it is letters, digits and dashes, 64 at most, and is never the trace id. (accepted: P42)
 - **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest, PropagationIntegrationTest). (accepted: P42)
