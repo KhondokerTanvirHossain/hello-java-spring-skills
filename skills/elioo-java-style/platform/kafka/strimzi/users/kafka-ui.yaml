@@ -1,4 +1,5 @@
-# The Kafka UI: read-only on every topic and group, nothing else.
+# The Kafka UI: read-only on every topic and group, nothing else. Groups get Describe only: Read on a
+# group also allows committing its offsets, which would let the UI move a service's consumer.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -20,4 +21,4 @@ spec:
           type: group
           name: "*"
           patternType: literal
-        operations: [Read, Describe]
+        operations: [Describe]

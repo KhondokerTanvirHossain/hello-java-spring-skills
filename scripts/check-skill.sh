@@ -870,7 +870,9 @@ check_platform() {
           grep -q 'retention.ms: 604800000' "$f" && grep -q 'partitions: 6' "$f" || fail platform "$f: domain-event topic needs delete, retention.ms 604800000, 6 partitions"
           continue
         fi
-        for t in 'cleanup.policy: compact' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000'; do
+        # min.compaction.lag.ms = delete.retention.ms: a consumer away up to 7 days still reads DELETED, not only the tombstone.
+        for t in 'cleanup.policy: compact' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000' \
+                 'min.compaction.lag.ms: 604800000'; do
           grep -q "$t" "$f" || fail platform "$f: data topic lacks '$t'"
         done ;;
     esac

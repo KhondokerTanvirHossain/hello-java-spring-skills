@@ -1,4 +1,6 @@
 # Data topic, owned by appointment. Compacted: it holds every live entity's latest state.
+# min.compaction.lag.ms = delete.retention.ms (7 days): compaction leaves a record alone for 7 days, so a
+# consumer away up to 7 days reads a key's DELETED, not only its tombstone (which removes only a deleted copy).
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
@@ -13,3 +15,4 @@ spec:
     cleanup.policy: compact
     min.insync.replicas: 2
     delete.retention.ms: 604800000
+    min.compaction.lag.ms: 604800000
