@@ -10,8 +10,9 @@
 # clear of tests/sample/up.sh and its --up runs:
 #   SMOKE_PROJECT, SMOKE_APPOINTMENT_IMAGE, SMOKE_REPORTING_IMAGE, POSTGRES_PORT, REPORTING_POSTGRES_PORT,
 #   AUTH_PORT, APP_PORT, REPORTING_PORT, KAFKA_PORT, KAFKA_UI_PORT.
-# On exit the stack and its volumes are removed, then the two images it built and the build cache, so
-# both demos fit on one disk (SMOKE_KEEP_IMAGES=1 keeps them, to iterate).
+# On exit the stack and its volumes are removed, then the two images it built (SMOKE_KEEP_IMAGES=1 keeps
+# them, to iterate). Docker's build cache is shared with every other build on the machine and is left
+# alone; SMOKE_PRUNE_BUILD_CACHE=1 prunes it too, when the disk is short.
 set -euo pipefail
 cd "$1"
 
@@ -30,6 +31,8 @@ cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   if [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
     docker image rm -f "$IMAGE" "$REPORTING_IMAGE" >/dev/null 2>&1 || true
+  fi
+  if [ "${SMOKE_PRUNE_BUILD_CACHE:-0}" = 1 ]; then
     docker builder prune -f >/dev/null 2>&1 || true
   fi
 }
@@ -171,7 +174,8 @@ headers=$(kafka "$KBIN/kafka-console-consumer.sh" --bootstrap-server kafka:9092 
   --max-messages 1 --timeout-ms 10000 --formatter-property print.headers=true 2>/dev/null | LC_ALL=C tr -d '\000' || true)
 case $headers in *kafka_dlt-exception-fqcn:*) ;; *) fail "the dead letter has no kafka_dlt-exception-fqcn header: $headers" ;; esac
 case $headers in *kafka_dlt-exception-message*) fail "the dead letter carries kafka_dlt-exception-message" ;; esac
-echo "dead letters=1, kafka_dlt-exception-fqcn present, no kafka_dlt-exception-message"
+case $headers in *kafka_dlt-exception-stacktrace*) fail "the dead letter carries kafka_dlt-exception-stacktrace" ;; esac
+echo "dead letters=1, kafka_dlt-exception-fqcn present, no kafka_dlt-exception-message or -stacktrace"
 cancel "$second"
 expect_count 1 5
 
