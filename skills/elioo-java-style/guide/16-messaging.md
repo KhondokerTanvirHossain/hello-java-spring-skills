@@ -80,27 +80,49 @@ new version) and a rollback test (nothing after a failure): the template's
 **The relay** (`OutboxRelay`) sends the outbox to Kafka. It runs only when
 `elioo.messaging.enabled` and `elioo.messaging.relay.enabled` are both true (`MESSAGING_ENABLED`,
 default `false`: without it nothing talks to Kafka, the outbox still fills, and a local run without
-Kafka loses nothing).
+Kafka loses nothing). With it off, the service logs one WARN at start-up (`Messaging is off
+(elioo.messaging.enabled=false): outbox rows are kept, nothing is sent …`), so an environment that
+forgot the switch is not silent.
 - **One leader per service.** The leader holds a session-level `pg_try_advisory_lock` on one
   dedicated connection outside the pool; the lock id is derived from the service name
   (`<service>-outbox-relay-lock` names its session). Another instance tries again each round. A
-  connection the server ended is noticed at the next round, and that instance stops relaying.
+  connection the server ended is noticed at the next round, and that instance stops relaying. The
+  lock session sets TCP keepalives (30 s idle, 3 probes 5 s apart) and `tcp_user_timeout` 45 s, so
+  the database ends the session of a leader whose host or network vanished within about 45 s, and
+  the lock with it; to end it at once, `pg_terminate_backend` the session whose `application_name`
+  is `<service>-outbox-relay-lock` (`platform/kafka/GO-LIVE.md`, Runbook).
+- **The hand-off window** (accepted, P50). A leader whose session ended finishes the round it is in
+  while another instance already leads. With Kafka failing, a send of that last round can wait in
+  its producer for up to 30 s and land after the new leader's newer events of the same key: a live
+  key can end on an older version on the compacted topic (copies never go back, a rebuild would), and
+  a key deleted in that time comes back after its tombstone, on the topic and in every copy. It needs
+  a forced leader change (a killed session, a lost network) during a Kafka outage. After one, the
+  owner republishes its topics and sends that time's `DELETED` events again (GO-LIVE.md, Runbook).
 - **A round** (every 200 ms): read up to 500 unpublished rows `order by seq`; issue every send in
   that order, outside any transaction; wait until every send has settled; then, in one short
   transaction, mark `published_at` on only the unbroken run of acknowledged rows from the start of
   the batch. At the first failure the rest go again next round, so an older event of a key never
   lands after a newer one. A crash between sending and marking sends the rows again; consumers
   ignore the duplicates.
+- **A row Kafka refuses holds up every row behind it**: that is the price of the order. A topic that
+  does not exist, or a write the service's ACL does not allow, refuses every time, so apply the
+  topic's `KafkaTopic` and the publisher's ACL before the publisher runs with messaging on, and the
+  same for a new topic version. A stuck row shows as `elioo.outbox.oldest.age` rising and
+  `elioo.outbox.send.failures` growing every round, with one WARN naming its `topic`, `key`,
+  `eventId` and `seq` (then DEBUG while the same row keeps failing, and one INFO `Outbox sends work
+  again` once it goes). Fix the cause; never delete or mark the row by hand (GO-LIVE.md, Runbook).
 - Producer: `acks=all`, idempotence on, `max.in.flight.requests.per.connection=5`, `zstd`, string
   key and value, `max.block.ms` 5 s, `delivery.timeout.ms` 30 s, `request.timeout.ms` 20 s (Kafka
   refuses a delivery timeout shorter than `linger.ms` plus `request.timeout.ms`).
 - **Stopping.** A round ends only when every send it issued has settled, and the stop never releases
   the lock while a send is unsettled: the next leader could otherwise send a key's newer event before
   this one's older send lands. `messaging.properties` sets
-  `spring.lifecycle.timeout-per-shutdown-phase=50s` for it, so a deployment gives the container a
-  stop grace period of at least 50 s (`stop_grace_period` in compose,
-  `terminationGracePeriodSeconds` in Kubernetes). A process killed sooner sends nothing more, and its
-  lock ends with its database session.
+  `spring.lifecycle.timeout-per-shutdown-phase=50s` for it. That limit is per phase, and the phases
+  run one after the other: the relay's, the listener containers', the web server's graceful
+  shutdown. A deployment gives the container their sum and a margin to stop (`stop_grace_period` in
+  compose, `terminationGracePeriodSeconds` in Kubernetes): 110 s for a service that publishes or
+  consumes (about 100 s at worst), 160 s for one that does both. A process killed sooner sends
+  nothing more, and its lock ends with its database session.
 - Published rows are deleted after 7 days (housekeeping, hourly).
 - Metrics: `elioo.outbox.backlog` (rows), `elioo.outbox.oldest.age` (seconds),
   `elioo.outbox.send.failures`, `elioo.outbox.relay.leader` (0/1). Only the leader reports the
@@ -119,7 +141,9 @@ so nothing reads or cleans one. Services never create topics: `spring.kafka.admi
 and `allow.auto.create.topics=false` are set in `messaging.properties`.
 
 **Republish** writes every live entity of a topic to the outbox as `UPDATED` at its current version
-and exits: for a new topic version, a lost topic, or a consumer that cannot replay.
+and exits: for a new topic version, a lost topic, or a consumer that cannot replay. Run it once
+after first enabling a publisher on an entity that already has rows: the outbox holds only the
+changes made since, so without it a consumer never sees the rows that changed before.
 
 ```
 java -jar app.jar --elioo.messaging.republish=patient.patient.v1
@@ -248,7 +272,13 @@ The kit's error handler (`DeadLetters`) decides by the failure:
   doubling to 60 s, **without limit**. The listener container is paused between attempts (Spring
   Kafka 4.1.3 pauses the whole container), so nothing behind the record is skipped. One WARN says
   that a record waits on an outage; `elioo.messaging.paused.partitions` shows the stall.
-- **Anything else is poison** (unreadable JSON, a contract violation, a constraint violation, a bug):
+- **Any other database error is an outage too, on purpose.** The template's view adapter answers
+  `CONFLICT` for a constraint violation and `DATABASE_ERROR` for every other failure, a bug in its
+  mapping or SQL included: such a record pauses its partition and retries without limit, and the
+  stall raises the alert. An outage taken for poison would dead-letter real data; a bug taken for
+  an outage only stops the partition until it is fixed and deployed.
+- **Anything else is poison** (unreadable JSON, a contract violation, a constraint violation, a bug
+  outside the database write):
   3 attempts one second apart, then the dead-letter topic `<consumer-service>.dlt.<source-topic>` on
   the same partition number, and the partition moves on. The record keeps its key, value and
   headers, and gains the error's class (`kafka_dlt-exception-fqcn`) and its original topic,
@@ -274,9 +304,11 @@ for domain-event topics (not compacted) and for a single key you have checked.
 
 ### Rebuilding a copy
 
-A consumer that lost its view, or was away longer than the 7 days a tombstone stays on the topic
-(`delete.retention.ms`), rebuilds it from the compacted topic, which holds every live entity's latest
-state:
+A consumer that lost its view, or was away longer than 7 days, rebuilds it from the compacted
+topic, which holds every live entity's latest state. Within 7 days it catches up on its own: a data
+topic keeps every record at least 7 days before compaction (`min.compaction.lag.ms`), so it reads
+each `DELETED`, not only the tombstone (kept 7 days, `delete.retention.ms`), which removes only a copy
+already marked deleted. To rebuild:
 1. Stop the consumer.
 2. Clear its view table.
 3. Reset its group's offsets to the start (`kafka-consumer-groups --reset-offsets --to-earliest
@@ -305,14 +337,16 @@ Kafka UI), and `dlt-replay.sh`. Topics are declared there, in the system's `stri
 created by whoever runs Kafka, never by a service.
 
 - Data topics: `cleanup.policy=compact`, `min.insync.replicas=2`, 6 partitions, 3 replicas,
-  `delete.retention.ms` 7 days.
+  `delete.retention.ms` 7 days, `min.compaction.lag.ms` 7 days (every record, `DELETED` included,
+  stays at least that long before compaction may drop it; the topic holds 7 days of full history).
 - Domain-event topics: `cleanup.policy=delete`, `retention.ms` 7 days.
 - Dead-letter topics: `cleanup.policy=delete`, `retention.ms` 14 days, 6 partitions.
 - Cluster defaults: `default.replication.factor=3`, `min.insync.replicas=2`,
   `auto.create.topics.enable=false`. A one-node environment overrides every topic to one replica and
   `min.insync.replicas` 1.
 - Erasure: delete at the owner publishes `DELETED` and a tombstone. Copies elsewhere expire on their
-  own clocks: published outbox rows after 7 days, domain-event topics after 7 days, dead-letter
+  own clocks: published outbox rows after 7 days, a data topic's older records of a key after 7 days
+  (then compacted), its tombstone 7 days after that, domain-event topics after 7 days, dead-letter
   topics after 14 days.
 
 ### Tests

@@ -957,5 +957,21 @@ answering without either can hang the listener: Hikari skips its alive check for
 in the last 500 ms, and JDBC has no socket timeout. On both stacks, a statement already running when
 the database stops answering waits with no bound, until Kafka's `max.poll.interval.ms` ends the
 consumer's membership and the partition is assigned again (the upsert is idempotent).
+Accepted limitation (hand-off window): a leader whose lock session ended finishes the round it is
+in while the next leader already sends. With Kafka failing, a send of that round can wait up to
+`delivery.timeout.ms` (30 s) and land after the new leader's newer events of the same key: a live key
+can end on an older version on the compacted topic (copies never go back), and a key deleted in that
+time comes back after its tombstone, on the topic and in every copy. It needs a forced leader change
+during a Kafka outage; the lock session's TCP keepalives (45 s) make a lost leader's session end
+sooner, not the window smaller. Mitigation, by the operator after such a change: republish the
+service's topics and send that time's `DELETED` events again (`platform/kafka/GO-LIVE.md`, Runbook).
+No takeover delay: it would hold back every start's first send by the window's length.
+Beyond the spec: data topics also set `min.compaction.lag.ms=604800000` (= `delete.retention.ms`):
+the spec's "a consumer away longer than 7 days must rebuild" holds only if compaction leaves every
+record, `DELETED` included, for 7 days; otherwise a lagging consumer may read only the tombstone, which
+removes only a copy already marked deleted, and keep the live copy for good. Cost: 7 days of full
+history per data topic on disk. The relay's lock session sets TCP keepalives (30 s idle, 3 probes 5 s
+apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
+kernel's two hours.
 
 ## Next id: P51

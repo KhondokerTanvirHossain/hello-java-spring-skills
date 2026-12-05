@@ -27,21 +27,25 @@ so the topic settings have one source. `check-manifests.sh` renders both kustomi
 
 | Topic | Owner | Kind | Partitions | Retention | `data` fields |
 |---|---|---|---|---|---|
-| `appointment.appointment.v1` | appointment | data, compacted | 6 | latest per key; tombstone kept 7 d | `appointmentId`, `doctorId`, `patientId`, `startsAt`, `status`. Ids and times only: no names, no notes, no health data. `change`: `CREATED`, `CONFIRMED`, `DECLINED`, `CANCELLED` (and `DELETED`, with `data` null) |
+| `appointment.appointment.v1` | appointment | data, compacted | 6 | latest per key; every record kept at least 7 d before compaction; tombstone kept 7 d | `appointmentId`, `doctorId`, `patientId`, `startsAt`, `status`. Ids and times only: no names, no notes, no health data. `change`: `CREATED`, `CONFIRMED`, `DECLINED`, `CANCELLED` (and `DELETED`, with `data` null) |
 | `reporting.dlt.appointment.appointment.v1` | reporting | dead letter | 6 | 14 d | the failed record unchanged, plus the error class header |
 | `appointment.reminder-due.v1` | appointment | domain event (example only) | 6 | 7 d | none defined; copy it for a real event, delete it when no service publishes it |
 
 Data topics: `cleanup.policy=compact`, 3 replicas, `min.insync.replicas=2`,
-`delete.retention.ms=604800000`. Domain events: `delete`, `retention.ms=604800000`. Dead letters:
-`delete`, `retention.ms=1209600000`, named `<consumer>.dlt.<source topic>`, same partition count as the
-source. A listed health-data field would have to be named in this column; today none exists.
+`delete.retention.ms=604800000`, `min.compaction.lag.ms=604800000` (so a consumer away up to 7 days
+still reads a key's `DELETED`, not only its tombstone). Domain events: `delete`,
+`retention.ms=604800000`. Dead letters: `delete`, `retention.ms=1209600000`, named
+`<consumer>.dlt.<source topic>`, same partition count as the source. A listed health-data field would
+have to be named in this column; today none exists.
 
 ## Adding a topic, a user, a consumer
 
 - Topic: copy a file in `strimzi/topics/`, set `metadata.name` and `spec.topicName` to the same
   `<service>.<entity>.v<n>`, keep the values of its kind, add it to `strimzi/kustomization.yaml` and
   `strimzi/one-node/kustomization.yaml`, and add its row above. `check-skill.sh platform` fails when
-  a value drifts.
+  a value drifts. Apply it, and the publisher's ACL, before the publisher runs with
+  `MESSAGING_ENABLED=true`: a row Kafka refuses holds up the service's whole outbox (`GO-LIVE.md`,
+  Runbook).
 - User: copy a file in `strimzi/users/`, one per service. A publisher gets Write and Describe on its
   topic prefix. Add it to both kustomizations.
 - Consumer: on its user, add Read and Describe on the topic it consumes, Read on its group (the
@@ -55,8 +59,9 @@ source. A listed health-data field would have to be named in this column; today 
 3. `kafka-consumer-groups.sh --bootstrap-server <b> --reset-offsets --to-earliest --group <service> --topic <topic> --execute`
 4. Start it. It applies each record by version and ends at the topic's state.
 
-A consumer away longer than 7 days (the tombstone retention) must rebuild this way. If the topic was
-lost or its `data` changed, the owner republishes first (`--elioo.messaging.republish=<topic>`).
+A consumer away longer than 7 days (`min.compaction.lag.ms` and the tombstone retention) must rebuild
+this way. If the topic was lost or its `data` changed, the owner republishes first
+(`--elioo.messaging.republish=<topic>`).
 
 ## Replay or republish
 
@@ -79,4 +84,5 @@ back to the source topic once the cause is fixed. It needs the Kafka command-lin
 ## Erasure delays
 
 Deleting at the owner publishes `DELETED` and a tombstone. Copies elsewhere expire on their own
-clocks: published outbox rows 7 d, tombstones 7 d, domain-event topics 7 d, dead letters 14 d.
+clocks: published outbox rows 7 d, a data topic's older records of a key 7 d (then compacted),
+tombstones 7 d after that, domain-event topics 7 d, dead letters 14 d.

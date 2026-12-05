@@ -100,4 +100,5 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `expire-after-write` or the service refuses to start; errors and empty results are never cached.
 - Since P50: `core/messaging` (event messaging on Kafka, §16), opt-in under `messaging/`: the event
   envelope and headers, the `outbox_event` changeset, `elioo.messaging.*` (off by default:
-  `MESSAGING_ENABLED`) and the Kafka producer and consumer settings.
+  `MESSAGING_ENABLED`, with one WARN at start-up while off) and the Kafka producer and consumer
+  settings.
