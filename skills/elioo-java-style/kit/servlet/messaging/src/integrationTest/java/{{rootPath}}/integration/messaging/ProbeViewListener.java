@@ -1,5 +1,6 @@
 package {{root}}.integration.messaging;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Types;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -19,6 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.annotation.KafkaListener;
 
 import {{root}}.core.messaging.ChangeType;
+import {{root}}.core.messaging.CloudEventHeaders;
 import {{root}}.core.messaging.EventEnvelope;
 import {{root}}.core.messaging.ViewSql;
 
@@ -31,6 +36,10 @@ import tools.jackson.databind.json.JsonMapper;
  * container's thread maps the value with {@link EventEnvelope#read} and applies it with one
  * {@link ViewSql} statement through {@link JdbcClient}, which commits on its own. A
  * {@code DELETED} event marks the row deleted; the tombstone removes a row marked deleted.
+ *
+ * <p>Each record is logged at DEBUG by its ids (topic, partition, offset, key, event id), never its
+ * value, as a slice's listener logs it (spec §5.5); a test that reads the line sets this class's
+ * level to DEBUG.
  *
  * <p>Every call is recorded in its {@link Recorder}: the record, the thread, the MDC, and once the
  * write has committed, the version applied. A test may hold an id's write until it releases it.
@@ -54,6 +63,7 @@ public class ProbeViewListener {
             + "CHECK (label IS NULL OR label <> 'forbidden'))";
     public static final String DROP_TABLE = "DROP TABLE IF EXISTS " + TABLE;
 
+    private static final Logger log = LoggerFactory.getLogger(ProbeViewListener.class);
     private static final List<String> DATA_COLUMNS = List.of("label");
     private static final String UPSERT = ViewSql.upsert(TABLE, DATA_COLUMNS);
     private static final String MARK_DELETED = ViewSql.markDeleted(TABLE, DATA_COLUMNS);
@@ -89,6 +99,8 @@ public class ProbeViewListener {
     @KafkaListener(topics = TOPIC)
     public void onRecord(ConsumerRecord<String, String> record) {
         recorder.called(record);
+        log.debug("Record received: topic={} partition={} offset={} key={} eventId={}", record.topic(),
+                record.partition(), record.offset(), record.key(), eventIdOf(record));
         UUID id = UUID.fromString(record.key());
         EventEnvelope<Probe> event = record.value() == null ? null
                 : EventEnvelope.read(mapper, record.value(), Probe.class);
@@ -114,6 +126,11 @@ public class ProbeViewListener {
                 .param("label", event.data().label(), Types.VARCHAR)
                 .param("source_version", event.version())
                 .update();
+    }
+
+    private static String eventIdOf(ConsumerRecord<String, String> record) {
+        Header header = record.headers().lastHeader(CloudEventHeaders.ID);
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
     }
 
     /** What the listener did, as the tests read it. */
