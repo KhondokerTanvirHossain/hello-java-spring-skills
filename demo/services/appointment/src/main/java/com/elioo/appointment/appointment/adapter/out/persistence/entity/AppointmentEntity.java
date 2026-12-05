@@ -12,6 +12,7 @@ import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
 import com.elioo.appointment.core.base.OwnedEntity;
+import com.elioo.appointment.core.base.PublishedEntity;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -19,13 +20,14 @@ import lombok.NoArgsConstructor;
 
 /**
  * The appointment.appointment row (GUIDE §9). Owned by its patient (accepted: P21); the doctor it
- * is addressed to reaches it through the repository's doctor-scoped reads.
+ * is addressed to reaches it through the repository's doctor-scoped reads. Published (GUIDE §16,
+ * accepted: P50): {@code version} is its publish counter, moved by every update of the base layer.
  */
 @Table(schema = "appointment", name = "appointment")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class AppointmentEntity implements OwnedEntity {
+public class AppointmentEntity implements OwnedEntity, PublishedEntity {
 
     @Id
     private UUID id;
@@ -44,6 +46,10 @@ public class AppointmentEntity implements OwnedEntity {
 
     @Column("status")
     private String status;
+
+    /** The publish counter (P50): 1 on insert, +1 in the statement of every update. */
+    @Column("version")
+    private Long version;
 
     @CreatedBy
     @Column("created_by")

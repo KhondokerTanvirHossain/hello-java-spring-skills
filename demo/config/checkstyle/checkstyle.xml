@@ -21,6 +21,12 @@
         <property name="max" value="900"/>
     </module>
 
+    <!-- The one place block() is allowed (P50): a listener class of adapter/in/messaging. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="blockCall"/>
+        <property name="files" value="[\\/]adapter[\\/]in[\\/]messaging[\\/][A-Za-z0-9]+Listener\.java$"/>
+    </module>
+
     <module name="TreeWalker">
 
         <!-- Package naming: all-lowercase, no separators (no change_password, no changePassword). -->
@@ -62,8 +68,19 @@
         <module name="IllegalImport"/>
 
         <!-- The two things a reactive service must never do. -->
+        <!-- block() is split out so the one allowed place can be suppressed: a Kafka listener class
+             of adapter/in/messaging (P50). blockFirst, blockLast, blockOptional and toFuture().get()
+             stay forbidden everywhere. -->
         <module name="Regexp">
-            <property name="format" value="\.(block|blockFirst|blockLast|blockOptional)\s*\(|\.toFuture\s*\(\s*\)\s*\.\s*(get|join)\s*\("/>
+            <property name="id" value="blockCall"/>
+            <property name="format" value="\.block\s*\("/>
+            <property name="illegalPattern" value="true"/>
+            <property name="message"
+                      value="Blocking call in a reactive service. Use Mono/Flux composition."/>
+        </module>
+        <module name="Regexp">
+            <property name="id" value="otherBlockingCalls"/>
+            <property name="format" value="\.(blockFirst|blockLast|blockOptional)\s*\(|\.toFuture\s*\(\s*\)\s*\.\s*(get|join)\s*\("/>
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Blocking call in a reactive service. Use Mono/Flux composition."/>
@@ -76,7 +93,7 @@
 
         <!-- Import a project type instead of writing it fully qualified inline. -->
         <module name="Regexp">
-            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom.elioo.appointment\.[a-z0-9_.]+\.[A-Z]"/>
+            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom\.elioo\.(appointment|reporting)\.[a-z0-9_.]+\.[A-Z]"/>
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Inline fully-qualified project type; add an import instead."/>

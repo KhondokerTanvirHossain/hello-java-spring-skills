@@ -117,6 +117,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
                         e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to change appointment", e));
     }
 
+    @Override
+    public Flux<Appointment> findLivePageAfter(UUID afterId, int size) {
+        return repository.selectLivePageAfter(afterId, size)
+                .map(mapper::toDomain)
+                .doOnComplete(() -> log.debug("Appointment page read for republish: afterId={}", afterId))
+                .doOnError(e -> log.error("Appointment page read failed: afterId={}", afterId, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e));
+    }
+
     private static Criteria byStatus(AppointmentStatus status) {
         return status == null ? Criteria.empty() : Criteria.where("status").is(status.name());
     }

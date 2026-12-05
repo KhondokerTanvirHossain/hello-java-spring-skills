@@ -13,12 +13,14 @@ import com.elioo.appointment.appointment.application.port.in.AppointmentUseCase;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentPageDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
+import com.elioo.appointment.core.messaging.ChangeType;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.util.exception.ErrorCodes;
@@ -46,6 +48,13 @@ import reactor.core.publisher.Mono;
  * that disconnects and cancels the chain, rolls the claim back with everything else, so the retry
  * runs again.
  *
+ * <p>Every change is published (GUIDE §16, accepted: P50): its event goes to the outbox through
+ * {@link AppointmentChangePort} after the persistence write, in the same transaction, with the
+ * appointment as the write returned it (its new version): {@code request} is {@code CREATED},
+ * written before {@code complete}, so the appointment, its event and the key commit together;
+ * {@code accept}, {@code decline} and {@code cancelOwn} are {@code CONFIRMED}, {@code DECLINED} and
+ * {@code CANCELLED}. A refused change writes nothing and publishes nothing.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -60,6 +69,7 @@ public class AppointmentService implements AppointmentUseCase {
     private final PatientUseCase patientUseCase;
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
+    private final AppointmentChangePort appointmentChangePort;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
     private final IdempotencyPort idempotencyPort;
@@ -75,7 +85,7 @@ public class AppointmentService implements AppointmentUseCase {
                 .doOnError(e -> log.debug("Requesting appointment failed: error={}", ErrorCodes.of(e)));
     }
 
-    /** Books the appointment, then records it as the key's result, last, in the same transaction. */
+    /** Books and publishes the appointment, then records it as the key's result, last, in the same transaction. */
     private Mono<AppointmentResponseDto> book(Caller caller, RequestAppointmentRequestDto request, IdempotencyKey key) {
         return resolvePatient(caller)
                 .zipWith(resolveDoctorById(request.doctorId()))
@@ -91,7 +101,8 @@ public class AppointmentService implements AppointmentUseCase {
                                 patient.id(), doctor.id(), e.getErrorCode());
                         return Mono.<Appointment>error(e);
                     }
-                    return appointmentPersistencePort.create(candidate);
+                    return appointmentPersistencePort.create(candidate)
+                            .flatMap(created -> appointmentChangePort.changed(created, ChangeType.CREATED).thenReturn(created));
                 })
                 .map(responseMapper::toDto)
                 .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201).thenReturn(saved))
@@ -137,7 +148,7 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Cancelling appointment: id={}", id);
         return resolvePatient(caller)
                 .flatMap(patient -> ownedBy(patient, id))
-                .flatMap(current -> change(current, Appointment::cancel, "cancel"))
+                .flatMap(current -> change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment cancelled: id={}, patientId={}", saved.id(), saved.patientId()))
                 .doOnError(e -> log.debug("Cancelling appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
@@ -170,7 +181,7 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Accepting appointment: id={}", id);
         return resolveCallingDoctor(caller)
                 .flatMap(doctor -> addressedTo(doctor, id))
-                .flatMap(current -> change(current, Appointment::accept, "accept"))
+                .flatMap(current -> change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment confirmed: id={}, doctorId={}", saved.id(), saved.doctorId()))
                 .doOnError(e -> log.debug("Accepting appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
@@ -182,14 +193,18 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Declining appointment: id={}", id);
         return resolveCallingDoctor(caller)
                 .flatMap(doctor -> addressedTo(doctor, id))
-                .flatMap(current -> change(current, Appointment::decline, "decline"))
+                .flatMap(current -> change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment declined: id={}, doctorId={}", saved.id(), saved.doctorId()))
                 .doOnError(e -> log.debug("Declining appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
     }
 
-    /** Applies the domain's step, then stores it only if nobody changed the status meanwhile. */
-    private Mono<Appointment> change(Appointment current, UnaryOperator<Appointment> step, String action) {
+    /**
+     * Applies the domain's step, stores it only if nobody changed the status meanwhile, then
+     * publishes the stored appointment as {@code published}.
+     */
+    private Mono<Appointment> change(Appointment current, UnaryOperator<Appointment> step, String action,
+                                     ChangeType published) {
         Appointment next;
         try {
             next = step.apply(current);
@@ -197,7 +212,8 @@ public class AppointmentService implements AppointmentUseCase {
             log.warn("Appointment {} rejected: id={}, code={}", action, current.getId(), e.getErrorCode());
             return Mono.error(e);
         }
-        return appointmentPersistencePort.changeStatus(next, current.getStatus());
+        return appointmentPersistencePort.changeStatus(next, current.getStatus())
+                .flatMap(saved -> appointmentChangePort.changed(saved, published).thenReturn(saved));
     }
 
     private Mono<Appointment> ownedBy(PatientRefDto patient, UUID id) {

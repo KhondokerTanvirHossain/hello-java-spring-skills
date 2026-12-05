@@ -11,3 +11,7 @@ databaseChangeLog:
       file: db/changelog/create-doctor-table.sql
   - include:
       file: db/changelog/create-appointment-table.sql
+  - include:
+      file: db/changelog/add-appointment-version-column.sql
+  - include:
+      file: db/changelog/create-outbox-event-table.sql
