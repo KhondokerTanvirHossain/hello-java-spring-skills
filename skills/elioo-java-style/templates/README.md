@@ -9,8 +9,8 @@ resources/test folders named below), then replace every placeholder. A slice tak
 **Status: proven by `scripts/build-sample.sh`**, which fills them with the values in
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
-(`--stack servlet`) in controller style. Where a repo's own code differs (package root, routing style,
-migration tool), the repo wins.
+(`--stack servlet`) in controller style, and (`--messaging`) the messaging set on both stacks.
+Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders
 
@@ -32,6 +32,9 @@ migration tool), the repo wins.
 | `{{table}}` | Table name, snake_case, singular | `medication_dose` |
 | `{{table-kebab}}` | Table name for file names | `medication-dose` |
 | `{{date}}` | The day the changeset is written, in its id | `2026-11-21` |
+| `{{Source}}` / `{{source}}` / `{{sourceCamel}}` | Messaging only: the entity whose topic the slice copies (class, package segment, variable) | `Appointment` / `appointment` / `appointment` |
+| `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
+| `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -114,3 +117,45 @@ Per stack, what the same file holds:
 | Client adapter | `.timeout(…)` and `CircuitBreakerOperator` | the call on its own virtual thread for at most the timeout, inside `CircuitBreaker.executeSupplier` |
 | Controller test | `@WebFluxTest`, `WebTestClient`, `mockJwt()` | `@WebMvcTest`, `MockMvcTester`, `jwt()`; both `@Import` the kit's security chain |
 | Integration tests | `WebTestClient`, `DatabaseClient`, `StepVerifier` | `RestTestClient`, `JdbcClient`, AssertJ |
+
+## Messaging
+
+A slice that publishes its changes, or keeps a copy of another service's entity, adds the files
+under `templates/{common,<stack>}/messaging/` (GUIDE §16, accepted: P50), copied to the same
+destinations as the files above without `messaging/`; `test-resources/…` goes to
+`src/test/resources/`. They expect the kit's messaging layer (`kit/{common,<stack>}/messaging/`,
+with the outbox changeset in the master changelog) and, to publish, an entity that is a
+`PublishedEntity`. Publishing and consuming are independent: a slice takes either half.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `<stack>` | `main/application/port/out/{{Feature}}ChangePort.java`, `main/adapter/out/messaging/{{Feature}}ChangeAdapter.java` | Publish: the use case calls `changed(…)` after the persistence write; the adapter writes the event to the outbox in that transaction, on `{{service}}.{{feature}}.v1` |
+| `common` | `main/adapter/out/messaging/{{Feature}}ChangedV1.java` | Publish: the topic's public view, the event's `data` (`// FILL:` only what consumers need) |
+| `common` | `test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java`, `test-resources/contracts/{{service}}.{{feature}}.v1.json` | Publish: the producer writes the checked-in example; a consumer reads it, and an added optional field breaks nothing |
+| `<stack>` | `integrationTest/{{Feature}}OutboxIntegrationTest.java` | Publish: a create writes one `CREATED` row; a use case that fails after the write leaves neither row |
+| `<stack>` | `main/adapter/in/messaging/{{Source}}ChangeListener.java` | Consume: one record at a time, a plain `void` method (reactive: `.block()`, the one place it is allowed); logs ids at DEBUG, never the value |
+| `common` | `main/adapter/in/messaging/dto/{{Source}}ChangedV1.java` | Consume: this service's copy of the owner's public view |
+| `<stack>`, `common` | `main/application/port/in/Apply{{Source}}ChangeUseCase.java`, `main/application/service/Apply{{Source}}ChangeService.java` (`<stack>`), `main/application/port/in/dto/request/Apply{{Source}}ChangeRequestDto.java` (`common`) | Consume: `DELETED` marks the copy, anything else upserts it, a tombstone removes a marked copy |
+| `common` | `main/domain/{{Source}}View.java`, `test/domain/{{Source}}ViewTest.java` | Consume: the copy; `create` refuses a missing id or field and a version below 1 (`FIELD_INVALID`) |
+| `<stack>` | `main/application/port/out/{{Source}}ViewPort.java`, `main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java` | Consume: version-conditional writes answering whether they changed the copy; a constraint is `CONFLICT` (dead-lettered), any other failure `DATABASE_ERROR` (retried in place) |
+| `reactive` | `main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepository.java`, `…RepositoryCustom.java`, `…RepositoryImpl.java` | Consume: the reads, and the kit's `ViewSql` statements in the `Impl` |
+| `servlet` | `main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepository.java`, `…RepositoryCustom.java`, `…RepositoryImpl.java` | The same on JDBC |
+| `common` | `main/adapter/out/persistence/entity/{{Source}}ViewEntity.java`, `main/adapter/out/persistence/mapper/{{Source}}ViewEntityMapper.java` | Consume: the `{{source_table}}_view` row, not a `BaseEntity` |
+| `common` | `resources/db/changelog/create-{{source-kebab}}-view-table.sql`, `messaging-include.yaml` | Consume: the view table, a stated exception to the table rules (GUIDE §10); its include goes after the slice's own |
+| `<stack>` | `test/application/service/Apply{{Source}}ChangeServiceTest.java`, `integrationTest/{{Source}}ChangeListenerIntegrationTest.java` | Consume: newer applied, older ignored, `DELETED` then the tombstone, an unreadable event dead-lettered |
+
+To publish, the slice also edits its own files (`tests/sample/messaging/apply.sh` makes exactly these
+edits in the sample):
+
+- the domain gets a `version` field: `create` sets `1L`, `restore` takes it;
+- the entity implements `PublishedEntity` too, with `@Column("version") Long version`; the entity
+  mapper passes `entity.getVersion()` to `restore`;
+- the table gets `version bigint NOT NULL DEFAULT 1` (and its `COMMENT ON COLUMN`);
+- the use case injects `{{Feature}}ChangePort` and calls `changed(…, ChangeType.CREATED)` after the
+  persistence write and before `complete(…)`: claim, write, publish, complete (accepted: P44), all in
+  one transaction; an update or delete through `update`/`updateOwned` publishes `UPDATED` or
+  `DELETED` the same way;
+- the service test mocks the port and verifies that order; tests that `restore` pass a version.
+
+Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that publishes writes its
+own `Republisher`, paging its live rows `FOR SHARE` (GUIDE §16).

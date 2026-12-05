@@ -19,8 +19,12 @@
 #                    publishes or consumes (GUIDE §16). Lays down kit/common/messaging/ then
 #                    kit/<stack>/messaging/ (the messaging/ prefix stripped), applies
 #                    gradle/messaging.gradle, imports messaging.properties and includes the outbox
-#                    changeset. Without it every messaging/ path is skipped. A violation fixture
-#                    holding a file named MESSAGING turns it on by itself.
+#                    changeset. With the slice (not --kit-only) it also lays down
+#                    templates/{common,<stack>}/messaging/ like the plain templates, appends their
+#                    messaging-include.yaml after the slice's include, and runs
+#                    tests/sample/messaging/apply.sh, which turns the plain slice into a published one.
+#                    Without it every messaging/ path is skipped. A violation fixture holding a file
+#                    named MESSAGING turns it on by itself.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -179,28 +183,55 @@ fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
 
+# One template file to its destination (templates/README.md "Files"); $2 is its path under its
+# layer folder (and under messaging/ for a messaging template), $3 names it in an error.
+TPL_NO_REPLACE=0
+put_template() {
+  [ "$TPL_NO_REPLACE" = 0 ] || [ ! -e "$2" ] || fail "template $3 would replace ${2#"$OUT"/}"
+  put "$1" "$2"
+}
+place_template() {
+  local src=$1 rel=$2 name=$3 out_rel
+  out_rel=$(render_str "$rel")
+  case $rel in
+    main/adapter/in/controller/*) [ "$MODE" = functional ] && return; put_template "$src" "$JAVA_SLICE/${out_rel#main/}" "$name" ;;
+    main/*)       put_template "$src" "$JAVA_SLICE/${out_rel#main/}" "$name" ;;
+    functional/*) [ "$MODE" = functional ] || return; put_template "$src" "$JAVA_SLICE/${out_rel#functional/}" "$name" ;;
+    test/adapter/in/controller/*) [ "$MODE" = functional ] && return; put_template "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" "$name" ;;
+    test/*)       put_template "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" "$name" ;;
+    test-resources/*) put_template "$src" "$SVC/src/test/resources/${out_rel#test-resources/}" "$name" ;;
+    integrationTest/*) put_template "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" "$name" ;;
+    # Appended below, after the fixtures' tables.
+    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml) : ;;
+    resources/*)  put_template "$src" "$SVC/src/main/${out_rel}" "$name" ;;
+    *) fail "template with no destination: $name" ;;
+  esac
+}
+
 # Templates, per templates/README.md "Files": common/ first, then the stack's folder.
 if [ "$MODE" != kit-only ]; then
   no_overlap "$TPL"
   # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail
   # prints but does not stop the script.
   while IFS= read -r lrel; do
-    src=$TPL/$lrel
-    rel=${lrel#*/}
-    out_rel=$(render_str "$rel")
-    case $rel in
-      main/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
-      main/*)       put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
-      functional/*) [ "$MODE" = functional ] || continue; put "$src" "$JAVA_SLICE/${out_rel#functional/}" ;;
-      test/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
-      test/*)       put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
-      integrationTest/*) put "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" ;;
-      resources/db/changelog/master-include.yaml) : ;;   # appended below, after the fixtures' tables
-      messaging/*) [ "$MESSAGING" = 1 ] || continue; fail "template with no destination: $lrel" ;;
-      resources/*)  put "$src" "$SVC/src/main/${out_rel}" ;;
-      *) fail "template with no destination: $lrel" ;;
+    case ${lrel#*/} in
+      messaging/*) continue ;;   # laid down below, with --messaging
+      *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
+
+  # Messaging templates (templates/README.md "Messaging", GUIDE §16): the same destinations without
+  # messaging/. A messaging template never replaces a plain one.
+  if [ "$MESSAGING" = 1 ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/messaging/${lrel#*/}" "${lrel#*/}" "$layer/messaging/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/messaging" ] && files_in "$TPL/$layer/messaging" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
 
   # Fixtures: the owner slice and the remote client the templates expect to exist, and the slice's
   # feature-flag proof (a switch and an @Unreleased endpoint, GUIDE §15). One inbound style per
@@ -215,12 +246,20 @@ if [ "$MODE" != kit-only ]; then
     esac
   done < <(cd "$FIX" && find . -type f | sed 's|^\./||')
 
-  # Changelog: the owner's table first (the slice's FK points at it), then the slice's.
+  # Changelog: the kit's tables (the outbox among them, with --messaging) are already in the master;
+  # then the owner's table (the slice's FK points at it), the slice's, and last the messaging
+  # templates' (the view of the source the slice consumes).
   INCLUDE=resources/db/changelog/master-include.yaml
   grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
   for layer in common "$STACK"; do
     [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
   done
+  if [ "$MESSAGING" = 1 ]; then
+    for layer in common "$STACK"; do
+      [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
+        && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+    done
+  fi
 
   # The error codes templates/README.md says to add to ErrorCode.
   EC=$SVC/src/main/java/$ROOT_PATH/core/validation/ErrorCode.java
@@ -240,7 +279,7 @@ fi
 # --- placeholders in contents --------------------------------------------------------
 VALUES="$SAMPLE_SRC/values.env" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
   -o -name '*.xml' -o -name '*.properties' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sql' -o -name 'Dockerfile' \
-  -o -name '*.http' -o -name '*.md' -o -name '*.sh' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
+  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
     BEGIN { open(my $f, "<", $ENV{VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
     s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge'
 
@@ -249,6 +288,15 @@ LEFT=$(grep -rlE "$PH" "$OUT" 2>/dev/null)
 if [ -n "$LEFT" ]; then
   first=$(grep -rnE "$PH" "$OUT" | head -1)
   fail "unrendered placeholder in $first"
+fi
+
+# The published slice (templates/README.md "Messaging"): edits the rendered plain slice, so it runs
+# after the placeholders are filled.
+if [ "$MODE" != kit-only ] && [ "$MESSAGING" = 1 ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/messaging/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/messaging/apply.sh failed"
+  }
 fi
 
 # --- wrapper -----------------------------------------------------------------------------

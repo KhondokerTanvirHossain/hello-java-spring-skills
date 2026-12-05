@@ -6,6 +6,9 @@ builds it.
 
 - `values.env`: the placeholder values.
 - `error-codes.txt`: the codes `templates/README.md` says to add to `ErrorCode`.
+- `messaging/apply.sh`: with `--messaging`, the edits that turn the rendered plain slice into a
+  published one (templates/README.md "Messaging"), run in `build/sample/` after the placeholders are
+  filled; a missing anchor fails the run and names it.
 - `fixtures/<stack>/`: what the templates expect to exist and do not provide: the owner slice
   (`patient`), the remote client behind `{{Remote}}ClientAdapter`, and (functional mode only)
   `RouteNames`. Also the feature-flag proof (GUIDE §15): a `ReadingRounding` domain policy

@@ -241,6 +241,49 @@ integrationTest/{{Feature}}ApiIntegrationTest.java
 integrationTest/{{Feature}}AuditingIntegrationTest.java
 integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 
+# The messaging set (GUIDE §16, accepted: P50), relative to templates/common/messaging,
+# templates/reactive/messaging and templates/servlet/messaging: copied only by a slice that
+# publishes its changes or keeps a copy of another's, to the same paths without messaging/.
+TEMPLATE_COMMON_MESSAGING_FILES='main/adapter/out/messaging/{{Feature}}ChangedV1.java
+main/adapter/in/messaging/dto/{{Source}}ChangedV1.java
+main/application/port/in/dto/request/Apply{{Source}}ChangeRequestDto.java
+main/domain/{{Source}}View.java
+main/adapter/out/persistence/entity/{{Source}}ViewEntity.java
+main/adapter/out/persistence/mapper/{{Source}}ViewEntityMapper.java
+resources/db/changelog/create-{{source-kebab}}-view-table.sql
+resources/db/changelog/messaging-include.yaml
+test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java
+test/domain/{{Source}}ViewTest.java
+test-resources/contracts/{{service}}.{{feature}}.v1.json'
+
+TEMPLATE_REACTIVE_MESSAGING_FILES='main/application/port/out/{{Feature}}ChangePort.java
+main/adapter/out/messaging/{{Feature}}ChangeAdapter.java
+main/application/port/in/Apply{{Source}}ChangeUseCase.java
+main/application/service/Apply{{Source}}ChangeService.java
+main/application/port/out/{{Source}}ViewPort.java
+main/adapter/in/messaging/{{Source}}ChangeListener.java
+main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepository.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepositoryCustom.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepositoryImpl.java
+test/application/service/Apply{{Source}}ChangeServiceTest.java
+integrationTest/{{Feature}}OutboxIntegrationTest.java
+integrationTest/{{Source}}ChangeListenerIntegrationTest.java'
+
+TEMPLATE_SERVLET_MESSAGING_FILES='main/application/port/out/{{Feature}}ChangePort.java
+main/adapter/out/messaging/{{Feature}}ChangeAdapter.java
+main/application/port/in/Apply{{Source}}ChangeUseCase.java
+main/application/service/Apply{{Source}}ChangeService.java
+main/application/port/out/{{Source}}ViewPort.java
+main/adapter/in/messaging/{{Source}}ChangeListener.java
+main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepository.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepositoryCustom.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepositoryImpl.java
+test/application/service/Apply{{Source}}ChangeServiceTest.java
+integrationTest/{{Feature}}OutboxIntegrationTest.java
+integrationTest/{{Source}}ChangeListenerIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -254,6 +297,15 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/$rel" ] || fail templates "missing servlet/$rel"
   done <<< "$TEMPLATE_SERVLET_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/messaging/$rel" ] || fail templates "missing common/messaging/$rel"
+  done <<< "$TEMPLATE_COMMON_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/messaging/$rel" ] || fail templates "missing reactive/messaging/$rel"
+  done <<< "$TEMPLATE_REACTIVE_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/messaging/$rel" ] || fail templates "missing servlet/messaging/$rel"
+  done <<< "$TEMPLATE_SERVLET_MESSAGING_FILES"
   [ ! -d "$d/servlet/functional" ] || fail templates "servlet/functional exists: the servlet stack has no functional router (GUIDE §6)"
   # The create endpoint is idempotent (GUIDE §6, accepted: P44): the controller takes the key.
   for stack in reactive servlet; do
@@ -774,7 +826,7 @@ check_hygiene() {
       function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
         if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
       /^import static / { blank = 0; next }
-      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); g = grp(n)
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); g = grp(n)
         if (prev != "") {
           if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
           else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n

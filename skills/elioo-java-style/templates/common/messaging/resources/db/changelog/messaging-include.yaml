@@ -1,0 +1,4 @@
+# Append this entry at the END of src/main/resources/db/changelog/db.changelog-master.yaml, after
+# the slice's own (GUIDE §10, §16). The kit's outbox table has its own entry (kit/README.md).
+  - include:
+      file: db/changelog/create-{{source-kebab}}-view-table.sql
