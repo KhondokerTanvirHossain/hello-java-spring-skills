@@ -2,15 +2,21 @@ package {{root}}.core.messaging;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.kafka.config.AbstractKafkaListenerContainerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.ProducerListener;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
+import org.springframework.util.StringUtils;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Tracer;
@@ -21,11 +27,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The messaging layer (GUIDE §16, accepted: P50): {@code elioo.messaging.*}, the outbox events and
- * their writer, and the relay. The writer exists whether or not {@code elioo.messaging.enabled} is
- * on: the outbox fills in the writer's transaction either way, and only the Kafka I/O waits for the
- * switch. Everything that reads or cleans {@code outbox_event} on its own ({@link Relay}) needs
- * both {@code elioo.messaging.enabled} and {@code elioo.messaging.relay.enabled}: a consume-only
- * service has no outbox table and switches the relay off.
+ * their writer, the relay, and republish as a run mode. The writer exists whether or not
+ * {@code elioo.messaging.enabled} is on: the outbox fills in the writer's transaction either way,
+ * and only the Kafka I/O waits for the switch. Everything that reads or cleans
+ * {@code outbox_event} on its own ({@link Relay}) needs both {@code elioo.messaging.enabled} and
+ * {@code elioo.messaging.relay.enabled}: a consume-only service has no outbox table and switches
+ * the relay off. A run that republishes a topic starts neither the relay nor a listener.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MessagingProperties.class)
@@ -33,6 +40,9 @@ public class MessagingConfig {
 
     /** The lock session's {@code application_name} is {@code <service>-outbox-relay-lock}. */
     static final String LOCK_SESSION_SUFFIX = "-outbox-relay-lock";
+
+    /** The topic a run republishes ({@link MessagingProperties#republish()}). */
+    static final String REPUBLISH_PROPERTY = "elioo.messaging.republish";
 
     @Bean
     public TraceContextCodec traceContextCodec(Tracer tracer, Propagator propagator) {
@@ -60,6 +70,38 @@ public class MessagingConfig {
     @Bean
     public ProducerListener<Object, Object> outboxProducerListener() {
         return new ProducerListener<>() { };
+    }
+
+    /**
+     * A run started with {@code --elioo.messaging.republish=<topic>} writes that topic's live
+     * entities to the outbox, then exits ({@link RepublishRunner}). Every {@link Republisher} bean
+     * is a topic it can republish; a service may have none.
+     */
+    @Bean
+    public RepublishRunner republishRunner(MessagingProperties messagingProperties,
+            ObjectProvider<Republisher> republishers, ConfigurableApplicationContext context) {
+        return new RepublishRunner(messagingProperties, republishers.orderedStream().toList(), context, System::exit);
+    }
+
+    /**
+     * In a run that republishes a topic no listener container starts, whatever
+     * {@code spring.kafka.listener.auto-startup} says: the run writes the outbox and exits, it
+     * consumes nothing. Every listener container factory is switched off, so every listener that
+     * does not set its own {@code autoStartup} (none should) stays stopped. Static: a post-processor
+     * is made before the beans it processes, so it reads the property from the environment.
+     */
+    @Bean
+    public static BeanPostProcessor listenersOffWhenRepublishing(Environment environment) {
+        boolean republishing = StringUtils.hasText(environment.getProperty(REPUBLISH_PROPERTY));
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (republishing && bean instanceof AbstractKafkaListenerContainerFactory<?, ?, ?> factory) {
+                    factory.setAutoStartup(false);
+                }
+                return bean;
+            }
+        };
     }
 
     /**

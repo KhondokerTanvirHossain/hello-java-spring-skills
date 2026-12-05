@@ -530,6 +530,9 @@ src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+src/main/java/{{rootPath}}/core/messaging/Republisher.java
+src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
+src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -538,13 +541,17 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrati
 src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+src/main/java/{{rootPath}}/core/messaging/Republisher.java
+src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
+src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -553,7 +560,8 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrati
 src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
