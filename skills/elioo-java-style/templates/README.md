@@ -129,7 +129,7 @@ with the outbox changeset in the master changelog) and, to publish, an entity th
 
 | Folder | Template | What it is |
 |---|---|---|
-| `<stack>` | `main/application/port/out/{{Feature}}ChangePort.java`, `main/adapter/out/messaging/{{Feature}}ChangeAdapter.java` | Publish: the use case calls `changed(…)` after the persistence write; the adapter writes the event to the outbox in that transaction, on `{{service}}.{{feature}}.v1` |
+| `<stack>` | `main/application/port/out/{{Feature}}ChangePort.java`, `main/adapter/out/messaging/{{Feature}}ChangeAdapter.java` | Publish: the use case calls `changed(…)` after the persistence write; the adapter writes the event to the outbox in that transaction, on the port's `TOPIC` (`{{service}}.{{feature}}.v1`), which a republisher names too |
 | `common` | `main/adapter/out/messaging/{{Feature}}ChangedV1.java` | Publish: the topic's public view, the event's `data` (`// FILL:` only what consumers need) |
 | `common` | `test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java`, `test-resources/contracts/{{service}}.{{feature}}.v1.json` | Publish: the producer writes the checked-in example; a consumer reads it, and an added optional field breaks nothing |
 | `<stack>` | `integrationTest/{{Feature}}OutboxIntegrationTest.java` | Publish: a create writes one `CREATED` row; a use case that fails after the write leaves neither row |
@@ -158,4 +158,6 @@ edits in the sample):
 - the service test mocks the port and verifies that order; tests that `restore` pass a version.
 
 Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that publishes writes its
-own `Republisher`, paging its live rows `FOR SHARE` (GUIDE §16).
+own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC` and paging its live
+rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
+(GUIDE §16).

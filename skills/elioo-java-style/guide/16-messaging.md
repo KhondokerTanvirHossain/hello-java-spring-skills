@@ -59,9 +59,10 @@ or retyped field fails a build, and an added optional field does not.
 entities). The persistence port's write methods return the domain object as written, with its new
 version.
 
-**The change port.** The slice declares `{{Feature}}ChangePort.changed(…, ChangeType)` in
-`application/port/out`, implemented in `adapter/out/messaging/{{Feature}}ChangeAdapter`, which maps
-the domain object to the topic's public view and calls the kit's `OutboxWriter`. The use case calls
+**The change port.** The slice declares `{{Feature}}ChangePort.changed(…, ChangeType)` and the
+topic, `{{Feature}}ChangePort.TOPIC`, in `application/port/out`, implemented in
+`adapter/out/messaging/{{Feature}}ChangeAdapter`, which maps the domain object to the topic's public
+view and calls the kit's `OutboxWriter`. The use case calls
 the port **after** the persistence write, in the same `@Transactional` method, so the entity row's
 lock orders two writers of one key and the outbox's `seq` follows commit order per key. In a use
 case that is also idempotency-marked the order is claim, persistence write, change port,
@@ -124,39 +125,78 @@ and exits: for a new topic version, a lost topic, or a consumer that cannot repl
 java -jar app.jar --elioo.messaging.republish=patient.patient.v1
 ```
 
-The slice declares one `Republisher` bean per topic it owns. It pages its live rows
-(`deleted_at IS NULL`), each page in its own transaction, and **must read each page `FOR SHARE`**:
-without the lock, a row whose update is written but not yet committed is read at its old version
-while that update's event already holds a lower `seq`, the topic gets the newer version and then the
-older one, and compaction keeps the older. The sample shapes (the `FOR SHARE` read is the same):
+The slice declares one `Republisher` bean per topic it owns, in `application/service`: it names the
+topic by `{{Feature}}ChangePort.TOPIC` (the constant lives on the port, so the application layer
+never depends on the adapter) and writes through the change port, as the use cases do. It pages its
+live rows (`deleted_at IS NULL`) by id, each page in its own transaction, and:
+- **reads each page `FOR SHARE`** (the persistence port's `findLivePageAfter(after, size)`; its
+  repository runs `SELECT id … WHERE deleted_at IS NULL AND id > :after ORDER BY id LIMIT :size FOR
+  SHARE`, then reads those rows). Without the lock, a row whose update is written but not yet
+  committed is read at its old version while that update's event already holds a lower `seq`: the
+  topic gets the newer version and then the older one, and compaction keeps the older;
+- **reads each page to its end before writing its events** (reactive: `collectList()`). The read and
+  the writes share the transaction's one connection, which takes a statement only once the last
+  one's rows are all read: written while the read still streams, the events wait on the read, and a
+  page above the driver's read-ahead (256 rows) never ends.
+
+The kit's `RepublishRunner` takes the `Republisher` beans only when a run republishes, so a
+republisher that reaches its repository needs no `@Lazy`.
 
 ```java
-// Servlet
-@Component
+// Servlet: application/service/PatientRepublishService.java
+@Service
 @RequiredArgsConstructor
-public class PatientRepublisher implements Republisher {
-    private static final String PAGE = "SELECT id, version, given_name FROM health.patient"
-            + " WHERE deleted_at IS NULL AND id > :after ORDER BY id LIMIT :size FOR SHARE";
-    private final JdbcClient db;
-    private final TransactionTemplate transaction;
-    private final OutboxWriter outboxWriter;
+public class PatientRepublishService implements Republisher {
+    private static final int PAGE_SIZE = 500;
+    private final PatientPersistencePort patientPersistencePort;   // findLivePageAfter: FOR SHARE
+    private final PatientChangePort patientChangePort;
+    private final TransactionTemplate transactionTemplate;
 
-    @Override public String topic() { return PatientChangeAdapter.TOPIC; }
+    @Override public String topic() { return PatientChangePort.TOPIC; }
 
-    @Override public long republishAll() { /* loop: transaction.execute(page) until a short page */ }
+    @Override public long republishAll() {
+        long count = 0;
+        UUID after = new UUID(0, 0);
+        List<Patient> page;
+        do {
+            UUID from = after;
+            page = transactionTemplate.execute(status -> {         // one page, one transaction
+                List<Patient> live = patientPersistencePort.findLivePageAfter(from, PAGE_SIZE);
+                live.forEach(patient -> patientChangePort.changed(patient, ChangeType.UPDATED));
+                return live;
+            });
+            count += page.size();
+            after = page.isEmpty() ? after : page.getLast().getId();
+        } while (page.size() == PAGE_SIZE);
+        return count;
+    }
 }
 
-// Reactive
-@Component
+// Reactive: application/service/PatientRepublishService.java
+@Service
 @RequiredArgsConstructor
-public class PatientRepublisher implements Republisher {
-    private final DatabaseClient db;
-    private final TransactionalOperator transaction;
-    private final OutboxWriter outboxWriter;
+public class PatientRepublishService implements Republisher {
+    private static final int PAGE_SIZE = 500;
+    private final PatientPersistencePort patientPersistencePort;   // findLivePageAfter: FOR SHARE
+    private final PatientChangePort patientChangePort;
+    private final TransactionalOperator transactionalOperator;
 
-    @Override public String topic() { return PatientChangeAdapter.TOPIC; }
+    @Override public String topic() { return PatientChangePort.TOPIC; }
 
-    @Override public Mono<Long> republishAll() { /* writePage(after).expand(next page until short) */ }
+    @Override public Mono<Long> republishAll() {
+        return writePage(new UUID(0, 0))
+                .expand(page -> page.size() < PAGE_SIZE ? Mono.empty() : writePage(page.getLast().getId()))
+                .reduce(0L, (count, page) -> count + page.size());
+    }
+
+    private Mono<List<Patient>> writePage(UUID after) {
+        return patientPersistencePort.findLivePageAfter(after, PAGE_SIZE)
+                .collectList()                                    // read to its end before writing
+                .flatMap(page -> Flux.fromIterable(page)
+                        .concatMap(patient -> patientChangePort.changed(patient, ChangeType.UPDATED))
+                        .then(Mono.just(page)))
+                .as(transactionalOperator::transactional);        // one page, one transaction
+    }
 }
 ```
 

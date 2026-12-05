@@ -14,9 +14,9 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Writes a {{Feature}}'s change to the outbox, in the caller's transaction (GUIDE §16, accepted:
- * P50); the kit's relay sends it to {@value #TOPIC} later. The key is the id, the version the
- * record's version after the change, and the data its public view, {@link {{Feature}}ChangedV1}
- * ({@code null} on {@code DELETED}, which a tombstone follows).
+ * P50); the kit's relay sends it to {@link {{Feature}}ChangePort#TOPIC} later. The key is the id,
+ * the version the record's version after the change, and the data its public view,
+ * {@link {{Feature}}ChangedV1} ({@code null} on {@code DELETED}, which a tombstone follows).
  *
  * <p>A failed write is {@code AppException(DATABASE_ERROR)} with the cause attached, logged here,
  * once, by id: the use case's transaction rolls back with it.
@@ -25,9 +25,6 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 @Slf4j
 public class {{Feature}}ChangeAdapter implements {{Feature}}ChangePort {
-
-    /** The topic this service owns for {{Feature}} (spec §5.1): {@code <service>.<entity>.v<n>}. */
-    public static final String TOPIC = "{{service}}.{{feature}}.v1";
 
     private final OutboxWriter outboxWriter;
 
