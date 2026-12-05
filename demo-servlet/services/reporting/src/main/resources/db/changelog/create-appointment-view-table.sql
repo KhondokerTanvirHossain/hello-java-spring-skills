@@ -10,7 +10,7 @@ CREATE TABLE reporting.appointment_view (
     doctor_id       uuid,
     patient_id      uuid,
     starts_at       timestamptz,
-    status          varchar(16),
+    status          text,
     source_version  bigint      NOT NULL,
     deleted         boolean     NOT NULL DEFAULT false,
     CONSTRAINT appointment_view_pkey PRIMARY KEY (id),

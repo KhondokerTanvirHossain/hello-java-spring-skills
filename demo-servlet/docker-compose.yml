@@ -127,8 +127,9 @@ services:
       args:
         SERVICE: appointment
     image: ${IMAGE:-appointment:local}
-    # The relay's shutdown phase takes up to 50 s (messaging.properties): a stop must not kill it sooner.
-    stop_grace_period: 60s
+    # Two shutdown phases of up to 50 s each, one after the other (messaging.properties): the relay's, then
+    # the web server's graceful shutdown. A stop must not kill it sooner.
+    stop_grace_period: 110s
     depends_on:
       postgres:
         condition: service_healthy
@@ -166,8 +167,8 @@ services:
       args:
         SERVICE: reporting
     image: ${REPORTING_IMAGE:-reporting:local}
-    # As appointment: the same 50 s shutdown phase limit (messaging.properties).
-    stop_grace_period: 60s
+    # Two shutdown phases of up to 50 s each (messaging.properties): the listeners', then the web server's.
+    stop_grace_period: 110s
     depends_on:
       reporting-postgres:
         condition: service_healthy
