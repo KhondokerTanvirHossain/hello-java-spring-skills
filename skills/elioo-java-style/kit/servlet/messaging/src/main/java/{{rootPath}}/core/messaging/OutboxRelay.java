@@ -44,7 +44,8 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Housekeeping runs on the same thread every {@code housekeeping-interval}, the first time at
  * start: it deletes the rows published longer than {@code retention} ago,
- * {@value #HOUSEKEEPING_CHUNK} at a time, and refreshes the backlog gauges. Not started in a run
+ * {@value #HOUSEKEEPING_CHUNK} at a time, and refreshes the backlog gauges when this instance led
+ * its last round. Not started in a run
  * that republishes a topic.
  *
  * <p>{@link #stop} lets the round in flight finish, so every send it issued has settled and what it
@@ -87,6 +88,8 @@ public final class OutboxRelay implements SmartLifecycle {
     private final boolean republishing;
     private final Clock clock;
     private ScheduledExecutorService executor;
+    /** Whether this instance led its last round: only then does housekeeping report the backlog. */
+    private volatile boolean ledLastRound;
     /** When a leader round last counted the backlog, by {@link System#nanoTime()}. */
     private volatile long backlogCounted;
     /** Whether the last round failed: a failing round logs WARN once, then DEBUG until one works. */
@@ -115,9 +118,11 @@ public final class OutboxRelay implements SmartLifecycle {
         try {
             leads = lock.holdOrTry();
         } catch (RuntimeException e) {
+            ledLastRound = false;
             metrics.leader(false);
             throw e;
         }
+        ledLastRound = leads;
         metrics.leader(leads);
         if (!leads) {
             return NOT_LEADER;
@@ -211,7 +216,7 @@ public final class OutboxRelay implements SmartLifecycle {
 
     /**
      * Deletes the rows published before {@code retention}, a chunk at a time, then refreshes the
-     * backlog gauges.
+     * backlog gauges when this instance led its last round (only the leader reports the backlog).
      *
      * @return how many rows were deleted
      */
@@ -223,7 +228,9 @@ public final class OutboxRelay implements SmartLifecycle {
             deleted = store.deletePublishedBefore(cutoff, HOUSEKEEPING_CHUNK);
             total += deleted;
         } while (deleted >= HOUSEKEEPING_CHUNK);
-        metrics.backlog(store.backlog());
+        if (ledLastRound) {
+            metrics.backlog(store.backlog());
+        }
         return total;
     }
 
@@ -306,6 +313,7 @@ public final class OutboxRelay implements SmartLifecycle {
         if (finished) {
             lock.release();
         }
+        ledLastRound = false;
         metrics.leader(false);
     }
 

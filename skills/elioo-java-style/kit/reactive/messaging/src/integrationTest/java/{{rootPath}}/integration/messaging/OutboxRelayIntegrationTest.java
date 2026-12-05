@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -590,8 +591,57 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(left).containsExactly(recent, waiting);
     }
 
+    /** Every send refused at once, as Kafka refuses one it has no metadata for. */
+    private KafkaOperations<String, String> refusing() {
+        return intercepting(kafkaTemplate,
+                record -> CompletableFuture.failedFuture(new KafkaException("refused by the test")));
+    }
+
+    /** A clock the test moves on. */
+    private static final class MovingClock extends Clock {
+
+        private volatile Instant now;
+
+        MovingClock(Instant start) {
+            this.now = start;
+        }
+
+        void advance(Duration by) {
+            now = now.plus(by);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    /** Ends relay {@code name}'s lock session from a test session, as a DBA or a failover would. */
+    private void terminateLockSessionOf(String name) {
+        List<Boolean> ended = databaseClient.sql("SELECT pg_terminate_backend(pid, 5000) AS done FROM pg_stat_activity"
+                        + " WHERE application_name = :name")
+                .bind("name", "{{service}}-outbox-relay-lock-" + name)
+                .map(row -> row.get("done", Boolean.class))
+                .all().collectList().block();
+        assertThat(ended).containsExactly(true);
+    }
+
+    private static double gauge(SimpleMeterRegistry meters, String name) {
+        return meters.get(name).gauge().value();
+    }
+
     @Test
-    @DisplayName("housekeeping refreshes the backlog gauges: rows waiting, and the oldest one's age in seconds")
+    @DisplayName("the backlog gauges report the rows waiting and the oldest one's age; the leader's rounds and housekeeping refresh them")
     void backlogGaugesReportRowsAndAge() {
         String topic = "{{service}}.relay-backlog.v1";
         Map<String, String> headers = Map.of(CloudEventHeaders.TYPE, "{{service}}.relay-backlog.CREATED");
@@ -599,14 +649,56 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         insert(topic, headers, NOW.minusSeconds(90), null);
         insert(topic, headers, NOW.minusSeconds(30), null);
         SimpleMeterRegistry meters = new SimpleMeterRegistry();
-        OutboxRelay relay = relay(LOCK_ID, "a", 500, kafkaTemplate, meters, Clock.fixed(NOW, ZoneOffset.UTC));
-        assertThat(meters.get("elioo.outbox.backlog").gauge().value()).isZero();
+        OutboxRelay relay = relay(LOCK_ID, "a", 500, refusing(), meters, Clock.fixed(NOW, ZoneOffset.UTC));
+        assertThat(gauge(meters, "elioo.outbox.backlog")).isZero();
 
+        assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 2, 0, true));
+
+        assertThat(gauge(meters, "elioo.outbox.backlog")).isEqualTo(2.0);
+        assertThat(gauge(meters, "elioo.outbox.oldest.age")).isEqualTo(90.0);
+
+        insert(topic, headers, NOW.minusSeconds(120), null);
         relay.housekeeping().block();
 
-        assertThat(meters.get("elioo.outbox.backlog").gauge().value()).isEqualTo(2.0);
-        assertThat(meters.get("elioo.outbox.oldest.age").gauge().value()).isEqualTo(90.0);
-        assertThat(rows()).isEqualTo(3);
+        assertThat(gauge(meters, "elioo.outbox.backlog")).isEqualTo(3.0);
+        assertThat(gauge(meters, "elioo.outbox.oldest.age")).isEqualTo(120.0);
+        assertThat(rows()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("only the leader reports the backlog: a follower, and a relay that lost the lock, report no rows and an age that does not grow")
+    void onlyTheLeaderReportsTheBacklog() {
+        String topic = "{{service}}.relay-backlog-leader.v1";
+        Map<String, String> headers = Map.of(CloudEventHeaders.TYPE, "{{service}}.relay-backlog-leader.CREATED");
+        insert(topic, headers, NOW.minusSeconds(60), null);
+        insert(topic, headers, NOW.minusSeconds(30), null);
+        MovingClock clock = new MovingClock(NOW);
+        SimpleMeterRegistry metersA = new SimpleMeterRegistry();
+        SimpleMeterRegistry metersB = new SimpleMeterRegistry();
+        OutboxRelay a = relay(LOCK_ID, "a", 500, refusing(), metersA, clock);
+        OutboxRelay b = relay(LOCK_ID, "b", 500, refusing(), metersB, clock);
+
+        assertThat(a.round().block().leader()).isTrue();
+        assertThat(b.round().block().leader()).isFalse();
+        b.housekeeping().block();   // the follower's own count is not reported
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(gauge(metersA, "elioo.outbox.backlog")).isEqualTo(2.0);
+        assertThat(gauge(metersA, "elioo.outbox.oldest.age")).isEqualTo(3660.0);
+        assertThat(gauge(metersB, "elioo.outbox.backlog")).isZero();
+        assertThat(gauge(metersB, "elioo.outbox.oldest.age")).isZero();
+
+        // A loses the lock: its session ends, and B takes the lock on its next round.
+        terminateLockSessionOf("a");
+        assertThat(b.round().block().leader()).isTrue();
+        assertThat(a.round().block().leader()).isFalse();
+        a.housekeeping().block();
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(gauge(metersA, "elioo.outbox.backlog")).isZero();
+        assertThat(gauge(metersA, "elioo.outbox.oldest.age")).isZero();
+        assertThat(gauge(metersB, "elioo.outbox.backlog")).isEqualTo(2.0);
+        assertThat(gauge(metersB, "elioo.outbox.oldest.age")).isEqualTo(7260.0);
     }
 
     @Test

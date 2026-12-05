@@ -46,7 +46,8 @@ import reactor.core.scheduler.Schedulers;
  *
  * <p>Housekeeping runs in the same loop, after a round, every {@code housekeeping-interval} (the
  * first time at start): it deletes the rows published longer than {@code retention} ago,
- * {@value #HOUSEKEEPING_CHUNK} at a time, and refreshes the backlog gauges. Not started in a run
+ * {@value #HOUSEKEEPING_CHUNK} at a time, and refreshes the backlog gauges when this instance led
+ * its last round. Not started in a run
  * that republishes a topic.
  *
  * <p>{@link #stop} lets the round in flight finish, so every send it issued has settled and what it
@@ -97,6 +98,8 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
     private volatile boolean stopping;
     /** When housekeeping is next due, by {@link System#nanoTime()}; read and written by the loop only. */
     private volatile long housekeepingDue;
+    /** Whether this instance led its last round: only then does housekeeping report the backlog. */
+    private volatile boolean ledLastRound;
     /** When a leader round last counted the backlog, by {@link System#nanoTime()}. */
     private volatile long backlogCounted;
     /** Whether the last round failed: a failing round logs WARN once, then DEBUG until one works. */
@@ -122,8 +125,12 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
      */
     public Mono<RoundResult> round() {
         return lock.holdOrTry()
-                .doOnError(e -> metrics.leader(false))
+                .doOnError(e -> {
+                    ledLastRound = false;
+                    metrics.leader(false);
+                })
                 .flatMap(leads -> {
+                    ledLastRound = leads;
                     metrics.leader(leads);
                     return leads ? lead().flatMap(result -> countBacklogWhenDue().thenReturn(result))
                             : Mono.just(NOT_LEADER);
@@ -216,7 +223,7 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
 
     /**
      * Deletes the rows published before {@code retention}, a chunk at a time, then refreshes the
-     * backlog gauges.
+     * backlog gauges when this instance led its last round (only the leader reports the backlog).
      *
      * @return how many rows were deleted
      */
@@ -227,7 +234,9 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
                     .expand(deleted -> deleted >= HOUSEKEEPING_CHUNK
                             ? store.deletePublishedBefore(cutoff, HOUSEKEEPING_CHUNK) : Mono.empty())
                     .reduce(0L, Long::sum)
-                    .flatMap(deleted -> store.backlog().doOnNext(metrics::backlog).thenReturn(deleted));
+                    .flatMap(deleted -> ledLastRound
+                            ? store.backlog().doOnNext(metrics::backlog).thenReturn(deleted)
+                            : Mono.just(deleted));
         });
     }
 
@@ -334,6 +343,7 @@ public final class OutboxRelay implements SmartLifecycle, DisposableBean {
                     return Mono.empty();
                 })
                 .doFinally(signal -> {
+                    ledLastRound = false;
                     metrics.leader(false);
                     callback.run();
                 })

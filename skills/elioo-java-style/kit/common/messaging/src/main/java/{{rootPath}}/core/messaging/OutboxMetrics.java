@@ -14,16 +14,17 @@ import io.micrometer.core.instrument.MeterRegistry;
 /**
  * The relay's meters (spec §5.5):
  * <ul>
- *   <li>{@code elioo.outbox.backlog}: the unpublished rows, as the last count found them (a leader
- *       round counts at most every 10 s, housekeeping every hour);</li>
+ *   <li>{@code elioo.outbox.backlog}: the unpublished rows, as the leader's last count found them
+ *       (a leader round counts at most every 10 s, housekeeping every hour);</li>
  *   <li>{@code elioo.outbox.oldest.age}: how long the oldest of them has waited, in seconds, worked
  *       out from the clock each time the gauge is read, so it keeps growing between counts while
  *       nothing is sent;</li>
  *   <li>{@code elioo.outbox.send.failures}: the rounds a send failed in;</li>
  *   <li>{@code elioo.outbox.relay.leader}: 1 while this instance leads, else 0.</li>
  * </ul>
- * Every instance reports the backlog of the one shared table: a dashboard takes the maximum, not
- * the sum.
+ * Only the leader reports the backlog: an instance that does not lead (a follower, one that lost
+ * the lock, one stopping) reports no rows and no age, never a count it made earlier, whose age would
+ * keep growing. So a dashboard takes the maximum across instances, and that is the leader's.
  */
 public final class OutboxMetrics {
 
@@ -56,9 +57,15 @@ public final class OutboxMetrics {
                 .register(registry);
     }
 
-    /** Whether this instance leads the relay, as the round's lock answered. */
+    /**
+     * Whether this instance leads the relay, as the round's lock answered. Not leading clears the
+     * backlog: only the leader reports it.
+     */
     public void leader(boolean held) {
         leader.set(held ? 1 : 0);
+        if (!held) {
+            waiting.set(Waiting.NONE);
+        }
     }
 
     /** One round ended by a failed send. */

@@ -79,6 +79,24 @@ class OutboxMetricsTest {
     }
 
     @Test
+    @DisplayName("not leading clears the backlog: no rows and an age that does not grow, until a leader counts again")
+    void notLeadingClearsTheBacklog() {
+        metrics.leader(true);
+        metrics.backlog(new Backlog(2, Duration.ofSeconds(90)));
+
+        metrics.leader(false);
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(gauge("elioo.outbox.backlog")).isZero();
+        assertThat(gauge("elioo.outbox.oldest.age")).isZero();
+
+        metrics.leader(true);
+        metrics.backlog(new Backlog(1, Duration.ofSeconds(5)));
+        assertThat(gauge("elioo.outbox.backlog")).isEqualTo(1.0);
+        assertThat(gauge("elioo.outbox.oldest.age")).isEqualTo(5.0);
+    }
+
+    @Test
     @DisplayName("leader is 1 or 0 as the round's lock answered; each failed round counts once")
     void leaderAndFailures() {
         metrics.leader(true);
