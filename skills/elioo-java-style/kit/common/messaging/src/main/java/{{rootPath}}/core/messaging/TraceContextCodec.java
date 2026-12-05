@@ -1,11 +1,18 @@
 package {{root}}.core.messaging;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import io.micrometer.tracing.BaggageInScope;
+import io.micrometer.tracing.CurrentTraceContext;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
@@ -21,6 +28,14 @@ import io.micrometer.tracing.propagation.Propagator;
 public final class TraceContextCodec {
 
     private static final List<String> STORED = List.of(CloudEventHeaders.TRACEPARENT, CloudEventHeaders.BAGGAGE);
+    /** W3C {@code traceparent}: version, trace id, parent span id, flags; lower-case hex. */
+    private static final Pattern TRACEPARENT = Pattern.compile(
+            "^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$");
+    private static final String INVALID_VERSION = "ff";
+    private static final String NO_TRACE = "0".repeat(32);
+    private static final String NO_SPAN = "0".repeat(16);
+    private static final int SAMPLED = 0x01;
+    private static final Scope NOTHING_OPENED = () -> { };
 
     private final Tracer tracer;
     private final Propagator propagator;
@@ -53,12 +68,92 @@ public final class TraceContextCodec {
     }
 
     /**
-     * Opens the stored context as the current one, for the relay's producer span; closing it
-     * restores what was current before.
+     * Opens the stored context as the current one, for the relay's producer span: the span the
+     * {@code traceparent} names becomes the parent, and each stored {@code baggage} entry is in
+     * scope, so the producer observation sends both on. A row with no stored context, or one that
+     * is not valid W3C, opens nothing: the send starts a new trace. Closing the scope restores what
+     * was current before.
      *
      * @param stored the row's headers
      */
-    public AutoCloseable openStored(Map<String, String> stored) {
-        throw new UnsupportedOperationException("TraceContextCodec.openStored comes with the relay");
+    public Scope openStored(Map<String, String> stored) {
+        TraceContext parent = parentOf(stored == null ? null : stored.get(CloudEventHeaders.TRACEPARENT));
+        if (parent == null) {
+            return NOTHING_OPENED;
+        }
+        CurrentTraceContext.Scope context = tracer.currentTraceContext().newScope(parent);
+        List<BaggageInScope> baggage = new ArrayList<>();
+        try {
+            baggageOf(stored.get(CloudEventHeaders.BAGGAGE))
+                    .forEach((name, value) -> baggage.add(tracer.createBaggageInScope(parent, name, value)));
+        } catch (RuntimeException e) {
+            close(baggage, context);
+            throw e;
+        }
+        return () -> close(baggage, context);
+    }
+
+    /** Closes the baggage scopes in reverse order of opening, then the context's. */
+    private static void close(List<BaggageInScope> baggage, CurrentTraceContext.Scope context) {
+        for (int i = baggage.size() - 1; i >= 0; i--) {
+            baggage.get(i).close();
+        }
+        context.close();
+    }
+
+    /** The context a valid W3C {@code traceparent} names, or null. */
+    private TraceContext parentOf(String traceparent) {
+        if (traceparent == null) {
+            return null;
+        }
+        Matcher parts = TRACEPARENT.matcher(traceparent.strip());
+        if (!parts.matches() || INVALID_VERSION.equals(parts.group(1))
+                || NO_TRACE.equals(parts.group(2)) || NO_SPAN.equals(parts.group(3))) {
+            return null;
+        }
+        boolean sampled = (Integer.parseInt(parts.group(4), 16) & SAMPLED) != 0;
+        return tracer.traceContextBuilder()
+                .traceId(parts.group(2))
+                .spanId(parts.group(3))
+                .sampled(sampled)
+                .build();
+    }
+
+    /**
+     * The entries of a W3C {@code baggage} header ({@code name=value;properties,...}), values
+     * percent-decoded; entries without a name or an {@code =} are skipped.
+     */
+    static Map<String, String> baggageOf(String header) {
+        Map<String, String> entries = new LinkedHashMap<>();
+        if (header == null || header.isBlank()) {
+            return entries;
+        }
+        for (String member : header.split(",")) {
+            String pair = member.split(";", 2)[0];
+            int equals = pair.indexOf('=');
+            if (equals <= 0) {
+                continue;
+            }
+            String name = pair.substring(0, equals).strip();
+            String value = pair.substring(equals + 1).strip();
+            if (name.isEmpty()) {
+                continue;
+            }
+            try {
+                // '+' is a literal in baggage, not a space as URLDecoder would read it.
+                entries.put(name, URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                // A malformed escape: the entry is not W3C baggage, and the others still are.
+            }
+        }
+        return entries;
+    }
+
+    /** A scope {@link #openStored} opened; closing it never throws. */
+    @FunctionalInterface
+    public interface Scope extends AutoCloseable {
+
+        @Override
+        void close();
     }
 }

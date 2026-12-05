@@ -509,6 +509,8 @@ src/main/java/{{rootPath}}/core/messaging/MessagingProperties.java
 src/main/java/{{rootPath}}/core/messaging/TransientFailures.java
 src/main/java/{{rootPath}}/core/messaging/ViewSql.java
 src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
+src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
+src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
 src/test/java/{{rootPath}}/core/messaging/TopicNameTest.java
 src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java
@@ -517,24 +519,30 @@ src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
 src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java'
 
-# The stack's messaging pieces: the writer and its configuration, the Kafka test base.
+# The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

@@ -3,23 +3,36 @@ package {{root}}.core.messaging;
 import java.time.Clock;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.ProducerListener;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.spi.ConnectionFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The messaging layer (GUIDE §16, accepted: P50): {@code elioo.messaging.*}, the outbox events and
- * their writer. The writer exists whether or not {@code elioo.messaging.enabled} is on: the outbox
- * fills in the writer's transaction either way, and only the Kafka I/O waits for the switch.
+ * their writer, and the relay. The writer exists whether or not {@code elioo.messaging.enabled} is
+ * on: the outbox fills in the writer's transaction either way, and only the Kafka I/O waits for the
+ * switch. Everything that reads or cleans {@code outbox_event} on its own ({@link Relay}) needs
+ * both {@code elioo.messaging.enabled} and {@code elioo.messaging.relay.enabled}: a consume-only
+ * service has no outbox table and switches the relay off.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MessagingProperties.class)
 public class MessagingConfig {
+
+    /** The lock session's {@code application_name} is {@code <service>-outbox-relay-lock}. */
+    static final String LOCK_SESSION_SUFFIX = "-outbox-relay-lock";
 
     @Bean
     public TraceContextCodec traceContextCodec(Tracer tracer, Propagator propagator) {
@@ -37,5 +50,55 @@ public class MessagingConfig {
     public OutboxWriter outboxWriter(DatabaseClient databaseClient, OutboxEventFactory outboxEventFactory,
             JsonMapper jsonMapper, MessagingProperties messagingProperties) {
         return new OutboxWriter(databaseClient, outboxEventFactory, jsonMapper, messagingProperties);
+    }
+
+    /**
+     * No Kafka send logs its record: Boot's default listener logs a failed send's key and value at
+     * ERROR, and a value is the entity's data. The relay logs each failed send itself, once, naming
+     * its topic, key, event id and seq (spec §5.5).
+     */
+    @Bean
+    public ProducerListener<Object, Object> outboxProducerListener() {
+        return new ProducerListener<>() { };
+    }
+
+    /**
+     * The relay and what only it uses. The lock's connection comes from the pool's own factory
+     * ({@code ConnectionPool#unwrap()}), outside the pool, its session named
+     * {@code <service>-outbox-relay-lock}.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = {"elioo.messaging.enabled", "elioo.messaging.relay.enabled"}, havingValue = "true")
+    static class Relay {
+
+        @Bean
+        public OutboxStore outboxStore(DatabaseClient databaseClient, TransactionalOperator transactionalOperator,
+                MessagingProperties messagingProperties, Clock clock) {
+            return new OutboxStore(databaseClient, transactionalOperator, messagingProperties.outboxTable(), clock);
+        }
+
+        @Bean
+        public RelayLock outboxRelayLock(ConnectionFactory connectionFactory, MessagingProperties messagingProperties,
+                @Value("${spring.application.name}") String serviceName) {
+            ConnectionFactory unpooled = connectionFactory instanceof ConnectionPool pool ? pool.unwrap() : connectionFactory;
+            return new RelayLock(unpooled, messagingProperties.lockId(serviceName), serviceName + LOCK_SESSION_SUFFIX);
+        }
+
+        @Bean
+        public OutboxSender outboxSender(KafkaTemplate<String, String> kafkaTemplate,
+                TraceContextCodec traceContextCodec) {
+            return new OutboxSender(kafkaTemplate, traceContextCodec);
+        }
+
+        @Bean
+        public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry) {
+            return new OutboxMetrics(meterRegistry);
+        }
+
+        @Bean
+        public OutboxRelay outboxRelay(OutboxStore outboxStore, RelayLock outboxRelayLock, OutboxSender outboxSender,
+                OutboxMetrics outboxMetrics, MessagingProperties messagingProperties, Clock clock) {
+            return new OutboxRelay(outboxStore, outboxRelayLock, outboxSender, outboxMetrics, messagingProperties, clock);
+        }
     }
 }
