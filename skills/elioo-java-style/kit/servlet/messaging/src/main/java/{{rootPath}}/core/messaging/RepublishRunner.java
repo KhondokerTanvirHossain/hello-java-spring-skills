@@ -20,8 +20,8 @@ import lombok.extern.slf4j.Slf4j;
  * {@code --elioo.messaging.republish=<topic>}, the service runs that topic's {@link Republisher},
  * which writes every live entity to the outbox as {@code UPDATED} at its current version; it logs
  * {@code Republished: topic=…, count=…}, closes the context and exits with 0. The relay and the
- * listeners do not start in such a run ({@link MessagingConfig}): a running instance of the
- * service sends what it wrote.
+ * listeners do not start in such a run ({@link ListenersOffWhenRepublishing}): a running instance
+ * of the service sends what it wrote.
  *
  * <p>A topic no republisher owns is refused: ERROR naming it and the known topics, exit 2. A
  * republish that fails logs ERROR by the error's class and exits with 1; the pages written before

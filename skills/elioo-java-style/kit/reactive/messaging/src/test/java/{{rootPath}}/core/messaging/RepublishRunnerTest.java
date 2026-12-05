@@ -2,11 +2,13 @@ package {{root}}.core.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +17,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.support.GenericApplicationContext;
 
 import ch.qos.logback.classic.Level;
@@ -30,6 +34,10 @@ import reactor.core.scheduler.Schedulers;
  * logs the count, closes the context and exits with 0; an unknown topic exits with 2 and names the
  * known ones. The exit is recorded here, never {@code System.exit}. The servlet stack's test of the
  * same name asks the same questions and expects the same answers.
+ *
+ * <p>On this stack the republish ends after start-up has: the runner is registered in the context,
+ * as the service registers it, and gets the context's own events; the test publishes the ready
+ * event, as {@link SpringApplication} does once the runners have returned.
  */
 @DisplayName("RepublishRunner on the reactive stack")
 class RepublishRunnerTest {
@@ -37,16 +45,19 @@ class RepublishRunnerTest {
     private static final String PATIENTS = "kit.patient.v1";
     private static final String APPOINTMENTS = "kit.appointment.v1";
     private static final long EXIT_WAIT_SECONDS = 10;
+    /** How long a test watches for an exit that must not come. */
+    private static final long NO_EXIT_MILLIS = 300;
+    private static final String THREAD_NAME = "elioo-republish";
 
     private final Logger runnerLog = (Logger) LoggerFactory.getLogger(RepublishRunner.class);
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
     private final CompletableFuture<Integer> exited = new CompletableFuture<>();
     private final AtomicInteger exits = new AtomicInteger();
     private final GenericApplicationContext context = new GenericApplicationContext();
+    private final AtomicInteger runners = new AtomicInteger();
 
     @BeforeEach
     void setUp() {
-        context.refresh();
         logged.start();
         runnerLog.addAppender(logged);
     }
@@ -63,11 +74,27 @@ class RepublishRunnerTest {
                         Duration.ofHours(1)), topic);
     }
 
+    /** A runner, registered in the context as the service registers it; the test refreshes the context. */
     private RepublishRunner runner(String topic, Republisher... republishers) {
-        return new RepublishRunner(republishing(topic), List.of(republishers), context, code -> {
+        RepublishRunner runner = new RepublishRunner(republishing(topic), List.of(republishers), context, code -> {
             exits.incrementAndGet();
             exited.complete(code);
         });
+        context.getBeanFactory().registerSingleton("republishRunner" + runners.incrementAndGet(), runner);
+        return runner;
+    }
+
+    /** Start-up has finished: what {@link SpringApplication} publishes after the runners. */
+    private void ready() {
+        if (context.isActive()) {
+            context.publishEvent(new ApplicationReadyEvent(new SpringApplication(), new String[0], context,
+                    Duration.ZERO));
+        }
+    }
+
+    private static List<Thread> republishThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> THREAD_NAME.equals(thread.getName()) && thread.isAlive()).toList();
     }
 
     /** The exit code, once the runner has exited. */
@@ -81,24 +108,30 @@ class RepublishRunnerTest {
     }
 
     /**
-     * A topic's republisher that counts its subscriptions and emits {@code count} later, on another
-     * thread, as a database's answer arrives; or fails.
+     * A topic's republisher that counts its subscriptions and emits {@code count}, or fails: later,
+     * on another thread, as a database's answer arrives, or at once.
      */
     private static final class CountingRepublisher implements Republisher {
 
         private final String topic;
         private final long count;
         private final RuntimeException failure;
+        private final Duration delay;
         private final AtomicInteger runs = new AtomicInteger();
 
         CountingRepublisher(String topic, long count) {
-            this(topic, count, null);
+            this(topic, count, null, Duration.ofMillis(20));
         }
 
         CountingRepublisher(String topic, long count, RuntimeException failure) {
+            this(topic, count, failure, Duration.ofMillis(20));
+        }
+
+        CountingRepublisher(String topic, long count, RuntimeException failure, Duration delay) {
             this.topic = topic;
             this.count = count;
             this.failure = failure;
+            this.delay = delay;
         }
 
         @Override
@@ -108,10 +141,11 @@ class RepublishRunnerTest {
 
         @Override
         public Mono<Long> republishAll() {
-            return Mono.defer(() -> {
+            Mono<Long> answer = Mono.defer(() -> {
                 runs.incrementAndGet();
                 return failure == null ? Mono.just(count) : Mono.<Long>error(failure);
-            }).delayElement(Duration.ofMillis(20), Schedulers.parallel());
+            });
+            return delay.isZero() ? answer : answer.delayElement(delay, Schedulers.parallel());
         }
 
         int runs() {
@@ -123,9 +157,13 @@ class RepublishRunnerTest {
     @DisplayName("without elioo.messaging.republish nothing runs, nothing exits and the context stays open")
     void noRepublishDoesNothing() throws Exception {
         CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
+        RepublishRunner none = runner(null, patients);
+        RepublishRunner blank = runner("  ", patients);
+        context.refresh();
 
-        runner(null, patients).run(new DefaultApplicationArguments());
-        runner("  ", patients).run(new DefaultApplicationArguments());
+        none.run(new DefaultApplicationArguments());
+        blank.run(new DefaultApplicationArguments());
+        ready();
 
         assertThat(patients.runs()).isZero();
         assertThat(exits).hasValue(0);
@@ -138,8 +176,11 @@ class RepublishRunnerTest {
     void runsTheMatchingRepublisherThenExitsWith0() throws Exception {
         CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
         CountingRepublisher appointments = new CountingRepublisher(APPOINTMENTS, 7);
+        RepublishRunner runner = runner(PATIENTS, appointments, patients);
+        context.refresh();
 
-        runner(PATIENTS, appointments, patients).run(new DefaultApplicationArguments());
+        runner.run(new DefaultApplicationArguments());
+        ready();
 
         assertThat(exitCode()).isZero();
         assertThat(exits).hasValue(1);
@@ -155,7 +196,10 @@ class RepublishRunnerTest {
         CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
         CountingRepublisher appointments = new CountingRepublisher(APPOINTMENTS, 7);
 
-        runner("kit.missing.v1", patients, appointments).run(new DefaultApplicationArguments());
+        RepublishRunner runner = runner("kit.missing.v1", patients, appointments);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
 
         assertThat(exitCode()).isEqualTo(2);
         assertThat(patients.runs()).isZero();
@@ -171,12 +215,53 @@ class RepublishRunnerTest {
         CountingRepublisher patients = new CountingRepublisher(PATIENTS, 0,
                 new IllegalStateException("row 42 of jane@example.org"));
 
-        runner(PATIENTS, patients).run(new DefaultApplicationArguments());
+        RepublishRunner runner = runner(PATIENTS, patients);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
+        ready();
 
         assertThat(exitCode()).isEqualTo(1);
         assertThat(lines(Level.ERROR)).singleElement().satisfies(line -> assertThat(line)
                 .contains(PATIENTS).contains("IllegalStateException").doesNotContain("jane@example.org"));
         assertThat(context.isActive()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a republish done at once still exits only after start-up has, from a thread that keeps the JVM alive")
+    void exitsOnlyAfterStartUpHasFinished() throws Exception {
+        CountingRepublisher empty = new CountingRepublisher(PATIENTS, 0, null, Duration.ZERO);
+        RepublishRunner runner = runner(PATIENTS, empty);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
+
+        assertThatThrownBy(() -> exited.get(NO_EXIT_MILLIS, TimeUnit.MILLISECONDS))
+                .isInstanceOf(TimeoutException.class);
+        assertThat(context.isActive()).isTrue();
+        assertThat(empty.runs()).isEqualTo(1);
+        assertThat(republishThreads()).singleElement().satisfies(thread -> assertThat(thread.isDaemon()).isFalse());
+
+        ready();
+
+        assertThat(exitCode()).isZero();
+        assertThat(exits).hasValue(1);
+        assertThat(lines(Level.INFO)).containsExactly("Republished: topic=" + PATIENTS + ", count=0");
+        assertThat(context.isActive()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a start-up that fails after the runner ends the wait: no exit of its own, no thread left")
+    void failedStartUpEndsTheWaitWithoutExiting() throws Exception {
+        CountingRepublisher empty = new CountingRepublisher(PATIENTS, 0, null, Duration.ZERO);
+        RepublishRunner runner = runner(PATIENTS, empty);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
+        context.close();
+
+        await().atMost(Duration.ofSeconds(EXIT_WAIT_SECONDS)).until(() -> republishThreads().isEmpty());
+        assertThat(exits).hasValue(0);
     }
 
     @Test

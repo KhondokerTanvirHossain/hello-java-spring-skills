@@ -1,26 +1,39 @@
 package {{root}}.integration.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.sql.Types;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.MessageListener;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -61,6 +74,10 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     /** Smaller than the live rows: the republisher must page. */
     private static final int PAGE_SIZE = 2;
     private static final Instant EARLIER = Instant.parse("2026-11-20T08:00:00Z");
+    private static final Duration WAIT = Duration.ofSeconds(20);
+    /** The listener that asks to start whatever the factory says, and the hand-built container's group. */
+    private static final String ALWAYS_ON = "kit-republish-always-on";
+    private static final String HAND_BUILT = "kit-republish-hand-built";
 
     @Autowired
     private OutboxWriter writer;
@@ -107,13 +124,14 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     /**
      * A slice's republisher in miniature: the live rows by id, {@code pageSize} at a time, each
      * page read and written to the outbox in its own transaction, so no transaction grows with the
-     * table.
+     * table. The page is read {@code FOR SHARE} ({@link Republisher}): a row an uncommitted update
+     * holds is read once that update commits, at its new version.
      */
     static final class PublishedProbeRepublisher implements Republisher {
 
         private static final UUID BEFORE_FIRST = new UUID(0, 0);
         private static final String PAGE = "SELECT id, label, version FROM " + TABLE
-                + " WHERE deleted_at IS NULL AND id > :after ORDER BY id LIMIT :limit";
+                + " WHERE deleted_at IS NULL AND id > :after ORDER BY id LIMIT :limit FOR SHARE";
 
         private final JdbcClient db;
         private final TransactionTemplate transaction;
@@ -195,6 +213,14 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
                 .list();
     }
 
+    /** The sessions of this database waiting for a row lock. */
+    private long lockWaiters() {
+        return jdbcClient.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                        + " AND wait_event_type = 'Lock'")
+                .query(Long.class)
+                .single();
+    }
+
     @Test
     @DisplayName("every live row is written once, as UPDATED at its current version; a soft-deleted row is not")
     void republishWritesEveryLiveEntityOnce() {
@@ -215,11 +241,80 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
                 new Written(third.toString(), "UPDATED", 9, "third"));
     }
 
+    @Test
+    @DisplayName("a row an uncommitted update holds is republished after that update's event, at its newer version")
+    void republishWaitsForAnUncommittedUpdate() throws Exception {
+        UUID id = insert("older", 1, null);
+        CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        // The update and its event, written but not committed until the test says so.
+        CompletableFuture<Void> update = CompletableFuture.runAsync(() -> transaction.executeWithoutResult(status -> {
+            jdbcClient.sql("UPDATE " + TABLE + " SET label = 'newer', version = 2 WHERE id = :id")
+                    .param("id", id)
+                    .update();
+            writer.write(TOPIC, id, ChangeType.UPDATED, 2, new PublishedProbeChangedV1("newer"));
+            updated.countDown();
+            try {
+                assertThat(commit.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }));
+        assertThat(updated.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(jdbcClient, transaction, writer,
+                PAGE_SIZE);
+
+        CompletableFuture<Long> republish = CompletableFuture.supplyAsync(republisher::republishAll);
+        // Either it waits for the update's lock, or (reading without a lock) it has already finished.
+        await().atMost(WAIT).until(() -> republish.isDone() || lockWaiters() > 0);
+        commit.countDown();
+        update.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        assertThat(republish.get(WAIT.toSeconds(), TimeUnit.SECONDS)).isEqualTo(1);
+
+        // In seq order, as the relay sends them: the key's last record is its newest version.
+        assertThat(written()).extracting(Written::version).containsExactly(2L, 2L);
+        assertThat(written()).extracting(Written::label).containsExactly("newer", "newer");
+    }
+
+    /**
+     * Listeners that would start whatever {@code spring.kafka.listener.auto-startup} says: one that
+     * sets {@code autoStartup = "true"} itself, and a container declared as a bean, built by hand
+     * without a factory. Each in a group of its own.
+     */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class StubbornListeners {
+
+        @Bean
+        AlwaysOnListener alwaysOnListener() {
+            return new AlwaysOnListener();
+        }
+
+        @Bean
+        @SuppressWarnings("unchecked")
+        ConcurrentMessageListenerContainer<String, String> handBuiltContainer(ConsumerFactory<?, ?> consumerFactory) {
+            ContainerProperties properties = new ContainerProperties(ProbeViewListener.TOPIC);
+            properties.setGroupId(HAND_BUILT);
+            properties.setMessageListener((MessageListener<String, String>) record -> { });
+            return new ConcurrentMessageListenerContainer<>((ConsumerFactory<String, String>) consumerFactory,
+                    properties);
+        }
+    }
+
+    /** A listener that asks to start on its own. */
+    static class AlwaysOnListener {
+
+        @KafkaListener(id = ALWAYS_ON, groupId = ALWAYS_ON, topics = ProbeViewListener.TOPIC, autoStartup = "true")
+        void onRecord(ConsumerRecord<String, String> record) {
+            // Never called: the container never starts.
+        }
+    }
+
     /** A run started with {@code --elioo.messaging.republish}, messaging and the relay switched on. */
     @Nested
     @DisplayName("in a run that republishes a topic")
     @TestPropertySource(properties = {"elioo.messaging.relay.enabled=true", "elioo.messaging.republish=" + TOPIC})
-    @Import(ProbeViewListener.Wiring.class)
+    @Import({ProbeViewListener.Wiring.class, StubbornListeners.class})
     @DirtiesContext
     class RepublishMode {
 
@@ -237,12 +332,15 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         private KafkaListenerEndpointRegistry listeners;
 
         @Test
-        @DisplayName("the relay and the listener containers exist but do not start")
+        @DisplayName("the relay and every listener container exist but do not start, also one that asks to")
         void relayAndListenersDoNotStartInRepublishMode() {
             assertThat(properties.enabled()).isTrue();
             assertThat(properties.republishing()).isTrue();
             assertThat(relay.isRunning()).isFalse();
-            assertThat(listeners.getListenerContainers()).isNotEmpty()
+            assertThat(listeners.getListenerContainer(ALWAYS_ON)).isNotNull();
+            assertThat(listeners.getAllListenerContainers())
+                    .anyMatch(container -> HAND_BUILT.equals(container.getGroupId()))
+                    .hasSizeGreaterThanOrEqualTo(3)
                     .noneMatch(MessageListenerContainer::isRunning)
                     .noneMatch(MessageListenerContainer::isAutoStartup);
         }

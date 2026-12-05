@@ -514,6 +514,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 src/main/java/{{rootPath}}/core/messaging/DeadLetters.java
 src/main/java/{{rootPath}}/core/messaging/MessagingErrorConfig.java
+src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
 src/test/java/{{rootPath}}/core/messaging/TopicNameTest.java
 src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java

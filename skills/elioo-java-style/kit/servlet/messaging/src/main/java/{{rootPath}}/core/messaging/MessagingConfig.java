@@ -8,7 +8,6 @@ import javax.sql.DataSource;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -17,11 +16,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
-import org.springframework.kafka.config.AbstractKafkaListenerContainerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.ProducerListener;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.StringUtils;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Tracer;
@@ -43,9 +40,6 @@ public class MessagingConfig {
 
     /** The lock session's {@code application_name} is {@code <service>-outbox-relay-lock}. */
     static final String LOCK_SESSION_SUFFIX = "-outbox-relay-lock";
-
-    /** The topic a run republishes ({@link MessagingProperties#republish()}). */
-    static final String REPUBLISH_PROPERTY = "elioo.messaging.republish";
 
     @Bean
     public TraceContextCodec traceContextCodec(Tracer tracer, Propagator propagator) {
@@ -87,24 +81,13 @@ public class MessagingConfig {
     }
 
     /**
-     * In a run that republishes a topic no listener container starts, whatever
-     * {@code spring.kafka.listener.auto-startup} says: the run writes the outbox and exits, it
-     * consumes nothing. Every listener container factory is switched off, so every listener that
-     * does not set its own {@code autoStartup} (none should) stays stopped. Static: a post-processor
-     * is made before the beans it processes, so it reads the property from the environment.
+     * In a run that republishes a topic no listener container starts: every factory, container
+     * bean and {@code @KafkaListener} container is switched off before anything starts it. Static:
+     * a post-processor is made before the beans it processes.
      */
     @Bean
-    public static BeanPostProcessor listenersOffWhenRepublishing(Environment environment) {
-        boolean republishing = StringUtils.hasText(environment.getProperty(REPUBLISH_PROPERTY));
-        return new BeanPostProcessor() {
-            @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) {
-                if (republishing && bean instanceof AbstractKafkaListenerContainerFactory<?, ?, ?> factory) {
-                    factory.setAutoStartup(false);
-                }
-                return bean;
-            }
-        };
+    public static ListenersOffWhenRepublishing listenersOffWhenRepublishing(Environment environment) {
+        return new ListenersOffWhenRepublishing(environment);
     }
 
     /**
