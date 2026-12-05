@@ -946,5 +946,16 @@ Versions: Boot 4.1.3's BOM manages `kafka.version` 4.2.2 (clients) and `spring-k
 `spring-kafka`. Docker image `apache/kafka:4.2.2`. Strimzi `1.3.1` (2026-11-04). kafbat
 `ghcr.io/kafbat/kafka-ui:v1.5.1` (2026-11-20). `mikefarah/yq` `v4.54.3` (2026-11-09).
 Testcontainers' `testcontainers-kafka` follows the catalog's `testcontainers` version.
+Plain-path default: P50 introduced `spring.r2dbc.pool.validation-depth=remote` in the reactive
+kit's `application.properties` (GUIDE §9 pool rule), in every reactive service, messaging or not:
+r2dbc-pool's local check only asks whether the socket is open, so a database that stops answering
+left a statement waiting with no bound; with remote it fails within `max-acquire-time`, at one round
+trip per connection handed out.
+Accepted limitation: a listener's outage pauses its partition once it surfaces as an error. A
+database that refuses or resets connections does at once. On the servlet stack, one that stops
+answering without either can hang the listener: Hikari skips its alive check for a connection used
+in the last 500 ms, and JDBC has no socket timeout. On both stacks, a statement already running when
+the database stops answering waits with no bound, until Kafka's `max.poll.interval.ms` ends the
+consumer's membership and the partition is assigned again (the upsert is idempotent).
 
 ## Next id: P51

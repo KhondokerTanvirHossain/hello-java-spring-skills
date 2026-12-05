@@ -2,6 +2,8 @@ package {{root}}.core.messaging;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -13,6 +15,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Header;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.listener.BackOffHandler;
 import org.springframework.kafka.listener.ContainerPausingBackOffHandler;
@@ -58,7 +61,20 @@ import lombok.extern.slf4j.Slf4j;
  * {@code elioo.messaging.retries} (tag {@code kind}, {@code transient} or {@code poison}, one per
  * retry), and {@code elioo.messaging.paused.partitions}, the partitions the error handler has paused
  * now. Log lines name topic, partition, offset, key and event id, never the value: one WARN when a
- * record starts waiting on an outage, one ERROR per dead letter.
+ * record starts waiting on an outage, one ERROR per dead letter. A line carries the failure's stack
+ * trace (D17), except for a constraint violation, whose driver text quotes the row: that line names
+ * the constraint instead (P17). A dead letter whose send fails is logged twice: this class's line
+ * with the record's ids, and Spring's, with the send's stack trace.
+ *
+ * <p>Accepted limitation (P50): an outage pauses the partition only once it surfaces as an error. A
+ * database that refuses or resets connections does at once. One that stops answering without
+ * either (a hung host, a partition) surfaces on the reactive stack within the pool's acquire time,
+ * since the pool checks every connection it hands out (GUIDE §9), but on the servlet stack Hikari
+ * skips that check for a connection used in the last 500 ms, and JDBC has no socket timeout, so the
+ * listener can wait on it. On both stacks a statement already running when the database stops
+ * answering waits with no bound, until Kafka's {@code max.poll.interval.ms} ends the consumer's
+ * membership and the partition is assigned again; the upsert is idempotent, so the record is applied
+ * once either way.
  */
 @Slf4j
 public final class DeadLetters {
@@ -120,6 +136,34 @@ public final class DeadLetters {
         return failure == null ? exception : failure;
     }
 
+    /**
+     * The failure as a log line names it: its error code or class, and for a constraint violation
+     * the constraint's name (P17).
+     */
+    private static String errorOf(Exception failure) {
+        return quotesTheRow(failure) ? ErrorCodes.of(failure) + " constraint=" + ErrorCodes.constraintName(failure)
+                : ErrorCodes.of(failure);
+    }
+
+    /**
+     * The exception to log with a line (D17), or null for a constraint violation, whose message quotes
+     * the row's values ({@code Failing row contains (...)}, {@code Key (column)=(value)}): SLF4J
+     * drops a null last argument that has no placeholder.
+     */
+    private static Exception stackTraceOf(Exception failure) {
+        return quotesTheRow(failure) ? null : failure;
+    }
+
+    private static boolean quotesTheRow(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof DataIntegrityViolationException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String eventIdOf(ConsumerRecord<?, ?> record) {
         Header header = record.headers().lastHeader(CloudEventHeaders.ID);
         return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
@@ -162,7 +206,9 @@ public final class DeadLetters {
 
         @Override
         public void onNextBackOff(MessageListenerContainer container, TopicPartition partition, long nextBackOff) {
-            containers.add(container);
+            if (container != null) {
+                containers.add(container);
+            }
             pausing.onNextBackOff(container, partition, nextBackOff);
         }
 
@@ -214,7 +260,7 @@ public final class DeadLetters {
                                 + " retried in place until it is applied: topic={} partition={} offset={} key={}"
                                 + " eventId={} error={}",
                         record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record),
-                        ErrorCodes.of(failure), failure);
+                        errorOf(failure), stackTraceOf(failure));
             }
         }
     }
@@ -254,20 +300,23 @@ public final class DeadLetters {
                 log.error("Dead-letter send failed; the record is tried again: topic={} partition={} offset={}"
                                 + " key={} eventId={} error={} deadLetterTopic={} sendError={}",
                         record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record),
-                        ErrorCodes.of(failure), deadLetterTopic, OutboxSender.failureOf(publishFailed));
+                        errorOf(failure), deadLetterTopic, OutboxSender.failureOf(publishFailed));
                 throw publishFailed;
             }
             log.error("Record dead-lettered: topic={} partition={} offset={} key={} eventId={} error={}"
                             + " deadLetterTopic={}",
                     record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record),
-                    ErrorCodes.of(failure), deadLetterTopic, failure);
+                    errorOf(failure), deadLetterTopic, stackTraceOf(failure));
             Counter.builder(DEAD_LETTERS).tag("topic", record.topic())
                     .description("Records sent to a dead-letter topic, by source topic")
                     .register(registry)
                     .increment();
         }
 
-        /** Sends and waits for the result; the failure is logged once, by {@link #accept}. */
+        /**
+         * Sends and waits for the result. A failure is logged by {@link #accept} with the record's ids,
+         * and by Spring with the send's stack trace when the handler takes the record up again.
+         */
         @Override
         protected void publish(ProducerRecord<Object, Object> outRecord, KafkaOperations<Object, Object> kafkaTemplate,
                 ConsumerRecord<?, ?> inRecord) {

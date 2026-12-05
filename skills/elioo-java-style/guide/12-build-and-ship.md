@@ -302,6 +302,7 @@ spring.r2dbc.username=${DB_USERNAME}
 spring.r2dbc.password=${DB_PASSWORD}
 spring.r2dbc.pool.max-size=${DB_POOL_MAX_SIZE:20}
 spring.r2dbc.pool.max-acquire-time=${DB_POOL_CONNECTION_TIMEOUT:3000}
+spring.r2dbc.pool.validation-depth=${DB_POOL_VALIDATION_DEPTH:remote}
 spring.liquibase.url=${DB_JDBC_URL}
 spring.liquibase.user=${DB_USERNAME}
 spring.liquibase.password=${DB_PASSWORD}

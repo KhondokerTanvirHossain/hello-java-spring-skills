@@ -393,6 +393,15 @@ public interface GenericRepositoryCustom<T> {
 the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
 extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
 
+**A database that stops answering.** r2dbc-pool's own check before it hands out a connection
+(`validation-depth=local`) only asks whether the socket is open, and a hung host or a network
+partition keeps it open: a statement would wait on that connection with no bound and no error. The
+kit sets `spring.r2dbc.pool.validation-depth=${DB_POOL_VALIDATION_DEPTH:remote}`: every connection
+handed out is checked with a round trip first, within `max-acquire-time`, so such an outage fails as
+`DATABASE_ERROR` within the acquire time (twice it, with Boot's one acquire retry), and a Kafka
+listener retries it in place. The cost is one round trip per connection handed out. A statement
+already running when the database stops answering is not covered (accepted: P50).
+
 #### Repository
 
 ```java
@@ -942,6 +951,7 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Convention** Data many services need: a read model where the service consumes its events, a cached client where it does not, neither where it must never be stale. No service reads another service's Redis or database; personal data is cached in memory only. (accepted: P45)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
 - **Enforced (kit)** [reactive] Every pool size is set on purpose, never left at a library default. The database pool (r2dbc-pool `spring.r2dbc.pool.max-size` and `max-acquire-time`, which is otherwise a wait forever) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`). (accepted: P36)
+- **Convention** [reactive] The database pool checks each connection with a round trip before handing it out (`spring.r2dbc.pool.validation-depth=remote`), so a database that stops answering fails within `max-acquire-time` instead of hanging. (accepted: P50)
 - **Convention** Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
 - **Convention** HTTP-client pool size: no more connections than the downstream service can serve, plus a pending-acquire limit so queued calls fail fast instead of waiting forever.
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.

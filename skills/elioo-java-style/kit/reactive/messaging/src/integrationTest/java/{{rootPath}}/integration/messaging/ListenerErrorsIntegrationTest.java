@@ -230,7 +230,7 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a write a constraint refuses is poison, not an outage: 3 attempts, the dead-letter topic, and the partition moves on")
-    void constraintViolationIsPoisonNotTransient() throws ClassNotFoundException {
+    void constraintViolationIsPoisonNotTransient(CapturedOutput output) throws ClassNotFoundException {
         double transientBefore = counter("elioo.messaging.retries", "kind", "transient");
         double poisonBefore = counter("elioo.messaging.retries", "kind", "poison");
         UUID id = Ids.newId();
@@ -245,6 +245,13 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(counter("elioo.messaging.retries", "kind", "transient")).isEqualTo(transientBefore);
         assertThat(counter("elioo.messaging.retries", "kind", "poison")).isEqualTo(poisonBefore + 2);
         assertThat(row(id)).isEmpty();
+        // P17: a constraint violation is logged by the constraint's name; the driver's text quotes the row.
+        assertThat(output.getOut()).doesNotContain("Failing row").doesNotContain("forbidden");
+        assertThat(LogLines.json(output)).filteredOn(line -> line.path("message").asString().contains("key=" + id)
+                        && "ERROR".equals(line.path("level").asString()))
+                .singleElement()
+                .satisfies(line -> assertThat(line.path("message").asString())
+                        .contains("constraint=probe_view_label_check"));
     }
 
     @Test

@@ -72,7 +72,8 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
     /**
      * How long into the outage the record is sent. Hikari hands out a connection used within the last
      * 500 ms without checking it, and this test's own set-up has just used one: such a connection
-     * would carry the statement into the paused server, where it waits with no bound.
+     * would carry the statement into the paused server, where it waits with no bound (the limitation
+     * P50 accepts). Sent later, the listener's connection is checked and the outage surfaces.
      */
     private static final Duration BEFORE_SEND = Duration.ofSeconds(1);
     private static final long SAMPLE_MILLIS = 50;
@@ -236,7 +237,7 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a write a constraint refuses is poison, not an outage: 3 attempts, the dead-letter topic, and the partition moves on")
-    void constraintViolationIsPoisonNotTransient() throws ClassNotFoundException {
+    void constraintViolationIsPoisonNotTransient(CapturedOutput output) throws ClassNotFoundException {
         double transientBefore = counter("elioo.messaging.retries", "kind", "transient");
         double poisonBefore = counter("elioo.messaging.retries", "kind", "poison");
         UUID id = Ids.newId();
@@ -251,6 +252,13 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(counter("elioo.messaging.retries", "kind", "transient")).isEqualTo(transientBefore);
         assertThat(counter("elioo.messaging.retries", "kind", "poison")).isEqualTo(poisonBefore + 2);
         assertThat(row(id)).isEmpty();
+        // P17: a constraint violation is logged by the constraint's name; the driver's text quotes the row.
+        assertThat(output.getOut()).doesNotContain("Failing row").doesNotContain("forbidden");
+        assertThat(LogLines.json(output)).filteredOn(line -> line.path("message").asString().contains("key=" + id)
+                        && "ERROR".equals(line.path("level").asString()))
+                .singleElement()
+                .satisfies(line -> assertThat(line.path("message").asString())
+                        .contains("constraint=probe_view_label_check"));
     }
 
     @Test
