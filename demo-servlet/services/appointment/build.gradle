@@ -30,6 +30,9 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    // Messaging (GUIDE §16, accepted: P50). The Boot starter, not bare spring-kafka: Boot 4 keeps the Kafka
+    // auto-configuration (KafkaTemplate, the listener container factory, spring.kafka.*) in the starter.
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
@@ -49,6 +52,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+dependencies {
+    integrationTestImplementation libs.testcontainers.kafka   // the broker in the messaging integration tests (P50)
+}
 
 // Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
 tasks.register('checkstyleDomain', Checkstyle) {

@@ -1,5 +1,6 @@
 package com.elioo.appointment.appointment.application.port.out;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,4 +36,13 @@ public interface AppointmentPersistencePort {
      * {@code APPOINTMENT_STATUS_CONFLICT}.
      */
     Appointment changeStatus(Appointment next, AppointmentStatus expected);
+
+    /**
+     * Every patient's live appointments with an id after {@code afterId}, by id, at most
+     * {@code size}: one page of a republish (GUIDE §16, accepted: P50). A system read with no caller:
+     * only {@code AppointmentRepublishService} uses it, never a request. The page is locked
+     * {@code FOR SHARE} until the caller's transaction ends, so each appointment is read at the
+     * version of its last committed change.
+     */
+    List<Appointment> findLivePageAfter(UUID afterId, int size);
 }

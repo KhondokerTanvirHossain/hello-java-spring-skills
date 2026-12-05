@@ -148,6 +148,20 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         }
     }
 
+    @Override
+    public List<Appointment> findLivePageAfter(UUID afterId, int size) {
+        try {
+            List<Appointment> page = repository.selectLivePageAfter(afterId, size).stream().map(mapper::toDomain).toList();
+            log.debug("Appointment page read for republish: afterId={}", afterId);
+            return page;
+        } catch (AppException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Appointment page read failed: afterId={}", afterId, e);
+            throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e);
+        }
+    }
+
     private Page<Appointment> page(Supplier<List<AppointmentEntity>> rows, Pageable pageable, LongSupplier total) {
         List<Appointment> content = rows.get().stream().map(mapper::toDomain).toList();
         return PageableExecutionUtils.getPage(content, pageable, total);

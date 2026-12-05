@@ -23,9 +23,11 @@ class AppointmentTest {
     private static final UUID DOCTOR_ID = UUID.fromString("00000000-0000-7000-8000-000000000002");
     private static final UUID APPOINTMENT_ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
     private static final Instant NOW = Instant.parse("2026-11-30T08:00:00Z");
+    /** A stored appointment's publish counter (P50): some changes after its request. */
+    private static final long STORED_VERSION = 4L;
 
     private static Appointment in(AppointmentStatus status) {
-        return Appointment.restore(APPOINTMENT_ID, PATIENT_ID, DOCTOR_ID, NOW.plusSeconds(3600), "checkup", status,
+        return Appointment.restore(APPOINTMENT_ID, STORED_VERSION, PATIENT_ID, DOCTOR_ID, NOW.plusSeconds(3600), "checkup", status,
                 "user-a", NOW, "user-a", NOW, null);
     }
 
@@ -49,6 +51,7 @@ class AppointmentTest {
             assertThat(requested.getPatientId()).isEqualTo(PATIENT_ID);
             assertThat(requested.getDoctorId()).isEqualTo(DOCTOR_ID);
             assertThat(requested.getId().version()).isEqualTo(7);
+            assertThat(requested.getVersion()).as("a new appointment starts at version 1 (P50)").isEqualTo(1L);
         }
 
         @Test
@@ -105,6 +108,7 @@ class AppointmentTest {
             assertThat(confirmed.getStatus()).isEqualTo(AppointmentStatus.CONFIRMED);
             assertThat(confirmed.getId()).isEqualTo(APPOINTMENT_ID);
             assertThat(confirmed.getStartsAt()).isEqualTo(NOW.plusSeconds(3600));
+            assertThat(confirmed.getVersion()).as("the write, not the step, moves the version").isEqualTo(STORED_VERSION);
         }
 
         @ParameterizedTest
@@ -122,7 +126,10 @@ class AppointmentTest {
         @Test
         @DisplayName("declines a requested appointment")
         void declinesRequested() {
-            assertThat(in(AppointmentStatus.REQUESTED).decline().getStatus()).isEqualTo(AppointmentStatus.DECLINED);
+            Appointment declined = in(AppointmentStatus.REQUESTED).decline();
+
+            assertThat(declined.getStatus()).isEqualTo(AppointmentStatus.DECLINED);
+            assertThat(declined.getVersion()).isEqualTo(STORED_VERSION);
         }
 
         @ParameterizedTest
@@ -141,7 +148,10 @@ class AppointmentTest {
         @EnumSource(value = AppointmentStatus.class, names = {"REQUESTED", "CONFIRMED"})
         @DisplayName("cancels a requested or confirmed appointment")
         void cancelsOpen(AppointmentStatus status) {
-            assertThat(in(status).cancel().getStatus()).isEqualTo(AppointmentStatus.CANCELLED);
+            Appointment cancelled = in(status).cancel();
+
+            assertThat(cancelled.getStatus()).isEqualTo(AppointmentStatus.CANCELLED);
+            assertThat(cancelled.getVersion()).isEqualTo(STORED_VERSION);
         }
 
         @ParameterizedTest

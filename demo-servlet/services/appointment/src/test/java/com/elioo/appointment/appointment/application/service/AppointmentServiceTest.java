@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -38,12 +39,14 @@ import org.springframework.data.domain.Pageable;
 import com.elioo.appointment.appointment.application.mapper.AppointmentResponseMapper;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
+import com.elioo.appointment.core.messaging.ChangeType;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.validation.ErrorCode;
@@ -74,18 +77,25 @@ class AppointmentServiceTest {
     @Mock
     private AppointmentPersistencePort port;
     @Mock
+    private AppointmentChangePort changePort;
+    @Mock
     private IdempotencyPort idempotencyPort;
 
     private AppointmentService service;
 
     @BeforeEach
     void setUp() {
-        service = new AppointmentService(patientUseCase, doctorUseCase, port,
+        service = new AppointmentService(patientUseCase, doctorUseCase, port, changePort,
                 Mappers.getMapper(AppointmentResponseMapper.class), Clock.fixed(NOW, ZoneOffset.UTC), idempotencyPort);
     }
 
     private static Appointment stored(AppointmentStatus status) {
-        return Appointment.restore(APPOINTMENT_ID, PATIENT_ID, DOCTOR_ID, NOW.plusSeconds(86_400), "checkup", status,
+        return stored(status, 1L);
+    }
+
+    /** The row as the persistence port wrote it: the status change's write moved its version. */
+    private static Appointment stored(AppointmentStatus status, long version) {
+        return Appointment.restore(APPOINTMENT_ID, version, PATIENT_ID, DOCTOR_ID, NOW.plusSeconds(86_400), "checkup", status,
                 "user-p", NOW, "user-p", NOW, null);
     }
 
@@ -129,6 +139,7 @@ class AppointmentServiceTest {
             verify(port).create(captor.capture());
             assertThat(captor.getValue().getPatientId()).isEqualTo(PATIENT_ID);
             assertThat(captor.getValue().getDoctorId()).isEqualTo(DOCTOR_ID);
+            assertThat(captor.getValue().getVersion()).isEqualTo(1L);
         }
 
         @Test
@@ -143,6 +154,7 @@ class AppointmentServiceTest {
                     .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_START_NOT_IN_FUTURE));
 
             verify(port, never()).create(any());
+            verify(changePort, never()).changed(any(), any());
             verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
 
@@ -179,20 +191,22 @@ class AppointmentServiceTest {
         // transaction, complete(…) the last; a replay re-reads through the patient-scoped read.
 
         @Test
-        @DisplayName("claims the key before anything else and completes it last, with the new id and 201")
+        @DisplayName("claims the key first, publishes CREATED after the write, and completes the key last")
         void claimsBeforeAnyWriteAndCompletesLast() {
+            Appointment created = stored(AppointmentStatus.REQUESTED);
             keyIsFree();
             patientResolves();
             when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(new DoctorRefDto(DOCTOR_ID));
-            when(port.create(any(Appointment.class))).thenReturn(stored(AppointmentStatus.REQUESTED));
+            when(port.create(any(Appointment.class))).thenReturn(created);
 
             service.request(PATIENT, new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY);
 
-            InOrder order = inOrder(idempotencyPort, patientUseCase, doctorUseCase, port);
+            InOrder order = inOrder(idempotencyPort, patientUseCase, doctorUseCase, port, changePort);
             order.verify(idempotencyPort).claim(KEY);
             order.verify(patientUseCase).findByIdentity("user-p");
             order.verify(doctorUseCase).findLive(DOCTOR_ID);
             order.verify(port).create(any(Appointment.class));
+            order.verify(changePort).changed(same(created), eq(ChangeType.CREATED));
             order.verify(idempotencyPort).complete(KEY, "appointment", APPOINTMENT_ID, 201);
             order.verifyNoMoreInteractions();
         }
@@ -210,6 +224,7 @@ class AppointmentServiceTest {
 
             assertThat(response.id()).isEqualTo(APPOINTMENT_ID);
             verify(port, never()).create(any());
+            verify(changePort, never()).changed(any(), any());
             verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
 
@@ -234,13 +249,19 @@ class AppointmentServiceTest {
     class Accept {
 
         @Test
-        @DisplayName("stores CONFIRMED only if the row is still REQUESTED")
+        @DisplayName("stores CONFIRMED only if the row is still REQUESTED, then publishes the stored row as CONFIRMED")
         void confirmsGuarded() {
+            Appointment persisted = stored(AppointmentStatus.CONFIRMED, 2L);
             doctorResolves();
             when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
-            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenAnswer(call -> call.getArgument(0));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenReturn(persisted);
 
             assertThat(service.accept(DOCTOR, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.CONFIRMED);
+
+            InOrder order = inOrder(port, changePort);
+            order.verify(port).changeStatus(any(), eq(AppointmentStatus.REQUESTED));
+            order.verify(changePort).changed(same(persisted), eq(AppointmentChangePort.CONFIRMED));
+            order.verifyNoMoreInteractions();
         }
 
         @Test
@@ -254,6 +275,22 @@ class AppointmentServiceTest {
                     .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
 
             verify(port, never()).changeStatus(any(), any());
+            verify(changePort, never()).changed(any(), any());
+        }
+
+        @Test
+        @DisplayName("publishes nothing when another change won the race to the row")
+        void lostRacePublishesNothing() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED)))
+                    .thenThrow(new AppException(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            assertThatThrownBy(() -> service.accept(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            verify(changePort, never()).changed(any(), any());
         }
 
         @Test
@@ -298,13 +335,33 @@ class AppointmentServiceTest {
     class Decline {
 
         @Test
-        @DisplayName("stores DECLINED only if the row is still REQUESTED")
+        @DisplayName("stores DECLINED only if the row is still REQUESTED, then publishes the stored row as DECLINED")
         void declinesGuarded() {
+            Appointment persisted = stored(AppointmentStatus.DECLINED, 2L);
             doctorResolves();
             when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.REQUESTED)));
-            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenAnswer(call -> call.getArgument(0));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenReturn(persisted);
 
             assertThat(service.decline(DOCTOR, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.DECLINED);
+
+            InOrder order = inOrder(port, changePort);
+            order.verify(port).changeStatus(any(), eq(AppointmentStatus.REQUESTED));
+            order.verify(changePort).changed(same(persisted), eq(AppointmentChangePort.DECLINED));
+            order.verifyNoMoreInteractions();
+        }
+
+        @Test
+        @DisplayName("refuses a declined appointment and publishes nothing")
+        void refusesDeclined() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Optional.of(stored(AppointmentStatus.DECLINED)));
+
+            assertThatThrownBy(() -> service.decline(DOCTOR, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            verify(port, never()).changeStatus(any(), any());
+            verify(changePort, never()).changed(any(), any());
         }
     }
 
@@ -313,13 +370,33 @@ class AppointmentServiceTest {
     class CancelOwn {
 
         @Test
-        @DisplayName("cancels a confirmed appointment of the caller's, guarded on CONFIRMED")
+        @DisplayName("cancels a confirmed appointment of the caller's, guarded on CONFIRMED, then publishes it as CANCELLED")
         void cancelsConfirmed() {
+            Appointment persisted = stored(AppointmentStatus.CANCELLED, 3L);
             patientResolves();
-            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Optional.of(stored(AppointmentStatus.CONFIRMED)));
-            when(port.changeStatus(any(), eq(AppointmentStatus.CONFIRMED))).thenAnswer(call -> call.getArgument(0));
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Optional.of(stored(AppointmentStatus.CONFIRMED, 2L)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.CONFIRMED))).thenReturn(persisted);
 
             assertThat(service.cancelOwn(PATIENT, APPOINTMENT_ID).status()).isEqualTo(AppointmentStatus.CANCELLED);
+
+            InOrder order = inOrder(port, changePort);
+            order.verify(port).changeStatus(any(), eq(AppointmentStatus.CONFIRMED));
+            order.verify(changePort).changed(same(persisted), eq(AppointmentChangePort.CANCELLED));
+            order.verifyNoMoreInteractions();
+        }
+
+        @Test
+        @DisplayName("refuses a cancelled appointment and publishes nothing")
+        void refusesCancelled() {
+            patientResolves();
+            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Optional.of(stored(AppointmentStatus.CANCELLED)));
+
+            assertThatThrownBy(() -> service.cancelOwn(PATIENT, APPOINTMENT_ID))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT));
+
+            verify(port, never()).changeStatus(any(), any());
+            verify(changePort, never()).changed(any(), any());
         }
 
         @Test

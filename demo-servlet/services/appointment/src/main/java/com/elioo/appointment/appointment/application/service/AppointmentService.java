@@ -14,12 +14,14 @@ import com.elioo.appointment.appointment.application.mapper.AppointmentResponseM
 import com.elioo.appointment.appointment.application.port.in.AppointmentUseCase;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
+import com.elioo.appointment.core.messaging.ChangeType;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.util.exception.ErrorCodes;
@@ -47,6 +49,13 @@ import lombok.extern.slf4j.Slf4j;
  * re-reads the first appointment through the patient-scoped read and writes nothing; a refusal rolls
  * the claim back with everything else, so the retry runs again.
  *
+ * <p>Every change is published (GUIDE §16, accepted: P50): its event goes to the outbox through
+ * {@link AppointmentChangePort} after the persistence write, in the same transaction, with the
+ * appointment as the write returned it (its new version): {@code request} is {@code CREATED},
+ * written before {@code complete}, so the appointment, its event and the key commit together;
+ * {@code accept}, {@code decline} and {@code cancelOwn} are {@code CONFIRMED}, {@code DECLINED} and
+ * {@code CANCELLED}. A refused change writes nothing and publishes nothing.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -61,6 +70,7 @@ public class AppointmentService implements AppointmentUseCase {
     private final PatientUseCase patientUseCase;
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
+    private final AppointmentChangePort appointmentChangePort;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
     private final IdempotencyPort idempotencyPort;
@@ -85,7 +95,9 @@ public class AppointmentService implements AppointmentUseCase {
                         patient.id(), doctor.id(), e.getErrorCode());
                 throw e;
             }
-            AppointmentResponseDto saved = responseMapper.toDto(appointmentPersistencePort.create(candidate));
+            Appointment created = appointmentPersistencePort.create(candidate);
+            appointmentChangePort.changed(created, ChangeType.CREATED);
+            AppointmentResponseDto saved = responseMapper.toDto(created);
             idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201);
             log.info("Appointment requested: id={}, patientId={}, doctorId={}", saved.id(), saved.patientId(), saved.doctorId());
             return saved;
@@ -127,7 +139,8 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Cancelling appointment: id={}", id);
         try {
             Appointment current = ownedBy(patientUseCase.findByIdentity(caller.userId()), id);
-            AppointmentResponseDto saved = responseMapper.toDto(change(current, Appointment::cancel, "cancel"));
+            AppointmentResponseDto saved = responseMapper.toDto(
+                    change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED));
             log.info("Appointment cancelled: id={}, patientId={}", saved.id(), saved.patientId());
             return saved;
         } catch (RuntimeException e) {
@@ -168,7 +181,8 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Accepting appointment: id={}", id);
         try {
             Appointment current = addressedTo(doctorUseCase.findByIdentity(caller.userId()), id);
-            AppointmentResponseDto saved = responseMapper.toDto(change(current, Appointment::accept, "accept"));
+            AppointmentResponseDto saved = responseMapper.toDto(
+                    change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED));
             log.info("Appointment confirmed: id={}, doctorId={}", saved.id(), saved.doctorId());
             return saved;
         } catch (RuntimeException e) {
@@ -183,7 +197,8 @@ public class AppointmentService implements AppointmentUseCase {
         log.debug("Declining appointment: id={}", id);
         try {
             Appointment current = addressedTo(doctorUseCase.findByIdentity(caller.userId()), id);
-            AppointmentResponseDto saved = responseMapper.toDto(change(current, Appointment::decline, "decline"));
+            AppointmentResponseDto saved = responseMapper.toDto(
+                    change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED));
             log.info("Appointment declined: id={}, doctorId={}", saved.id(), saved.doctorId());
             return saved;
         } catch (RuntimeException e) {
@@ -192,8 +207,12 @@ public class AppointmentService implements AppointmentUseCase {
         }
     }
 
-    /** Applies the domain's step, then stores it only if nobody changed the status meanwhile. */
-    private Appointment change(Appointment current, UnaryOperator<Appointment> step, String action) {
+    /**
+     * Applies the domain's step, stores it only if nobody changed the status meanwhile, then
+     * publishes the stored appointment as {@code published}.
+     */
+    private Appointment change(Appointment current, UnaryOperator<Appointment> step, String action,
+                               ChangeType published) {
         Appointment next;
         try {
             next = step.apply(current);
@@ -201,7 +220,9 @@ public class AppointmentService implements AppointmentUseCase {
             log.warn("Appointment {} rejected: id={}, code={}", action, current.getId(), e.getErrorCode());
             throw e;
         }
-        return appointmentPersistencePort.changeStatus(next, current.getStatus());
+        Appointment saved = appointmentPersistencePort.changeStatus(next, current.getStatus());
+        appointmentChangePort.changed(saved, published);
+        return saved;
     }
 
     /** The first request's appointment as it is now, read as any read of it is; nothing is written. */

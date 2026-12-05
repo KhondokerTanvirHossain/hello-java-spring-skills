@@ -70,7 +70,7 @@
 
         <!-- Import a project type instead of writing it fully qualified inline. -->
         <module name="Regexp">
-            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom.elioo.appointment\.[a-z0-9_.]+\.[A-Z]"/>
+            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom\.elioo\.(appointment|reporting)\.[a-z0-9_.]+\.[A-Z]"/>
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Inline fully-qualified project type; add an import instead."/>
