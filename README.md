@@ -31,16 +31,17 @@ hello-java-spring-skills/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
 │   └── rules-index.py                 generates RULES.md from the guide
-├── demo/                              the appointment service built with the skill, reactive stack
-├── demo-servlet/                      the same service on the servlet stack (same endpoints, codes, tests)
+├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
+├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests)
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
-│       ├── guide/                     the guide, one file per section, §0–§15; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P46), and the fixed defects
+│       ├── guide/                     the guide, one file per section, §0–§16; per-stack parts under ### Reactive / ### Servlet
+│       ├── decisions.md               every proposal and verdict (P1–P46, P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
-│       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       └── platform/kafka/            running Kafka: Strimzi manifests, compose, the dead-letter replay script (§16)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
@@ -95,6 +96,7 @@ bash scripts/build-sample.sh --kit-only       # a new project on day one
 bash scripts/build-sample.sh --functional     # the slice in router + handler style (reactive only)
 bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes only if the build fails on that rule
 bash scripts/build-sample.sh --up             # image, compose stack with Collector and development backend, real token, create and list, trace and metrics in the backend, JSON logs on stdout
+bash scripts/build-sample.sh --messaging      # a modifier (default mode, --kit-only or --violation): the service also publishes and consumes, with the messaging kit and templates (§16)
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
@@ -131,4 +133,9 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   appointment is idempotent in both.
 - Telemetry (P42, P43) is built in the kit and both demos: traces and metrics over OTLP to a
   Collector, JSON logs on stdout, `userId` as baggage; the gateway's half follows with the gateway.
+- Event messaging on Kafka (P50) was accepted on 2026-12-04: a service publishes a data change
+  through an outbox table written in the same transaction and relayed by one instance at a time, and
+  a consumer keeps its own `*_view` copy with one version-conditional write; guide §16, the opt-in
+  `messaging/` folders of the kit and templates, and `platform/kafka/` to run Kafka. The design is
+  [docs/superpowers/specs/2026-12-04-messaging-design.md](docs/superpowers/specs/2026-12-04-messaging-design.md).
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.

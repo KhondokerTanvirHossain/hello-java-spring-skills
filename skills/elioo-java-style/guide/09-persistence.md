@@ -184,6 +184,27 @@ public interface VitalSignResponseMapper {
 
 - On the service, never on a controller or an adapter: the use case decides what is one unit.
 
+### Published entities
+
+An entity whose changes other services copy is **published** (§16). It gets a `version bigint not
+null default 1` column and its entity implements the kit's `PublishedEntity`. `version` is a **publish
+counter, not optimistic locking** (accepted: P50): there is no expected version to compare, no 409 and
+no ETag, and nothing about it is exposed to clients.
+- The insert starts it at 1. Every `update(id, fields)` and `updateOwned(id, ownerId, fields)` sets
+  `version = version + 1` in the same statement, and `version` is refused as a field key
+  (`FIELD_INVALID`). The row lock the update takes serialises concurrent writers of one entity, so
+  each gets a distinct, increasing version in commit order.
+- The domain object carries `version` (read-only, restored from the row like the audit fields), and
+  the persistence port's write methods return the domain object as written, with its new version,
+  for the change port (§16).
+- A published entity changes only through `update` and `updateOwned`, never by `save` of a row that
+  was loaded first: that would write the old in-memory version back. The row read back carries the
+  new version only inside the transaction that wrote it, so the write and that read stay in the use
+  case's `@Transactional` method.
+
+`outbox_event` (the events a service sends) and `*_view` (a copy of another service's entity) are
+stated exceptions to the table rules (§10); both are described in §16.
+
 ### Constraint violations
 
 A write the database refuses by a constraint is a conflict, not a fault (accepted: P17): the
@@ -936,6 +957,7 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
+- **Enforced (kit)** A `PublishedEntity`'s `version` starts at 1 on insert and is incremented by every `update` and `updateOwned` in the same statement; it is never a field key and nothing exposes it to clients (`BaseRepositoryIntegrationTest`). A publish counter, not optimistic locking. (accepted: P50)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)

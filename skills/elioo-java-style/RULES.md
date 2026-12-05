@@ -63,7 +63,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
-- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()` (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
 - **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
@@ -118,7 +118,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's id (`client-request-id`, or `trace-id` without a gateway) is logged only if it is letters, digits and dashes, 64 at most, and is never the trace id. (accepted: P42)
 - **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest, PropagationIntegrationTest). (accepted: P42)
-- **Enforced (kit)** userId travels as W3C baggage on every outbound call; the token's subject wins over incoming baggage, with one WARN on a mismatch; baggage never authenticates (PropagationIntegrationTest). (accepted: P42)
+- **Enforced (kit)** userId travels as W3C baggage on every outbound call made after authentication (not on a call made inside the security chain, such as the strict-mode revocation check); the token's subject wins over incoming baggage, with one WARN on a mismatch; baggage never authenticates (PropagationIntegrationTest). (accepted: P42)
 - **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.
@@ -164,6 +164,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
+- **Enforced (kit)** A `PublishedEntity`'s `version` starts at 1 on insert and is incremented by every `update` and `updateOwned` in the same statement; it is never a field key and nothing exposes it to clients (`BaseRepositoryIntegrationTest`). A publish counter, not optimistic locking. (accepted: P50)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
@@ -192,7 +193,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
 - **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy. (decided: D12)
-- **Convention** Tables are snake_case singular with a named schema, a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at`. (decided: D10, D11)
+- **Convention** Tables are snake_case singular with a named schema, a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `outbox_event` and `*_view`, §16). (decided: D10, D11)
 - **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
 - **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
 - **Convention** `COMMENT ON` the table and every column; PHI columns are marked.
@@ -220,7 +221,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
 - **Enforced** Checkstyle: no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
-- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`).
+- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), except `.block()` in an `adapter/in/messaging/*Listener` (§16).
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
@@ -254,3 +255,19 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** A switch with no flag uses its default; a value that names no variant uses the default, with one WARN per distinct value (`FeatureSwitchesTest`). (accepted: P41)
 - **Convention** Tests set flags through OpenFeature's in-memory provider (a switch alone) or the context's `FlagEngine`, reset after each test, never an ff4j server; each variant has its own tests; an `@Unreleased` endpoint is tested off (404 `HTTP_404`) and on. (accepted: P41)
 - **Convention** A flag is removed once its decision is permanent: `@Unreleased` and then the flag at release, the losing variant and the switch bean once one wins; a changed route pattern renames its flag. (accepted: P41)
+
+## §16 Messaging (`guide/16-messaging.md`)
+
+- **Enforced** Kafka producer types only in `core.messaging`: a data change reaches Kafka only through the outbox (`ArchitectureTest.kafka_producers_only_in_core_messaging`). (accepted: P50)
+- **Enforced** Kafka types only in `core.messaging` and `adapter.in.messaging`, and every `@KafkaListener` method returns `void` (`kafka_types_only_in_core_and_inbound_messaging`, `kafka_listeners_return_void`). (accepted: P50)
+- **Enforced (kit)** `OutboxWriter` writes only in the caller's transaction.
+- **Convention** Every use case that writes a published entity calls its change port after the persistence write, in the same `@Transactional` method, and has a `publishesChangeInSameTransaction` and a rollback test.
+- **Enforced (kit)** A `PublishedEntity`'s `version` is incremented by every `update` and `updateOwned` and is never a field key.
+- **Convention** Topic `<service>.<entity>.v<n>`, keyed by the entity id, carrying the full public view (a record per topic version, never the table's shape); a breaking change is a new topic version.
+- **Convention** A consumer applies an event only with the version-conditional write (`ViewSql`); `DELETED` keeps a marker; a tombstone deletes only `deleted = true` rows.
+- **Convention** Topics are declared in the system's `strimzi/topics/` and never created by a service.
+- **Convention** No payload, personal or health data in keys, headers, logs or topic names: log topic, partition, offset, key and event id.
+- **Convention** No request/reply over Kafka; a copy never decides what needs the owner's latest state.
+- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread (Checkstyle `blockCall` suppression; violation fixture `checkstyle_block_outside_listener`).
+- **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
+- **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.

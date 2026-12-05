@@ -6,6 +6,10 @@ builds it.
 
 - `values.env`: the placeholder values.
 - `error-codes.txt`: the codes `templates/README.md` says to add to `ErrorCode`.
+- `--messaging` (a modifier of `build-sample.sh`, with the default mode, `--kit-only` or `--violation`): the
+  service also publishes and consumes. It lays down `kit/{common,<stack>}/messaging/` and
+  `templates/{common,<stack>}/messaging/`, makes the three appends of GUIDE §16 and runs `messaging/apply.sh`.
+  A violation fixture holding a file named `MESSAGING` turns it on by itself.
 - `messaging/apply.sh`: with `--messaging`, the edits that turn the rendered plain slice into a
   published one (templates/README.md "Messaging"), run in `build/sample/` after the placeholders are
   filled; a missing anchor fails the run and names it.
