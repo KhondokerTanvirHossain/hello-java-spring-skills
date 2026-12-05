@@ -1,0 +1,18 @@
+# The appointment service: publishes its own topics (prefix appointment.), consumes nothing.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: appointment
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: appointment.
+          patternType: prefix
+        operations: [Write, Describe]

@@ -1,0 +1,53 @@
+# One-node environment: one broker, replication factor and ISR 1, every topic on one replica.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The files are listed, not "..": kustomize rejects a base directory that contains this overlay
+# (cycle). Build and apply with the load restrictor off, because the files sit above this directory:
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone strimzi/one-node | kubectl apply -f -
+resources:
+  - ../kafka.yaml
+  - ../metrics/kafka-metrics.yaml
+  - ../topics/appointment.appointment.v1.yaml
+  - ../topics/reporting.dlt.appointment.appointment.v1.yaml
+  - ../topics/appointment.reminder-due.v1.yaml
+  - ../users/appointment.yaml
+  - ../users/reporting.yaml
+  - ../users/kafka-ui.yaml
+  - ../kafka-ui.yaml
+patches:
+  - target:
+      kind: KafkaNodePool
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Kafka
+    patch: |-
+      - op: replace
+        path: /spec/kafka/config/default.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/kafka/config/min.insync.replicas
+        value: 1
+      - op: replace
+        path: /spec/kafka/config/offsets.topic.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/kafka/config/offsets.topic.min.insync.replicas
+        value: 1
+      - op: replace
+        path: /spec/kafka/config/transaction.state.log.replication.factor
+        value: 1
+      - op: replace
+        path: /spec/kafka/config/transaction.state.log.min.insync.replicas
+        value: 1
+  - target:
+      kind: KafkaTopic
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /spec/config/min.insync.replicas
+        value: 1

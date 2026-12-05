@@ -1,0 +1,66 @@
+# Kafka UI: internal only (ClusterIP, no Ingress, never routed by the gateway), read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-ui
+data:
+  KAFKA_CLUSTERS_0_NAME: elioo-kafka
+  KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: elioo-kafka-kafka-bootstrap:9093
+  KAFKA_CLUSTERS_0_READONLY: "true"
+  KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SASL_SSL
+  KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: SCRAM-SHA-512
+  KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: PEM
+  KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /etc/kafka-ca/ca.crt
+  DYNAMIC_CONFIG_ENABLED: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka-ui
+  template:
+    metadata:
+      labels:
+        app: kafka-ui
+    spec:
+      containers:
+        - name: kafka-ui
+          image: ghcr.io/kafbat/kafka-ui:v1.5.1
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: kafka-ui
+          env:
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: kafka-ui
+                  key: sasl.jaas.config
+          volumeMounts:
+            - name: cluster-ca
+              mountPath: /etc/kafka-ca
+              readOnly: true
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}
+      volumes:
+        - name: cluster-ca
+          secret:
+            secretName: elioo-kafka-cluster-ca-cert
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-ui
+spec:
+  type: ClusterIP
+  selector:
+    app: kafka-ui
+  ports:
+    - port: 8080
+      targetPort: 8080

@@ -3,7 +3,7 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 #
@@ -845,12 +845,67 @@ check_hygiene() {
   [ $FAILS -eq $before ] && ok hygiene
 }
 
+# --- platform ----------------------------------------------------------------
+# platform/kafka/: Strimzi manifests, compose, replay script. Plain text checks (no yq, no kubectl).
+check_platform() {
+  local before=$FAILS k=$S/platform/kafka f rel t name tn img tags tag n
+  for rel in strimzi/kafka.yaml strimzi/metrics/kafka-metrics.yaml \
+             strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
+             strimzi/topics/appointment.reminder-due.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
+             strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
+    [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
+  done
+  [ -d "$k" ] || return
+  for f in "$k"/strimzi/topics/*.yaml; do
+    [ -f "$f" ] || continue
+    name=$(awk '/^  name:/ {print $2; exit}' "$f"); tn=$(awk '/^  topicName:/ {print $2; exit}' "$f")
+    [ -n "$tn" ] && [ "$tn" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
+    case $name in
+      *.dlt.*)
+        grep -q 'cleanup.policy: delete' "$f" && grep -q 'retention.ms: 1209600000' "$f" && grep -q 'partitions: 6' "$f" \
+          || fail platform "$f: dead-letter topic needs delete, retention.ms 1209600000, 6 partitions" ;;
+      *)
+        if grep -q 'cleanup.policy: delete' "$f"; then
+          grep -q 'retention.ms: 604800000' "$f" && grep -q 'partitions: 6' "$f" || fail platform "$f: domain-event topic needs delete, retention.ms 604800000, 6 partitions"
+          continue
+        fi
+        for t in 'cleanup.policy: compact' 'partitions: 6' 'replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000'; do
+          grep -q "$t" "$f" || fail platform "$f: data topic lacks '$t'"
+        done ;;
+    esac
+  done
+  if [ -f "$k/strimzi/kafka.yaml" ]; then
+    for t in 'auto.create.topics.enable: false' 'default.replication.factor: 3' 'min.insync.replicas: 2'; do
+      grep -q "$t" "$k/strimzi/kafka.yaml" || fail platform "kafka.yaml lacks '$t'"
+    done
+  fi
+  # Images carry a tag and never :latest.
+  while IFS= read -r img; do
+    case $img in *:latest|*:) fail platform "image on :latest: $img" ;; esac
+    case ${img##*/} in *:*) ;; *) fail platform "image without a tag: $img" ;; esac
+  done < <(grep -rhE '^\s*-?\s*image:' "$k" --include='*.yml' --include='*.yaml' | sed -E 's/^[^:]*image:[[:space:]]*//; s/["'\'']//g')
+  # One apache/kafka tag across platform compose and the kits' integration tests (M15).
+  tags=$(grep -rhoE 'apache/kafka:[A-Za-z0-9._-]+' "$k/compose.yml" "$S"/kit/*/messaging/src/integrationTest --include='*.yml' --include='AbstractMessagingIntegrationTest.java' 2>/dev/null | sort -u)
+  n=$(printf '%s\n' "$tags" | grep -c .)
+  [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
+  for f in "$k"/*.sh "$k"/compose/*.sh; do
+    [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
+  done
+  # dlt_replay_refuses_compacted_without_key
+  if [ -f "$k/dlt-replay.sh" ]; then
+    awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
+      || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
+  fi
+  [ $FAILS -eq $before ] && ok platform
+}
+
 # --- dispatch ----------------------------------------------------------------
-[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|all ..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene) "check_$part" ;;
-    all) for p in names decisions guide templates kit skill hygiene; do "check_$p"; done ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform) "check_$part" ;;
+    all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done

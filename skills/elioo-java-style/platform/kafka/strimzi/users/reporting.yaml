@@ -1,0 +1,29 @@
+# The reporting service: reads appointment.appointment.v1 as group "reporting" and writes its own
+# dead letters (prefix reporting.dlt.).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: reporting
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: appointment.appointment.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: reporting
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: topic
+          name: reporting.dlt.
+          patternType: prefix
+        operations: [Write, Describe]
