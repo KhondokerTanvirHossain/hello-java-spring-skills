@@ -22,9 +22,11 @@ import reactor.core.publisher.Mono;
  *
  * <p>A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name
  * without the driver's exception (P17): the listener dead-letters the event, it is not an outage.
- * Every other database failure becomes {@code AppException(DATABASE_ERROR)} with the cause
- * attached, logged here, once, with the stack trace: the listener pauses and retries it in place.
- * Writes and reads log ids at DEBUG, never values.
+ * Every other failure, the mapper's included, becomes {@code AppException(DATABASE_ERROR)} with the
+ * cause attached, logged here, once, with the stack trace: the listener pauses and retries it in
+ * place. A bug here is treated as an outage on purpose (GUIDE §16): a stalled partition raises an
+ * alert, while an outage taken for poison would dead-letter real data. An {@code AppException}
+ * passes through as it is. Writes and reads log ids at DEBUG, never values.
  */
 @Component
 @RequiredArgsConstructor
@@ -36,7 +38,7 @@ public class {{Source}}ViewPersistenceAdapter implements {{Source}}ViewPort {
 
     @Override
     public Mono<Boolean> upsert({{Source}}View view) {
-        return written("upsert", view.getId(), repository.upsert(mapper.toEntity(view)));
+        return written("upsert", view.getId(), Mono.defer(() -> repository.upsert(mapper.toEntity(view))));
     }
 
     @Override
@@ -54,8 +56,10 @@ public class {{Source}}ViewPersistenceAdapter implements {{Source}}ViewPort {
         return repository.findLiveById(id)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("{{Source}} copy read: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("{{Source}} copy read failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read the {{sourceCamel}} copy", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("{{Source}} copy read failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read the {{sourceCamel}} copy", e));
     }
 
     /** One write, its answer logged and its failure mapped as the class comment says. */

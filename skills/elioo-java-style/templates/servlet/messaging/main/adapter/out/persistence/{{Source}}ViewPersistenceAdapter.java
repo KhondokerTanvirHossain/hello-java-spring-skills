@@ -25,7 +25,9 @@ import lombok.extern.slf4j.Slf4j;
  * <p>A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name
  * without the driver's exception (P17): the listener dead-letters the event, it is not an outage.
  * Every other failure becomes {@code AppException(DATABASE_ERROR)} with the cause attached, logged
- * here, once, with the stack trace: the listener pauses and retries it in place. An
+ * here, once, with the stack trace: the listener pauses and retries it in place. A bug here is
+ * treated as an outage on purpose (GUIDE §16): a stalled partition raises an alert, while an outage
+ * taken for poison would dead-letter real data. An
  * {@code AppException} passes through as it is. Writes and reads log ids at DEBUG, never values.
  */
 @Component

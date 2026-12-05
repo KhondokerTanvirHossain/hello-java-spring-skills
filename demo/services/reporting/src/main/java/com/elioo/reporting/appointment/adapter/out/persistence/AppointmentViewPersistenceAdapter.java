@@ -25,9 +25,11 @@ import reactor.core.publisher.Mono;
  *
  * <p>A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name
  * without the driver's exception (P17): the listener dead-letters the event, it is not an outage.
- * Every other database failure becomes {@code AppException(DATABASE_ERROR)} with the cause
- * attached, logged here, once, with the stack trace: the listener pauses and retries it in place,
- * and the report answers 500. Writes and reads log ids at DEBUG, never values.
+ * Every other failure, the mapper's included, becomes {@code AppException(DATABASE_ERROR)} with the
+ * cause attached, logged here, once, with the stack trace: the listener pauses and retries it in
+ * place, and the report answers 500. A bug here is treated as an outage on purpose (GUIDE §16): a
+ * stalled partition raises an alert, while an outage taken for poison would dead-letter real data.
+ * Writes and reads log ids at DEBUG, never values.
  */
 @Component
 @RequiredArgsConstructor
@@ -39,7 +41,7 @@ public class AppointmentViewPersistenceAdapter implements AppointmentViewPort {
 
     @Override
     public Mono<Boolean> upsert(AppointmentView view) {
-        return written("upsert", view.getId(), repository.upsert(mapper.toEntity(view)));
+        return written("upsert", view.getId(), Mono.defer(() -> repository.upsert(mapper.toEntity(view))));
     }
 
     @Override
