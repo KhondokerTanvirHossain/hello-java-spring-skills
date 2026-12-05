@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.LongStream;
@@ -54,6 +55,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactory;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -216,17 +219,35 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
     @Test
     @DisplayName("two events of one key written at once leave the higher version, every time")
     void twoEventsOfOneKeyAtOnceEndAtTheHigher() {
-        for (int repetition = 0; repetition < 20; repetition++) {
-            UUID id = Ids.newId();
-            // Half the runs race on an existing row, half on the insert itself.
-            if (repetition % 2 == 0) {
-                listener.write(envelope(id, 1, "one")).block();
+        // Two threads, so the two writes really overlap: each starts on its own once both are ready.
+        Scheduler writers = Schedulers.newParallel("probe-writer", 2);
+        try {
+            for (int repetition = 0; repetition < 20; repetition++) {
+                UUID id = Ids.newId();
+                // Half the runs race on an existing row, half on the insert itself.
+                if (repetition % 2 == 0) {
+                    listener.write(envelope(id, 1, "one")).block();
+                }
+                CyclicBarrier start = new CyclicBarrier(2);
+                Mono<Long> two = writeAfter(start, envelope(id, 2, "two"), writers);
+                Mono<Long> three = writeAfter(start, envelope(id, 3, "three"), writers);
+
+                // The lower version is issued first in half the runs and last in the other half.
+                boolean higherFirst = repetition / 2 % 2 == 1;
+                (higherFirst ? Mono.zip(three, two) : Mono.zip(two, three)).block(Duration.ofSeconds(SEND_SECONDS));
+
+                assertThat(row(id)).as("repetition %d", repetition).contains(new ViewRow("three", 3, false));
             }
-
-            Mono.zip(listener.write(envelope(id, 2, "two")), listener.write(envelope(id, 3, "three"))).block();
-
-            assertThat(row(id)).as("repetition %d", repetition).contains(new ViewRow("three", 3, false));
+        } finally {
+            writers.dispose();
         }
+    }
+
+    /** Writes {@code event} on a thread of {@code writers}, once the other writer is ready too. */
+    private Mono<Long> writeAfter(CyclicBarrier start, EventEnvelope<Probe> event, Scheduler writers) {
+        return Mono.fromCallable(() -> start.await(SEND_SECONDS, TimeUnit.SECONDS))
+                .subscribeOn(writers)
+                .then(Mono.defer(() -> listener.write(event)));
     }
 
     private static EventEnvelope<Probe> envelope(UUID id, long version, String label) {

@@ -159,17 +159,27 @@ public class ProbeViewListener {
             applied.add(new Applied(id, version));
         }
 
-        /** Waits, at most a minute, while a test holds {@code id}'s write. */
+        /**
+         * Waits while a test holds {@code id}'s write.
+         *
+         * @throws IllegalStateException the hold was not released within a minute, or the wait was interrupted
+         */
         void holdIfAsked(UUID id) {
             Hold hold = holds.remove(id);
             if (hold == null) {
                 return;
             }
             hold.reached().countDown();
+            boolean released;
             try {
-                hold.release().await(HOLD_LIMIT_SECONDS, TimeUnit.SECONDS);
+                released = hold.release().await(HOLD_LIMIT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while the write of " + id + " was held", e);
+            }
+            if (!released) {
+                throw new IllegalStateException("the held write of " + id + " was not released within "
+                        + HOLD_LIMIT_SECONDS + " s");
             }
         }
 
