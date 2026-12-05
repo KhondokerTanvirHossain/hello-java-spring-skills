@@ -72,12 +72,13 @@ public class MessagingConfig {
     /**
      * A run started with {@code --elioo.messaging.republish=<topic>} writes that topic's live
      * entities to the outbox, then exits ({@link RepublishRunner}). Every {@link Republisher} bean
-     * is a topic it can republish; a service may have none.
+     * is a topic it can republish; a service may have none. The runner takes them only when it
+     * runs: a republisher reaches its repository, which cannot be made while the runner is.
      */
     @Bean
     public RepublishRunner republishRunner(MessagingProperties messagingProperties,
             ObjectProvider<Republisher> republishers, ConfigurableApplicationContext context) {
-        return new RepublishRunner(messagingProperties, republishers.orderedStream().toList(), context, System::exit);
+        return new RepublishRunner(messagingProperties, republishers, context, System::exit);
     }
 
     /**

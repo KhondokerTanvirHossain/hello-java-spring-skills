@@ -1,12 +1,12 @@
 package {{root}}.core.messaging;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
@@ -32,7 +32,8 @@ import reactor.core.publisher.Mono;
  * <p>A topic no republisher owns is refused: ERROR naming it and the known topics, exit 2. A
  * republish that fails logs ERROR by the error's class and exits with 1; the pages written before
  * the failure stay in the outbox, and running it again only writes them once more, which a
- * consumer ignores (its copy already has those versions). Without the property it does nothing.
+ * consumer ignores (its copy already has those versions). Two republishers of one topic fail the
+ * run at its start. Without the property it does nothing, and takes no republisher.
  *
  * <p>Nothing blocks a reactive thread: the runner subscribes and returns, and start-up goes on
  * while the republish runs. The end is handled on a thread of its own ({@value #THREAD_NAME}, not
@@ -57,26 +58,23 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
     static final int UNKNOWN_TOPIC = 2;
 
     private final MessagingProperties properties;
-    private final Map<String, Republisher> republishers;
+    private final ObjectProvider<Republisher> republishers;
     private final ConfigurableApplicationContext context;
     private final IntConsumer exit;
     /** True once start-up has finished; false if the context closed before it did. */
     private final CompletableFuture<Boolean> started = new CompletableFuture<>();
 
     /**
-     * @throws IllegalStateException two republishers own one topic
+     * @param republishers every {@link Republisher} bean, taken only when a run republishes: a
+     *                     republisher reaches its repository, and a runner that took it when it was
+     *                     made could need that repository before the repository can be made
      */
-    public RepublishRunner(MessagingProperties properties, List<Republisher> republishers,
+    public RepublishRunner(MessagingProperties properties, ObjectProvider<Republisher> republishers,
             ConfigurableApplicationContext context, IntConsumer exit) {
         this.properties = Objects.requireNonNull(properties, "properties");
+        this.republishers = Objects.requireNonNull(republishers, "republishers");
         this.context = Objects.requireNonNull(context, "context");
         this.exit = Objects.requireNonNull(exit, "exit");
-        this.republishers = new LinkedHashMap<>();
-        for (Republisher republisher : republishers) {
-            if (this.republishers.putIfAbsent(republisher.topic(), republisher) != null) {
-                throw new IllegalStateException("Two republishers for topic " + republisher.topic());
-            }
-        }
     }
 
     @Override
@@ -97,10 +95,11 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
             return;
         }
         String topic = properties.republish().strip();
-        Republisher republisher = republishers.get(topic);
+        Map<String, Republisher> byTopic = byTopic();
+        Republisher republisher = byTopic.get(topic);
         if (republisher == null) {
             log.error("Republish refused, no republisher for the topic: topic={}, known topics={}", topic,
-                    republishers.keySet());
+                    byTopic.keySet());
             exitWith(UNKNOWN_TOPIC);
             return;
         }
@@ -135,6 +134,21 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
     }
 
     /** Closes the context and exits; a code of 0 becomes 1 if closing fails. */
+    /**
+     * Every republisher by its topic, taken now.
+     *
+     * @throws IllegalStateException two republishers own one topic: the run fails to start
+     */
+    private Map<String, Republisher> byTopic() {
+        Map<String, Republisher> byTopic = new LinkedHashMap<>();
+        republishers.orderedStream().forEach(republisher -> {
+            if (byTopic.putIfAbsent(republisher.topic(), republisher) != null) {
+                throw new IllegalStateException("Two republishers for topic " + republisher.topic());
+            }
+        });
+        return byTopic;
+    }
+
     private void exitWith(int code) {
         int status = code == 0 ? FAILED : code;
         try {

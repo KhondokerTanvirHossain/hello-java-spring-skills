@@ -3,7 +3,6 @@ package com.elioo.appointment.appointment.application.service;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
 
@@ -42,13 +41,7 @@ public class AppointmentRepublishService implements Republisher {
     private final AppointmentChangePort appointmentChangePort;
     private final TransactionalOperator transactionalOperator;
 
-    /**
-     * The persistence port is {@link Lazy}: the kit's {@code RepublishRunner} takes every
-     * {@link Republisher} when it is made, and it is an application listener, made while the R2DBC
-     * mapping context announces itself; the port's repository needs that context, so a port taken
-     * at once would be a circular reference at start-up.
-     */
-    public AppointmentRepublishService(@Lazy AppointmentPersistencePort appointmentPersistencePort,
+    public AppointmentRepublishService(AppointmentPersistencePort appointmentPersistencePort,
                                        AppointmentChangePort appointmentChangePort,
                                        TransactionalOperator transactionalOperator) {
         this.appointmentPersistencePort = appointmentPersistencePort;

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.support.GenericApplicationContext;
 
@@ -58,8 +59,15 @@ class RepublishRunnerTest {
                         Duration.ofHours(1)), topic);
     }
 
+    private final AtomicInteger registered = new AtomicInteger();
+
+    /** A runner over the context's {@link Republisher} beans, as the service makes it. */
     private RepublishRunner runner(String topic, Republisher... republishers) {
-        return new RepublishRunner(republishing(topic), List.of(republishers), context, exits::add);
+        for (Republisher republisher : republishers) {
+            context.getBeanFactory().registerSingleton("republisher" + registered.incrementAndGet(), republisher);
+        }
+        ObjectProvider<Republisher> beans = context.getBeanFactory().getBeanProvider(Republisher.class);
+        return new RepublishRunner(republishing(topic), beans, context, exits::add);
     }
 
     private List<String> lines(Level level) {
@@ -110,7 +118,7 @@ class RepublishRunnerTest {
         CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
 
         runner(null, patients).run(new DefaultApplicationArguments());
-        runner("  ", patients).run(new DefaultApplicationArguments());
+        runner("  ").run(new DefaultApplicationArguments());
 
         assertThat(patients.runs()).isZero();
         assertThat(exits).isEmpty();
@@ -164,11 +172,37 @@ class RepublishRunnerTest {
     }
 
     @Test
-    @DisplayName("two republishers of one topic are refused at start-up")
+    @DisplayName("no republisher is made until a run republishes: not with the runner, not in a plain run")
+    void takesNoRepublisherUntilARunRepublishes() throws Exception {
+        AtomicInteger made = new AtomicInteger();
+        context.registerBean("lazyRepublisher", Republisher.class, () -> {
+            made.incrementAndGet();
+            return new CountingRepublisher(PATIENTS, 3);
+        }, definition -> definition.setLazyInit(true));
+
+        RepublishRunner plain = runner(null);
+        RepublishRunner republishing = runner(PATIENTS);
+        plain.run(new DefaultApplicationArguments());
+
+        assertThat(made).hasValue(0);
+
+        republishing.run(new DefaultApplicationArguments());
+
+        assertThat(made).hasValue(1);
+        assertThat(exits).containsExactly(0);
+    }
+
+    @Test
+    @DisplayName("two republishers of one topic fail the run at its start: nothing runs, no exit of its own")
     void twoRepublishersOfOneTopicAreRefused() {
-        assertThatThrownBy(() -> runner(PATIENTS, new CountingRepublisher(PATIENTS, 1),
-                new CountingRepublisher(PATIENTS, 2)))
+        CountingRepublisher first = new CountingRepublisher(PATIENTS, 1);
+        CountingRepublisher second = new CountingRepublisher(PATIENTS, 2);
+        RepublishRunner runner = runner(PATIENTS, first, second);
+
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(PATIENTS);
+        assertThat(first.runs() + second.runs()).isZero();
+        assertThat(exits).isEmpty();
     }
 }

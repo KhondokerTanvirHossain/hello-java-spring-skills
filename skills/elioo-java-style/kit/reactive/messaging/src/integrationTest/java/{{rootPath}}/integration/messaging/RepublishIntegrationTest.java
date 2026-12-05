@@ -18,7 +18,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -47,7 +46,9 @@ import {{root}}.core.messaging.RepublishRunner;
 import {{root}}.core.messaging.Republisher;
 import {{root}}.core.util.Ids;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.base.PublishedProbeRepository;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -58,9 +59,10 @@ import reactor.core.publisher.Mono;
  * whose table this test makes with {@code BaseRepositoryIntegrationTest}'s DDL. The servlet
  * stack's test of the same name asks the same questions and expects the same answers.
  *
- * <p>The republish-mode and messaging-off checks run in contexts of their own, closed after them
- * ({@link DirtiesContext}): their listener containers never start, so they never join the probe's
- * group, and the shared messaging context is left as it was.
+ * <p>The republish-mode, repository-backed and messaging-off checks run in contexts of their own,
+ * closed after them ({@link DirtiesContext}), from configuration only they import: their listener
+ * containers never start, so they never join the probe's group, and the shared messaging context
+ * is left as it was.
  */
 @DisplayName("Republish on the reactive stack")
 class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
@@ -70,11 +72,19 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     private static final String OUTBOX = SCHEMA + ".outbox_event";
     /** Smaller than the live rows: the republisher must page. */
     private static final int PAGE_SIZE = 2;
+    /** A page above the R2DBC driver's prefetch (256 rows), and live rows that fill one and start the next. */
+    private static final int LARGE_PAGE = 500;
+    private static final int LARGE_ROWS = 502;
     private static final Instant EARLIER = Instant.parse("2026-11-20T08:00:00Z");
     private static final Duration WAIT = Duration.ofSeconds(20);
     /** The listener that asks to start whatever the factory says, and the hand-built container's group. */
     private static final String ALWAYS_ON = "kit-republish-always-on";
     private static final String HAND_BUILT = "kit-republish-hand-built";
+    private static final String BULK_INSERT = """
+            INSERT INTO %s (id, owner_id, label, version, created_by, created_at, updated_by, updated_at)
+            SELECT gen_random_uuid(), gen_random_uuid(), 'bulk-' || n, 1, 'seeder', now(), 'seeder', now()
+            FROM generate_series(1, :rows) AS n
+            """;
 
     @Autowired
     private OutboxWriter writer;
@@ -120,7 +130,8 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
      * page read and written to the outbox in its own transaction, so no transaction grows with the
      * table. The next page is asked for only once the last one has committed. The page is read
      * {@code FOR SHARE} ({@link Republisher}): a row an uncommitted update holds is read once that
-     * update commits, at its new version.
+     * update commits, at its new version. The page is read to its end before its events are written
+     * ({@link Republisher}): the read and the writes share the transaction's connection.
      */
     static final class PublishedProbeRepublisher implements Republisher {
 
@@ -161,9 +172,11 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
                     .map(row -> new Live(row.get("id", UUID.class), row.get("label", String.class),
                             row.get("version", Long.class)))
                     .all()
-                    .concatMap(row -> writer.write(TOPIC, row.id(), ChangeType.UPDATED, row.version(),
-                            new PublishedProbeChangedV1(row.label())).thenReturn(row))
                     .collectList()
+                    .flatMap(page -> Flux.fromIterable(page)
+                            .concatMap(row -> writer.write(TOPIC, row.id(), ChangeType.UPDATED, row.version(),
+                                    new PublishedProbeChangedV1(row.label())))
+                            .then(Mono.just(page)))
                     .as(transaction::transactional)
                     .doOnSubscribe(subscription -> pages.incrementAndGet());
         }
@@ -187,6 +200,19 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         (deletedAt == null ? spec.bindNull("deletedAt", Instant.class) : spec.bind("deletedAt", deletedAt))
                 .then().block();
         return id;
+    }
+
+    /** {@code rows} live rows at version 1, written in one statement. */
+    private void insertLive(int rows) {
+        databaseClient.sql(BULK_INSERT.formatted(TABLE)).bind("rows", rows).then().block();
+    }
+
+    private long writtenCount() {
+        return databaseClient.sql("SELECT count(*) AS n FROM " + OUTBOX + " WHERE topic = :topic")
+                .bind("topic", TOPIC)
+                .map(row -> row.get("n", Long.class))
+                .one()
+                .block();
     }
 
     private List<Written> written() {
@@ -233,6 +259,20 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     @Test
+    @DisplayName("a page larger than the driver's prefetch is read to its end before its events are written")
+    void republishDrainsAPageLargerThanTheDriverPrefetch() {
+        insertLive(LARGE_ROWS);
+        PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(databaseClient, transaction, writer,
+                LARGE_PAGE);
+
+        Long count = republisher.republishAll().block(WAIT);
+
+        assertThat(count).isEqualTo(LARGE_ROWS);
+        assertThat(republisher.pages()).isEqualTo(2);
+        assertThat(writtenCount()).isEqualTo(LARGE_ROWS);
+    }
+
+    @Test
     @DisplayName("a row an uncommitted update holds is republished after that update's event, at its newer version")
     void republishWaitsForAnUncommittedUpdate() throws Exception {
         UUID id = insert("older", 1, null);
@@ -267,9 +307,9 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     /**
      * Listeners that would start whatever {@code spring.kafka.listener.auto-startup} says: one that
      * sets {@code autoStartup = "true"} itself, and a container declared as a bean, built by hand
-     * without a factory. Each in a group of its own.
+     * without a factory. Each in a group of its own. Not a {@code @TestConfiguration}: a nested one
+     * would join every context of this class; only {@link RepublishMode} imports it.
      */
-    @TestConfiguration(proxyBeanMethods = false)
     static class StubbornListeners {
 
         @Bean
@@ -294,6 +334,65 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         @KafkaListener(id = ALWAYS_ON, groupId = ALWAYS_ON, topics = ProbeViewListener.TOPIC, autoStartup = "true")
         void onRecord(ConsumerRecord<String, String> record) {
             // Never called: the container never starts.
+        }
+    }
+
+    /**
+     * A republisher that reaches a Spring Data repository, as a slice's reaches its repository through
+     * its persistence port. The repository needs the mapping context, whose start-up events reach
+     * every application listener: a runner that took its republishers when it was made would need
+     * this repository while the mapping context is still being made. Not a
+     * {@code @TestConfiguration}, for the reason {@link StubbornListeners} gives.
+     */
+    static class RepositoryBackedRepublisher {
+
+        @Bean
+        RepositoryRepublisher repositoryRepublisher(PublishedProbeRepository repository) {
+            return new RepositoryRepublisher(repository);
+        }
+    }
+
+    /** Holds the repository; never run here: the question is whether the context starts. */
+    static final class RepositoryRepublisher implements Republisher {
+
+        private final PublishedProbeRepository repository;
+
+        RepositoryRepublisher(PublishedProbeRepository repository) {
+            this.repository = repository;
+        }
+
+        @Override
+        public String topic() {
+            return TOPIC;
+        }
+
+        @Override
+        public Mono<Long> republishAll() {
+            return Mono.just(0L);
+        }
+
+        PublishedProbeRepository repository() {
+            return repository;
+        }
+    }
+
+    /** The service's context with a republisher that reaches a repository. */
+    @Nested
+    @DisplayName("with a republisher that reaches a Spring Data repository")
+    @Import(RepositoryBackedRepublisher.class)
+    @DirtiesContext
+    class RepositoryBacked {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        @DisplayName("the context starts: the runner takes its republishers only when it runs")
+        void startsWithARepublisherThatReachesARepository() {
+            assertThat(context.getBean(RepublishRunner.class)).isNotNull();
+            assertThat(context.getBean(RepositoryRepublisher.class).repository()).isNotNull();
+            assertThat(context.getBeansOfType(Republisher.class).values()).extracting(Republisher::topic)
+                    .containsExactly(TOPIC);
         }
     }
 
