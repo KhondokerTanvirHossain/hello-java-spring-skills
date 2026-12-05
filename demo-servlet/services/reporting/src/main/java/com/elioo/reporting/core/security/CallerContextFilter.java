@@ -1,0 +1,70 @@
+package com.elioo.reporting.core.security;
+
+import java.io.IOException;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.slf4j.MDC;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import com.elioo.reporting.core.filters.HeaderNames;
+import com.elioo.reporting.core.filters.MDCKeys;
+import com.elioo.reporting.core.filters.UserIdBaggage;
+
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Puts the authenticated caller's id in the MDC as {@code userId}, so every log line after
+ * authentication carries it without anyone writing it (GUIDE §7, decided: D17), and removes it in
+ * {@code finally}. Added to the security chain right after authentication; not a bean of its own,
+ * or the servlet container would run it a second time outside the chain. The id is the token's
+ * subject, logged as it is: the issuer must use an opaque id there. A subject that is an email, a
+ * username or a phone number (or a trust-gateway header holding one) puts personal data on every
+ * line; nothing here can tell the difference.
+ *
+ * <p>The subject is also the request's {@code userId} W3C baggage (accepted: P42), opened by
+ * {@link CallerBaggageFilter} once the request has left the chain: a tracing scope opened here would
+ * close out of order with Spring Security's own and leave its span on the thread. Baggage is logging
+ * only: the token wins over a caller's baggage, and a caller's {@code userId} that differs is one
+ * WARN ({@link UserIdBaggage#WARNING}) that logs neither value. Baggage never authenticates; this
+ * filter reads it only after a token has, and the caller's entry never enters the trace context
+ * ({@code core/config/BaggageConfig}).
+ */
+@Slf4j
+public class CallerContextFilter extends OncePerRequestFilter {
+
+    /** The authenticated caller's id (the token's subject), or null for none or an anonymous caller. */
+    static String authenticatedSubject() {
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        return authentication.getName();
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        String subject = authenticatedSubject();
+        if (subject == null) {
+            chain.doFilter(request, response);
+            return;
+        }
+        MDC.put(MDCKeys.USER_ID, subject);
+        try {
+            UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
+                .filter(claimed -> !claimed.equals(subject))
+                .ifPresent(claimed -> log.warn(UserIdBaggage.WARNING));
+            chain.doFilter(request, response);
+        } finally {
+            MDC.remove(MDCKeys.USER_ID);
+        }
+    }
+}
