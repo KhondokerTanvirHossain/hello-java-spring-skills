@@ -69,6 +69,12 @@ back to the source topic once the cause is fixed. It needs the Kafka command-lin
   rebuild would restore stale state. The script exits 2 and prints the alternative unless both
   `--key` and `--yes` are given. Republish from the owner instead; replay only a single key you
   checked. With `--key`, only that key's newest dead letter is replayed.
+- The source topic's `cleanup.policy` must be readable; if the describe fails the script exits 1
+  (`cannot read cleanup.policy of <topic>`) instead of replaying.
+- Only the original record is replayed: its key, value (a tombstone stays a tombstone) and its own
+  headers (`ce_*`, `content-type`, `traceparent`, `baggage`). The `kafka_dlt-*` bookkeeping headers are
+  dropped. A record that cannot be copied exactly (a control character in a header or value) makes the
+  script exit 1 with `refused: ...` before anything is written.
 
 ## Erasure delays
 

@@ -870,7 +870,7 @@ check_platform() {
           grep -q 'retention.ms: 604800000' "$f" && grep -q 'partitions: 6' "$f" || fail platform "$f: domain-event topic needs delete, retention.ms 604800000, 6 partitions"
           continue
         fi
-        for t in 'cleanup.policy: compact' 'partitions: 6' 'replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000'; do
+        for t in 'cleanup.policy: compact' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000'; do
           grep -q "$t" "$f" || fail platform "$f: data topic lacks '$t'"
         done ;;
     esac
@@ -888,6 +888,10 @@ check_platform() {
   # One apache/kafka tag across platform compose and the kits' integration tests (M15).
   tags=$(grep -rhoE 'apache/kafka:[A-Za-z0-9._-]+' "$k/compose.yml" "$S"/kit/*/messaging/src/integrationTest --include='*.yml' --include='AbstractMessagingIntegrationTest.java' 2>/dev/null | sort -u)
   n=$(printf '%s\n' "$tags" | grep -c .)
+  for t in reactive servlet; do
+    [ -f "$S/kit/$t/messaging/src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
+      || fail platform "kit/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
+  done
   [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
   for f in "$k"/*.sh "$k"/compose/*.sh; do
     [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
