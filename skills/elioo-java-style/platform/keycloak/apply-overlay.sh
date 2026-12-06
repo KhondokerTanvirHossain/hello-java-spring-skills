@@ -82,6 +82,11 @@ esac
 [ -n "$(split_list "$ROLES")" ] || die 2 "ROLES holds no role"
 audit_console_check
 if [ "$AUDIT_CONSOLE" = 1 ]; then
+  case $AUDIT_CONSOLE_CLIENT_ID in
+    *[[:space:]]*) die 2 "AUDIT_CONSOLE_CLIENT_ID '$AUDIT_CONSOLE_CLIENT_ID' must not contain white space" ;;
+    "$GATEWAY_CLIENT_ID" | "$MOBILE_CLIENT_ID" | "$SYSTEM_AUDIENCE-conformance")
+      die 2 "AUDIT_CONSOLE_CLIENT_ID '$AUDIT_CONSOLE_CLIENT_ID' is the gateway, mobile or test client; the console needs its own client" ;;
+  esac
   case $AUDIT_CONSOLE_BASE_URL in
     http://?* | https://?*) AUDIT_CONSOLE_BASE_URL=${AUDIT_CONSOLE_BASE_URL%/} ;;
     *) die 2 "AUDIT_CONSOLE_BASE_URL must start with http:// or https://" ;;
@@ -422,6 +427,18 @@ ensure_audit_console_client() {
   post=$(jq -cn --arg u "$AUDIT_CONSOLE_BASE_URL/" '[$u]')
   merge_client "$AUDIT_CONSOLE_CLIENT_ID" "$desired" "$uris" "$post" '{"webOrigins": []}'
   AUDIT_UUID=$CLIENT_UUID
+  # No audience scope: the console's tokens reach no service. A new client inherits the realm's
+  # default scopes, so the audience scope is taken off again (this repairs an adopted client too).
+  local sid list
+  sid=$(scope_id "$AUDIENCE_SCOPE")
+  for list in default optional; do
+    kc_call "read $list scopes of client $AUDIT_CONSOLE_CLIENT_ID" get "clients/$AUDIT_UUID/$list-client-scopes" -r "$KC_REALM" </dev/null
+    if jq -e --arg n "$AUDIENCE_SCOPE" 'any(.[]; .name == $n)' <<<"$KC_OUT" >/dev/null; then
+      kc_call "remove $AUDIENCE_SCOPE from client $AUDIT_CONSOLE_CLIENT_ID" \
+        delete "clients/$AUDIT_UUID/$list-client-scopes/$sid" -r "$KC_REALM" </dev/null
+      removed client "$AUDIT_CONSOLE_CLIENT_ID $list scope $AUDIENCE_SCOPE"
+    fi
+  done
   client_uuid "$AUDIT_CONSOLE_CLIENT_ID"
   mapper=$(jq -c --arg n "$AUDIT_MAPPER_NAME" 'first(.protocolMappers[]? | select(.name == $n)) // empty' <<<"$CLIENT_JSON")
   if [ -z "$mapper" ]; then

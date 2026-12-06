@@ -341,6 +341,10 @@ expect_admin "/admin/realms/demo/clients?clientId=demo-audit" \
      and .config["userinfo.token.claim"] == "true" and .config["jsonType.label"] == "String")' \
   "demo-audit has no realm roles mapper for the ID token"
 expect_admin /admin/realms/demo/roles 'any(.[]; .name == "auditor")' "realm demo has no role auditor"
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-audit" | jq -r '.[0].id')
+expect_admin "/admin/realms/demo/clients/$uuid/default-client-scopes" \
+  'map(.name) | (index("demo-api-audience") == null and index("basic") != null and index("roles") != null)' \
+  "demo-audit has the audience scope, or lacks basic or roles"
 pass audit-client
 
 # --- step: realm-security ---------------------------------------------------------------------
@@ -423,6 +427,18 @@ expect_line audit-drift '^FAIL audit-client: '
 run_overlay audit-repair 0 --
 expect_line audit-repair '^changed client demo-audit: mapper realm roles in ID token id.token.claim false -> true$'
 run_conformance audit-repaired 0 --
+# The audience scope added back to the console client is caught and taken off again.
+aud_scope=$(admin_api GET /admin/realms/demo/client-scopes | jq -r 'first(.[] | select(.name == "demo-api-audience") | .id)')
+admin_do PUT "/admin/realms/demo/clients/$uuid/default-client-scopes/$aud_scope"
+run_conformance audit-aud-drift 1 --
+expect_line audit-aud-drift '^FAIL audit-client: '
+run_overlay audit-aud-repair 0 --
+expect_line audit-aud-repair '^removed client demo-audit default scope demo-api-audience$'
+run_conformance audit-aud-repaired 0 --
+run_overlay audit-reserved-id 2 AUDIT_CONSOLE_CLIENT_ID=demo-gateway --
+expect_line audit-reserved-id 'the console needs its own client'
+run_overlay audit-space-id 2 "AUDIT_CONSOLE_CLIENT_ID=demo audit" --
+expect_line audit-space-id 'must not contain white space'
 expect_line audit-repaired '^conformance: 14 passed, 0 failed$'
 pass audit-mapper-drift "id.token.claim false failed, repaired, passes"
 

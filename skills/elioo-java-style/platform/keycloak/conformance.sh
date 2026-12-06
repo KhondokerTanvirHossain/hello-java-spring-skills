@@ -346,7 +346,13 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
       and .directAccessGrantsEnabled == false
       and any(.protocolMappers[]?; .protocolMapper == "oidc-usermodel-realm-role-mapper"
         and .config["claim.name"] == "realm_access.roles" and .config["id.token.claim"] == "true"))'; then
-    check audit-client 0 ""
+    if client_scopes_of "$AUDIT_CONSOLE_CLIENT_ID" | grep -Fxq "$AUD_SCOPE" \
+      || admin_get "/clients/$(printf '%s' "$audit" | jq -r '.[0].id')/optional-client-scopes" \
+        | jq -e --arg n "$AUD_SCOPE" 'any(.[]; .name == $n)' >/dev/null 2>&1; then
+      check audit-client 1 "$AUD_SCOPE must not be a default or optional scope of $AUDIT_CONSOLE_CLIENT_ID (its tokens reach no service)"
+    else
+      check audit-client 0 ""
+    fi
   else
     check audit-client 1 "$AUDIT_CONSOLE_CLIENT_ID must exist, confidential with standard flow on and direct grants off, with a realm-roles mapper for realm_access.roles that has id.token.claim true"
   fi

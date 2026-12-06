@@ -54,7 +54,9 @@ team's.
    redirect `<AUDIT_CONSOLE_BASE_URL>/`, no web origins. It carries a mapper `realm roles in ID
    token` (`realm_access.roles`, also in the access token and userinfo): the console reads the
    roles from the ID token, so a mapper without `id.token.claim` refuses every auditor. The overlay
-   adds no audience scope; the console's tokens reach no service. The overlay prints where to read
+   takes the audience scope off the client (a new client inherits it from the realm's defaults), and
+   `audit-client` fails if it is back: the console's tokens reach no service. The client id must be
+   its own: the gateway, mobile and test client ids and ids with white space are refused. The overlay prints where to read
    the client secret; it goes into the audit service's secret store as `AUDIT_CONSOLE_CLIENT_SECRET`.
    Give `auditor` to the people who may read the audit trail (support and the regulator's liaison),
    and to nobody else; the Keycloak team assigns it, the overlay never assigns it.
