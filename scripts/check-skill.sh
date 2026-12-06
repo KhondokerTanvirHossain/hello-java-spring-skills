@@ -579,7 +579,23 @@ src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
 src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
 src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java
-src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java'
+src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java
+src/main/java/{{rootPath}}/core/audit/AuditSecret.java
+src/main/java/{{rootPath}}/core/audit/AuditSubject.java
+src/main/java/{{rootPath}}/core/audit/AuditAction.java
+src/main/java/{{rootPath}}/core/audit/AuditActorType.java
+src/main/java/{{rootPath}}/core/audit/AuditActor.java
+src/main/java/{{rootPath}}/core/audit/AuditTrace.java
+src/main/java/{{rootPath}}/core/audit/FieldChange.java
+src/main/java/{{rootPath}}/core/audit/AuditDiff.java
+src/main/java/{{rootPath}}/core/audit/AuditEvent.java
+src/main/java/{{rootPath}}/core/audit/AuditEventFactory.java
+src/main/java/{{rootPath}}/core/audit/AuditProperties.java
+src/test/java/{{rootPath}}/core/audit/AuditDiffTest.java
+src/test/java/{{rootPath}}/core/audit/AuditActionTest.java
+src/test/java/{{rootPath}}/core/audit/AuditEventFactoryTest.java
+src/test/java/{{rootPath}}/core/audit/AuditEventContractTest.java
+src/test/resources/audit/audit-event-v1.json'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
@@ -663,6 +679,8 @@ check_kit() {
     || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
   grep -q 'CREATE SCHEMA IF NOT EXISTS' "$c/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
     || fail kit "create-schema.sql does not create the schema"
+  grep -q '^elioo.audit.enabled=false' "$c/messaging/src/main/resources/messaging.properties" 2>/dev/null \
+    || fail kit "messaging.properties does not set elioo.audit.enabled=false (audit is off until a service turns it on)"
   grep -q 'create-schema.sql' "$c/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
     || fail kit "db.changelog-master.yaml does not include create-schema.sql"
   for stack in reactive servlet; do

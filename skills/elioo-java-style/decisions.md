@@ -899,24 +899,27 @@ Spec: `docs/superpowers/specs/2026-12-04-cached-client-design.md` (the cached cl
 
 ## P46 An audit trail and activity records outside the request path
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-03
 Evidence: discussion 2026-12-03: audit columns (`AuditStamp`) keep only the last change, record no
 reads, and can be edited with the row; logs are sampled, expire and are not an audit trail; a
 synchronous write to an audit store would put its latency and uptime on every request.
 Today: audit columns per row only.
-Change: to be designed after messaging. Two streams. Activity records: the gateway emits one event
-per request (user, route, status, duration, `traceId`, time) asynchronously through a bounded
-buffer, never blocking the request; a consumer stores them in a database (a time-partitioned
-Postgres table by default, a columnar store when volume calls for it); a lost event is counted, not
-retried forever. Audit trail: each service writes an audit event (who, which record, which action,
-before and after, reads of sensitive records included) to an outbox table in the same transaction
-as the business change; a relay publishes it; an audit service keeps it append-only, editable by
-nobody, with its own retention. Audit columns stay.
-Cost: an outbox table and relay per service, an audit service, an activity consumer and store.
-Lean: accept, design after messaging.
-Guide section: 7, 9
+Change: as the spec (§5). Two streams. Audit trail: the kit's `core/audit` (in the messaging layer,
+off unless `elioo.audit.enabled=true`) turns an entity's audit view records into an audit event, drops
+every `@AuditSecret` component, keeps only the changed fields, names the data subject
+(`@AuditSubject`), and writes it through the outbox in the business transaction; sensitive reads are
+recorded too. An audit service keeps the events append-only: a hash chain per stream, signed head
+digests outside the database, a quarantine instead of a dead-letter topic, monthly partitions, a
+separate retention job and an auditor console. Activity records: the gateway emits one event per
+request asynchronously through a bounded buffer, never blocking the request; the audit service
+stores them (a lost event is counted, not retried forever). Audit columns stay.
+Cost: an outbox row per audited change or sensitive read, an audit service with its own database,
+a retention job and digest storage, and a view record per audited entity.
+Lean: accept.
+Guide section: 4, 9, 17
+Spec: `docs/superpowers/specs/2026-12-04-audit-activity-design.md`
 
 ## P48 Auth contract and providers
 
