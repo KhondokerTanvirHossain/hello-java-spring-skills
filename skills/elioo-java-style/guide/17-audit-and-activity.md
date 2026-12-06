@@ -70,7 +70,8 @@ with it: **a change that cannot be audited does not commit.**
 
 The use case calls the port **after** the persistence write, in the same `@Transactional` method
 (and after the change port's call when the slice also publishes, §16). The change, its event and its
-trail commit or roll back together; a rollback removes all three.
+trail commit or roll back together; the kit proves that a rollback removes the audit row
+(`AuditOutboxIntegrationTest`).
 
 - A create calls `changed(null, view(saved), AuditAction.CREATED)`, a delete `changed(view(before),
   null, AuditAction.DELETED)`.
@@ -82,7 +83,7 @@ trail commit or roll back together; a rollback removes all three.
   change port, audit port, `complete(…)` (§6, §9).
 
 Every audited use case has the test `auditsChangeInSameTransaction` (the outbox holds the event, with
-the changed fields and the actor) and a rollback test (nothing after a failure): the template's
+the changed fields and the actor, and a refused create leaves no event): the template's
 `<Feature>AuditTrailIntegrationTest`.
 
 ### Sensitive reads
