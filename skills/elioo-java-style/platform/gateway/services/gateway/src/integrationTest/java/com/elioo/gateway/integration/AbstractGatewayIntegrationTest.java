@@ -1,5 +1,9 @@
 package com.elioo.gateway.integration;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,13 +16,16 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.elioo.gateway.support.FakeKeycloak;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 /**
  * The base of every gateway integration test: the whole application on a random port, two
  * services and a Keycloak played by WireMock, and a real Redis. WireMock and Redis start once for
- * the whole suite; a test that stubs a server resets it first with {@link #resetServers()}.
+ * the whole suite; a test that stubs a server resets it first with {@link #resetServers()}. Every
+ * request runs the real security chains: a route that needs a token gets one from
+ * {@link #activeToken(String)}.
  */
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @AutoConfigureWebTestClient
@@ -29,6 +36,9 @@ public abstract class AbstractGatewayIntegrationTest {
     protected static final WireMockServer healthRecord = start();
     protected static final WireMockServer keycloak = start();
     protected static final GenericContainer<?> redis = startRedis();
+    /** The realm's issuer as the browser sees it (application-it.yml), and its one signing key for the suite. */
+    protected static final String ISSUER = "https://auth.it.example/realms/demo";
+    protected static final FakeKeycloak fakeKeycloak = new FakeKeycloak(keycloak, ISSUER);
 
     @Autowired
     protected WebTestClient client;
@@ -53,6 +63,20 @@ public abstract class AbstractGatewayIntegrationTest {
         r.add("it.keycloak.url", keycloak::baseUrl);
         r.add("spring.data.redis.host", redis::getHost);
         r.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+    }
+
+    /**
+     * A token Keycloak calls active for {@code sub}: signed by the realm's key (published, for the local
+     * pre-check) and answered {@code active: true} by introspection. Stub again after a reset.
+     */
+    protected static String activeToken(String sub) {
+        String token = fakeKeycloak.signAccessToken(sub);
+        fakeKeycloak.publishKeys();
+        keycloak.stubFor(post(urlEqualTo(FakeKeycloak.INTROSPECT_PATH))
+                .withRequestBody(containing("token=" + token))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("{\"active\":true,\"sub\":\"" + sub + "\"}")));
+        return token;
     }
 
     /** Forgets every stub and every recorded request, so one test never sees another's. */

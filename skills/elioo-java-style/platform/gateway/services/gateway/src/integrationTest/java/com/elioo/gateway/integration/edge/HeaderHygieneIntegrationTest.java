@@ -11,22 +11,13 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 import com.github.tomakehurst.wiremock.http.HttpHeaders;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 
-/**
- * What a service receives and what a client gets back, as WireMock sees it. The real security chain
- * arrives with the auth tasks; until then every request is let through.
- */
-@Import(HeaderHygieneIntegrationTest.OpenSecurity.class)
+/** What a service receives and what a client gets back, as WireMock sees it, on the real chains. */
 class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String AUTH_HOST = "auth.it.example";
@@ -36,9 +27,12 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
     @LocalServerPort
     private int port;
 
+    private String bearer;
+
     @BeforeEach
     void reset() {
         resetServers();
+        bearer = "Bearer " + activeToken("u1");
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
     }
 
@@ -55,11 +49,11 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void spoofableHeadersNeverReachAService() {
-        client.get().uri(uri(PATH))
+        client.get().uri(uri(PATH)).header("Authorization", bearer)
                 .header("x-identity", "evil").header("x-roles", "admin")
                 .header("traceparent", "00-" + CLIENT_TRACE + "-00f067aa0ba902b7-01")
                 .header("tracestate", "a=b").header("baggage", "userId=evil")
-                .header("Cookie", "SESSION=x").header("client-request-id", "forged")
+                .header("Cookie", "theme=dark").header("client-request-id", "forged")
                 .exchange().expectStatus().isOk();
 
         HttpHeaders headers = received().getHeaders();
@@ -75,10 +69,11 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
     @Test
     void plainUserIdHeaderNeverReachesAService() {
         for (String name : new String[] {"userId", "userid", "USERID", "UserId"}) {
-            resetServers();
+            appointment.resetAll();
             appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200)));
 
-            client.get().uri(uri(PATH)).header(name, "evil").exchange().expectStatus().isOk();
+            client.get().uri(uri(PATH)).header("Authorization", bearer).header(name, "evil").exchange()
+                    .expectStatus().isOk();
 
             assertThat(received().getHeaders().getHeader("userId").isPresent()).as(name).isFalse();
         }
@@ -98,28 +93,31 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void noTraceIdHeaderDownstream() {
-        client.get().uri(uri(PATH)).header("trace-id", "client-1").exchange().expectStatus().isOk();
+        client.get().uri(uri(PATH)).header("Authorization", bearer).header("trace-id", "client-1").exchange()
+                .expectStatus().isOk();
 
         assertThat(received().getHeaders().getHeader("trace-id").isPresent()).isFalse();
     }
 
     @Test
     void clientRequestIdForwarded() {
-        client.get().uri(uri(PATH)).header("trace-id", "client-1").exchange().expectStatus().isOk();
+        client.get().uri(uri(PATH)).header("Authorization", bearer).header("trace-id", "client-1").exchange()
+                .expectStatus().isOk();
 
         assertThat(received().getHeaders().getHeader("client-request-id").firstValue()).isEqualTo("client-1");
     }
 
     @Test
     void unsafeClientRequestIdIsNotForwarded() {
-        client.get().uri(uri(PATH)).header("trace-id", "a".repeat(65)).exchange().expectStatus().isOk();
+        client.get().uri(uri(PATH)).header("Authorization", bearer).header("trace-id", "a".repeat(65)).exchange()
+                .expectStatus().isOk();
 
         assertThat(received().getHeaders().getHeader("client-request-id").isPresent()).isFalse();
     }
 
     @Test
     void forwardedHeadersRewritten() {
-        client.get().uri(uri(PATH))
+        client.get().uri(uri(PATH)).header("Authorization", bearer)
                 .header("X-Forwarded-For", "1.1.1.1").header("X-Forwarded-Host", "evil.example")
                 .header("X-Forwarded-Proto", "https").header("X-Forwarded-Port", "1")
                 .header("Forwarded", "for=1.1.1.1")
@@ -138,7 +136,7 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200)
                 .withHeader("Set-Cookie", "SESSION=evil; Path=/").withBody("ok")));
 
-        client.get().uri(uri(PATH)).exchange().expectStatus().isOk()
+        client.get().uri(uri(PATH)).header("Authorization", bearer).exchange().expectStatus().isOk()
                 .expectHeader().doesNotExist("Set-Cookie");
     }
 
@@ -155,21 +153,24 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
 
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200)
                 .withHeader("Set-Cookie", "KC_RESTART=y; Path=/")));
-        client.get().uri(uri(PATH)).header("Cookie", "KC_RESTART=x").exchange().expectStatus().isOk()
+        bearer = "Bearer " + activeToken("u1"); // the catch-all Keycloak stub above answers everything else
+        client.get().uri(uri(PATH)).header("Authorization", bearer).header("Cookie", "KC_RESTART=x").exchange()
+                .expectStatus().isOk()
                 .expectHeader().doesNotExist("Set-Cookie");
         assertThat(received().getHeaders().getHeader("Cookie").isPresent()).isFalse();
     }
 
     @Test
     void idempotencyKeyPassesWhenValid() {
-        client.post().uri(uri(PATH)).header("Idempotency-Key", "key_1-A").exchange().expectStatus().isOk();
+        client.post().uri(uri(PATH)).header("Authorization", bearer).header("Idempotency-Key", "key_1-A").exchange()
+                .expectStatus().isOk();
 
         assertThat(received().getHeaders().getHeader("Idempotency-Key").firstValue()).isEqualTo("key_1-A");
     }
 
     @Test
     void invalidIdempotencyKeyIsRefusedInTheEnvelopeWithTheTraceId() {
-        client.post().uri(uri(PATH)).header("Idempotency-Key", "a b").exchange()
+        client.post().uri(uri(PATH)).header("Authorization", bearer).header("Idempotency-Key", "a b").exchange()
                 .expectStatus().isBadRequest()
                 .expectHeader().exists("Trace-Id")
                 .expectBody().jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
@@ -183,16 +184,5 @@ class HeaderHygieneIntegrationTest extends AbstractGatewayIntegrationTest {
         client.get().uri(URI.create("http://127.0.0.1:" + port + "/api/v2/appointment/patient/..%2F..%2Fx"))
                 .exchange().expectStatus().isNotFound()
                 .expectHeader().exists("Trace-Id");
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-
-        @Bean
-        SecurityWebFilterChain openSecurity(ServerHttpSecurity http) {
-            return http.authorizeExchange(e -> e.anyExchange().permitAll())
-                    .csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .build();
-        }
     }
 }

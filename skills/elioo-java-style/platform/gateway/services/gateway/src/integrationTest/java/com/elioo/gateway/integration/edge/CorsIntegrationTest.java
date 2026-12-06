@@ -10,22 +10,18 @@ import java.net.URI;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.TestPropertySource;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 
 /** CORS with an allowlist: one origin, no credentials, the envelope on a refusal. */
-@Import(CorsIntegrationTest.OpenSecurity.class)
 @TestPropertySource(properties = "elioo.gateway.cors.allowed-origins=https://app.it.example")
 class CorsIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String PATH = "/api/v2/appointment/patient/x";
+    private static final String PUBLIC_PATH = "/api/v2/appointment/public/x";
 
     @LocalServerPort
     private int port;
@@ -56,7 +52,8 @@ class CorsIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void allowedOriginActualRequestExposesHeaders() {
-        client.get().uri(uri(PATH)).header("Origin", "https://app.it.example").exchange().expectStatus().isOk()
+        client.get().uri(uri(PATH)).header("Origin", "https://app.it.example")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeToken("u1")).exchange().expectStatus().isOk()
                 .expectHeader().valueEquals("Access-Control-Allow-Origin", "https://app.it.example")
                 .expectHeader().value("Access-Control-Expose-Headers", v -> assertThat(v)
                         .contains("Trace-Id", "Retry-After"));
@@ -83,7 +80,7 @@ class CorsIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void neverAllowsCredentials() {
-        client.get().uri(uri(PATH)).header("Origin", "https://app.it.example").header("Cookie", "SESSION=x")
+        client.get().uri(uri(PUBLIC_PATH)).header("Origin", "https://app.it.example").header("Cookie", "SESSION=x")
                 .exchange().expectStatus().isOk()
                 .expectHeader().doesNotExist("Access-Control-Allow-Credentials");
     }
@@ -93,15 +90,5 @@ class CorsIntegrationTest extends AbstractGatewayIntegrationTest {
         client.get().uri(uri("/other")).header("Origin", "https://evil.example").exchange()
                 .expectHeader().doesNotExist("Access-Control-Allow-Origin")
                 .expectBody().jsonPath("$.error.code").isEqualTo("HTTP_404");
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-        @Bean
-        SecurityWebFilterChain open(ServerHttpSecurity http) {
-            return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .headers(ServerHttpSecurity.HeaderSpec::disable)
-                    .authorizeExchange(e -> e.anyExchange().permitAll()).build();
-        }
     }
 }

@@ -11,30 +11,29 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 
 /** What the trace is, whatever the client sends: always one this gateway started. */
-@Import(TraceBoundaryIntegrationTest.OpenSecurity.class)
 class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String CLIENT_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
     private static final String PATH = "/api/v2/appointment/patient/x";
+    private static final String PUBLIC_PATH = "/api/v2/appointment/public/x";
 
     @LocalServerPort
     private int port;
 
+    private String bearer;
+
     @BeforeEach
     void reset() {
         resetServers();
+        bearer = "Bearer " + activeToken("u1");
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
     }
 
@@ -50,7 +49,7 @@ class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void outsideTraceparentNeverReachesTheTrace() {
-        EntityExchangeResult<byte[]> result = client.get().uri(uri(PATH))
+        EntityExchangeResult<byte[]> result = client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, bearer)
                 .header("traceparent", "00-" + CLIENT_TRACE + "-00f067aa0ba902b7-01")
                 .header("tracestate", "a=b")
                 .exchange().expectStatus().isOk()
@@ -67,9 +66,9 @@ class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void everyRequestStartsANewTrace() {
-        String first = client.get().uri(uri(PATH)).exchange().expectStatus().isOk()
+        String first = client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, bearer).exchange().expectStatus().isOk()
                 .returnResult(String.class).getResponseHeaders().getFirst("Trace-Id");
-        String second = client.get().uri(uri(PATH)).exchange().expectStatus().isOk()
+        String second = client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, bearer).exchange().expectStatus().isOk()
                 .returnResult(String.class).getResponseHeaders().getFirst("Trace-Id");
 
         assertThat(first).matches("[0-9a-f]{32}");
@@ -78,9 +77,17 @@ class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void outsideBaggageNeverReachesAService() {
-        client.get().uri(uri(PATH)).header("baggage", "userId=evil,other=x").exchange().expectStatus().isOk();
+        client.get().uri(uri(PUBLIC_PATH)).header("baggage", "userId=evil,other=x").exchange().expectStatus().isOk();
 
         assertThat(received().getHeaders().getHeader("baggage").isPresent()).isFalse();
+    }
+
+    @Test
+    void outsideBaggageIsReplacedByTheVerifiedSubject() {
+        client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, bearer).header("baggage", "userId=evil,other=x")
+                .exchange().expectStatus().isOk();
+
+        assertThat(received().getHeaders().getHeader("baggage").values()).containsExactly("userId=u1");
     }
 
     @Test
@@ -93,16 +100,5 @@ class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
 
         String traceId = result.getResponseHeaders().getFirst("Trace-Id");
         assertThat(new String(result.getResponseBody())).contains("\"requestId\":\"" + traceId + "\"");
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-
-        @Bean
-        SecurityWebFilterChain openSecurity(ServerHttpSecurity http) {
-            return http.authorizeExchange(e -> e.anyExchange().permitAll())
-                    .csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .build();
-        }
     }
 }

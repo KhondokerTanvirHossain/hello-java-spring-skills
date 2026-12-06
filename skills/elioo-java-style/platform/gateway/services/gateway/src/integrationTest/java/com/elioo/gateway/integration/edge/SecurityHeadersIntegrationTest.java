@@ -8,17 +8,12 @@ import java.net.URI;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.http.HttpHeaders;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 
 /** The headers the gateway writes on its responses, per host and per kind of route. */
-@Import(SecurityHeadersIntegrationTest.OpenSecurity.class)
 class SecurityHeadersIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String AUTH_HOST = "auth.it.example";
@@ -41,7 +36,8 @@ class SecurityHeadersIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void apiResponseCarriesSecurityHeaders() {
-        client.get().uri(uri(TOKEN_PATH)).exchange().expectStatus().isOk()
+        client.get().uri(uri(TOKEN_PATH)).header(HttpHeaders.AUTHORIZATION, "Bearer " + activeToken("u1")).exchange()
+                .expectStatus().isOk()
                 .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
                 .expectHeader().valueEquals("Referrer-Policy", "no-referrer")
                 .expectHeader().valueEquals("Strict-Transport-Security", "max-age=31536000")
@@ -52,8 +48,22 @@ class SecurityHeadersIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void tokenRouteIsNoStore() {
-        client.get().uri(uri(TOKEN_PATH)).exchange().expectStatus().isOk()
+        client.get().uri(uri(TOKEN_PATH)).header(HttpHeaders.AUTHORIZATION, "Bearer " + activeToken("u1")).exchange()
+                .expectStatus().isOk()
                 .expectHeader().valueEquals("Cache-Control", "no-store");
+    }
+
+    @Test
+    void tokenRouteRefusalIsNoStoreWithSecurityHeaders() {
+        client.get().uri(uri(TOKEN_PATH)).exchange().expectStatus().isUnauthorized()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+                .expectHeader().valueEquals("Referrer-Policy", "no-referrer")
+                .expectHeader().valueEquals("Strict-Transport-Security", "max-age=31536000")
+                .expectHeader().valueEquals("X-Frame-Options", "DENY")
+                .expectHeader().valueEquals("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+                .expectHeader().exists("Trace-Id")
+                .expectBody().jsonPath("$.error.code").isEqualTo("AUTH_REQUIRED");
     }
 
     @Test
@@ -87,15 +97,5 @@ class SecurityHeadersIntegrationTest extends AbstractGatewayIntegrationTest {
                 .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
                 .expectHeader().valueEquals("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
                 .expectHeader().exists("Trace-Id");
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-        @Bean
-        SecurityWebFilterChain open(ServerHttpSecurity http) {
-            return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .headers(ServerHttpSecurity.HeaderSpec::disable)
-                    .authorizeExchange(e -> e.anyExchange().permitAll()).build();
-        }
     }
 }

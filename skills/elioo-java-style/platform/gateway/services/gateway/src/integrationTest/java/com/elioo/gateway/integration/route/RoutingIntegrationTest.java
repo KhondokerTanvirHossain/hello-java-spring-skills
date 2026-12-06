@@ -13,22 +13,14 @@ import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 import com.github.tomakehurst.wiremock.client.WireMock;
 
-/**
- * Routing on the real route table. The real security chain arrives with the auth tasks; until then
- * this test lets every request through, so that what it proves is routing alone.
- */
-@Import(RoutingIntegrationTest.OpenSecurity.class)
+/** Routing on the real route table, behind the real security chains: a token route gets a valid token. */
 class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String AUTH_HOST = "auth.it.example";
@@ -41,9 +33,12 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
         return URI.create("http://localhost:" + port + path);
     }
 
+    private String bearer;
+
     @BeforeEach
     void reset() {
         resetServers();
+        bearer = "Bearer " + activeToken("u1");
     }
 
     @Test
@@ -52,7 +47,7 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
                 .willReturn(aResponse().withStatus(200).withBody("ok")));
 
         client.get().uri(raw("/api/v2/appointment/patient/bookings/3f9c?from=2026-01-01&x=a%20b"))
-                .exchange().expectStatus().isOk();
+                .header(HttpHeaders.AUTHORIZATION, bearer).exchange().expectStatus().isOk();
 
         appointment.verify(1, getRequestedFor(urlEqualTo("/api/v2/appointment/patient/bookings/3f9c?from=2026-01-01&x=a%20b")));
     }
@@ -62,9 +57,9 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
         healthRecord.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("v1")));
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("v2")));
 
-        client.get().uri("/api/v1/appointment/patient/records").exchange()
+        client.get().uri("/api/v1/appointment/patient/records").header(HttpHeaders.AUTHORIZATION, bearer).exchange()
                 .expectStatus().isOk().expectBody(String.class).isEqualTo("v1");
-        client.get().uri("/api/v2/appointment/patient/records").exchange()
+        client.get().uri("/api/v2/appointment/patient/records").header(HttpHeaders.AUTHORIZATION, bearer).exchange()
                 .expectStatus().isOk().expectBody(String.class).isEqualTo("v2");
 
         healthRecord.verify(1, anyRequestedFor(urlEqualTo("/api/v1/appointment/patient/records")));
@@ -75,7 +70,8 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
     void slowRouteOnAVersionedPathReachesTheVersionsDeployment() {
         healthRecord.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("v1")));
 
-        client.get().uri("/api/v1/appointment/admin/reports/monthly").exchange()
+        client.get().uri("/api/v1/appointment/admin/reports/monthly").header(HttpHeaders.AUTHORIZATION, bearer)
+                .exchange()
                 .expectStatus().isOk().expectBody(String.class).isEqualTo("v1");
 
         healthRecord.verify(1, anyRequestedFor(urlEqualTo("/api/v1/appointment/admin/reports/monthly")));
@@ -108,7 +104,7 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(500)
                 .withHeader("Content-Type", "application/x.own+json").withBody(body)));
 
-        client.get().uri("/api/v2/appointment/patient/x").exchange()
+        client.get().uri("/api/v2/appointment/patient/x").header(HttpHeaders.AUTHORIZATION, bearer).exchange()
                 .expectStatus().isEqualTo(500)
                 .expectHeader().contentType("application/x.own+json")
                 .expectBody().consumeWith(r -> org.assertj.core.api.Assertions.assertThat(r.getResponseBody())
@@ -150,16 +146,5 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
                 .expectStatus().isNotFound();
 
         appointment.verify(0, anyRequestedFor(anyUrl()));
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-
-        @Bean
-        SecurityWebFilterChain openSecurity(ServerHttpSecurity http) {
-            return http.authorizeExchange(e -> e.anyExchange().permitAll())
-                    .csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .build();
-        }
     }
 }

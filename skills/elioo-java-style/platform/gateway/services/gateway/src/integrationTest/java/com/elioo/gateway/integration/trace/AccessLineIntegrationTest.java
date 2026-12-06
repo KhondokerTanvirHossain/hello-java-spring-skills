@@ -14,14 +14,10 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
@@ -32,7 +28,6 @@ import reactor.netty.http.client.HttpClient;
 
 /** One line per request on stdout, JSON, with the fields the platform searches on and nothing a client sent. */
 @ExtendWith(OutputCaptureExtension.class)
-@Import(AccessLineIntegrationTest.OpenSecurity.class)
 class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String PATH = "/api/v2/appointment/patient/bookings/3f9c1e0a-1b2c-4d5e-8f90-123456789abc";
@@ -40,9 +35,12 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
     @LocalServerPort
     private int port;
 
+    private String token;
+
     @BeforeEach
     void reset() {
         resetServers();
+        token = activeToken("u1");
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(201).withBody("ok")));
     }
 
@@ -57,7 +55,8 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
     @Test
     void oneAccessLinePerRequest(CapturedOutput output) {
         EntityExchangeResult<byte[]> result = client.get().uri(uri(PATH))
-                .header("trace-id", "client-7").exchange().expectStatus().isCreated()
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).header("trace-id", "client-7").exchange()
+                .expectStatus().isCreated()
                 .expectBody().returnResult();
         String traceId = result.getResponseHeaders().getFirst("Trace-Id");
 
@@ -70,8 +69,10 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
                 .containsPattern("\"durationMs\":\\d+")
                 .contains("\"traceId\":\"" + traceId + "\"")
                 .contains("\"client-request-id\":\"client-7\"")
-                .contains("\"clientIp\":\"127.0.0.1\"");
+                .contains("\"clientIp\":\"127.0.0.1\"")
+                .contains("\"userId\":\"u1\"");
         assertThat(line.split("\"traceId\"", -1)).as("traceId appears once").hasSize(2);
+        assertThat(line.split("\"userId\"", -1)).as("userId appears once").hasSize(2);
     }
 
     @Test
@@ -88,7 +89,8 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
                 .withFault(Fault.MALFORMED_RESPONSE_CHUNK)));
 
         try {
-            client.get().uri(uri(PATH)).exchange().returnResult(String.class).getResponseBody().blockLast();
+            client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, "Bearer " + token).exchange()
+                    .returnResult(String.class).getResponseBody().blockLast();
         } catch (RuntimeException expected) {
             // the client sees the broken body; the line is what is asserted
         }
@@ -102,7 +104,8 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
     void clientThatLeavesWhileTheServiceIsSlowStillHasExactlyOneLine(CapturedOutput output) {
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withFixedDelay(1500)));
 
-        HttpClient.create().get().uri(uri(PATH)).response()
+        HttpClient.create().headers(h -> h.set(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .get().uri(uri(PATH)).response()
                 .timeout(Duration.ofMillis(300)).onErrorResume(error -> Mono.empty()).block();
 
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
@@ -111,22 +114,11 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
 
     @Test
     void accessLineNeverHasQueryOrHeaderValues(CapturedOutput output) {
-        client.get().uri(uri(PATH + "?name=secret")).header("Authorization", "Bearer x-token-value")
+        client.get().uri(uri(PATH + "?name=secret")).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header("X-Custom", "custom-header-value").exchange().expectStatus().isCreated();
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
         assertThat(output.getAll()).doesNotContain("name=secret").doesNotContain("secret")
-                .doesNotContain("x-token-value").doesNotContain("custom-header-value");
-    }
-
-    @TestConfiguration
-    static class OpenSecurity {
-
-        @Bean
-        SecurityWebFilterChain openSecurity(ServerHttpSecurity http) {
-            return http.authorizeExchange(e -> e.anyExchange().permitAll())
-                    .csrf(ServerHttpSecurity.CsrfSpec::disable)
-                    .build();
-        }
+                .doesNotContain(token).doesNotContain("custom-header-value");
     }
 }
