@@ -6,7 +6,8 @@
 #   VitalSignService     create calls VitalSignAuditPort.changed(null, view, CREATED) after the persistence
 #                        write; getOwn is @Transactional and calls viewed(view, "VIEW_RECORD") once the
 #                        record was found
-#   the service test     mocks the port and the view mapper, and gains the four audit tests
+#   the service test     mocks the port, spies the view mapper (@Spy, the real mapper), and gains the four
+#                        audit tests
 #   the outbox test      reads only its own topic: the audit events share the outbox table
 #   the integration base runs with elioo.messaging.enabled=true and the relay off: audit refuses to
 #                        start without messaging

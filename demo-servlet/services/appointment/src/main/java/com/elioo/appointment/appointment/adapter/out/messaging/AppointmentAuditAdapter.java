@@ -15,7 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Writes a Appointment's audit events to the outbox, in the caller's transaction (GUIDE §17, accepted:
+ * Writes an audited record's audit events (Appointment) to the outbox, in the caller's transaction (GUIDE §17, accepted:
  * P46); the kit's relay sends them to the service's audit topic later. The entity type is
  * {@code appointment}, the entity id the view's id.
  *

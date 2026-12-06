@@ -7,7 +7,7 @@ import {{root}}.core.audit.AuditSubject;
 import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
 /**
- * What the audit trail knows of a {{Feature}} (GUIDE §17, accepted: P46): one component per field the
+ * What the audit trail knows of each {{Feature}} (GUIDE §17, accepted: P46): one component per field the
  * trail may show, in the order the event lists them. A record (decided: D5), never the domain: the
  * trail's shape changes on its own and the audit service reads it long after the domain moved on.
  *

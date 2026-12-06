@@ -6,7 +6,7 @@ import {{root}}.{{feature}}.application.port.out.dto.{{Feature}}AuditView;
 import reactor.core.publisher.Mono;
 
 /**
- * Records what is done to a {{Feature}} in the audit trail (GUIDE §17, accepted: P46). The use case
+ * Records what is done to each {{Feature}} in the audit trail (GUIDE §17, accepted: P46). The use case
  * calls it inside its transaction, after the persistence write it describes (a change) or after the
  * record was found (a sensitive read): the trail and the change commit or roll back together.
  */

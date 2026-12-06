@@ -72,7 +72,9 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   | servlet | `{{Owner}}RefDto findByIdentity(String identity)` | the owner's service logs WARN and throws `AppException({{OWNER}}_NOT_FOUND)` |
 
 - The audit set (see "Audit" below) additionally expects `core/audit` and `core/messaging` from the
-  kit's messaging layer, and `elioo.audit.enabled=true` and `elioo.messaging.enabled=true` in force.
+  kit's messaging layer, `elioo.audit.enabled=true` in the service's own `messaging.properties` (its copy
+  of the kit file; a line in `application.properties` would lose to it), and `elioo.messaging.enabled=true`
+  in force.
 
 - Functional repos only: the repo's `RouteNames` holds the slice's path constant. There is no
   handler unit-test template yet; the integration test covers a functional slice.
@@ -195,7 +197,8 @@ in the sample, after messaging's):
 - `getOwn` becomes `@Transactional` and calls `viewed(view(found), "VIEW_RECORD")` only after the record
   was found (a sensitive read; drop this call and `@Transactional` when the read is not sensitive);
   a list marked sensitive records one view per distinct subject on the page through `viewedPage`;
-- the service test mocks the port and the mapper and holds `createAuditsCreatedAfterSave`,
+- the service test mocks the port, spies the view mapper (`@Spy`, the real MapStruct mapper) and holds
+  `createAuditsCreatedAfterSave`,
   `refusedCreateAuditsNothing`, `getOwnAuditsView` and `getOwnOfAnotherOwnerAuditsNothing`;
 - `elioo.audit.enabled=true` is set in the service's own `messaging.properties`, the copy of the kit
   file: it is imported by `application.properties`, and an imported file outranks the one that
