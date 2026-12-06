@@ -22,7 +22,8 @@ import reactor.core.scheduler.Scheduler;
 public final class FirebaseTokenCheck implements TokenCheck {
 
     private static final Set<AuthErrorCode> INACTIVE = Set.of(AuthErrorCode.REVOKED_ID_TOKEN,
-            AuthErrorCode.EXPIRED_ID_TOKEN, AuthErrorCode.INVALID_ID_TOKEN, AuthErrorCode.USER_DISABLED);
+            AuthErrorCode.EXPIRED_ID_TOKEN, AuthErrorCode.INVALID_ID_TOKEN, AuthErrorCode.USER_DISABLED,
+            AuthErrorCode.USER_NOT_FOUND);
 
     private final FirebaseVerifier verifier;
     private final Scheduler scheduler;

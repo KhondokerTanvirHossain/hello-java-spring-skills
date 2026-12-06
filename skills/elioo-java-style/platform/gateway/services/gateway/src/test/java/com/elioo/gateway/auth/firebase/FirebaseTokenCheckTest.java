@@ -81,6 +81,11 @@ class FirebaseTokenCheckTest {
     }
 
     @Test
+    void userNotFoundIsInactive() {
+        assertThat(check(failing(AuthErrorCode.USER_NOT_FOUND))).isInstanceOf(TokenVerdict.Inactive.class);
+    }
+
+    @Test
     void certificateFetchFailureIsUnavailable() {
         assertThat(check(failing(AuthErrorCode.CERTIFICATE_FETCH_FAILED))).isInstanceOf(TokenVerdict.Unavailable.class);
     }
