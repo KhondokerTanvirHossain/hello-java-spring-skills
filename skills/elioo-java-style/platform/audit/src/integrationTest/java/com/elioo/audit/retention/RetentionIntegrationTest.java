@@ -23,6 +23,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
 
@@ -38,6 +42,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -77,6 +82,10 @@ class RetentionIntegrationTest {
 
     private static final DataSource OWNER = new DriverManagerDataSource(AuditDatabase.POSTGRES.getJdbcUrl(),
             AuditDatabase.OWNER, AuditDatabase.OWNER_PASSWORD);
+
+    /** The runtime user's DataSource; a test can make it run a step just before a verify opens its stream's transaction. */
+    private static final HookedDataSource RUNTIME = new HookedDataSource(new DriverManagerDataSource(
+            AuditDatabase.POSTGRES.getJdbcUrl(), AuditDatabase.RUNTIME, AuditDatabase.RUNTIME_PASSWORD));
 
     private static Path digests;
     private static AnnotationConfigApplicationContext context;
@@ -219,6 +228,39 @@ class RetentionIntegrationTest {
     }
 
     @Test
+    @DisplayName("a verify that waits on a drop's lock sees the drop and its anchors together: intact, no false MISSING_ROW")
+    void verifyOverlappingADropStaysIntact() throws Exception {
+        createMonth(AUDIT_EVENT, YearMonth.of(2019, 4));
+        createMonth(AUDIT_EVENT, YearMonth.of(2019, 7));
+        for (int day = 1; day <= 3; day++) {
+            append(STREAM, Instant.parse("2019-04-0" + day + "T08:00:00Z"));
+        }
+        append(STREAM, Instant.parse("2019-07-01T08:00:00Z"));
+        append(STREAM, Instant.parse("2019-07-02T08:00:00Z"));
+
+        try (Connection retention = AuditDatabase.asOwner()) {
+            retention.setAutoCommit(false);
+            // After verifyAll has listed the streams, before it opens the stream's transaction: the retention
+            // run's transaction takes its lock on the parent, as PartitionMaintenance does.
+            RUNTIME.beforeSecondConnection(() -> execute(retention, "LOCK TABLE audit.audit_event IN ACCESS EXCLUSIVE MODE"));
+            CompletableFuture<VerificationReport> verify = CompletableFuture.supplyAsync(verifier::verifyAll);
+            awaitRuntimeUserWaitingOnALock();
+
+            execute(retention, """
+                    INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at)
+                    SELECT e.stream, e.seq, e.hash, now() FROM audit.audit_event_y2019m04 e
+                    WHERE NOT EXISTS (SELECT 1 FROM audit.audit_event_y2019m04 n
+                                      WHERE n.stream = e.stream AND n.seq = e.seq + 1)""");
+            execute(retention, "DROP TABLE audit.audit_event_y2019m04");
+            retention.commit();
+
+            VerificationReport report = verify.get(30, TimeUnit.SECONDS);
+            assertThat(report.streams()).containsExactly(new StreamResult(STREAM, 2, null, null));
+            assertThat(report.intact()).isTrue();
+        }
+    }
+
+    @Test
     @DisplayName("one stream straddling a month (a late row dated before newer ones), the older month dropped:"
             + " intact through anchors 3 and 5, and an owner edit of seq 7 is still reported at 7")
     void interleavedMonthsVerifyAfterDrop() throws SQLException {
@@ -315,6 +357,33 @@ class RetentionIntegrationTest {
         assertThat(partitionsOf(AUDIT_EVENT)).contains("audit.audit_event_y2019m04");
         assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = '" + STREAM + "'")).isOne();
         assertThat(count("SELECT count(*) FROM audit.chain_anchor")).isZero();
+    }
+
+    private static void execute(Connection connection, String sql) {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Until a session of the runtime user waits for a lock (at most 10 s). */
+    private static void awaitRuntimeUserWaitingOnALock() throws SQLException, InterruptedException {
+        try (Connection superuser = AuditDatabase.asSuperuser();
+             PreparedStatement statement = superuser.prepareStatement(
+                     "SELECT count(*) FROM pg_stat_activity WHERE usename = ? AND wait_event_type = 'Lock'")) {
+            statement.setString(1, AuditDatabase.RUNTIME);
+            for (int attempt = 0; attempt < 200; attempt++) {
+                try (ResultSet rs = statement.executeQuery()) {
+                    rs.next();
+                    if (rs.getLong(1) > 0) {
+                        return;
+                    }
+                }
+                Thread.sleep(50);
+            }
+        }
+        throw new AssertionError("the verify never waited on the lock");
     }
 
     private static PartitionMaintenance maintenance(String today, Period auditRetention, Duration activityRetention) {
@@ -451,6 +520,34 @@ class RetentionIntegrationTest {
         return values;
     }
 
+    /**
+     * A DataSource that can run one step just before the second connection asked of it after
+     * {@link #beforeSecondConnection}: in verifyAll, the first lists the streams and the second opens the first
+     * stream's transaction.
+     */
+    static final class HookedDataSource extends DelegatingDataSource {
+
+        private final AtomicReference<Runnable> hook = new AtomicReference<>();
+        private final AtomicInteger calls = new AtomicInteger();
+
+        HookedDataSource(DataSource target) {
+            super(target);
+        }
+
+        void beforeSecondConnection(Runnable step) {
+            calls.set(0);
+            hook.set(step);
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            if (hook.get() != null && calls.incrementAndGet() == 2) {
+                hook.getAndSet(null).run();
+            }
+            return super.getConnection();
+        }
+    }
+
     /** The runtime user's side: the store that appends and the verifier that checks, as the service has them. */
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
@@ -458,8 +555,7 @@ class RetentionIntegrationTest {
 
         @Bean
         DataSource dataSource() {
-            return new DriverManagerDataSource(AuditDatabase.POSTGRES.getJdbcUrl(), AuditDatabase.RUNTIME,
-                    AuditDatabase.RUNTIME_PASSWORD);
+            return RUNTIME;
         }
 
         @Bean

@@ -36,7 +36,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Verifies the hash chains (GUIDE §17) against the database and the signed head digests. Per stream, in
- * one read-only, repeatable-read transaction (so an append made meanwhile is not half seen), rows read in
+ * one read-only, repeatable-read transaction (so an append made meanwhile is not half seen) that first waits
+ * out any partition drop under way (so a drop is seen together with its anchors), rows read in
  * {@code seq} order across every monthly partition through a cursor, never the whole stream in memory:
  * <ul>
  *   <li>each row's hash is recomputed from the row as read back ({@code changes} with fractions as
@@ -118,6 +119,12 @@ public class ChainVerifier {
     }
 
     private StreamResult verifyStream(String stream, Digests digests) {
+        // First, before any statement that takes the snapshot: a retention run copies anchors and drops a
+        // partition in one transaction holding ACCESS EXCLUSIVE on audit_event. A query that waited on that lock
+        // would already hold a snapshot from before the commit, yet see the partition gone (the catalog is not
+        // MVCC) without the anchors (chain_anchor is): a false MISSING_ROW. LOCK takes no snapshot, so the
+        // snapshot is taken after the drop and sees it whole.
+        jdbc.execute("LOCK TABLE audit.audit_event IN ACCESS SHARE MODE");
         Walk walk = new Walk(stream);
         try (Stream<StoredRow> rows = jdbc.queryForStream(ROWS, (rs, rowNum) -> storedRow(rs), stream)) {
             Iterator<StoredRow> each = rows.iterator();
