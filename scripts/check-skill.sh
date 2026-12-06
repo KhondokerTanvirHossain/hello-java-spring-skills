@@ -913,8 +913,9 @@ check_platform_kafka() {
   local k=$S/platform/kafka f rel t name tn img tags tag n
   for rel in strimzi/kafka.yaml strimzi/metrics/kafka-metrics.yaml \
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
-             strimzi/topics/appointment.reminder-due.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
+             strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
+             strimzi/users/audit.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
              compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
     [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
   done
@@ -927,6 +928,16 @@ check_platform_kafka() {
       *.dlt.*)
         grep -q 'cleanup.policy: delete' "$f" && grep -q 'retention.ms: 1209600000' "$f" && grep -q 'partitions: 6' "$f" \
           || fail platform "$f: dead-letter topic needs delete, retention.ms 1209600000, 6 partitions" ;;
+      *.audit.v1)
+        # An audit topic (GUIDE §17): delete, 7 days, 3 partitions (keyed entityType:entityId; one chain stream per partition).
+        for t in 'cleanup.policy: delete' 'retention.ms: 604800000' 'partitions: 3' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: audit topic lacks '$t'"
+        done ;;
+      gateway.activity.v1)
+        # The gateway's activity topic (GUIDE §17): delete, 3 days, 6 partitions.
+        for t in 'cleanup.policy: delete' 'retention.ms: 259200000' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: activity topic lacks '$t'"
+        done ;;
       *)
         if grep -q 'cleanup.policy: delete' "$f"; then
           grep -q 'retention.ms: 604800000' "$f" && grep -q 'partitions: 6' "$f" || fail platform "$f: domain-event topic needs delete, retention.ms 604800000, 6 partitions"
@@ -1038,10 +1049,37 @@ check_platform_auth() {
   fi
 }
 
+# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17). Plain text checks.
+check_platform_audit() {
+  local a=$S/platform/audit rel f
+  for rel in README.md GO-LIVE.md k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml \
+             k8s/migrate-job.yaml k8s/retention-cronjob.yaml; do
+    [ -f "$a/$rel" ] || fail platform "missing platform/audit/$rel"
+  done
+  if [ -f "$a/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 1$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'replicas: 1' (one writer per chain)"
+    grep -qE '^    type: Recreate$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'type: Recreate'"
+    grep -q 'AUDIT_DB_MIGRATION' "$a/k8s/deployment.yaml" && fail platform "audit deployment.yaml: the service never holds the owner's credentials"
+  fi
+  # A22: every run mode but migrate needs a digest destination and key: the service and the retention run.
+  for f in deployment.yaml retention-cronjob.yaml; do
+    [ -f "$a/k8s/$f" ] || continue
+    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
+      || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+  done
+  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  for f in "$a"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+  done
+}
+
 check_platform() {
   local before=$FAILS
   check_platform_kafka
   check_platform_auth
+  check_platform_audit
   [ $FAILS -eq $before ] && ok platform
 }
 

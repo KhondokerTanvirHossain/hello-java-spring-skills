@@ -10,7 +10,10 @@ resources:
   - ../topics/appointment.appointment.v1.yaml
   - ../topics/reporting.dlt.appointment.appointment.v1.yaml
   - ../topics/appointment.reminder-due.v1.yaml
+  - ../topics/appointment.audit.v1.yaml
+  - ../topics/gateway.activity.v1.yaml
   - ../users/appointment.yaml
+  - ../users/audit.yaml
   - ../users/reporting.yaml
   - ../users/kafka-ui.yaml
   - ../kafka-ui.yaml

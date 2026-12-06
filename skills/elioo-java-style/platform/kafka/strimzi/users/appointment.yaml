@@ -1,4 +1,5 @@
-# The appointment service: publishes its own topics (prefix appointment.), consumes nothing.
+# The appointment service: publishes its own topics (prefix appointment.), consumes nothing. That prefix
+# covers its audit topic appointment.audit.v1 (GUIDE §17), named here so the ACL says it.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -15,4 +16,9 @@ spec:
           type: topic
           name: appointment.
           patternType: prefix
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: appointment.audit.v1
+          patternType: literal
         operations: [Write, Describe]

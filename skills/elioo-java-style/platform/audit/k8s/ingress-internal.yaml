@@ -1,0 +1,24 @@
+# GUIDE §17. The console is reached by auditors on the internal network only, through an INTERNAL ingress
+# class. The public gateway never routes the audit service, and no public ingress class belongs here.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: audit
+  labels:
+    app.kubernetes.io/name: audit
+spec:
+  ingressClassName: internal   # the cluster's internal-only ingress class; replace with its name
+  tls:
+    - hosts: [audit.internal.example.org]
+      secretName: audit-tls
+  rules:
+    - host: audit.internal.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: audit
+                port:
+                  name: http

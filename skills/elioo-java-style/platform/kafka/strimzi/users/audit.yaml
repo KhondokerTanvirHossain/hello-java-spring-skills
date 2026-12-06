@@ -1,0 +1,35 @@
+# The audit service (GUIDE §17): reads every audit topic and the gateway's activity topic, writes nothing.
+# A new audited service adds its <service>.audit.v1 here (and to AUDIT_TOPICS). Groups: "audit" for the
+# audit topics, "audit-activity" for the activity topic.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: audit
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: appointment.audit.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: gateway.activity.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: audit
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: group
+          name: audit-activity
+          patternType: literal
+        operations: [Read]

@@ -1,0 +1,109 @@
+# GUIDE §17. The audit service: ONE replica, always. Two writers would race on a stream's head hash;
+# Recreate stops the old pod before the new one starts, so a rollout never has two. Secrets by reference only.
+# Namespace: apply with `kubectl -n <audit namespace>`; the Secrets named here live in that namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit
+  labels:
+    app.kubernetes.io/name: audit
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: audit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: audit
+    spec:
+      # 110: the listeners stop within one shutdown phase (50 s), then the web server's (50 s), plus a margin.
+      terminationGracePeriodSeconds: 110
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: audit
+          image: registry.example.org/audit:1.0.0   # replace with your registry and the released tag; never latest
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SERVICE_VERSION
+              value: "1.0.0"
+            - name: DEPLOYMENT_ENVIRONMENT
+              value: production
+            # The runtime database user (INSERT and SELECT on the audit tables), never the owner.
+            - name: AUDIT_DB_URL
+              valueFrom:
+                secretKeyRef: {name: audit-db-runtime, key: url}
+            - name: AUDIT_DB_USER
+              valueFrom:
+                secretKeyRef: {name: audit-db-runtime, key: username}
+            - name: AUDIT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: audit-db-runtime, key: password}
+            # Digests: an object-locked bucket in production (MinIO is for tests and local runs only).
+            - name: AUDIT_DIGEST_DESTINATION
+              valueFrom:
+                secretKeyRef: {name: audit-digest, key: destination}
+            - name: AUDIT_DIGEST_KEY
+              valueFrom:
+                secretKeyRef: {name: audit-digest, key: key}
+            # The audit topics to consume: one <service>.audit.v1 per audited service.
+            - name: AUDIT_TOPICS
+              value: appointment.audit.v1
+            # The console: confidential client <system>-audit in the realm, role auditor.
+            - name: AUDIT_OIDC_ISSUER_URI
+              value: https://auth.example.org/realms/elioo
+            - name: AUDIT_CONSOLE_CLIENT_ID
+              value: elioo-audit
+            - name: AUDIT_CONSOLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: audit-console-client, key: secret}
+            # Kafka (platform/kafka/GO-LIVE.md): the audit user's Secret and the cluster CA, copied into this namespace.
+            - name: MESSAGING_ENABLED
+              value: "true"
+            - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
+              value: elioo-kafka-kafka-bootstrap.kafka:9093
+            - name: SPRING_KAFKA_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef: {name: audit, key: sasl.jaas.config}
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PEM
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/kafka-ca/ca.crt
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4318
+          volumeMounts:
+            - name: kafka-ca
+              mountPath: /etc/kafka-ca
+              readOnly: true
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: kafka-ca
+          secret:
+            secretName: elioo-kafka-cluster-ca-cert
+            items:
+              - {key: ca.crt, path: ca.crt}
