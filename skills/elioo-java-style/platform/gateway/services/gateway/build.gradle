@@ -41,6 +41,12 @@ dependencies {
 
 apply from: rootProject.file('gradle/integration-test-suite.gradle')
 
+// Test doubles both suites use (FakeKeycloak: key, key set, token signer) live in one place.
+sourceSets {
+    test.java.srcDir 'src/testSupport/java'
+    integrationTest.java.srcDir 'src/testSupport/java'
+}
+
 // A unit run that names integration tests (--tests) matches nothing in the other suite.
 tasks.withType(Test).configureEach {
     filter.failOnNoMatchingTests = false

@@ -15,6 +15,9 @@ elioo:
       keycloak:
         public-issuer: https://auth.it.example/realms/demo
         internal-url: ${it.keycloak.url}
+        client-id: demo-gateway
+        client-secret: it-secret
+        public-base-url: https://app.it.example
 management:
   tracing:
     sampling:
