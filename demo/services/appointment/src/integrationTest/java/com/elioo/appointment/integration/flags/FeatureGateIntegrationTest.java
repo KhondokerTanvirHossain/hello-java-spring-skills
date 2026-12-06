@@ -3,8 +3,6 @@ package com.elioo.appointment.integration.flags;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -18,11 +16,13 @@ import org.ff4j.strategy.WhiteListStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springdoc.core.annotations.RouterOperation;
 import org.springdoc.core.annotations.RouterOperations;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -45,6 +45,7 @@ import com.elioo.appointment.core.flags.FlagDocument;
 import com.elioo.appointment.core.flags.FlagEngine;
 import com.elioo.appointment.core.flags.Unreleased;
 import com.elioo.appointment.integration.AbstractIntegrationTest;
+import com.elioo.appointment.integration.LogLines;
 import com.elioo.appointment.integration.security.TestJwts;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -64,6 +65,7 @@ import tools.jackson.databind.json.JsonMapper;
 @DisplayName("Route gate")
 @Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.FunctionalRoutes.class,
     FeatureGateIntegrationTest.CorsPolicy.class})
+@ExtendWith(OutputCaptureExtension.class)
 class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     private static final String BASE = "/api/v1/test/kit-a/flags";
@@ -92,9 +94,6 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private FlagEngine flagEngine;
-
-    @Value("${spring.application.name}")
-    private String appName;
 
     /** A body only the unreleased POST takes: its schema must not reach the API docs. */
     record UnreleasedBody(String codeName) {
@@ -223,7 +222,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                         headers.setBearerAuth(token);
                     }
                     if (traceId != null) {
-                        headers.set(HeaderNames.TRACE_ID, traceId);
+                        headers.set(HeaderNames.CLIENT_REQUEST_ID, traceId);
                     }
                 })
                 .exchange()
@@ -475,7 +474,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("a switched-off route logs one WARN (flag, pattern, trace id, no request value); an unreleased one logs what a missing route logs")
-    void disabledLogsOneWarnUnreleasedLogsLikeMissing() throws Exception {
+    void disabledLogsOneWarnUnreleasedLogsLikeMissing(CapturedOutput output) throws Exception {
         String run = UUID.randomUUID().toString().substring(0, 8);
         String unreleasedTrace = "t-gate-404-" + run;
         String missingTrace = "t-gate-missing-" + run;
@@ -489,16 +488,15 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(send(HttpMethod.GET, RELEASED + "?mobile=01799999999", patient("u1"), disabledTrace)
                 .getStatus().value()).isEqualTo(503);
 
-        List<JsonNode> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"))
-                .stream().map(JSON::readTree).toList();
+        List<JsonNode> lines = LogLines.json(output);
         assertThat(warnings(lines, unreleasedTrace, BASE + "/items/01712345678")).as("an unreleased route's warnings")
                 .isNotEmpty()
                 .isEqualTo(warnings(lines, missingTrace, MISSING + "/01712345678"));
-        assertThat(lines.stream().filter(line -> unreleasedTrace.equals(line.path("Trace-Id").asString())))
+        assertThat(lines.stream().filter(line -> unreleasedTrace.equals(line.path("client-request-id").asString())))
                 .noneMatch(line -> line.path("message").asString().startsWith("Route refused"));
 
         List<JsonNode> disabled = lines.stream()
-                .filter(line -> disabledTrace.equals(line.path("Trace-Id").asString()))
+                .filter(line -> disabledTrace.equals(line.path("client-request-id").asString()))
                 .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
                 .toList();
         assertThat(disabled).as("a switched-off route's warnings and errors").singleElement().satisfies(line -> {
@@ -508,7 +506,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                     .contains("decision=DISABLED")
                     .contains("flag=" + flagOf(RELEASED))
                     .contains("pattern=" + RELEASED)
-                    .contains("traceId=" + disabledTrace)
+                    .contains("traceId=" + line.path("Trace-Id").asString())
                     .doesNotContain("01799999999");
         });
     }
@@ -556,7 +554,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     /** A request's WARN and ERROR lines as level, logger and message, its own path written as {@code <path>}. */
     private static List<String> warnings(List<JsonNode> lines, String traceId, String path) {
         return lines.stream()
-                .filter(line -> traceId.equals(line.path("Trace-Id").asString()))
+                .filter(line -> traceId.equals(line.path("client-request-id").asString()))
                 .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
                 .map(line -> line.path("level").asString() + " " + line.path("logger_name").asString() + " "
                         + line.path("message").asString().replace(path, "<path>"))

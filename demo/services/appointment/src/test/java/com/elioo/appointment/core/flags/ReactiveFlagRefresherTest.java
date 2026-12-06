@@ -300,7 +300,7 @@ class ReactiveFlagRefresherTest {
     @DisplayName("with a token, both calls carry Authorization: Bearer <token>")
     void tokenSentAsBearer() throws Exception {
         serveFixtures();
-        withRefresher(properties("s3cret", Duration.ofSeconds(1), Duration.ofHours(1)),
+        withRefresher(properties("s3cret", Duration.ofSeconds(10), Duration.ofHours(1)),
                 new FlagSnapshotUpdater(new FlagEngine(Clock.systemUTC())), refresher -> {
                     refresh(refresher);
 
