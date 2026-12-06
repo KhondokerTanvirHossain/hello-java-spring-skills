@@ -27,6 +27,9 @@ import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 import com.github.tomakehurst.wiremock.http.Fault;
 
+import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+
 /** One line per request on stdout, JSON, with the fields the platform searches on and nothing a client sent. */
 @ExtendWith(OutputCaptureExtension.class)
 @Import(AccessLineIntegrationTest.OpenSecurity.class)
@@ -90,8 +93,20 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
             // the client sees the broken body; the line is what is asserted
         }
 
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
+        await().during(Duration.ofMillis(700)).atMost(Duration.ofSeconds(8))
+                .untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
         assertThat(accessLines(output).get(0)).contains("\"routeId\":\"appointment\"");
+    }
+
+    @Test
+    void clientThatLeavesWhileTheServiceIsSlowStillHasExactlyOneLine(CapturedOutput output) {
+        appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withFixedDelay(1500)));
+
+        HttpClient.create().get().uri(uri(PATH)).response()
+                .timeout(Duration.ofMillis(300)).onErrorResume(error -> Mono.empty()).block();
+
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
+                .untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
     }
 
     @Test

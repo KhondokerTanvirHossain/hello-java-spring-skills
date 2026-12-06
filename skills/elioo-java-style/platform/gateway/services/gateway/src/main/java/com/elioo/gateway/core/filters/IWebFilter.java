@@ -4,6 +4,7 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.MDC;
@@ -11,6 +12,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -42,7 +44,8 @@ import reactor.util.context.Context;
  *       request instead, once the response is done: method, route id, masked path ({@link RouteMasks}),
  *       status, duration, {@code userId}, {@code traceId}, {@code client-request-id} and the client IP.
  *       Never a header value, a query string or a body. The client IP is in this line only (and in
- *       activity records), never in a metric tag or a span attribute.</li>
+ *       activity records), never in a metric tag or a span attribute. The status is the one the response
+ *       carries when the line is written, and 0 when none was ever set (a client that left first).</li>
  * </ul>
  */
 @Component
@@ -51,6 +54,9 @@ import reactor.util.context.Context;
 public class IWebFilter implements WebFilter {
 
     private static final String NONE = "-";
+
+    /** Each open request's line, by its response, until it is written. */
+    private final Map<ServerHttpResponse, Runnable> pending = new ConcurrentHashMap<>();
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -69,26 +75,29 @@ public class IWebFilter implements WebFilter {
                 ? requestContext.put(MDCKeys.CLIENT_REQUEST_ID, clientRequestId)
                 : requestContext;
 
-        // Once per request. A completed or cancelled chain, or an error after the response has committed
-        // (a service's body that breaks mid-stream), has its status already: the line is written then.
-        // An error before the commit is answered by the exception handlers after the chain, with the
-        // status they choose, so that line waits for the response to commit.
+        // One line per request. A chain that completes or is cancelled, or fails after the response has
+        // committed, is logged here. A chain that fails before the commit is answered by the exception
+        // handlers, which run after this filter, so it is logged by AccessLineLastResort once the whole
+        // request is over, with the status they chose, and even when a client abort stops them
+        // ({@link #finish}). Whichever comes first writes the line; the other finds it written.
         AtomicBoolean logged = new AtomicBoolean();
-        AtomicBoolean failed = new AtomicBoolean();
-        exchange.getResponse().beforeCommit(() -> {
-            if (failed.get()) {
-                logOnce(logged, exchange, traceId, clientRequestId, startedAtNanos);
-            }
-            return Mono.empty();
-        });
+        pending.put(exchange.getResponse(),
+                () -> logOnce(logged, exchange, traceId, clientRequestId, startedAtNanos));
         return chain.filter(exchange)
-                .doOnError(error -> failed.set(true))
                 .doFinally(signal -> {
                     if (signal != SignalType.ON_ERROR || exchange.getResponse().isCommitted()) {
-                        logOnce(logged, exchange, traceId, clientRequestId, startedAtNanos);
+                        finish(exchange.getResponse());
                     }
                 })
                 .contextWrite(context);
+    }
+
+    /** Writes the request's line if it has not been written; called with the raw response of the request. */
+    public void finish(ServerHttpResponse response) {
+        Runnable line = pending.remove(response);
+        if (line != null) {
+            line.run();
+        }
     }
 
     private void logOnce(AtomicBoolean logged, ServerWebExchange exchange, String traceId, String clientRequestId,
