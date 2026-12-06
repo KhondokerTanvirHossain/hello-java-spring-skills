@@ -2,6 +2,7 @@ package com.elioo.audit;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 /**
  * What one start of the audit image does (GUIDE §17). The service runs by default; every other mode
@@ -10,7 +11,7 @@ import java.util.List;
  * <ul>
  *   <li>{@code --elioo.audit.migrate}: Liquibase, as the migration owner;</li>
  *   <li>{@code --elioo.audit.retention-run}: partitions, retention and anchors, as the owner;</li>
- *   <li>{@code --elioo.audit.export=<file>}: an export to a file;</li>
+ *   <li>{@code --elioo.audit.export=<what>}: an export to a file;</li>
  *   <li>{@code --elioo.audit.verify}: the hash chains against the database and the digests.</li>
  * </ul>
  */
@@ -23,32 +24,50 @@ public enum RunMode {
     VERIFY;
 
     private static final String PREFIX = "--elioo.audit.";
+    private static final Set<String> MODE_NAMES = Set.of("migrate", "retention-run", "verify", "export", "run-mode");
 
     /**
-     * The mode the arguments select.
+     * The mode the command-line arguments select. Only arguments count: a property or an environment variable
+     * never starts a one-shot run. An argument that looks like a mode flag but is not one ({@code
+     * --elioo.audit.migrate=true}, a bare {@code --elioo.audit.retention}) is refused rather than ignored, so
+     * a mistyped job never turns into a web service that runs forever and does nothing.
      *
-     * @throws IllegalArgumentException two different modes are asked for at once
+     * @throws UsageException two different modes are asked for at once, or an argument is a near-miss;
+     *                                  the message names the argument's name, never its value
      */
     public static RunMode from(String[] args) {
         List<RunMode> asked = Arrays.stream(args).map(RunMode::of).filter(mode -> mode != SERVICE).distinct().toList();
         if (asked.size() > 1) {
-            throw new IllegalArgumentException("Only one run mode at a time, got " + asked);
+            throw new UsageException("Only one run mode at a time, got " + asked);
         }
         return asked.isEmpty() ? SERVICE : asked.getFirst();
     }
 
     private static RunMode of(String arg) {
-        if (arg.equals(PREFIX + "migrate")) {
-            return MIGRATE;
+        if (!arg.startsWith(PREFIX)) {
+            return SERVICE;
         }
-        if (arg.equals(PREFIX + "retention-run")) {
-            return RETENTION;
-        }
-        if (arg.startsWith(PREFIX + "export=")) {
+        int equals = arg.indexOf('=');
+        String name = equals < 0 ? arg.substring(PREFIX.length()) : arg.substring(PREFIX.length(), equals);
+        boolean valued = equals >= 0;
+        if (name.equals("export") && valued) {
             return EXPORT;
         }
-        if (arg.equals(PREFIX + "verify")) {
+        if (!valued && name.equals("migrate")) {
+            return MIGRATE;
+        }
+        if (!valued && name.equals("retention-run")) {
+            return RETENTION;
+        }
+        if (!valued && name.equals("verify")) {
             return VERIFY;
+        }
+        // Every setting of this service has a value; a bare flag is a mistyped mode, and so is a value on a
+        // mode flag, or a run-mode given by hand (only the entry point sets it).
+        if (!valued || MODE_NAMES.contains(name)) {
+            throw new UsageException("Not a run mode flag: " + PREFIX + name
+                    + " (flags: --elioo.audit.migrate, --elioo.audit.retention-run, --elioo.audit.verify,"
+                    + " --elioo.audit.export=<what>)");
         }
         return SERVICE;
     }

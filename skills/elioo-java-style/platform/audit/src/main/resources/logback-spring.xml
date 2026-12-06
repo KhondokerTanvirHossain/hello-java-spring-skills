@@ -9,6 +9,9 @@
     <springProperty scope="context" name="appName" source="spring.application.name"/>
     <springProperty scope="context" name="serviceVersion"
                     source="management.opentelemetry.resource-attributes.service.version" defaultValue="unknown"/>
+    <!-- System.out for the service; System.err in a one-shot run mode (set by AuditApplication), whose stdout
+         is its result: a verify report goes there, and nothing else may. -->
+    <springProperty scope="context" name="logTarget" source="elioo.audit.log-target" defaultValue="System.out"/>
     <springProperty scope="context" name="environment"
                     source="management.opentelemetry.resource-attributes.deployment.environment" defaultValue="unknown"/>
 
@@ -17,6 +20,7 @@
     <springProfile name="local">
         <!-- stdout, readable and coloured: the local profile only -->
         <appender name="Text" class="ch.qos.logback.core.ConsoleAppender">
+            <target>${logTarget}</target>
             <encoder>
                 <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [client-request-id: %X{client-request-id:-}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
             </encoder>
@@ -28,6 +32,7 @@
     <springProfile name="!local">
         <!-- stdout, one JSON object per line: a newline or a quote in a message is escaped, never a new line -->
         <appender name="Json" class="ch.qos.logback.core.ConsoleAppender">
+            <target>${logTarget}</target>
             <encoder class="net.logstash.logback.encoder.LogstashEncoder">
                 <!-- the springProperty values above reach a line only under their resource names -->
                 <includeContext>false</includeContext>

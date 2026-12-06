@@ -5,10 +5,8 @@ import java.util.List;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.ExitCodeGenerator;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
-import com.elioo.audit.AuditApplication;
 import com.elioo.audit.RunMode;
 
 import lombok.extern.slf4j.Slf4j;
@@ -28,8 +26,9 @@ class RunModeDispatcher implements ApplicationRunner, ExitCodeGenerator {
     private final List<RunModeRunner> runners;
     private int exitCode;
 
-    RunModeDispatcher(Environment environment, List<RunModeRunner> runners) {
-        this.mode = RunMode.valueOf(environment.getProperty(AuditApplication.RUN_MODE_PROPERTY, RunMode.SERVICE.name()));
+    /** The mode comes from the command-line arguments alone: a property or an environment variable cannot start a run. */
+    RunModeDispatcher(ApplicationArguments arguments, List<RunModeRunner> runners) {
+        this.mode = RunMode.from(arguments.getSourceArgs());
         this.runners = runners;
     }
 

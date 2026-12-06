@@ -47,4 +47,26 @@ class RunModeTest {
         assertThat(RunMode.from(new String[] {"--elioo.audit.migrate", "--elioo.audit.migrate"}))
                 .isEqualTo(RunMode.MIGRATE);
     }
+
+    @Test
+    @DisplayName("a near-miss of a mode flag is a usage error, never a silent service run")
+    void nearMissesAreRefused() {
+        for (String arg : new String[] {"--elioo.audit.migrate=true", "--elioo.audit.retention", "--elioo.audit.verify=true",
+            "--elioo.audit.retention-run=true", "--elioo.audit.export", "--elioo.audit.run-mode=EXPORT",
+            "--elioo.audit.migrat"}) {
+            assertThatThrownBy(() -> RunMode.from(new String[] {arg})).as(arg)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(arg.substring(0, arg.contains("=") ? arg.indexOf('=') : arg.length()));
+        }
+    }
+
+    @Test
+    @DisplayName("the audit service's own valued properties are not mode flags")
+    void valuedPropertiesPass() {
+        assertThat(RunMode.from(new String[] {"--elioo.audit.retention=7y", "--elioo.audit.topics=a.audit.v1"}))
+                .isEqualTo(RunMode.SERVICE);
+        assertThat(RunMode.from(new String[] {"--elioo.audit.export=subject:x", "--elioo.audit.operator=ann",
+            "--elioo.audit.out=/tmp/x.csv", "--elioo.audit.from=2026-01-01", "--elioo.audit.to=2026-02-01"}))
+                .isEqualTo(RunMode.EXPORT);
+    }
 }
