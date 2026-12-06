@@ -1,5 +1,7 @@
 package com.elioo.audit.console;
 
+import java.util.Map;
+
 import org.springframework.core.env.Environment;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -14,7 +16,9 @@ import lombok.extern.slf4j.Slf4j;
  * whether or not the identity provider answers, and a console whose issuer is down fails its sign-in, not
  * the service's start. The endpoints come from the issuer's discovery document
  * ({@code AUDIT_OIDC_ISSUER_URI}) or, where the issuer is not reachable from inside the container, from the
- * explicit {@code authorization-uri}, {@code token-uri} and {@code jwk-set-uri} properties. A failed
+ * explicit {@code authorization-uri}, {@code token-uri} and {@code jwk-set-uri} properties, with the
+ * {@code issuer-uri} still set: it is the issuer the ID token names, and every token's {@code iss} is checked
+ * against it. A failed
  * discovery is not remembered: the next sign-in asks again.
  */
 @Slf4j
@@ -50,7 +54,8 @@ final class KeycloakRegistrations implements ClientRegistrationRepository {
         return resolved;
     }
 
-    private ClientRegistration build() {
+    /** The registration, or the reason there is none; package-private for the unit test. */
+    ClientRegistration build() {
         String issuer = property(PROVIDER + "issuer-uri");
         String authorizationUri = property(PROVIDER + "authorization-uri");
         ClientRegistration.Builder builder;
@@ -59,6 +64,10 @@ final class KeycloakRegistrations implements ClientRegistrationRepository {
                     .authorizationUri(authorizationUri)
                     .tokenUri(required(PROVIDER + "token-uri"))
                     .jwkSetUri(required(PROVIDER + "jwk-set-uri"))
+                    // The issuer as the ID token names it (the browser-facing address): without it the token's
+                    // iss is never checked, and a token of another realm signed with these keys would pass.
+                    .issuerUri(required(PROVIDER + "issuer-uri"))
+                    .providerConfigurationMetadata(Map.of("issuer", required(PROVIDER + "issuer-uri")))
                     .userNameAttributeName("sub");
         } else if (!issuer.isEmpty()) {
             try {

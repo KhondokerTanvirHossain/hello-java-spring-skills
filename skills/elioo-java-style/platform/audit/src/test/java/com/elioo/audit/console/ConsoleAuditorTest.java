@@ -23,6 +23,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.elioo.audit.core.filters.MDCKeys;
 import com.elioo.audit.ingest.IncomingAuditEvent;
@@ -140,5 +141,18 @@ class ConsoleAuditorTest {
         assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "a", List.of(), null, Map.of()))
                 .isInstanceOf(IllegalStateException.class);
         verify(store, times(1)).append(eq("console"), any());
+    }
+
+    @Test
+    @DisplayName("inside a transaction it refuses, so a retry can never share a failed try's transaction")
+    void refusesInsideATransaction() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "a", List.of(), null, Map.of()))
+                    .isInstanceOf(IllegalStateException.class);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+        verify(store, times(0)).append(any(), any());
     }
 }

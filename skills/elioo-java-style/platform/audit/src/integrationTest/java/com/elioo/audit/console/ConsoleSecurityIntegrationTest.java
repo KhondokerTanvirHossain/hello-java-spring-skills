@@ -16,6 +16,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -73,8 +77,14 @@ class ConsoleSecurityIntegrationTest {
     }
 
     private static ConfigurableApplicationContext start(boolean consoleEnabled) {
+        return start(consoleEnabled, "true");
+    }
+
+    private static ConfigurableApplicationContext start(boolean consoleEnabled, String cookieSecure) {
         return AuditApplication.start(AuditDatabase.runArgs(
                 "--server.port=0",
+                "--AUDIT_COOKIE_SECURE=" + cookieSecure,
+                "--spring.security.oauth2.client.provider.keycloak.issuer-uri=http://idp.invalid/realms/main",
                 "--elioo.test.console-probe=true",
                 "--elioo.audit.console.enabled=" + consoleEnabled,
                 "--AUDIT_CONSOLE_CLIENT_SECRET=test-secret",
@@ -201,14 +211,53 @@ class ConsoleSecurityIntegrationTest {
                 .andExpect(header().string("Referrer-Policy", "no-referrer"));
     }
 
+    /** The Set-Cookie header of a real request to the sign-in start, which opens the session. */
+    private static String sessionCookie(ConfigurableApplicationContext running) throws Exception {
+        String port = running.getEnvironment().getProperty("local.server.port");
+        HttpResponse<Void> response = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/oauth2/authorization/keycloak")).build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(response.statusCode()).isEqualTo(302);
+        return response.headers().allValues("Set-Cookie").stream()
+                .filter(cookie -> cookie.startsWith("JSESSIONID="))
+                .findFirst().orElseThrow();
+    }
+
     @Test
-    @DisplayName("the session cookie settings are the console's: HttpOnly, SameSite=Lax, Secure by setting, idle timeout")
-    void sessionCookieSettings() {
-        var environment = context.getEnvironment();
-        assertThat(environment.getProperty("server.servlet.session.cookie.http-only")).isEqualTo("true");
-        assertThat(environment.getProperty("server.servlet.session.cookie.same-site")).isEqualTo("lax");
-        assertThat(environment.getProperty("server.servlet.session.cookie.secure")).isEqualTo("true");
-        assertThat(environment.getProperty("server.servlet.session.timeout")).isEqualTo("30m");
+    @DisplayName("the session cookie a real request gets is HttpOnly, Secure and SameSite=Lax")
+    void sessionCookieFlags() throws Exception {
+        assertThat(sessionCookie(context)).contains("HttpOnly", "Secure", "SameSite=Lax");
+    }
+
+    @Test
+    @DisplayName("Secure follows AUDIT_COOKIE_SECURE; HttpOnly and SameSite=Lax stay")
+    void sessionCookieSecureFollowsSetting() throws Exception {
+        try (ConfigurableApplicationContext plain = start(true, "false")) {
+            assertThat(sessionCookie(plain)).contains("HttpOnly", "SameSite=Lax").doesNotContain("Secure");
+        }
+    }
+
+    @Test
+    @DisplayName("the idle timeout is the setting")
+    void sessionIdleTimeout() {
+        assertThat(context.getEnvironment().getProperty("server.servlet.session.timeout")).isEqualTo("30m");
+    }
+
+    @Test
+    @DisplayName("a different user refused on the same session is a new refusal, with its own row")
+    void refusalPerSubject() throws Exception {
+        String first = newSubject();
+        String second = newSubject();
+        MockHttpSession session = new MockHttpSession();
+
+        for (String subject : List.of(first, second, second)) {
+            mvc.perform(get(PROBE).session(session).with(oidcLogin().idToken(token -> token.subject(subject))
+                            .authorities(new SimpleGrantedAuthority("ROLE_OTHER"))))
+                    .andExpect(status().isForbidden());
+        }
+
+        assertThat(rowsOf(first)).hasSize(1);
+        assertThat(rowsOf(second)).hasSize(1);
     }
 
     @Test

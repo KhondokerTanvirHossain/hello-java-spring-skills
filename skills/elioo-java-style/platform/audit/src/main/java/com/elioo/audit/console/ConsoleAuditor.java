@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.slf4j.MDC;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.elioo.audit.core.filters.MDCKeys;
 import com.elioo.audit.core.util.Ids;
@@ -66,8 +67,12 @@ public class ConsoleAuditor {
      * @param subjectId the data subject searched for, when there is one
      * @param query     the request's parameters, kept as the row's {@code query.after}; null is none
      * @throws StreamForkedException the stream's head moved on every one of three tries
+     * @throws IllegalStateException called inside a transaction, which would keep a failed try's transaction open
      */
     public void record(Action action, String actor, List<String> roles, UUID subjectId, Map<String, String> query) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("ConsoleAuditor.record runs outside a transaction: each try is its own");
+        }
         IncomingAuditEvent event = new IncomingAuditEvent(Ids.newId(), SERVICE, serviceVersion, STREAM, null,
                 subjectId, action.name(), actor, ACTOR_TYPE, roles, Instant.now(clock),
                 MDC.get(MDCKeys.REQUEST_TRACE_ID), MDC.get(MDCKeys.CLIENT_REQUEST_ID), changesOf(query), null);

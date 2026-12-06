@@ -33,6 +33,7 @@ import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.View;
+import org.springframework.web.util.WebUtils;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +59,7 @@ public class ConsoleSecurityConfig {
 
     static final String LOGIN_PATH = "/oauth2/authorization/" + KeycloakRegistrations.REGISTRATION_ID;
     static final String HEALTH = "/actuator/health";
-    /** Set on a session once its refusal is recorded, so a refused user's every click is not a row. */
+    /** Set on a session to the subject whose refusal is recorded, so a refused user's every click is not a row. */
     static final String REFUSAL_RECORDED = ConsoleSecurityConfig.class.getName() + ".REFUSAL_RECORDED";
     /** Nothing inline, nothing from elsewhere; the page cannot be framed, and a form posts only home. */
     static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
@@ -178,12 +179,16 @@ public class ConsoleSecurityConfig {
             }
         }
 
+        /** One row per session per refused subject: a different user signing in on the same session is a new refusal. */
         private void recordOnce(HttpServletRequest request, Authentication authentication) {
             HttpSession session = request.getSession();
-            if (session.getAttribute(REFUSAL_RECORDED) == null) {
-                auditor.record(ConsoleAuditor.Action.SIGN_IN_REFUSED, ConsoleActors.actor(authentication),
-                        ConsoleActors.roles(authentication), null, Map.of());
-                session.setAttribute(REFUSAL_RECORDED, Boolean.TRUE);
+            String actor = ConsoleActors.actor(authentication);
+            synchronized (WebUtils.getSessionMutex(session)) {
+                if (!actor.equals(session.getAttribute(REFUSAL_RECORDED))) {
+                    auditor.record(ConsoleAuditor.Action.SIGN_IN_REFUSED, actor,
+                            ConsoleActors.roles(authentication), null, Map.of());
+                    session.setAttribute(REFUSAL_RECORDED, actor);
+                }
             }
         }
     }
