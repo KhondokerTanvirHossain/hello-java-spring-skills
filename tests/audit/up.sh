@@ -73,7 +73,8 @@ wait_up() {  # $1 the URL, $2 what
   local health="" _
   for _ in $(seq 1 90); do
     health=$(curl -s "$1" || true)
-    case $health in *'"UP"'*) echo "$2=UP"; return ;; esac
+    # The top-level status: a DOWN service with an UP component must not pass.
+    if jq -e '.status == "UP"' <<<"$health" >/dev/null 2>&1; then echo "$2=UP"; return; fi
     sleep 2
   done
   fail "$2 never UP: ${health:-none}"
@@ -169,10 +170,10 @@ echo "retention run exit=0"
 step "2. kcadm.sh: audit-smoke (role auditor) and audit-nobody (no role), complete for the User Profile"
 SMOKE_PW=$(openssl rand -hex 12)
 NOBODY_PW=$(openssl rand -hex 12)
-create_user() {  # $1 username, $2 password: the password reaches kcadm on stdin, in the user's JSON
-  jq -cn --arg u "$1" --arg p "$2" '{username: $u, enabled: true, email: ($u + "@example.org"),
+create_user() {  # $1 username, $2 password: the password reaches jq in its environment and kcadm on stdin
+  USER_PW=$2 jq -cn --arg u "$1" '{username: $u, enabled: true, email: ($u + "@example.org"),
       emailVerified: true, firstName: "Audit", lastName: "Smoke", requiredActions: [],
-      credentials: [{type: "password", value: $p, temporary: false}]}' \
+      credentials: [{type: "password", value: $ENV.USER_PW, temporary: false}]}' \
     | kcadm create users -r demo -f - >/dev/null 2>&1 || fail "kcadm could not create $1"
   local user required missing
   user=$(kcadm get users -r demo -q username="$1" -q exact=true | jq '.[0]')
@@ -248,12 +249,13 @@ name=$(grep -oE 'Digest audit-heads-[0-9]{8}T[0-9]{6}Z\.json written' "$WORK/dig
 [ -n "$name" ] || fail "no digest written"
 code=$(curl -sS -b "$JAR" -o "$WORK/digest.json" -w '%{http_code}' "$CONSOLE/digests/$name")
 [ "$code" = 200 ] || fail "the digest download answered $code"
-# The signature is checked with the key the service runs with (never printed).
-compose exec -T audit printenv AUDIT_DIGEST_KEY | tr -d '\n' > "$WORK/digest.key"
-python3 - "$WORK/digest.json" "$WORK/digest.key" <<'PY' || fail "the downloaded digest is not signed with the service's key"
-import datetime, hashlib, hmac, json, sys
+# The signature is checked with the key the service runs with: in Python's environment, never in a file or
+# on a command line, never printed.
+DIGEST_KEY=$(compose exec -T audit printenv AUDIT_DIGEST_KEY) \
+  python3 - "$WORK/digest.json" <<'PY' || fail "the downloaded digest is not signed with the service's key"
+import datetime, hashlib, hmac, json, os, sys
 digest = json.load(open(sys.argv[1], encoding="utf-8"))
-key = open(sys.argv[2], "rb").read()
+key = os.environ["DIGEST_KEY"].strip().encode("utf-8")
 at = datetime.datetime.fromisoformat(digest["createdAt"].replace("Z", "+00:00"))
 canonical = json.dumps({"createdAt": at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         "heads": [{"lastHash": h["lastHash"], "lastSeq": h["lastSeq"], "stream": h["stream"]}
@@ -265,17 +267,34 @@ assert "console" in streams and any(s.startswith("appointment.audit.v1:") for s 
 print("digest:", len(streams), "heads (" + ", ".join(streams) + "), HMAC-SHA-256 valid")
 PY
 
-step "6. one activity record on $ACTIVITY_TOPIC; the activity tab shows it within 10 s"
-record=$(python3 -c '
+step "6. activity records on $ACTIVITY_TOPIC; the activity tab shows them, routes masked, within 10 s"
+# activity_record [USER ROUTE]: the contract's record at the current time, with another user and route if given.
+activity_record() {
+  python3 -c '
 import datetime, json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 record["time"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-print(json.dumps(record, separators=(",", ":")))' "$CONTRACT")
+if len(sys.argv) > 2:
+    record["userId"], record["route"] = sys.argv[2], sys.argv[3]
+print(json.dumps(record, separators=(",", ":")))' "$CONTRACT" "$@"
+}
+ere() { printf '%s' "$1" | sed 's/[{}]/\\&/g'; }  # a masked route as a grep -E pattern
+record=$(activity_record)
 activity_user=$(jq -r .userId <<<"$record")
 route=$(jq -r .route <<<"$record")
-printf '%s\n' "$record" | kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic "$ACTIVITY_TOPIC"
+# An older emitter's record: a raw UUID and a number in the route, and a query string.
+raw_user=$(uuidgen | tr '[:upper:]' '[:lower:]')
+raw_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+raw=$(activity_record "$raw_user" "/api/v2/appointment/patient/bookings/$raw_id/notes/42?token=smoke-secret&page=2")
+masked="/api/v2/appointment/patient/bookings/{id}/notes/{id}"
+printf '%s\n%s\n' "$record" "$raw" \
+  | kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic "$ACTIVITY_TOPIC"
 search_until 10 "/activity?userId=$activity_user" "activity of $activity_user" \
-  "^[^|]+ \| $activity_user \| [^|]+ \| GET \| $(printf '%s' "$route" | sed 's/[{}]/\\&/g') \| 200 \|"
+  "^[^|]+ \| $activity_user \| [^|]+ \| GET \| $(ere "$route") \| 200 \|"
+search_until 10 "/activity?userId=$raw_user" "activity of $raw_user (raw route)" \
+  "^[^|]+ \| $raw_user \| [^|]+ \| GET \| $(ere "$masked") \| 200 \|"
+if grep -Eq -- "$raw_id|smoke-secret|page=2" "$WORK/rows.txt"; then fail "the raw route was stored unmasked"; fi
+echo "raw route stored as $masked"
 
 step "7. the console's own rows: SIGN_IN, SEARCH, EXPORT, VERIFY, DIGEST_WRITE"
 search_until 10 "/audit?entityType=console" "search by entity type console" \

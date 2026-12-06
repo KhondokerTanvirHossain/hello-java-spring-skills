@@ -15,9 +15,9 @@
 #               "ok   audit --up (<demo>)".
 # Exit 0 on success; otherwise "FAIL audit: <reason>" and the log path, exit 1; usage errors exit 2.
 #
-# BSD/macOS compatible; needs Java 25, Docker (Testcontainers; Compose v2 for --up), rsync, curl, jq,
-# python3, openssl and a Gradle 9 distribution under ~/.gradle/wrapper/dists (used once, to generate the
-# wrapper).
+# BSD/macOS compatible; needs Java 25, Docker (Testcontainers; Compose 2.24 or later for --up, for
+# tests/audit/compose.yml's !override and include overrides), rsync, curl, jq, python3, openssl and a
+# Gradle 9 distribution under ~/.gradle/wrapper/dists (used once, to generate the wrapper).
 
 set -u -o pipefail
 cd "$(dirname "$0")/.." || exit 2
