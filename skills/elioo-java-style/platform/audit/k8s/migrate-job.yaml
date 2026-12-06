@@ -36,6 +36,9 @@ spec:
             - name: AUDIT_DB_MIGRATION_PASSWORD
               valueFrom:
                 secretKeyRef: {name: audit-db-owner, key: password}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp   # the root filesystem is read-only
           resources:
             requests: {cpu: 250m, memory: 512Mi}
             limits: {memory: 1Gi}
@@ -43,3 +46,6 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
+      volumes:
+        - name: tmp
+          emptyDir: {}

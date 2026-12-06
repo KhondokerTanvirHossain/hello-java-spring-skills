@@ -36,8 +36,8 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_DIGEST_DESTINATION` | none (required) | `s3://bucket/prefix` (object-locked bucket) or `file:/dir` |
 | `AUDIT_DIGEST_KEY` | none (required) | HMAC-SHA-256 key, at least 32 bytes; a shorter one refuses the start |
 | `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
-| `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 |
-| `AUDIT_VERIFY_CRON` | `0 0 3 * * *` | the daily verification, 03:00 |
+| `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 (the server's time zone: UTC in the image) |
+| `AUDIT_VERIFY_CRON` | `0 0 3 * * *` | the daily verification, 03:00 (UTC like the digest; the retention CronJob is pinned to `Etc/UTC`) |
 | `AUDIT_TRACE_URL_TEMPLATE` | empty | link to the tracing backend, with `{traceId}` in it |
 | `AUDIT_CONSOLE_ENABLED` | `true` | `false` for a Firebase system (below) |
 | `AUDIT_OIDC_ISSUER_URI` | empty | the realm's issuer; every ID token's `iss` is checked against it |
@@ -47,7 +47,12 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_EXPORT_TIMEOUT` | `10m` | the longest a CSV export may stream |
 | `MESSAGING_ENABLED` | `false` | `true` where the service consumes |
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
+| `SERVER_PORT` | `8080` | HTTP port |
 | `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT` | `10`, `3000` | the pool |
+| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default; the service makes no downstream calls today) |
+| `SHUTDOWN_PHASE_TIMEOUT` | `50s` | each shutdown phase; keep `terminationGracePeriodSeconds` above twice this |
+| `TRACING_SAMPLING` | `1.0` | share of root traces kept |
+| `APP_LOG_LEVEL` | `INFO` | log level of `com.elioo.audit` |
 | `SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `unknown`, `unknown`, `http://localhost:4318` | telemetry |
 
 **Explicit OIDC endpoints.** The issuer alone is enough where the service reaches the identity provider
@@ -118,7 +123,7 @@ fields are dropped before publishing).
 
 A system on Firebase has no Keycloak, so no console sign-in. Set `AUDIT_CONSOLE_ENABLED=false`: the service
 still ingests, signs digests and verifies on schedule. Search and export are run modes, started as one-off
-Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream.
+Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
 
 ## Alerts
 
