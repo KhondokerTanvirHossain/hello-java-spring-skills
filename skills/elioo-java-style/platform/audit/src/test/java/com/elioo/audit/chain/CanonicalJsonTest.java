@@ -1,6 +1,7 @@
 package com.elioo.audit.chain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -79,5 +80,28 @@ class CanonicalJsonTest {
 
         assertThat(canonical).contains("\"occurred_at\":\"2026-12-06T09:30:15.123456Z\"")
                 .contains("\"received_at\":\"2026-12-06T09:30:16.000000Z\"");
+    }
+
+    @Test
+    @DisplayName("it refuses a short number whose plain form Postgres numeric could not hold, and keeps one at the limit")
+    void hugeExponentRefused() {
+        for (String text : new String[] {"{\"x\": 1e999999999}", "{\"x\": 1e-999999999}",
+                "{\"x\": 1e131072}", "{\"x\": 1e-16384}"}) {
+            ChainRow row = ChainRows.withChanges(ChainRows.DECIMALS.readTree(text));
+            assertThatThrownBy(() -> CanonicalJson.of(row)).as(text).isInstanceOf(IllegalArgumentException.class);
+        }
+        String atLimit = CanonicalJson.of(ChainRows.withChanges(ChainRows.DECIMALS.readTree("{\"x\": 1e131071}")));
+        assertThat(changesOf(atLimit)).hasSize("{\"x\":}".length() + 131_072);
+        String smallest = CanonicalJson.of(ChainRows.withChanges(ChainRows.DECIMALS.readTree("{\"x\": 1e-16383}")));
+        assertThat(changesOf(smallest)).endsWith("1}");
+    }
+
+    @Test
+    @DisplayName("it refuses a float node: it would hash as the widened double but be stored as the float's text")
+    void floatRefused() {
+        ObjectNode changes = JsonNodeFactory.instance.objectNode().put("x", 1.1f);
+
+        assertThatThrownBy(() -> CanonicalJson.of(ChainRows.withChanges(changes)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

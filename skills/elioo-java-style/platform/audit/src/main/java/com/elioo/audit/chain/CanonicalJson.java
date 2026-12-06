@@ -1,5 +1,6 @@
 package com.elioo.audit.chain;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -22,7 +23,9 @@ import tools.jackson.databind.JsonNode;
  *       else {@code &#92;u00XX}); other text stays literal;</li>
  *   <li>integers as plain decimals; other numbers without trailing zeros or an exponent ({@code 5.50}
  *       is {@code 5.5}, {@code 1E+3} is {@code 1000}), so jsonb's own spelling never matters;</li>
- *   <li>times in UTC with six fraction digits; null kept; arrays in order.</li>
+ *   <li>times in UTC with six fraction digits; null kept; arrays in order;</li>
+ *   <li>refused ({@link IllegalArgumentException}): a float node, and a number beyond Postgres numeric's
+ *       limits (131072 digits before the point, 16383 after).</li>
  * </ul>
  *
  * <p>A number is taken from the node as read: whoever reads {@code changes} to hash it (the ingest
@@ -32,6 +35,9 @@ public final class CanonicalJson {
 
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withZone(ZoneOffset.UTC);
+    /** Postgres numeric's limits: digits before and after the decimal point. */
+    private static final int MAX_INTEGER_DIGITS = 131_072;
+    private static final int MAX_FRACTION_DIGITS = 16_383;
     private static final Comparator<String> BY_CODE_POINT =
             (a, b) -> Arrays.compare(a.codePoints().toArray(), b.codePoints().toArray());
 
@@ -116,10 +122,26 @@ public final class CanonicalJson {
         } else if (node.isIntegralNumber()) {
             out.append(node.bigIntegerValue());
         } else if (node.isNumber()) {
-            out.append(node.decimalValue().stripTrailingZeros().toPlainString());
+            out.append(plain(node));
         } else {
             throw new IllegalArgumentException("no canonical form for a " + node.getNodeType() + " node");
         }
+    }
+
+    /**
+     * A fraction or exponent number, plainly. Refused (non-transient, so the record is quarantined): a
+     * float, which would hash as the widened double but be stored as the float's shorter text; and a number
+     * whose plain form Postgres numeric could not hold, so {@code 1e999999999} never becomes a billion digits.
+     */
+    private static String plain(JsonNode node) {
+        if (node.isFloat()) {
+            throw new IllegalArgumentException("no canonical form for a float node; read fractions as BigDecimal");
+        }
+        BigDecimal number = node.decimalValue().stripTrailingZeros();
+        if (number.scale() > MAX_FRACTION_DIGITS || number.precision() - number.scale() > MAX_INTEGER_DIGITS) {
+            throw new IllegalArgumentException("a number beyond what Postgres numeric holds");
+        }
+        return number.toPlainString();
     }
 
     private static void writeString(String text, StringBuilder out) {
