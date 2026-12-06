@@ -16,9 +16,12 @@ import com.elioo.audit.core.validation.ErrorCode;
 /**
  * Which failures a consumer retries in place (spec §5.4): a database or other dependency that is
  * unavailable, backing off without limit while the partition pauses. Anything else is a poison
- * record: a few attempts, then {@code audit_quarantine} (GUIDE §17).
+ * record: 3 attempts, then {@code audit_quarantine}, never a dead-letter topic (GUIDE §17).
  */
 public final class TransientFailures {
+
+    /** SQLSTATEs of a server going away: admin_shutdown, crash_shutdown, cannot_connect_now. */
+    private static final Set<String> SERVER_GOING_AWAY = Set.of("57P01", "57P02", "57P03");
 
     private TransientFailures() {
     }
@@ -30,7 +33,8 @@ public final class TransientFailures {
      * connection lost under the transaction:
      * <ul>
      *   <li>an {@link SQLException} with an SQLSTATE of class {@code 08} (connection exception), as a commit
-     *       on a dropped connection fails; a retry stores the record, or finds it stored;</li>
+     *       on a dropped connection fails, or {@code 57P01} to {@code 57P03} (the server shutting down or
+     *       starting up); a retry stores the record, or finds it stored;</li>
      *   <li>a {@link TransactionSystemException} whose application exception, the failure that started the
      *       rollback, is transient: a rollback on a cut connection fails too, and its exception replaces the
      *       outage in the cause chain.</li>
@@ -44,7 +48,7 @@ public final class TransientFailures {
                     || cause instanceof CannotCreateTransactionException) {
                 return true;
             }
-            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("08")) {
+            if (cause instanceof SQLException sql && connectionLost(sql.getSQLState())) {
                 return true;
             }
             if (cause instanceof TransactionSystemException rollback && rollback.getApplicationException() != null
@@ -58,5 +62,9 @@ public final class TransientFailures {
             }
         }
         return false;
+    }
+
+    private static boolean connectionLost(String sqlState) {
+        return sqlState != null && (sqlState.startsWith("08") || SERVER_GOING_AWAY.contains(sqlState));
     }
 }

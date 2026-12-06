@@ -2,12 +2,16 @@ package {{root}}.core.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.SQLException;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.kafka.listener.ListenerExecutionFailedException;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionSystemException;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
@@ -35,5 +39,38 @@ class TransientFailuresTest {
         assertThat(TransientFailures.isTransient(new DataIntegrityViolationException("duplicate key"))).isFalse();
         assertThat(TransientFailures.isTransient(new IllegalArgumentException("bug"))).isFalse();
         assertThat(TransientFailures.isTransient(null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a rollback that fails on the cut connection after an outage is transient: the outage decides, not the rollback")
+    void failedRollbackAfterOutageIsTransient() {
+        TransactionSystemException rollback = new TransactionSystemException("JDBC rollback failed",
+                new SQLException("Connection is closed"));
+        rollback.initApplicationException(new DataAccessResourceFailureException("terminating connection"));
+
+        assertThat(TransientFailures.isTransient(new ListenerExecutionFailedException("listener", rollback))).isTrue();
+    }
+
+    @Test
+    @DisplayName("a failed rollback after a poison failure stays poison")
+    void failedRollbackAfterPoisonIsPoison() {
+        TransactionSystemException rollback = new TransactionSystemException("JDBC rollback failed",
+                new SQLException("rollback refused"));
+        rollback.initApplicationException(new InvalidEventException("version"));
+
+        assertThat(TransientFailures.isTransient(rollback)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a connection lost at commit (SQLSTATE class 08) or a server shutting down (57P01-57P03) is transient;"
+            + " another SQLSTATE is not")
+    void connectionLostAtCommitIsTransient() {
+        assertThat(TransientFailures.isTransient(new TransactionSystemException("JDBC commit failed",
+                new SQLException("An I/O error occurred while sending to the backend.", "08006")))).isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("terminating connection", "57P01"))).isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("the database system is shutting down", "57P03")))
+                .isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("query canceled", "57014"))).isFalse();
+        assertThat(TransientFailures.isTransient(new SQLException("syntax", "42601"))).isFalse();
     }
 }

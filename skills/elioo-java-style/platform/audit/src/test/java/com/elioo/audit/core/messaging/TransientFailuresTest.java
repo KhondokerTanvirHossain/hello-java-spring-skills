@@ -62,10 +62,15 @@ class TransientFailuresTest {
     }
 
     @Test
-    @DisplayName("a connection lost at commit (SQLSTATE class 08) is transient: the retry is stored or found a duplicate")
+    @DisplayName("a connection lost at commit (SQLSTATE class 08) or a server shutting down (57P01-57P03) is transient:"
+            + " the retry is stored or found a duplicate; another SQLSTATE is not")
     void connectionLostAtCommitIsTransient() {
         assertThat(TransientFailures.isTransient(new TransactionSystemException("JDBC commit failed",
                 new SQLException("An I/O error occurred while sending to the backend.", "08006")))).isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("terminating connection", "57P01"))).isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("the database system is shutting down", "57P03")))
+                .isTrue();
+        assertThat(TransientFailures.isTransient(new SQLException("query canceled", "57014"))).isFalse();
         assertThat(TransientFailures.isTransient(new SQLException("syntax", "42601"))).isFalse();
     }
 }
