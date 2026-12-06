@@ -5,14 +5,19 @@
 # build/.wrapper-cache, as build-sample.sh does) and runs ./gradlew build there, so the source tree
 # never holds build output or the wrapper.
 #
-# Usage: bash scripts/build-audit.sh
-#   (no flag)   ./gradlew build in the copy; log in build/audit-logs/build.log
-# Prints "ok   audit build" with the unit and integration test counts and the files Checkstyle
-# checked. Exit 0 on success; otherwise "FAIL audit: <reason>" and the log path, exit 1; usage errors
-# exit 2.
+# Usage: bash scripts/build-audit.sh [--up [--demo servlet|reactive]]
+#   (no flag)   ./gradlew build in the copy; log in build/audit-logs/build.log. Prints "ok   audit build"
+#               with the unit and integration test counts and the files Checkstyle checked.
+#   --up        builds the audit image from the copy and the demo's appointment image (--demo: servlet,
+#               the default, is demo-servlet/; reactive is demo/), then runs tests/audit/up.sh: the demo,
+#               Keycloak and the audit service in compose project elioo-audit-smoke, removed again at
+#               the end (the images stay; SMOKE_RM_IMAGES=1 removes them). Log in build/audit-logs/up-<demo>.log. Prints
+#               "ok   audit --up (<demo>)".
+# Exit 0 on success; otherwise "FAIL audit: <reason>" and the log path, exit 1; usage errors exit 2.
 #
-# BSD/macOS compatible; needs Java 25, Docker (Testcontainers), rsync and a Gradle 9 distribution
-# under ~/.gradle/wrapper/dists (used once, to generate the wrapper).
+# BSD/macOS compatible; needs Java 25, Docker (Testcontainers; Compose v2 for --up), rsync, curl, jq,
+# python3, openssl and a Gradle 9 distribution under ~/.gradle/wrapper/dists (used once, to generate the
+# wrapper).
 
 set -u -o pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -20,11 +25,26 @@ REPO=$PWD
 SRC=$REPO/skills/elioo-java-style/platform/audit
 OUT=$REPO/build/audit
 LOGS=$REPO/build/audit-logs
-LOG=$LOGS/build.log
 WRAPPER_CACHE=$REPO/build/.wrapper-cache
 GRADLE_VERSION=9.9.2
 
-[ $# -eq 0 ] || { echo "usage: $0" >&2; exit 2; }
+usage() { echo "usage: $0 [--up [--demo servlet|reactive]]" >&2; exit 2; }
+UP=0
+DEMO=servlet
+while [ $# -gt 0 ]; do
+  case $1 in
+    --up) UP=1; shift ;;
+    --demo) [ $# -ge 2 ] || usage; DEMO=$2; DEMO_SET=1; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ "${DEMO_SET:-0}" = 0 ] || [ "$UP" = 1 ] || usage
+case $DEMO in
+  servlet) DEMO_DIR=demo-servlet ;;
+  reactive) DEMO_DIR=demo ;;
+  *) usage ;;
+esac
+if [ "$UP" = 1 ]; then LOG=$LOGS/up-$DEMO.log; else LOG=$LOGS/build.log; fi
 
 mkdir -p "$LOGS"
 : > "$LOG"
@@ -50,6 +70,21 @@ cp "$WRAPPER_CACHE/gradlew" "$WRAPPER_CACHE/gradlew.bat" "$OUT/"
 mkdir -p "$OUT/gradle/wrapper"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.properties" "$OUT/gradle/wrapper/"
+
+# --- --up: the images, then the smoke ------------------------------------------------------------
+if [ "$UP" = 1 ]; then
+  AUDIT_IMAGE=elioo-audit-smoke-audit:smoke
+  IMAGE=elioo-audit-smoke-appointment:$DEMO
+  docker build -t "$AUDIT_IMAGE" "$OUT" >>"$LOG" 2>&1 || fail "the audit image did not build"
+  docker build -t "$IMAGE" --build-arg SERVICE=appointment "$REPO/$DEMO_DIR" >>"$LOG" 2>&1 \
+    || fail "the $DEMO_DIR appointment image did not build"
+  AUDIT_SMOKE_DEMO=$DEMO_DIR AUDIT_IMAGE=$AUDIT_IMAGE IMAGE=$IMAGE bash "$REPO/tests/audit/up.sh" >>"$LOG" 2>&1 || {
+    grep -E '^(== |FAIL)' "$LOG" | tail -5
+    fail "the smoke failed"
+  }
+  echo "ok   audit --up ($DEMO)"
+  exit 0
+fi
 
 # --- build -----------------------------------------------------------------------------------
 cd "$OUT" || exit 2

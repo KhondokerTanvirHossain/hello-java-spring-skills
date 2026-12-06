@@ -1,0 +1,34 @@
+# The audit smoke's stack (tests/audit/up.sh, scripts/build-audit.sh --up): a demo (AUDIT_SMOKE_DEMO,
+# demo-servlet or demo), Keycloak with the demo realm, and the audit service on its own Postgres, in one
+# compose project. Local only; the passwords in the included files are throwaway.
+#
+# Keycloak's issuer is one URL, http://keycloak:8080/realms/demo, for the audit container (the compose
+# network) and for the smoke on the host (curl --connect-to keycloak:8080:127.0.0.1:${KEYCLOAK_PORT}, the
+# address platform/keycloak/compose.yml publishes); the ID token's iss, the discovery document and the
+# login form all name it.
+#
+# Keycloak's two services are extended, not included: the demo and platform/keycloak/compose.yml both name
+# their database "postgres", and compose refuses an include that repeats a name. Keycloak's own database
+# is keycloak-postgres here; everything else is as platform/keycloak/compose.yml defines it.
+services:
+  keycloak-postgres:
+    extends:
+      file: ../../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: postgres
+
+  keycloak:
+    extends:
+      file: ../../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: keycloak
+    environment:
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
+    depends_on: !override
+      keycloak-postgres:
+        condition: service_healthy
+
+include:
+  - ../../${AUDIT_SMOKE_DEMO:-demo-servlet}/docker-compose.yml
+  # The audit service as platform/audit/compose.yml defines it, with the smoke's settings over it.
+  - path:
+      - ../../skills/elioo-java-style/platform/audit/compose.yml
+      - audit-settings.yml
