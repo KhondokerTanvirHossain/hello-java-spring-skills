@@ -25,13 +25,12 @@ import reactor.netty.resources.ConnectionProvider;
  * introspection on a pool of its own, {@code elioo-auth-server}.
  */
 @Configuration
-@EnableConfigurationProperties(AuthProperties.class)
+@EnableConfigurationProperties(KeycloakProperties.class)
 @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
 public class KeycloakAuthConfig {
 
     @Bean
-    public KeycloakEndpoints keycloakEndpoints(AuthProperties properties) {
-        AuthProperties.Keycloak k = properties.keycloak();
+    public KeycloakEndpoints keycloakEndpoints(KeycloakProperties k) {
         return KeycloakEndpoints.of(k.publicIssuer(), k.internalUrl());
     }
 
@@ -70,8 +69,7 @@ public class KeycloakAuthConfig {
     /** The provider's own check; {@code TokenCheckConfig} wraps it in the breaker every caller gets. */
     @Bean
     public TokenCheck providerTokenCheck(WebClient introspectionClient, KeycloakEndpoints endpoints,
-            AuthProperties properties, LocalJwtPreCheck preCheck) {
-        AuthProperties.Keycloak k = properties.keycloak();
+            KeycloakProperties k, LocalJwtPreCheck preCheck) {
         return new Rfc7662TokenCheck(introspectionClient, endpoints, k.clientId(), k.clientSecret(), preCheck);
     }
 }

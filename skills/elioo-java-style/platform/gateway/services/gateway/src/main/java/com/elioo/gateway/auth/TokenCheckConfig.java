@@ -3,6 +3,7 @@ package com.elioo.gateway.auth;
 import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -13,6 +14,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 
 /** The token check every caller gets: the provider's check behind the {@code auth-server} breaker (open 10 s). */
 @Configuration
+@EnableConfigurationProperties(AuthProperties.class)
 public class TokenCheckConfig {
 
     @Bean
