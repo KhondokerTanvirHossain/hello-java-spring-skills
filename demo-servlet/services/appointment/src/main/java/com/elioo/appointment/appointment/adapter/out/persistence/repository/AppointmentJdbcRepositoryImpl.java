@@ -26,7 +26,8 @@ import com.elioo.appointment.core.base.OwnedRepositoryCustomImpl;
  * {@code updateMatching}: a compare-and-set, so of two changes from the same read only one lands.
  * The republish page locks its rows with one {@code SELECT id … FOR SHARE} on {@link JdbcClient},
  * which joins the caller's transaction, then reads them through the base layer's live read in the
- * same transaction.
+ * same transaction. The doctor's locking read is the base layer's lock-then-read keyed on the doctor,
+ * as {@code findOwnedForUpdate} is keyed on the patient.
  */
 @Repository
 public class AppointmentJdbcRepositoryImpl extends OwnedRepositoryCustomImpl<AppointmentEntity>
@@ -51,6 +52,11 @@ public class AppointmentJdbcRepositoryImpl extends OwnedRepositoryCustomImpl<App
     @Override
     public Optional<AppointmentEntity> findLiveByIdAndDoctor(UUID id, UUID doctorId) {
         return selectOneLive(Criteria.where(ID).is(id).and(DOCTOR).is(doctorId));
+    }
+
+    @Override
+    public Optional<AppointmentEntity> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId) {
+        return lockThenRead(Criteria.where(ID).is(id).and(DOCTOR).is(doctorId), "findLiveByIdAndDoctorForUpdate");
     }
 
     @Override

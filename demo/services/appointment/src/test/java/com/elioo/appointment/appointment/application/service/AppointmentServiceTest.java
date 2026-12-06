@@ -7,8 +7,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -29,12 +31,16 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.elioo.appointment.appointment.application.mapper.AppointmentAuditViewMapper;
 import com.elioo.appointment.appointment.application.mapper.AppointmentResponseMapper;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentAuditPort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
+import com.elioo.appointment.appointment.application.port.out.dto.AppointmentAuditView;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.audit.AuditAction;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
@@ -74,14 +80,20 @@ class AppointmentServiceTest {
     @Mock
     private AppointmentChangePort changePort;
     @Mock
+    private AppointmentAuditPort auditPort;
+    @Mock
     private IdempotencyPort idempotencyPort;
 
     private AppointmentService service;
 
     @BeforeEach
     void setUp() {
-        service = new AppointmentService(patientUseCase, doctorUseCase, port, changePort,
+        service = new AppointmentService(patientUseCase, doctorUseCase, port, changePort, auditPort,
+                Mappers.getMapper(AppointmentAuditViewMapper.class),
                 Mappers.getMapper(AppointmentResponseMapper.class), Clock.fixed(NOW, ZoneOffset.UTC), idempotencyPort);
+        // A mocked reactive port answers nothing by itself: the audit calls complete, as the real adapter does.
+        lenient().when(auditPort.changed(any(), any(), any())).thenReturn(Mono.empty());
+        lenient().when(auditPort.viewed(any(), anyString())).thenReturn(Mono.empty());
     }
 
     private static Appointment stored(AppointmentStatus status) {
@@ -263,7 +275,7 @@ class AppointmentServiceTest {
         void confirmsGuarded() {
             Appointment persisted = stored(AppointmentStatus.CONFIRMED, 2L);
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
             when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenReturn(Mono.just(persisted));
             changePortWrites();
 
@@ -281,7 +293,7 @@ class AppointmentServiceTest {
         @DisplayName("refuses a confirmed appointment and never writes")
         void refusesConfirmed() {
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CONFIRMED)));
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CONFIRMED)));
 
             StepVerifier.create(service.accept(DOCTOR, APPOINTMENT_ID))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT))
@@ -295,7 +307,7 @@ class AppointmentServiceTest {
         @DisplayName("publishes nothing when another change won the race to the row")
         void lostRacePublishesNothing() {
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
             when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED)))
                     .thenReturn(Mono.error(new AppException(ErrorCode.APPOINTMENT_STATUS_CONFLICT)));
 
@@ -310,7 +322,7 @@ class AppointmentServiceTest {
         @DisplayName("is APPOINTMENT_NOT_FOUND for an appointment addressed to another doctor, and never writes")
         void anotherDoctorsAppointment() {
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.empty());
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.empty());
 
             StepVerifier.create(service.accept(DOCTOR, APPOINTMENT_ID))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND))
@@ -339,7 +351,7 @@ class AppointmentServiceTest {
         void declinesGuarded() {
             Appointment persisted = stored(AppointmentStatus.DECLINED, 2L);
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.REQUESTED)));
             when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenReturn(Mono.just(persisted));
             changePortWrites();
 
@@ -357,7 +369,7 @@ class AppointmentServiceTest {
         @DisplayName("refuses a declined appointment and publishes nothing")
         void refusesDeclined() {
             doctorResolves();
-            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.DECLINED)));
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(stored(AppointmentStatus.DECLINED)));
 
             StepVerifier.create(service.decline(DOCTOR, APPOINTMENT_ID))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT))
@@ -377,7 +389,7 @@ class AppointmentServiceTest {
         void cancelsConfirmed() {
             Appointment persisted = stored(AppointmentStatus.CANCELLED, 3L);
             patientResolves();
-            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CONFIRMED, 2L)));
+            when(port.findLiveByIdAndPatientForUpdate(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CONFIRMED, 2L)));
             when(port.changeStatus(any(), eq(AppointmentStatus.CONFIRMED))).thenReturn(Mono.just(persisted));
             changePortWrites();
 
@@ -395,7 +407,7 @@ class AppointmentServiceTest {
         @DisplayName("refuses a cancelled appointment and publishes nothing")
         void refusesCancelled() {
             patientResolves();
-            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CANCELLED)));
+            when(port.findLiveByIdAndPatientForUpdate(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.just(stored(AppointmentStatus.CANCELLED)));
 
             StepVerifier.create(service.cancelOwn(PATIENT, APPOINTMENT_ID))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT))
@@ -409,7 +421,7 @@ class AppointmentServiceTest {
         @DisplayName("is APPOINTMENT_NOT_FOUND for another patient's appointment")
         void anotherPatientsAppointment() {
             patientResolves();
-            when(port.findLiveByIdAndPatient(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.empty());
+            when(port.findLiveByIdAndPatientForUpdate(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.empty());
 
             StepVerifier.create(service.cancelOwn(PATIENT, APPOINTMENT_ID))
                     .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND))
@@ -449,6 +461,124 @@ class AppointmentServiceTest {
             StepVerifier.create(service.listForDoctor(DOCTOR, AppointmentStatus.REQUESTED, 0, 20))
                     .assertNext(page -> assertThat(page.items()).extracting(item -> item.doctorId()).containsExactly(DOCTOR_ID))
                     .verifyComplete();
+        }
+    }
+
+    @Nested
+    @DisplayName("audit trail (GUIDE §17, accepted: P46)")
+    class Audit {
+
+        @Test
+        @DisplayName("requestAuditsCreated: the stored appointment is audited as CREATED, after the change event and before the key completes")
+        void requestAuditsCreated() {
+            Appointment created = stored(AppointmentStatus.REQUESTED);
+            keyIsFree();
+            patientResolves();
+            when(doctorUseCase.findLive(DOCTOR_ID)).thenReturn(Mono.just(new DoctorRefDto(DOCTOR_ID)));
+            when(port.create(any(Appointment.class))).thenReturn(Mono.just(created));
+            changePortWrites();
+            when(idempotencyPort.complete(KEY, "appointment", APPOINTMENT_ID, 201)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.request(PATIENT,
+                            new RequestAppointmentRequestDto(DOCTOR_ID, NOW.plusSeconds(60), "checkup"), KEY))
+                    .expectNextCount(1)
+                    .verifyComplete();
+
+            InOrder order = inOrder(port, changePort, auditPort, idempotencyPort);
+            order.verify(port).create(any(Appointment.class));
+            order.verify(changePort).changed(same(created), eq(ChangeType.CREATED));
+            order.verify(auditPort).changed(eq(null), eq(viewOf(created)), eq(AuditAction.CREATED));
+            order.verify(idempotencyPort).complete(KEY, "appointment", APPOINTMENT_ID, 201);
+        }
+
+        @Test
+        @DisplayName("acceptAuditsBeforeAndAfter: reads with the locking read, stores, then audits the row as read and as stored")
+        void acceptAuditsBeforeAndAfter() {
+            Appointment read = stored(AppointmentStatus.REQUESTED);
+            Appointment persisted = stored(AppointmentStatus.CONFIRMED, 2L);
+            doctorResolves();
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(read));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED))).thenReturn(Mono.just(persisted));
+            changePortWrites();
+
+            StepVerifier.create(service.accept(DOCTOR, APPOINTMENT_ID)).expectNextCount(1).verifyComplete();
+
+            InOrder order = inOrder(port, changePort, auditPort);
+            order.verify(port).findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID);
+            order.verify(port).changeStatus(any(), eq(AppointmentStatus.REQUESTED));
+            order.verify(changePort).changed(same(persisted), eq(AppointmentChangePort.CONFIRMED));
+            order.verify(auditPort).changed(eq(viewOf(read)), eq(viewOf(persisted)), eq(AuditAction.of("ACCEPTED")));
+            verify(port, never()).findLiveByIdAndDoctor(any(), any());
+        }
+
+        @Test
+        @DisplayName("a patient's cancel and a doctor's decline are audited under their own words")
+        void cancelAndDeclineUseTheirOwnWords() {
+            Appointment read = stored(AppointmentStatus.REQUESTED);
+            doctorResolves();
+            patientResolves();
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(read));
+            when(port.findLiveByIdAndPatientForUpdate(APPOINTMENT_ID, PATIENT_ID)).thenReturn(Mono.just(read));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED)))
+                    .thenReturn(Mono.just(stored(AppointmentStatus.DECLINED, 2L)), Mono.just(stored(AppointmentStatus.CANCELLED, 2L)));
+            changePortWrites();
+
+            StepVerifier.create(service.decline(DOCTOR, APPOINTMENT_ID)).expectNextCount(1).verifyComplete();
+            StepVerifier.create(service.cancelOwn(PATIENT, APPOINTMENT_ID)).expectNextCount(1).verifyComplete();
+
+            verify(auditPort).changed(any(), any(), eq(AuditAction.of("DECLINED")));
+            verify(auditPort).changed(any(), any(), eq(AuditAction.of("CANCELLED")));
+        }
+
+        @Test
+        @DisplayName("refusedAcceptAuditsNothing: a refused step and a lost race write no audit event")
+        void refusedAcceptAuditsNothing() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctorForUpdate(APPOINTMENT_ID, DOCTOR_ID))
+                    .thenReturn(Mono.just(stored(AppointmentStatus.CONFIRMED)), Mono.just(stored(AppointmentStatus.REQUESTED)));
+            when(port.changeStatus(any(), eq(AppointmentStatus.REQUESTED)))
+                    .thenReturn(Mono.error(new AppException(ErrorCode.APPOINTMENT_STATUS_CONFLICT)));
+
+            StepVerifier.create(service.accept(DOCTOR, APPOINTMENT_ID))
+                    .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT))
+                    .verify();
+            StepVerifier.create(service.accept(DOCTOR, APPOINTMENT_ID))
+                    .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_STATUS_CONFLICT))
+                    .verify();
+
+            verifyNoInteractions(auditPort);
+        }
+
+        @Test
+        @DisplayName("doctorReadAuditsView: the doctor's read of one appointment is audited as VIEW_RECORD once it was found")
+        void doctorReadAuditsView() {
+            Appointment found = stored(AppointmentStatus.REQUESTED);
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.just(found));
+
+            StepVerifier.create(service.getForDoctor(DOCTOR, APPOINTMENT_ID))
+                    .assertNext(response -> assertThat(response.id()).isEqualTo(APPOINTMENT_ID))
+                    .verifyComplete();
+
+            verify(auditPort).viewed(viewOf(found), "VIEW_RECORD");
+        }
+
+        @Test
+        @DisplayName("a doctor's read of an appointment addressed to another doctor is audited as nothing")
+        void failedDoctorReadAuditsNothing() {
+            doctorResolves();
+            when(port.findLiveByIdAndDoctor(APPOINTMENT_ID, DOCTOR_ID)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.getForDoctor(DOCTOR, APPOINTMENT_ID))
+                    .expectErrorSatisfies(e -> assertThat(codeOf(e)).isEqualTo(ErrorCode.APPOINTMENT_NOT_FOUND))
+                    .verify();
+
+            verifyNoInteractions(auditPort);
+        }
+
+        private AppointmentAuditView viewOf(Appointment appointment) {
+            return new AppointmentAuditView(appointment.getId(), appointment.getPatientId(), appointment.getDoctorId(),
+                    appointment.getStartsAt(), appointment.getReason(), appointment.getStatus());
         }
     }
 }

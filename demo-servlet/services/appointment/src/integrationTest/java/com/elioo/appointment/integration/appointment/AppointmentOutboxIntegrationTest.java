@@ -96,7 +96,7 @@ class AppointmentOutboxIntegrationTest extends AbstractMessagingIntegrationTest 
         return jdbcClient.sql("""
                         SELECT topic, event_key, payload->>'version' AS version, payload->>'change' AS change,
                                payload->'data'->>'appointmentId' AS data_id
-                        FROM appointment.outbox_event ORDER BY seq
+                        FROM appointment.outbox_event WHERE topic = 'appointment.appointment.v1' ORDER BY seq
                         """)
                 .query((rs, rowNum) -> new OutboxRow(rs.getString("topic"), rs.getString("event_key"),
                         rs.getString("version"), rs.getString("change"), rs.getString("data_id")))

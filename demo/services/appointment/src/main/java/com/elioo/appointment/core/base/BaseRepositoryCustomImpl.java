@@ -15,6 +15,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.ReactiveAuditorAware;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.r2dbc.dialect.PostgresDialect;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
@@ -26,6 +27,8 @@ import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.query.Update;
 import org.springframework.data.relational.core.sql.IdentifierProcessing;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.NoTransactionException;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.validation.ErrorCode;
@@ -41,12 +44,15 @@ import reactor.core.publisher.Mono;
  * resolve each key through the entity mapping, so no caller-supplied text reaches the SQL, and
  * only a live row is updated. An update goes around Spring Data's auditing, so it stamps the
  * {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same providers,
- * and refuses an audit column as a key (decided: D11). Queries go through
+ * and refuses an audit column as a key (decided: D11). A sort property is resolved through the
+ * entity mapping before any SQL is built. Queries go through
  * {@link R2dbcEntityTemplate} with bound values.
  *
  * <p>For a {@link PublishedEntity} every {@code UPDATE} also sets {@code version = version + 1} in
  * the same statement, and {@code version} is refused as a key: it is a publish counter, not
  * {@code @Version} (P50).
+ *
+ * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
@@ -84,6 +90,59 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return selectOneLive(Criteria.where(ID).is(id));
     }
 
+    @Override
+    public Mono<T> findByIdForUpdate(UUID id) {
+        return lockThenRead("findByIdForUpdate", id, null, null);
+    }
+
+    /**
+     * The locking read behind {@link #findByIdForUpdate}: errors outside a transaction, locks the live
+     * row with one {@code SELECT id … FOR UPDATE} on the template's {@link DatabaseClient}, which joins
+     * the reactive transaction (table and columns from the mapping, values bound), then reads it
+     * through the live read in the same transaction, so a writer that waited on the lock reads the
+     * values the first writer committed. {@code ownerProperty} is null for a row with no owner.
+     */
+    protected Mono<T> lockThenRead(String method, UUID id, String ownerProperty, UUID ownerId) {
+        Criteria match = ownerProperty == null
+            ? Criteria.where(ID).is(id)
+            : Criteria.where(ID).is(id).and(ownerProperty).is(ownerId);
+        // A transaction context is not a transaction (PROPAGATION_SUPPORTS, NOT_SUPPORTED): ask for an actual one.
+        return TransactionSynchronizationManager.forCurrentTransaction()
+            .onErrorMap(NoTransactionException.class, e -> noTransaction(method))
+            .filter(TransactionSynchronizationManager::isActualTransactionActive)
+            .switchIfEmpty(Mono.error(() -> noTransaction(method)))
+            .then(Mono.defer(() -> lockRow(id, ownerProperty, ownerId)))
+            .flatMap(locked -> selectOneLive(match));
+    }
+
+    private static IllegalStateException noTransaction(String method) {
+        return new IllegalStateException(method + " needs a transaction: the lock ends with it");
+    }
+
+    /** Emits once when the live row is locked, and is empty when no live row matches. */
+    private Mono<Boolean> lockRow(UUID id, String ownerProperty, UUID ownerId) {
+        StringBuilder sql = new StringBuilder("SELECT ").append(column(mapping.getRequiredIdProperty()))
+            .append(" FROM ").append(mapping.getQualifiedTableName().toSql(IDENTIFIERS))
+            .append(" WHERE ").append(column(mapping.getRequiredIdProperty())).append(" = :id");
+        if (ownerProperty != null) {
+            sql.append(" AND ").append(column(mapping.getRequiredPersistentProperty(ownerProperty))).append(" = :owner");
+        }
+        if (softDeletable) {
+            sql.append(" AND ").append(column(mapping.getRequiredPersistentProperty(SOFT_DELETE_FIELD))).append(" IS NULL");
+        }
+        DatabaseClient.GenericExecuteSpec spec = entityTemplate.getDatabaseClient()
+            .sql(sql.append(" FOR UPDATE").toString())
+            .bind("id", id);
+        if (ownerProperty != null) {
+            spec = spec.bind("owner", ownerId);
+        }
+        return spec.fetch().first().map(row -> Boolean.TRUE);
+    }
+
+    private static String column(RelationalPersistentProperty property) {
+        return property.getColumnName().toSql(IDENTIFIERS);
+    }
+
     /** The one live row matching the criteria, if any. */
     protected Mono<T> selectOneLive(Criteria criteria) {
         return entityTemplate.selectOne(Query.query(liveOnly(criteria)), entityClass);
@@ -91,11 +150,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
 
     @Override
     public Flux<T> selectByCriteria(Criteria criteria, Pageable pageable) {
-        Query query = Query.query(liveOnly(criteria))
-            .sort(pageable.getSort())
-            .offset(pageable.getOffset())
-            .limit(pageable.getPageSize());
-        return entityTemplate.select(query, entityClass);
+        return Mono.fromCallable(() -> Query.query(liveOnly(criteria)).sort(mapped(pageable.getSort())))
+            .map(query -> pageable.isPaged() ? query.offset(pageable.getOffset()).limit(pageable.getPageSize()) : query)
+            .flatMapMany(query -> entityTemplate.select(query, entityClass));
     }
 
     @Override
@@ -200,10 +257,6 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return spec -> written == null ? spec.bindNull(parameter, type) : spec.bind(parameter, written);
     }
 
-    private static String column(RelationalPersistentProperty property) {
-        return property.getColumnName().toSql(IDENTIFIERS);
-    }
-
     /**
      * Every key must be a mapped property of the entity, never the id, never an audit column and
      * never a published entity's {@code version}.
@@ -236,6 +289,20 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return result;
     }
 
+    /**
+     * {@code sort} with every property checked against the entity mapping: a name the entity does
+     * not map (a column name, a typo, any text from a request) is {@code FIELD_INVALID} naming it,
+     * before any SQL is built.
+     */
+    private Sort mapped(Sort sort) {
+        for (Sort.Order order : sort) {
+            if (mapping.getPersistentProperty(order.getProperty()) == null) {
+                throw new AppException(ErrorCode.FIELD_INVALID, order.getProperty());
+            }
+        }
+        return sort;
+    }
+
     private Instant now() {
         TemporalAccessor now = dateTimeProvider.getNow()
             .orElseThrow(() -> new IllegalStateException("DateTimeProvider gave no time"));
@@ -258,6 +325,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             return criteria;
         }
         Criteria live = Criteria.where(SOFT_DELETE_FIELD).isNull();
-        return criteria == null || criteria.isEmpty() ? live : criteria.and(live);
+        // Live first: and(criteria) nests the caller's whole chain as one group, so an OR inside it
+        // cannot escape the filter. criteria.and(live) would render "a OR b AND deleted_at IS NULL".
+        return criteria == null || criteria.isEmpty() ? live : live.and(criteria);
     }
 }

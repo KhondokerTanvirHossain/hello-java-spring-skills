@@ -18,6 +18,13 @@ public interface GenericRepositoryCustom<T> {
     /** The row with this id, if it is not soft-deleted. */
     Mono<T> findLiveById(UUID id);
 
+    /**
+     * The live row with this id, read after locking it ({@code SELECT … FOR UPDATE}); the lock holds
+     * until the transaction ends, so a second writer waits and then reads this writer's values.
+     * Errors with {@code IllegalStateException} outside a transaction, where there is no lock to hold.
+     */
+    Mono<T> findByIdForUpdate(UUID id);
+
     /** Live rows matching the criteria, one page, sorted by the pageable. */
     Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
 

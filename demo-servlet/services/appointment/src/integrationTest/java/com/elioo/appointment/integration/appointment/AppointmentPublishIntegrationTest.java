@@ -42,6 +42,8 @@ class AppointmentPublishIntegrationTest extends AbstractMessagingIntegrationTest
     @BeforeAll
     static void createTopic() {
         ensureTopic(TOPIC, true);
+        // The service audits: its audit rows share the outbox, and the relay sends them to their own topic.
+        ensureTopic("appointment.audit.v1", false);
     }
 
     private long unpublished() {

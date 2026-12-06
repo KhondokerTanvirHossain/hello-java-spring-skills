@@ -977,9 +977,10 @@ check_platform_kafka() {
       [ -f "$d/services/$t/src/integrationTest/java/com/elioo/$t/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
         || fail platform "$d/services/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
     done
-    # The demos' kafka/ holds copies of the platform's scripts and their two topics; a copy never drifts.
+    # The demos' kafka/ holds copies of the platform's scripts and their three topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
-               topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml; do
+               topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
+               topics/appointment.audit.v1.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done

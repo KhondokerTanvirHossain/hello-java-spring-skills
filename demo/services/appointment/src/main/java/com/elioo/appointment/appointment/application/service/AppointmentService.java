@@ -8,15 +8,18 @@ import java.util.function.UnaryOperator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.elioo.appointment.appointment.application.mapper.AppointmentAuditViewMapper;
 import com.elioo.appointment.appointment.application.mapper.AppointmentResponseMapper;
 import com.elioo.appointment.appointment.application.port.in.AppointmentUseCase;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentPageDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentAuditPort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.audit.AuditAction;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
@@ -55,6 +58,14 @@ import reactor.core.publisher.Mono;
  * {@code accept}, {@code decline} and {@code cancelOwn} are {@code CONFIRMED}, {@code DECLINED} and
  * {@code CANCELLED}. A refused change writes nothing and publishes nothing.
  *
+ * <p>Every change is audited too (GUIDE §17, accepted: P46), through {@link AppointmentAuditPort}, after
+ * the persistence write, in the same transaction: {@code request} is {@code CREATED}, the status changes
+ * {@code ACCEPTED}, {@code DECLINED} and {@code CANCELLED}, each with the appointment as it was read and
+ * as it was stored. A change reads the appointment with the locking read first, so a second change to it
+ * waits and reads the first one's result, and the audit rows follow the order the changes commit. A
+ * doctor's read of one appointment ({@code getForDoctor}) is a sensitive read: it is audited as
+ * {@code VIEW_RECORD} once the appointment was found, and never when it was not.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -70,6 +81,8 @@ public class AppointmentService implements AppointmentUseCase {
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
     private final AppointmentChangePort appointmentChangePort;
+    private final AppointmentAuditPort appointmentAuditPort;
+    private final AppointmentAuditViewMapper auditViewMapper;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
     private final IdempotencyPort idempotencyPort;
@@ -102,7 +115,9 @@ public class AppointmentService implements AppointmentUseCase {
                         return Mono.<Appointment>error(e);
                     }
                     return appointmentPersistencePort.create(candidate)
-                            .flatMap(created -> appointmentChangePort.changed(created, ChangeType.CREATED).thenReturn(created));
+                            .flatMap(created -> appointmentChangePort.changed(created, ChangeType.CREATED)
+                                    .then(appointmentAuditPort.changed(null, auditViewMapper.toView(created), AuditAction.CREATED))
+                                    .thenReturn(created));
                 })
                 .map(responseMapper::toDto)
                 .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201).thenReturn(saved))
@@ -147,8 +162,9 @@ public class AppointmentService implements AppointmentUseCase {
     public Mono<AppointmentResponseDto> cancelOwn(Caller caller, UUID id) {
         log.debug("Cancelling appointment: id={}", id);
         return resolvePatient(caller)
-                .flatMap(patient -> ownedBy(patient, id))
-                .flatMap(current -> change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED))
+                .flatMap(patient -> ownedByForUpdate(patient, id))
+                .flatMap(current -> change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED,
+                        AuditAction.of("CANCELLED")))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment cancelled: id={}, patientId={}", saved.id(), saved.patientId()))
                 .doOnError(e -> log.debug("Cancelling appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
@@ -167,10 +183,13 @@ public class AppointmentService implements AppointmentUseCase {
     }
 
     @Override
+    @Transactional
     public Mono<AppointmentResponseDto> getForDoctor(Caller caller, UUID id) {
         log.debug("Reading doctor's appointment: id={}", id);
         return resolveCallingDoctor(caller)
                 .flatMap(doctor -> addressedTo(doctor, id))
+                // A sensitive read, recorded once the appointment was found: a failed read leaves no row.
+                .flatMap(found -> appointmentAuditPort.viewed(auditViewMapper.toView(found), "VIEW_RECORD").thenReturn(found))
                 .map(responseMapper::toDto)
                 .doOnError(e -> log.debug("Reading doctor's appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
     }
@@ -180,8 +199,9 @@ public class AppointmentService implements AppointmentUseCase {
     public Mono<AppointmentResponseDto> accept(Caller caller, UUID id) {
         log.debug("Accepting appointment: id={}", id);
         return resolveCallingDoctor(caller)
-                .flatMap(doctor -> addressedTo(doctor, id))
-                .flatMap(current -> change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED))
+                .flatMap(doctor -> addressedToForUpdate(doctor, id))
+                .flatMap(current -> change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED,
+                        AuditAction.of("ACCEPTED")))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment confirmed: id={}, doctorId={}", saved.id(), saved.doctorId()))
                 .doOnError(e -> log.debug("Accepting appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
@@ -192,8 +212,9 @@ public class AppointmentService implements AppointmentUseCase {
     public Mono<AppointmentResponseDto> decline(Caller caller, UUID id) {
         log.debug("Declining appointment: id={}", id);
         return resolveCallingDoctor(caller)
-                .flatMap(doctor -> addressedTo(doctor, id))
-                .flatMap(current -> change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED))
+                .flatMap(doctor -> addressedToForUpdate(doctor, id))
+                .flatMap(current -> change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED,
+                        AuditAction.of("DECLINED")))
                 .map(responseMapper::toDto)
                 .doOnSuccess(saved -> log.info("Appointment declined: id={}, doctorId={}", saved.id(), saved.doctorId()))
                 .doOnError(e -> log.debug("Declining appointment failed: id={}, error={}", id, ErrorCodes.of(e)));
@@ -201,10 +222,11 @@ public class AppointmentService implements AppointmentUseCase {
 
     /**
      * Applies the domain's step, stores it only if nobody changed the status meanwhile, then
-     * publishes the stored appointment as {@code published}.
+     * publishes the stored appointment as {@code published} and audits {@code current} to it as
+     * {@code audited}.
      */
     private Mono<Appointment> change(Appointment current, UnaryOperator<Appointment> step, String action,
-                                     ChangeType published) {
+                                     ChangeType published, AuditAction audited) {
         Appointment next;
         try {
             next = step.apply(current);
@@ -213,13 +235,33 @@ public class AppointmentService implements AppointmentUseCase {
             return Mono.error(e);
         }
         return appointmentPersistencePort.changeStatus(next, current.getStatus())
-                .flatMap(saved -> appointmentChangePort.changed(saved, published).thenReturn(saved));
+                .flatMap(saved -> appointmentChangePort.changed(saved, published)
+                        .then(appointmentAuditPort.changed(auditViewMapper.toView(current), auditViewMapper.toView(saved), audited))
+                        .thenReturn(saved));
     }
 
     private Mono<Appointment> ownedBy(PatientRefDto patient, UUID id) {
         return appointmentPersistencePort.findLiveByIdAndPatient(id, patient.id())
                 .switchIfEmpty(Mono.defer(() -> {
                     log.warn("Appointment not found for the patient: id={}, patientId={}", id, patient.id());
+                    return Mono.error(new AppException(ErrorCode.APPOINTMENT_NOT_FOUND));
+                }));
+    }
+
+    /** {@link #ownedBy} with the row locked until the transaction ends: a change reads what the last one left. */
+    private Mono<Appointment> ownedByForUpdate(PatientRefDto patient, UUID id) {
+        return appointmentPersistencePort.findLiveByIdAndPatientForUpdate(id, patient.id())
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("Appointment not found for the patient: id={}, patientId={}", id, patient.id());
+                    return Mono.error(new AppException(ErrorCode.APPOINTMENT_NOT_FOUND));
+                }));
+    }
+
+    /** {@link #addressedTo} with the row locked until the transaction ends. */
+    private Mono<Appointment> addressedToForUpdate(DoctorRefDto doctor, UUID id) {
+        return appointmentPersistencePort.findLiveByIdAndDoctorForUpdate(id, doctor.id())
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("Appointment not found for the doctor: id={}, doctorId={}", id, doctor.id());
                     return Mono.error(new AppException(ErrorCode.APPOINTMENT_NOT_FOUND));
                 }));
     }

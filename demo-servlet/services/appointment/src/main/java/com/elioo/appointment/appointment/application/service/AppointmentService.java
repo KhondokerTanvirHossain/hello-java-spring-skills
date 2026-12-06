@@ -10,14 +10,17 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.elioo.appointment.appointment.application.mapper.AppointmentAuditViewMapper;
 import com.elioo.appointment.appointment.application.mapper.AppointmentResponseMapper;
 import com.elioo.appointment.appointment.application.port.in.AppointmentUseCase;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
+import com.elioo.appointment.appointment.application.port.out.AppointmentAuditPort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
 import com.elioo.appointment.appointment.application.port.out.AppointmentPersistencePort;
 import com.elioo.appointment.appointment.domain.Appointment;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.audit.AuditAction;
 import com.elioo.appointment.core.idempotency.Claim;
 import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.idempotency.IdempotencyPort;
@@ -56,6 +59,14 @@ import lombok.extern.slf4j.Slf4j;
  * {@code accept}, {@code decline} and {@code cancelOwn} are {@code CONFIRMED}, {@code DECLINED} and
  * {@code CANCELLED}. A refused change writes nothing and publishes nothing.
  *
+ * <p>Every change is audited too (GUIDE §17, accepted: P46), through {@link AppointmentAuditPort}, after
+ * the persistence write, in the same transaction: {@code request} is {@code CREATED}, the status changes
+ * {@code ACCEPTED}, {@code DECLINED} and {@code CANCELLED}, each with the appointment as it was read and
+ * as it was stored. A change reads the appointment with the locking read first, so a second change to it
+ * waits and reads the first one's result, and the audit rows follow the order the changes commit. A
+ * doctor's read of one appointment ({@code getForDoctor}) is a sensitive read: it is audited as
+ * {@code VIEW_RECORD} once the appointment was found, and never when it was not.
+ *
  * <p>Logs follow GUIDE §7: ids and error codes only. The reason is health data and the status is a
  * field of the record (accepted: P32); the outcome is in the message text instead.
  */
@@ -71,6 +82,8 @@ public class AppointmentService implements AppointmentUseCase {
     private final DoctorUseCase doctorUseCase;
     private final AppointmentPersistencePort appointmentPersistencePort;
     private final AppointmentChangePort appointmentChangePort;
+    private final AppointmentAuditPort appointmentAuditPort;
+    private final AppointmentAuditViewMapper auditViewMapper;
     private final AppointmentResponseMapper responseMapper;
     private final Clock clock;
     private final IdempotencyPort idempotencyPort;
@@ -97,6 +110,7 @@ public class AppointmentService implements AppointmentUseCase {
             }
             Appointment created = appointmentPersistencePort.create(candidate);
             appointmentChangePort.changed(created, ChangeType.CREATED);
+            appointmentAuditPort.changed(null, auditViewMapper.toView(created), AuditAction.CREATED);
             AppointmentResponseDto saved = responseMapper.toDto(created);
             idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201);
             log.info("Appointment requested: id={}, patientId={}, doctorId={}", saved.id(), saved.patientId(), saved.doctorId());
@@ -138,9 +152,10 @@ public class AppointmentService implements AppointmentUseCase {
     public AppointmentResponseDto cancelOwn(Caller caller, UUID id) {
         log.debug("Cancelling appointment: id={}", id);
         try {
-            Appointment current = ownedBy(patientUseCase.findByIdentity(caller.userId()), id);
+            Appointment current = ownedByForUpdate(patientUseCase.findByIdentity(caller.userId()), id);
             AppointmentResponseDto saved = responseMapper.toDto(
-                    change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED));
+                    change(current, Appointment::cancel, "cancel", AppointmentChangePort.CANCELLED,
+                            AuditAction.of("CANCELLED")));
             log.info("Appointment cancelled: id={}, patientId={}", saved.id(), saved.patientId());
             return saved;
         } catch (RuntimeException e) {
@@ -165,10 +180,14 @@ public class AppointmentService implements AppointmentUseCase {
     }
 
     @Override
+    @Transactional
     public AppointmentResponseDto getForDoctor(Caller caller, UUID id) {
         log.debug("Reading doctor's appointment: id={}", id);
         try {
-            return responseMapper.toDto(addressedTo(doctorUseCase.findByIdentity(caller.userId()), id));
+            Appointment found = addressedTo(doctorUseCase.findByIdentity(caller.userId()), id);
+            // A sensitive read, recorded once the appointment was found: a failed read leaves no row.
+            appointmentAuditPort.viewed(auditViewMapper.toView(found), "VIEW_RECORD");
+            return responseMapper.toDto(found);
         } catch (RuntimeException e) {
             log.debug("Reading doctor's appointment failed: id={}, error={}", id, ErrorCodes.of(e));
             throw e;
@@ -180,9 +199,10 @@ public class AppointmentService implements AppointmentUseCase {
     public AppointmentResponseDto accept(Caller caller, UUID id) {
         log.debug("Accepting appointment: id={}", id);
         try {
-            Appointment current = addressedTo(doctorUseCase.findByIdentity(caller.userId()), id);
+            Appointment current = addressedToForUpdate(doctorUseCase.findByIdentity(caller.userId()), id);
             AppointmentResponseDto saved = responseMapper.toDto(
-                    change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED));
+                    change(current, Appointment::accept, "accept", AppointmentChangePort.CONFIRMED,
+                            AuditAction.of("ACCEPTED")));
             log.info("Appointment confirmed: id={}, doctorId={}", saved.id(), saved.doctorId());
             return saved;
         } catch (RuntimeException e) {
@@ -196,9 +216,10 @@ public class AppointmentService implements AppointmentUseCase {
     public AppointmentResponseDto decline(Caller caller, UUID id) {
         log.debug("Declining appointment: id={}", id);
         try {
-            Appointment current = addressedTo(doctorUseCase.findByIdentity(caller.userId()), id);
+            Appointment current = addressedToForUpdate(doctorUseCase.findByIdentity(caller.userId()), id);
             AppointmentResponseDto saved = responseMapper.toDto(
-                    change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED));
+                    change(current, Appointment::decline, "decline", AppointmentChangePort.DECLINED,
+                            AuditAction.of("DECLINED")));
             log.info("Appointment declined: id={}, doctorId={}", saved.id(), saved.doctorId());
             return saved;
         } catch (RuntimeException e) {
@@ -209,10 +230,11 @@ public class AppointmentService implements AppointmentUseCase {
 
     /**
      * Applies the domain's step, stores it only if nobody changed the status meanwhile, then
-     * publishes the stored appointment as {@code published}.
+     * publishes the stored appointment as {@code published} and audits {@code current} to it as
+     * {@code audited}.
      */
     private Appointment change(Appointment current, UnaryOperator<Appointment> step, String action,
-                               ChangeType published) {
+                               ChangeType published, AuditAction audited) {
         Appointment next;
         try {
             next = step.apply(current);
@@ -222,6 +244,7 @@ public class AppointmentService implements AppointmentUseCase {
         }
         Appointment saved = appointmentPersistencePort.changeStatus(next, current.getStatus());
         appointmentChangePort.changed(saved, published);
+        appointmentAuditPort.changed(auditViewMapper.toView(current), auditViewMapper.toView(saved), audited);
         return saved;
     }
 
@@ -241,6 +264,24 @@ public class AppointmentService implements AppointmentUseCase {
         return appointmentPersistencePort.findLiveByIdAndPatient(id, patient.id())
                 .orElseThrow(() -> {
                     log.warn("Appointment not found for the patient: id={}, patientId={}", id, patient.id());
+                    return new AppException(ErrorCode.APPOINTMENT_NOT_FOUND);
+                });
+    }
+
+    /** {@link #ownedBy} with the row locked until the transaction ends: a change reads what the last one left. */
+    private Appointment ownedByForUpdate(PatientRefDto patient, UUID id) {
+        return appointmentPersistencePort.findLiveByIdAndPatientForUpdate(id, patient.id())
+                .orElseThrow(() -> {
+                    log.warn("Appointment not found for the patient: id={}, patientId={}", id, patient.id());
+                    return new AppException(ErrorCode.APPOINTMENT_NOT_FOUND);
+                });
+    }
+
+    /** {@link #addressedTo} with the row locked until the transaction ends. */
+    private Appointment addressedToForUpdate(DoctorRefDto doctor, UUID id) {
+        return appointmentPersistencePort.findLiveByIdAndDoctorForUpdate(id, doctor.id())
+                .orElseThrow(() -> {
+                    log.warn("Appointment not found for the doctor: id={}, doctorId={}", id, doctor.id());
                     return new AppException(ErrorCode.APPOINTMENT_NOT_FOUND);
                 });
     }

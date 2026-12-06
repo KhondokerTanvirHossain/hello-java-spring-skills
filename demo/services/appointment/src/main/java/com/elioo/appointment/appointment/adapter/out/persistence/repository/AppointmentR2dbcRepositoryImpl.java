@@ -24,7 +24,8 @@ import reactor.core.publisher.Mono;
  * owner is the patient; the doctor's reads and the status change reuse the base layer's live-row
  * filter and audit stamping. The republish page locks its rows with one {@code SELECT id … FOR SHARE}
  * on the template's {@link DatabaseClient}, which joins the reactive transaction, then reads them
- * through the base layer's live read in the same transaction.
+ * through the base layer's live read in the same transaction. The doctor's locking read is the base
+ * layer's lock-then-read keyed on the doctor, as {@code findOwnedForUpdate} is keyed on the patient.
  */
 @Repository
 public class AppointmentR2dbcRepositoryImpl extends OwnedRepositoryCustomImpl<AppointmentEntity>
@@ -49,6 +50,11 @@ public class AppointmentR2dbcRepositoryImpl extends OwnedRepositoryCustomImpl<Ap
     @Override
     public Mono<AppointmentEntity> findLiveByIdAndDoctor(UUID id, UUID doctorId) {
         return selectOneLive(Criteria.where(ID).is(id).and(DOCTOR).is(doctorId));
+    }
+
+    @Override
+    public Mono<AppointmentEntity> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId) {
+        return lockThenRead("findLiveByIdAndDoctorForUpdate", id, DOCTOR, doctorId);
     }
 
     @Override

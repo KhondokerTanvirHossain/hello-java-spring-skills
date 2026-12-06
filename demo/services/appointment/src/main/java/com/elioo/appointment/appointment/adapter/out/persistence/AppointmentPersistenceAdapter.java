@@ -77,6 +77,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
     }
 
     @Override
+    public Mono<Appointment> findLiveByIdAndPatientForUpdate(UUID id, UUID patientId) {
+        return repository.findOwnedForUpdate(id, patientId)
+                .map(mapper::toDomain)
+                .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
+                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+    }
+
+    @Override
     public Flux<Appointment> findLiveByDoctor(UUID doctorId, AppointmentStatus status, int page, int size) {
         return repository.selectForDoctor(doctorId, byStatus(status), page(page, size))
                 .map(mapper::toDomain)
@@ -98,6 +107,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Appointment read: id={}, found={}", id, found != null))
                 .doOnError(e -> log.error("Appointment read failed: id={}", id, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+    }
+
+    @Override
+    public Mono<Appointment> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId) {
+        return repository.findLiveByIdAndDoctorForUpdate(id, doctorId)
+                .map(mapper::toDomain)
+                .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
+                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
                 .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
     }
 

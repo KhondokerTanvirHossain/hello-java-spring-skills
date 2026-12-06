@@ -25,10 +25,20 @@ public interface AppointmentPersistencePort {
     Optional<Appointment> findLiveByIdAndPatient(UUID id, UUID patientId);
 
     /** One page of the live appointments addressed to the doctor, with the total; {@code status} may be null. */
+    /**
+     * {@link #findLiveByIdAndPatient} after locking the row ({@code SELECT … FOR UPDATE}) until the
+     * caller's transaction ends: a change reads the appointment as the last committed change left it,
+     * and writes its audit event in the order the changes commit. Refuses outside a transaction.
+     */
+    Optional<Appointment> findLiveByIdAndPatientForUpdate(UUID id, UUID patientId);
+
     Page<Appointment> findLiveByDoctor(UUID doctorId, AppointmentStatus status, Pageable pageable);
 
     /** Empty when the id does not exist, is deleted, or is addressed to another doctor. */
     Optional<Appointment> findLiveByIdAndDoctor(UUID id, UUID doctorId);
+
+    /** {@link #findLiveByIdAndDoctor} after locking the row until the caller's transaction ends, as for the patient. */
+    Optional<Appointment> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId);
 
     /**
      * Stores {@code next}'s status, only if the row is still in {@code expected}: a compare-and-set,

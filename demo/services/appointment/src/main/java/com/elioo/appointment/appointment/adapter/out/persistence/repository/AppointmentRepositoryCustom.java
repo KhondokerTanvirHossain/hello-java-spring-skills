@@ -20,6 +20,12 @@ public interface AppointmentRepositoryCustom {
     /** The live row with this id, if it is addressed to this doctor. */
     Mono<AppointmentEntity> findLiveByIdAndDoctor(UUID id, UUID doctorId);
 
+    /**
+     * {@link #findLiveByIdAndDoctor} after locking the row ({@code SELECT … FOR UPDATE}), as the base
+     * layer's {@code findOwnedForUpdate} does for the patient; errors outside a transaction.
+     */
+    Mono<AppointmentEntity> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId);
+
     /** This doctor's live rows matching the criteria, one page. */
     Flux<AppointmentEntity> selectForDoctor(UUID doctorId, Criteria criteria, Pageable pageable);
 
