@@ -14,9 +14,11 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.RunMode;
+import com.elioo.audit.adapter.in.messaging.ActivityListener;
 import com.elioo.audit.adapter.in.messaging.AuditEventListener;
 import com.elioo.audit.config.AuditServiceProperties;
 import com.elioo.audit.core.messaging.MessagingProperties;
+import com.elioo.audit.store.ActivityStore;
 import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.QuarantineStore;
 
@@ -25,8 +27,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
 
 /**
- * The audit ingest (GUIDE §17): the reader, the listener on the topics {@code elioo.audit.topics}
- * lists (none listed, no listener), the start-up check that refuses topics without messaging, and the
+ * The audit and activity ingest (GUIDE §17): the audit reader, the listener on the topics {@code elioo.audit.topics}
+ * lists (none listed, no listener), the activity reader and listener on {@code elioo.activity.topic}, the start-up check that refuses topics without messaging, and the
  * {@code audit.quarantine.records} gauge. The error handling the listener runs under is
  * {@code core.messaging}'s, with the quarantine as its recoverer.
  */
@@ -52,6 +54,18 @@ public class IngestConfig {
     public AuditEventListener auditEventListener(AuditServiceProperties audit, AuditRecordReader reader,
             AuditEventStore store, MeterRegistry registry) {
         return new AuditEventListener(listed(audit.topics()), reader, store, registry);
+    }
+
+    @Bean
+    public ActivityRecordReader activityRecordReader() {
+        return new ActivityRecordReader();
+    }
+
+    /** Always there: its container starts with messaging ({@code spring.kafka.listener.auto-startup}). */
+    @Bean
+    public ActivityListener activityListener(AuditServiceProperties audit, ActivityRecordReader reader,
+            ActivityStore store, MeterRegistry registry) {
+        return new ActivityListener(audit.activity().topic(), reader, store, registry);
     }
 
     /** Read on every publish of the meters: a count of the table, which only grows. */

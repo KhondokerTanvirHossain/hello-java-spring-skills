@@ -1,0 +1,13 @@
+{
+  "time": "2026-12-06T09:15:30.123Z",
+  "userId": "8d2c4e6f-1a3b-7c5d-9e7f-0a1b2c3d4e5f",
+  "method": "GET",
+  "route": "/api/v2/appointment/patient/bookings/{id}",
+  "status": 200,
+  "durationMs": 42,
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "clientIp": "203.0.113.7",
+  "appVersion": "elioo-patient/3.8.1",
+  "platform": "iOS 18.2",
+  "gatewayInstance": "gateway-7c9f5b6d44-x2k8m"
+}

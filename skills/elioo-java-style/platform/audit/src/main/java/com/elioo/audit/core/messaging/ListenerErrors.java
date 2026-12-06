@@ -96,7 +96,7 @@ public final class ListenerErrors {
     }
 
     /** From 1 s, doubling, at most 60 s, never STOP (no attempt or time limit). */
-    private static BackOff outage() {
+    static BackOff outage() {
         ExponentialBackOff backOff = new ExponentialBackOff(FIRST_PAUSE_MILLIS, PAUSE_MULTIPLIER);
         backOff.setMaxInterval(LONGEST_PAUSE_MILLIS);
         return backOff;
