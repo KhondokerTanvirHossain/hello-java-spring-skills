@@ -47,7 +47,7 @@ public final class AuditDatabase {
     }
 
     /** The environment variables a run needs, as the command line carries them. */
-    static String[] runArgs(String... extra) {
+    public static String[] runArgs(String... extra) {
         String[] fixed = {
             "--AUDIT_DB_URL=" + POSTGRES.getJdbcUrl(),
             "--AUDIT_DB_USER=" + RUNTIME,

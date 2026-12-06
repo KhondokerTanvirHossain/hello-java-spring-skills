@@ -39,11 +39,13 @@ public class AuditApplication {
         if (mode.asOwner()) {
             builder.profiles("owner");
         }
-        // Command-line arguments outrank application.properties: a one-shot run never starts a listener.
-        String[] oneShotArgs = new String[args.length + 2];
+        // Command-line arguments outrank application.properties: a one-shot run never starts a listener, and
+        // only the migrate run migrates (the owner profile turns Liquibase on; the retention run shares the profile).
+        String[] oneShotArgs = new String[args.length + 3];
         System.arraycopy(args, 0, oneShotArgs, 0, args.length);
         oneShotArgs[args.length] = "--" + RUN_MODE_PROPERTY + "=" + mode;
         oneShotArgs[args.length + 1] = "--spring.kafka.listener.auto-startup=false";
+        oneShotArgs[args.length + 2] = "--spring.liquibase.enabled=" + (mode == RunMode.MIGRATE);
         return builder.run(oneShotArgs);
     }
 }
