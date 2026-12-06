@@ -13,14 +13,14 @@ import org.testcontainers.utility.MountableFile;
  * {@code compose/init-users.sql} (the image runs it on first start), then the migrate run mode run
  * as the owner, through the real entry point. The passwords are the ones in that file.
  */
-final class AuditDatabase {
+public final class AuditDatabase {
 
-    static final String OWNER = "audit_owner";
-    static final String OWNER_PASSWORD = "audit_owner_local";
-    static final String RUNTIME = "audit_app";
-    static final String RUNTIME_PASSWORD = "audit_app_local";
+    public static final String OWNER = "audit_owner";
+    public static final String OWNER_PASSWORD = "audit_owner_local";
+    public static final String RUNTIME = "audit_app";
+    public static final String RUNTIME_PASSWORD = "audit_app_local";
 
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("audit")
             .withUsername("postgres")
             .withPassword("postgres")
@@ -53,15 +53,15 @@ final class AuditDatabase {
         return all;
     }
 
-    static Connection asOwner() throws SQLException {
+    public static Connection asOwner() throws SQLException {
         return DriverManager.getConnection(POSTGRES.getJdbcUrl(), OWNER, OWNER_PASSWORD);
     }
 
-    static Connection asRuntime() throws SQLException {
+    public static Connection asRuntime() throws SQLException {
         return DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME, RUNTIME_PASSWORD);
     }
 
-    static Connection asSuperuser() throws SQLException {
+    public static Connection asSuperuser() throws SQLException {
         return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
     }
 }
