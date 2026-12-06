@@ -59,6 +59,31 @@ class RouteTableTest {
     }
 
     @Test
+    void slowRouteOnAVersionedPathGoesToThatVersionsDeployment() {
+        ServiceRoute route = new ServiceRoute(BASE, Map.of("v1", V1),
+                Map.of("GET /api/v1/appointment/admin/reports/**", Duration.ofSeconds(30),
+                        "GET /api/v2/appointment/admin/reports/**", Duration.ofSeconds(40)),
+                null, null, null);
+        RouteTable versioned = new RouteTable(new GatewayProperties(Map.of("appointment", route),
+                Duration.ofSeconds(1), Duration.ofSeconds(10), DataSize.ofMegabytes(1)), Optional.empty());
+
+        RouteTarget v1 = versioned.resolve(MockServerHttpRequest
+                .get("http://app.example/api/v1/appointment/admin/reports/a").build()).orElseThrow();
+        RouteTarget v2 = versioned.resolve(MockServerHttpRequest
+                .get("http://app.example/api/v2/appointment/admin/reports/a").build()).orElseThrow();
+
+        assertThat(v1.routeId()).isEqualTo("appointment:GET /api/v1/appointment/admin/reports/**");
+        assertThat(v1.uri()).isEqualTo(V1);
+        assertThat(v2.routeId()).isEqualTo("appointment:GET /api/v2/appointment/admin/reports/**");
+        assertThat(v2.uri()).isEqualTo(BASE);
+        // the route that serves the request is built from the same address
+        assertThat(versioned.targets()).filteredOn(t -> t.routeId().equals(v1.routeId()))
+                .extracting(RouteTarget::uri).containsExactly(V1);
+        assertThat(versioned.targets()).filteredOn(t -> t.routeId().equals(v2.routeId()))
+                .extracting(RouteTarget::uri).containsExactly(BASE);
+    }
+
+    @Test
     void defaultTimeoutIs10s() {
         assertThat(resolve(HttpMethod.GET, "/api/v2/appointment/patient/x").orElseThrow().responseTimeout())
                 .isEqualTo(Duration.ofSeconds(10));

@@ -72,6 +72,17 @@ class RoutingIntegrationTest extends AbstractGatewayIntegrationTest {
     }
 
     @Test
+    void slowRouteOnAVersionedPathReachesTheVersionsDeployment() {
+        healthRecord.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("v1")));
+
+        client.get().uri("/api/v1/appointment/admin/reports/monthly").exchange()
+                .expectStatus().isOk().expectBody(String.class).isEqualTo("v1");
+
+        healthRecord.verify(1, anyRequestedFor(urlEqualTo("/api/v1/appointment/admin/reports/monthly")));
+        appointment.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
     void unknownServiceIs404WithoutCall() {
         client.get().uri("/api/v2/billing/patient/x").exchange()
                 .expectStatus().isNotFound()

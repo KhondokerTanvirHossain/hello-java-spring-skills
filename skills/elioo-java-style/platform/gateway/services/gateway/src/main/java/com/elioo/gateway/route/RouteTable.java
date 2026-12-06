@@ -62,7 +62,7 @@ public class RouteTable {
             route.versions().forEach((key, uri) ->
                     targets.add(target(name + "-" + key, uri, timeout, gateway.maxBodySize(), Optional.empty(), false)));
             service.slowRoutes().forEach((key, slow) ->
-                    targets.add(target(name + ":" + key.text(), route.uri(), slow, gateway.maxBodySize(),
+                    targets.add(target(name + ":" + key.text(), slowUri(name, route, key), slow, gateway.maxBodySize(),
                             Optional.empty(), false)));
         });
         keycloak.ifPresent(k -> targets.add(authHostTarget(k, gateway.maxBodySize())));
@@ -78,6 +78,7 @@ public class RouteTable {
         for (Map.Entry<RouteKey, Duration> slow : service.slowRoutes().entrySet()) {
             if (slow.getKey().matches(method, rawPath)) {
                 routeId = path.service() + ":" + slow.getKey().text();
+                uri = slowUri(path.service(), route, slow.getKey());
                 timeout = slow.getValue();
                 break;
             }
@@ -88,6 +89,24 @@ public class RouteTable {
         Optional<RouteRateLimit> rateLimit = service.rateLimits().entrySet().stream()
                 .filter(e -> e.getKey().matches(method, rawPath)).map(Map.Entry::getValue).findFirst();
         return new RouteTarget(routeId, uri, timeout, bodyLimit, rateLimit, path.isPublic(), false);
+    }
+
+    /** The version's deployment when the slow key's literal prefix names a configured version, else the base. */
+    private static URI slowUri(String service, ServiceRoute route, RouteKey key) {
+        String prefix = "/api/v";
+        String text = key.text();
+        int at = text.indexOf(' ') + 1;
+        String path = text.substring(at);
+        if (path.startsWith(prefix)) {
+            int slash = path.indexOf('/', prefix.length());
+            if (slash > 0 && path.startsWith("/" + service + "/", slash)) {
+                URI version = route.versions().get("v" + path.substring(prefix.length(), slash));
+                if (version != null) {
+                    return version;
+                }
+            }
+        }
+        return route.uri();
     }
 
     private Duration serviceTimeout(ServiceRoute route) {

@@ -7,6 +7,8 @@ elioo:
         uri: ${it.appointment.url}
         versions:
           v1: ${it.health-record.url}
+        slow-routes:
+          "[GET /api/v1/appointment/admin/reports/**]": 30s
     activity:
       enabled: false
     auth:
