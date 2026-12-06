@@ -25,6 +25,7 @@ import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
+import com.github.tomakehurst.wiremock.http.Fault;
 
 /** One line per request on stdout, JSON, with the fields the platform searches on and nothing a client sent. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -76,6 +77,21 @@ class AccessLineIntegrationTest extends AbstractGatewayIntegrationTest {
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
         assertThat(accessLines(output).get(0)).contains("\"status\":404").contains("\"path\":\"/nothing/here\"");
+    }
+
+    @Test
+    void brokenUpstreamResponseHasExactlyOneLine(CapturedOutput output) {
+        appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("partial body")
+                .withFault(Fault.MALFORMED_RESPONSE_CHUNK)));
+
+        try {
+            client.get().uri(uri(PATH)).exchange().returnResult(String.class).getResponseBody().blockLast();
+        } catch (RuntimeException expected) {
+            // the client sees the broken body; the line is what is asserted
+        }
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(accessLines(output)).hasSize(1));
+        assertThat(accessLines(output).get(0)).contains("\"routeId\":\"appointment\"");
     }
 
     @Test

@@ -69,8 +69,10 @@ public class IWebFilter implements WebFilter {
                 ? requestContext.put(MDCKeys.CLIENT_REQUEST_ID, clientRequestId)
                 : requestContext;
 
-        // Once per request. A completed or cancelled chain has set the status; an error is written by
-        // the exception handlers after the chain, so that line waits for the response to commit.
+        // Once per request. A completed or cancelled chain, or an error after the response has committed
+        // (a service's body that breaks mid-stream), has its status already: the line is written then.
+        // An error before the commit is answered by the exception handlers after the chain, with the
+        // status they choose, so that line waits for the response to commit.
         AtomicBoolean logged = new AtomicBoolean();
         AtomicBoolean failed = new AtomicBoolean();
         exchange.getResponse().beforeCommit(() -> {
@@ -82,7 +84,7 @@ public class IWebFilter implements WebFilter {
         return chain.filter(exchange)
                 .doOnError(error -> failed.set(true))
                 .doFinally(signal -> {
-                    if (signal != SignalType.ON_ERROR) {
+                    if (signal != SignalType.ON_ERROR || exchange.getResponse().isCommitted()) {
                         logOnce(logged, exchange, traceId, clientRequestId, startedAtNanos);
                     }
                 })
