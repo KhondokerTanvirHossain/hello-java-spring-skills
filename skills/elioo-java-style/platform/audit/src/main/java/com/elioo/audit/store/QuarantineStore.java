@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -70,6 +71,21 @@ public class QuarantineStore {
     /** How many records are in quarantine: the {@code audit.quarantine.records} gauge. */
     public long count() {
         return db.sql("SELECT count(*) FROM audit.audit_quarantine").query(Long.class).single();
+    }
+
+    /**
+     * The newest {@code n} records' sources and failure classes, newest first: never a key, value or header,
+     * which can hold the personal data the audit trail carries.
+     */
+    public List<QuarantineEntry> latest(int n) {
+        return db.sql("""
+                SELECT topic, partition, record_offset, error_class, quarantined_at FROM audit.audit_quarantine
+                ORDER BY quarantined_at DESC, id DESC LIMIT :n""")
+                .param("n", n)
+                .query((rs, rowNum) -> new QuarantineEntry(rs.getString("topic"), rs.getInt("partition"),
+                        rs.getLong("record_offset"), rs.getString("error_class"),
+                        rs.getObject("quarantined_at", OffsetDateTime.class).toInstant()))
+                .list();
     }
 
     private static String jsonbSafe(String text) {

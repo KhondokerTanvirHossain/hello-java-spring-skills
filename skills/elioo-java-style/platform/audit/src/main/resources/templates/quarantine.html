@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Quarantine - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>Quarantine</h1>
+    <p th:text="${'Records in quarantine: ' + count}">Records in quarantine: 0</p>
+    <p>Records the service could not read or store. Only where each came from and why is shown; never a key,
+        value or header.</p>
+    <table th:unless="${entries.isEmpty()}">
+        <thead>
+        <tr>
+            <th>Topic</th>
+            <th>Partition</th>
+            <th>Offset</th>
+            <th>Error class</th>
+            <th>When (UTC)</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="entry : ${entries}">
+            <td th:text="${entry.topic()}">topic</td>
+            <td th:text="${entry.partition()}">0</td>
+            <td th:text="${entry.offset()}">0</td>
+            <td th:text="${entry.errorClass()}">class</td>
+            <td th:text="${entry.quarantinedAt()}">time</td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>
