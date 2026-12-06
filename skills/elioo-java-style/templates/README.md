@@ -9,7 +9,8 @@ resources/test folders named below), then replace every placeholder. A slice tak
 **Status: proven by `scripts/build-sample.sh`**, which fills them with the values in
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
-(`--stack servlet`) in controller style, and (`--messaging`) the messaging set on both stacks.
+(`--stack servlet`) in controller style, (`--messaging`) the messaging set on both stacks, and
+(`--audit`, which implies `--messaging`) the audited slice.
 Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders
@@ -69,6 +70,9 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   |---|---|---|
   | reactive | `Mono<{{Owner}}RefDto> findByIdentity(String identity)` | empty; the slice's service logs WARN and answers `{{OWNER}}_NOT_FOUND` |
   | servlet | `{{Owner}}RefDto findByIdentity(String identity)` | the owner's service logs WARN and throws `AppException({{OWNER}}_NOT_FOUND)` |
+
+- The audit set (see "Audit" below) additionally expects `core/audit` and `core/messaging` from the
+  kit's messaging layer, and `elioo.audit.enabled=true` and `elioo.messaging.enabled=true` in force.
 
 - Functional repos only: the repo's `RouteNames` holds the slice's path constant. There is no
   handler unit-test template yet; the integration test covers a functional slice.
@@ -161,3 +165,47 @@ Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that 
 own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC` and paging its live
 rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
 (GUIDE §16).
+
+## Audit
+
+A slice that audits adds the files under `templates/{common,<stack>}/audit/` (GUIDE §17, accepted:
+P46), copied to the same destinations as the files above without `audit/`. The template slice is
+**not** audited by default: messaging and audit are off by default, so a new service builds without
+Kafka, and `scripts/build-sample.sh --audit` (which implies `--messaging`) is the one render that
+holds these files. Audit rides the outbox: the slice also takes the messaging layer
+(`kit/{common,<stack>}/messaging/`, with the `core/audit` classes in it).
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `main/application/port/out/dto/{{Feature}}AuditView.java` | The view the trail records: a record, one component per field it may show, the one `@AuditSubject UUID` naming the data subject; annotate every password, token or key component `@AuditSecret` (`// FILL:`) |
+| `common` | `main/application/mapper/{{Feature}}AuditViewMapper.java` | Domain → view (MapStruct); an unmapped component fails the compile |
+| `<stack>` | `main/application/port/out/{{Feature}}AuditPort.java` | `changed(before, after, action)` and `viewed(view, purpose)`; reactive returns `Mono<Void>` |
+| `<stack>` | `main/adapter/out/messaging/{{Feature}}AuditAdapter.java` | Writes the events to the outbox through the kit's `AuditOutbox` (entity type `{{table-kebab}}`, entity id the view's id); the only place that touches `AuditOutbox` (ArchUnit) |
+| `<stack>` | `integrationTest/{{Feature}}AuditTrailIntegrationTest.java` | A create writes one `CREATED` row in its transaction and a refused create none; a read by id writes one `VIEWED` row with its purpose and the caller; another owner's id is 404 and writes none |
+
+To audit, the slice also edits its own files (`tests/sample/audit/apply.sh` makes exactly these edits
+in the sample, after messaging's):
+
+- the use case injects `{{Feature}}AuditPort` and the view mapper; `create` calls
+  `auditPort.changed(null, view(saved), AuditAction.CREATED)` after the persistence write (and after
+  the change port's call, when the slice publishes): the write, its event and the trail commit together;
+- an update reads the row with the base layer's locking read (`findByIdForUpdate`, `findOwnedForUpdate`)
+  first and calls `changed(view(before), view(after), AuditAction.UPDATED)` after its write; a delete
+  calls it with `after` null;
+- `getOwn` becomes `@Transactional` and calls `viewed(view(found), "VIEW_RECORD")` only after the record
+  was found (a sensitive read; drop this call and `@Transactional` when the read is not sensitive);
+  a list marked sensitive records one view per distinct subject on the page through `viewedPage`;
+- the service test mocks the port and the mapper and holds `createAuditsCreatedAfterSave`,
+  `refusedCreateAuditsNothing`, `getOwnAuditsView` and `getOwnOfAnotherOwnerAuditsNothing`;
+- `elioo.audit.enabled=true` is set in the service's own `messaging.properties`, the copy of the kit
+  file: it is imported by `application.properties`, and an imported file outranks the one that
+  imports it, so a line in `application.properties` would be ignored. It is a code decision, never an
+  environment switch; `true` without `elioo.messaging.enabled=true` refuses start-up;
+- every integration context runs with `elioo.messaging.enabled=true` and the relay off (the base's
+  `@TestPropertySource`), because the service refuses to start without messaging; the kit's one test of
+  a service with messaging off (`RepublishIntegrationTest.MessagingOff`) cannot run in such a service
+  and is disabled; an outbox test that reads `outbox_event` filters on its own topic, as the audit
+  events share the table.
+
+Delete the audit port, adapter, view, mapper and `*AuditTrailIntegrationTest`, and the calls above,
+when the slice is not audited (§17).

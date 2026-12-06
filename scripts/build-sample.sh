@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -28,8 +28,14 @@
 #                    tests/sample/messaging/apply.sh, which turns the plain slice into a published one.
 #                    Without it every messaging/ path is skipped. A violation fixture holding a file
 #                    named MESSAGING turns it on by itself.
+#   --audit          a modifier, with the default mode only; implies --messaging (audit rides the outbox).
+#                    The slice also records an audit trail (GUIDE §17, accepted: P46): lays down
+#                    templates/{common,<stack>}/audit/ like the messaging templates (the audit/ prefix
+#                    stripped), then runs tests/sample/audit/apply.sh after messaging's, which wires the
+#                    audit port into the service and its test and sets elioo.audit.enabled=true. Without
+#                    it every audit/ path is skipped, and no plain or --messaging render holds an Audit class.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
-# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging].log.
+# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -49,7 +55,8 @@ STACK=reactive
 MODE=full
 RULE=""
 MESSAGING=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging]" >&2; exit 2; }
+AUDIT=0
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -61,6 +68,7 @@ while [ $# -gt 0 ]; do
     --up) set_mode up; shift ;;
     --demo-messaging) set_mode demo-messaging; shift ;;
     --messaging) MESSAGING=1; shift ;;
+    --audit) AUDIT=1; MESSAGING=1; shift ;;
     *) usage ;;
   esac
 done
@@ -80,8 +88,10 @@ case $MODE in
   full|kit-only|violation) ;;
   *) [ "$MESSAGING" = 0 ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
 esac
+[ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
 MSG_SUFFIX=""
 [ "$MESSAGING" = 1 ] && MSG_SUFFIX=messaging
+[ "$AUDIT" = 1 ] && MSG_SUFFIX=messaging-audit
 
 mkdir -p "$LOGS"
 LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}.log
@@ -231,7 +241,7 @@ if [ "$MODE" != kit-only ]; then
   # prints but does not stop the script.
   while IFS= read -r lrel; do
     case ${lrel#*/} in
-      messaging/*) continue ;;   # laid down below, with --messaging
+      messaging/*|audit/*) continue ;;   # laid down below, with --messaging and --audit
       *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
@@ -245,6 +255,19 @@ if [ "$MODE" != kit-only ]; then
       place_template "$TPL/$layer/messaging/${lrel#*/}" "${lrel#*/}" "$layer/messaging/${lrel#*/}"
     done < <(for layer in common "$STACK"; do
                [ -d "$TPL/$layer/messaging" ] && files_in "$TPL/$layer/messaging" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
+
+  # Audit templates (templates/README.md "Audit", GUIDE §17): the same destinations without audit/.
+  # An audit template never replaces a plain or a messaging one.
+  if [ "$AUDIT" = 1 ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/audit/${lrel#*/}" "${lrel#*/}" "$layer/audit/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/audit" ] && files_in "$TPL/$layer/audit" | sed "s|^|$layer/|"
              done)
     TPL_NO_REPLACE=0
   fi
@@ -312,6 +335,14 @@ if [ "$MODE" != kit-only ] && [ "$MESSAGING" = 1 ]; then
   (cd "$OUT" && bash "$SAMPLE_SRC/messaging/apply.sh") >>"$LOG" 2>&1 || {
     tail -n 3 "$LOG"
     fail "tests/sample/messaging/apply.sh failed"
+  }
+fi
+
+# The audited slice (templates/README.md "Audit"): edits the published slice, so it runs after it.
+if [ "$MODE" != kit-only ] && [ "$AUDIT" = 1 ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/audit/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/audit/apply.sh failed"
   }
 fi
 

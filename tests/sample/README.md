@@ -13,6 +13,13 @@ builds it.
 - `messaging/apply.sh`: with `--messaging`, the edits that turn the rendered plain slice into a
   published one (templates/README.md "Messaging"), run in `build/sample/` after the placeholders are
   filled; a missing anchor fails the run and names it.
+- `--audit` (a modifier of `build-sample.sh`, with the default mode only; implies `--messaging`): the
+  slice also records an audit trail (GUIDE §17). It lays down `templates/{common,<stack>}/audit/` and runs
+  `audit/apply.sh` after messaging's. Every other render holds no audit template.
+- `audit/apply.sh`, `audit/<stack>-service-test.snippet`: with `--audit`, the edits that turn the
+  published slice into an audited one (templates/README.md "Audit"): the service wiring, the four audit
+  service tests (the snippet), `elioo.audit.enabled=true` in the service's `messaging.properties`, and the
+  integration base running with messaging on; a missing anchor fails the run and names it.
 - `fixtures/<stack>/`: what the templates expect to exist and do not provide: the owner slice
   (`patient`), the remote client behind `{{Remote}}ClientAdapter`, and (functional mode only)
   `RouteNames`. Also the feature-flag proof (GUIDE §15): a `ReadingRounding` domain policy

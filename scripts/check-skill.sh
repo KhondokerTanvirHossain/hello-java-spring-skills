@@ -288,6 +288,20 @@ test/application/service/Apply{{Source}}ChangeServiceTest.java
 integrationTest/{{Feature}}OutboxIntegrationTest.java
 integrationTest/{{Source}}ChangeListenerIntegrationTest.java'
 
+# The audit set (GUIDE §17, accepted: P46), relative to templates/common/audit,
+# templates/reactive/audit and templates/servlet/audit: copied only by a slice that audits
+# (it needs the messaging set), to the same paths without audit/.
+TEMPLATE_COMMON_AUDIT_FILES='main/application/port/out/dto/{{Feature}}AuditView.java
+main/application/mapper/{{Feature}}AuditViewMapper.java'
+
+TEMPLATE_REACTIVE_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.java
+main/adapter/out/messaging/{{Feature}}AuditAdapter.java
+integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
+
+TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.java
+main/adapter/out/messaging/{{Feature}}AuditAdapter.java
+integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -310,6 +324,19 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/messaging/$rel" ] || fail templates "missing servlet/messaging/$rel"
   done <<< "$TEMPLATE_SERVLET_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/audit/$rel" ] || fail templates "missing common/audit/$rel"
+  done <<< "$TEMPLATE_COMMON_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/audit/$rel" ] || fail templates "missing reactive/audit/$rel"
+  done <<< "$TEMPLATE_REACTIVE_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
+  done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
+  # Auditing integration test is the audit columns', not the trail's).
+  hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail templates "$h is an audit template outside audit/ (opt-in, GUIDE §17)"; done <<< "$hits"
   [ ! -d "$d/servlet/functional" ] || fail templates "servlet/functional exists: the servlet stack has no functional router (GUIDE §6)"
   # The create endpoint is idempotent (GUIDE §6, accepted: P44): the controller takes the key.
   for stack in reactive servlet; do

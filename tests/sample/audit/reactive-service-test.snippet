@@ -1,0 +1,70 @@
+
+    // Audit (GUIDE §17, accepted: P46): the trail is written after the write it describes, and a
+    // sensitive read is recorded only once the record was found.
+    @Nested
+    @DisplayName("audit")
+    class Audit {
+
+        /** What the trail knows of {@code stored(OWNER_ID)}: the fields the view carries, nothing else. */
+        private VitalSignAuditView storedView() {
+            return new VitalSignAuditView(RECORD_ID, OWNER_ID, VitalSignType.EXAMPLE, new BigDecimal("120"));
+        }
+
+        @Test
+        @DisplayName("a create is audited as CREATED with the saved record's view, after the persistence write")
+        void createAuditsCreatedAfterSave() {
+            stubKeyIsFree();
+            stubPatientResolves();
+            when(vitalSignPersistencePort.create(any(VitalSign.class))).thenReturn(Mono.just(stored(OWNER_ID)));
+            stubCompletes();
+
+            StepVerifier.create(service.create(CALLER, request("120"), KEY))
+                    .expectNextCount(1)
+                    .verifyComplete();
+
+            InOrder order = inOrder(vitalSignPersistencePort, vitalSignAuditPort);
+            order.verify(vitalSignPersistencePort).create(any(VitalSign.class));
+            order.verify(vitalSignAuditPort).changed(isNull(), eq(storedView()),
+                    eq(AuditAction.CREATED));
+        }
+
+        @Test
+        @DisplayName("a create the domain refuses audits nothing")
+        void refusedCreateAuditsNothing() {
+            stubKeyIsFree();
+            stubPatientResolves();
+
+            StepVerifier.create(service.create(CALLER, request("0"), KEY))
+                    .expectError(AppException.class)
+                    .verify();
+
+            verifyNoInteractions(vitalSignAuditPort);
+        }
+
+        @Test
+        @DisplayName("a read by id audits the view, with its purpose, once the record was found")
+        void getOwnAuditsView() {
+            stubPatientResolves();
+            when(vitalSignPersistencePort.findLiveByIdAndPatientId(RECORD_ID, OWNER_ID))
+                    .thenReturn(Mono.just(stored(OWNER_ID)));
+
+            StepVerifier.create(service.getOwn(CALLER, RECORD_ID))
+                    .expectNextCount(1)
+                    .verifyComplete();
+
+            verify(vitalSignAuditPort).viewed(storedView(), "VIEW_RECORD");
+        }
+
+        @Test
+        @DisplayName("a read of another owner's record audits nothing")
+        void getOwnOfAnotherOwnerAuditsNothing() {
+            stubPatientResolves();
+            when(vitalSignPersistencePort.findLiveByIdAndPatientId(RECORD_ID, OWNER_ID)).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.getOwn(CALLER, RECORD_ID))
+                    .expectError(AppException.class)
+                    .verify();
+
+            verifyNoInteractions(vitalSignAuditPort);
+        }
+    }
