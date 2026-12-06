@@ -24,9 +24,11 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Lossy by design: a record that cannot be read (bad JSON, a missing field, a value past its bound)
  * is dropped and counted, never quarantined, and the rest of the batch is stored. A database failure
- * is not caught here: the container's error handling ({@code core.messaging}) retries the whole batch
- * in place when the database is unavailable (a record stored by a failed attempt is stored again: duplicates
- * are tolerated), and quarantines it after 3 attempts for any other failure.
+ * is not caught here: the container's error handling ({@link com.elioo.audit.core.messaging.BatchErrors})
+ * retries the whole batch in place without limit, whatever the failure, from 1 s doubling to at most 60 s
+ * (a record stored by a failed attempt is stored again: duplicates are tolerated). Nothing behind the batch
+ * overtakes it, so a batch that can never be stored stalls its partition: the alert on
+ * {@code elioo.messaging.retries{kind=poison}} is what finds it.
  *
  * <p>Counts {@code activity.stored}, {@code activity.sanitised} (a route that was not masked as sent)
  * and {@code activity.poison.dropped}, each after the batch is stored, so a retried batch counts once.

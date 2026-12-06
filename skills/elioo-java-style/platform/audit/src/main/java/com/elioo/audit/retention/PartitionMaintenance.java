@@ -113,6 +113,8 @@ public class PartitionMaintenance {
     /**
      * Makes the partition of {@code today}'s month and of the {@code partitionsAhead} months after it, on both
      * tables, moving any of those months' rows out of the default partition (audit.ensure_month_partitions).
+     * Each table in one transaction whose lock waits end after {@link #LOCK_TIMEOUT}: making a partition locks
+     * the parent, and a run that queued behind a long reader would queue every insert behind itself.
      */
     public void ensureAhead(LocalDate today) {
         LocalDate firstMonth = today.withDayOfMonth(1);
@@ -120,7 +122,10 @@ public class PartitionMaintenance {
         List<String> created = new ArrayList<>();
         for (String parent : List.of(AUDIT_EVENT, ACTIVITY_RECORD)) {
             Set<String> before = new HashSet<>(names(parent));
-            jdbc.queryForList("SELECT audit.ensure_month_partitions(?::regclass, ?, ?)", parent, firstMonth, months);
+            transaction.executeWithoutResult(status -> {
+                jdbc.execute("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT + "'");
+                jdbc.queryForList("SELECT audit.ensure_month_partitions(?::regclass, ?, ?)", parent, firstMonth, months);
+            });
             names(parent).stream().filter(name -> !before.contains(name)).forEach(created::add);
         }
         log.info("Partitions ensured for {} months from {}: {} created {}", months, firstMonth, created.size(), created);

@@ -1,6 +1,7 @@
 package com.elioo.audit.retention;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -41,6 +43,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -143,6 +146,26 @@ class RetentionIntegrationTest {
         assertThat(partitionsOf(ACTIVITY_RECORD)).contains("audit.activity_record_y2021m02",
                         "audit.activity_record_y2021m05")
                 .doesNotContain("audit.activity_record_y2021m06");
+    }
+
+    @Test
+    @DisplayName("making partitions behind a long reader waits at most the lock timeout, then fails, as a drop does")
+    void ensureAheadGivesUpBehindALongReader() throws Exception {
+        try (Connection reader = AuditDatabase.asOwner()) {
+            reader.setAutoCommit(false);
+            execute(reader, "LOCK TABLE audit.audit_event IN ACCESS SHARE MODE");
+            try {
+                CompletableFuture<Void> ensure = CompletableFuture.runAsync(() ->
+                        maintenance("2021-02-10", Period.ofYears(7), Duration.ofDays(180))
+                                .ensureAhead(LocalDate.parse("2021-02-10")));
+
+                assertThatThrownBy(() -> ensure.get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                        .cause().isInstanceOf(DataAccessException.class);
+            } finally {
+                reader.rollback();
+            }
+        }
+        assertThat(partitionsOf(AUDIT_EVENT)).doesNotContain("audit.audit_event_y2021m02");
     }
 
     @Test

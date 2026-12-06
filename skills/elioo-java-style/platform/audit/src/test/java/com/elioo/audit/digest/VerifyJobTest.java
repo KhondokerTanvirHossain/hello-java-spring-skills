@@ -1,6 +1,7 @@
 package com.elioo.audit.digest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -9,6 +10,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import com.elioo.audit.chain.ChainVerifier;
 import com.elioo.audit.chain.VerificationReport;
@@ -39,6 +41,24 @@ class VerifyJobTest {
         assertThat(gauge(registry)).isEqualTo(1.0);
         assertThat(job.run().intact()).isFalse();
         assertThat(gauge(registry)).isZero();
+    }
+
+    @Test
+    @DisplayName("a verification that fails sets audit.chain.intact to 0, counts audit.verify.failures, and rethrows")
+    void failedRunReadsAsNotIntact() {
+        ChainVerifier verifier = mock(ChainVerifier.class);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        VerifyJob job = new VerifyJob(verifier, registry);
+        when(verifier.verifyAll())
+                .thenReturn(new VerificationReport(true, AT, List.of(new StreamResult("console", 3, null, null))))
+                .thenThrow(new DataAccessResourceFailureException("connection refused"));
+
+        job.run();
+        assertThat(gauge(registry)).isEqualTo(1.0);
+
+        assertThatThrownBy(job::run).isInstanceOf(DataAccessResourceFailureException.class);
+        assertThat(gauge(registry)).isZero();
+        assertThat(registry.get("audit.verify.failures").counter().count()).isEqualTo(1.0);
     }
 
     private static double gauge(SimpleMeterRegistry registry) {

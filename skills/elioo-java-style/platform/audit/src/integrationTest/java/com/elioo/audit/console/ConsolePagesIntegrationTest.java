@@ -316,7 +316,8 @@ class ConsolePagesIntegrationTest {
     }
 
     @Test
-    @DisplayName("verify, of every stream or of one entity, is a console row before the result; half an entity is refused")
+    @DisplayName("verify, of every stream or of one entity, is a console row before the result; an entity no row is"
+            + " about is no rows found, not intact; half an entity is refused")
     void verifyIsAudited(TestReporter reporter) throws Exception {
         UUID entity = UUID.randomUUID();
         String auditor = newSubject();
@@ -333,6 +334,8 @@ class ConsolePagesIntegrationTest {
         assertThat(time.find()).isTrue();
         reporter.publishEntry("verify of every stream, " + time.group(1) + " rows", time.group(2) + " ms");
         assertThat(one.getResponse().getStatus()).isEqualTo(200);
+        assertThat(page(one)).as("an entity no row is about").contains("Result: NO ROWS FOUND")
+                .doesNotContain("Result: INTACT");
         assertThat(half.getResponse().getStatus()).isEqualTo(400);
         assertThat(form.getResponse().getStatus()).isEqualTo(200);
         List<String> rows = rowsOf(auditor);

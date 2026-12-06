@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Semaphore;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.ContentDisposition;
@@ -39,6 +40,10 @@ import lombok.extern.slf4j.Slf4j;
  * change, and the CSV of the same search. Each search and each export is recorded as a console row
  * <em>before</em> any result is read, outside any transaction ({@link ConsoleAuditor#record} refuses one); if
  * the row cannot be written, the auditor gets no data.
+ *
+ * <p>An export holds a pooled connection for as long as it streams (up to {@code AUDIT_EXPORT_TIMEOUT}), and the
+ * pool is shared with ingest, so at most {@value #EXPORTS} stream at once; another is refused with 409, before
+ * it is recorded, and the auditor tries again when one has finished.
  */
 @Controller
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -46,10 +51,13 @@ import lombok.extern.slf4j.Slf4j;
 public class AuditSearchController {
 
     private static final String PAGE = "/audit";
+    /** Exports streaming at once, at most: each holds one of the pool's connections. */
+    static final int EXPORTS = 2;
 
     private final ConsoleAuditor auditor;
     private final AuditQueries queries;
     private final Clock clock;
+    private final Semaphore exports = new Semaphore(EXPORTS);
 
     public AuditSearchController(ConsoleAuditor auditor, AuditQueries queries, Clock clock) {
         this.auditor = Objects.requireNonNull(auditor, "auditor");
@@ -97,25 +105,38 @@ public class AuditSearchController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.describe(), e);
         }
         Map<String, String> query = search.asQuery();
-        auditor.record(ConsoleAuditor.Action.EXPORT, ConsoleActors.actor(authentication),
-                ConsoleActors.roles(authentication), search.subjectId(), query);
+        if (!exports.tryAcquire()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    EXPORTS + " exports are already running. Wait for one to finish, then try again.");
+        }
+        try {
+            auditor.record(ConsoleAuditor.Action.EXPORT, ConsoleActors.actor(authentication),
+                    ConsoleActors.roles(authentication), search.subjectId(), query);
+        } catch (RuntimeException e) {
+            exports.release();
+            throw e;
+        }
         AuditSearch exported = search;
         StreamingResponseBody body = out -> {
-            Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
-            writer.write(CsvExport.headerRow(query, Instant.now(clock)));
-            writer.write(CsvExport.columnRow());
             try {
-                queries.stream(exported, row -> {
-                    try {
-                        writer.write(CsvExport.row(row));
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e);
-                    }
-                });
-            } catch (UncheckedIOException e) {
-                throw e.getCause();
+                Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
+                writer.write(CsvExport.headerRow(query, Instant.now(clock)));
+                writer.write(CsvExport.columnRow());
+                try {
+                    queries.stream(exported, row -> {
+                        try {
+                            writer.write(CsvExport.row(row));
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    });
+                } catch (UncheckedIOException e) {
+                    throw e.getCause();
+                }
+                writer.flush();
+            } finally {
+                exports.release();
             }
-            writer.flush();
         };
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, "text/csv; charset=UTF-8")

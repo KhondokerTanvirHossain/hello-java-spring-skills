@@ -8,6 +8,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 
 import com.elioo.audit.ingest.AuditRecordReader;
 import com.elioo.audit.ingest.IncomingAuditEvent;
+import com.elioo.audit.ingest.InvalidAuditRecordException;
 import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.AuditEventStore.Outcome;
 
@@ -19,7 +20,9 @@ import lombok.extern.slf4j.Slf4j;
  * Consumes every {@code <service>.audit.v1} topic listed in {@code elioo.audit.topics} (GUIDE §17), one
  * record at a time, in partition order. A record's raw value is read by {@link AuditRecordReader} and
  * appended to the stream {@code <topic>:<partition>} by {@link AuditEventStore}; the offset is committed
- * once the listener returns (ack mode {@code record}), after the append's transaction committed.
+ * once the listener returns (ack mode {@code record}), after the append's transaction committed. An event
+ * whose {@code service} is not its topic's ({@code <service>.audit.v1}) is refused like any other invalid
+ * record: a service's credentials write its own topic only, so the topic is what vouches for the service.
  *
  * <p>No transaction here: each attempt's append is a transaction of its own, so a retry after a moved
  * stream head reads the new head instead of joining a transaction already marked rollback-only.
@@ -34,6 +37,8 @@ public class AuditEventListener {
 
     static final String STORED = "audit.ingest.stored";
     static final String DUPLICATES = "audit.ingest.duplicates";
+    /** A service's audit topic is {@code <service>.audit.v1} (the kit's {@code elioo.audit.topic}). */
+    private static final String TOPIC_SUFFIX = ".audit.v1";
 
     private final List<String> topics;
     private final AuditRecordReader reader;
@@ -67,6 +72,9 @@ public class AuditEventListener {
     @KafkaListener(topics = "#{__listener.topics()}", groupId = "audit")
     public void onRecord(ConsumerRecord<byte[], byte[]> record) {
         IncomingAuditEvent event = reader.read(record.value());
+        if (!record.topic().equals(event.service() + TOPIC_SUFFIX)) {
+            throw new InvalidAuditRecordException("service: not the service of the topic the event came on");
+        }
         String stream = record.topic() + ":" + record.partition();
         Outcome outcome = store.append(stream, event);
         if (outcome == Outcome.STORED) {

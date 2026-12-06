@@ -48,9 +48,19 @@ public class VerifyController {
         this.verifier = Objects.requireNonNull(verifier, "verifier");
     }
 
-    /** What the page shows of one verification. */
-    public record Outcome(boolean intact, Instant checkedAt, List<VerificationReport.StreamResult> streams,
+    /**
+     * What the page shows of one verification.
+     *
+     * @param found false when an entity's verification found no stream holding a row about it: nothing was
+     *              checked, so nothing is reported intact
+     */
+    public record Outcome(boolean intact, boolean found, Instant checkedAt, List<VerificationReport.StreamResult> streams,
             long rowsChecked, long millis) {
+
+        /** The page's verdict: INTACT, BROKEN, or NO ROWS FOUND. */
+        public String result() {
+            return !found ? "NO ROWS FOUND" : intact ? "INTACT" : "BROKEN";
+        }
     }
 
     @GetMapping("/verify")
@@ -101,7 +111,9 @@ public class VerifyController {
             long rows = report.streams().stream().mapToLong(VerificationReport.StreamResult::rowsChecked).sum();
             log.info("Console verify of {}: {} streams, {} rows, intact {}, {} ms", query.get("scope"),
                     report.streams().size(), rows, report.intact(), millis);
-            return page.addObject("outcome", new Outcome(report.intact(), report.checkedAt(), report.streams(), rows, millis));
+            boolean found = all || !report.streams().isEmpty();
+            return page.addObject("outcome",
+                    new Outcome(report.intact(), found, report.checkedAt(), report.streams(), rows, millis));
         } finally {
             if (all) {
                 everyStream.release();

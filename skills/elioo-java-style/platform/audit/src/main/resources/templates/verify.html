@@ -21,7 +21,8 @@
     </form>
     <p th:if="${error}" role="alert" th:text="${error}">error</p>
     <section th:if="${outcome != null}">
-        <h2 th:text="${outcome.intact() ? 'Result: INTACT' : 'Result: BROKEN'}">Result: INTACT</h2>
+        <h2 th:text="${'Result: ' + outcome.result()}">Result: INTACT</h2>
+        <p th:unless="${outcome.found()}">No row about that entity was found: there was nothing to check.</p>
         <p th:text="${'Checked ' + outcome.rowsChecked() + ' rows in ' + outcome.millis() + ' ms, '
                 + outcome.streams().size() + ' results, at ' + outcome.checkedAt()}">Checked 0 rows in 0 ms</p>
         <table th:unless="${outcome.streams().isEmpty()}">

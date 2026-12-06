@@ -9,11 +9,13 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.internals.RecordHeader;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -173,5 +175,30 @@ class ListenerErrorsTest {
         assertThat(registry.get(ListenerErrors.PAUSED_PARTITIONS).gauge().value()).isEqualTo(3);
         when(container.isPauseRequested()).thenReturn(false);
         assertThat(registry.get(ListenerErrors.PAUSED_PARTITIONS).gauge().value()).isZero();
+    }
+
+    @Test
+    @DisplayName("a log line shows a key as its length and a short SHA-256, never its bytes: untrusted input stays out")
+    void keyLoggedAsLengthAndHashPrefix() {
+        byte[] key = "Booking:\u001b[31mforged\nline".getBytes(StandardCharsets.UTF_8);
+        ConsumerRecord<byte[], byte[]> record = new ConsumerRecord<>(TOPIC, PARTITION, OFFSET, key, new byte[0]);
+
+        String shown = ListenerErrors.keyOf(record);
+
+        assertThat(shown).matches(key.length + " bytes sha256:[0-9a-f]{12}").doesNotContain("forged");
+        assertThat(ListenerErrors.keyOf(new ConsumerRecord<>(TOPIC, PARTITION, OFFSET, null, new byte[0])))
+                .isEqualTo("null");
+    }
+
+    @Test
+    @DisplayName("a log line shows ce_id at most 128 characters, with control characters replaced")
+    void eventIdCappedAndEscaped() {
+        ConsumerRecord<byte[], byte[]> record = new ConsumerRecord<>(TOPIC, PARTITION, OFFSET, null, new byte[0]);
+        record.headers().add(new RecordHeader("ce_id",
+                ("id\r\nforged-line\u0000" + "x".repeat(300)).getBytes(StandardCharsets.UTF_8)));
+
+        String shown = ListenerErrors.eventIdOf(record);
+
+        assertThat(shown).hasSize(128).startsWith("id??forged-line?xxx").doesNotContainPattern("\\p{Cntrl}");
     }
 }

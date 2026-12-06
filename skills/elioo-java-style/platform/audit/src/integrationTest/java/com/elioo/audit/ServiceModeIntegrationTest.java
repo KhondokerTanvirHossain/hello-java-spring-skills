@@ -3,7 +3,11 @@ package com.elioo.audit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Arrays;
+
+import javax.sql.DataSource;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,8 +38,9 @@ class ServiceModeIntegrationTest {
     }
 
     @Test
-    @DisplayName("it starts without the owner's credentials, on the runtime user, with Liquibase off")
-    void serviceModeNeverReadsOwnerCredentials() {
+    @DisplayName("it starts without the owner's credentials, on the runtime user, with Liquibase off and a 60 s"
+            + " socket timeout")
+    void serviceModeNeverReadsOwnerCredentials() throws SQLException {
         assertThat(System.getenv("AUDIT_DB_MIGRATION_PASSWORD")).as("the build's environment").isNull();
         assertThat(System.getenv("AUDIT_DB_MIGRATION_USER")).as("the build's environment").isNull();
 
@@ -44,12 +49,14 @@ class ServiceModeIntegrationTest {
             assertThat(environment.getProperty("spring.datasource.username")).isEqualTo(AuditDatabase.RUNTIME);
             assertThat(environment.getProperty("spring.liquibase.enabled")).isEqualTo("false");
             assertThat(environment.getActiveProfiles()).doesNotContain("owner");
+            assertThat(networkTimeoutMillis(context)).as("socketTimeout").isEqualTo(60_000);
         }
     }
 
     @Test
-    @DisplayName("the migrate run mode runs as the owner without the runtime user's password, with no web server, and exits 0")
-    void migrateRunsAsTheOwnerAndExitsZero() {
+    @DisplayName("the migrate run mode runs as the owner without the runtime user's password, with no web server and"
+            + " no socket timeout, and exits 0")
+    void migrateRunsAsTheOwnerAndExitsZero() throws SQLException {
         ConfigurableApplicationContext context = AuditApplication.start("--elioo.audit.migrate",
                 "--AUDIT_DB_URL=" + AuditDatabase.POSTGRES.getJdbcUrl(),
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
@@ -59,7 +66,15 @@ class ServiceModeIntegrationTest {
         assertThat(context.getEnvironment().getActiveProfiles()).contains("owner");
         assertThat(context).isNotInstanceOf(WebApplicationContext.class);
         assertThat(context.getBeansOfType(DigestJob.class)).as("jobs are the service's alone").isEmpty();
+        assertThat(networkTimeoutMillis(context)).as("socketTimeout").isZero();
         assertThat(SpringApplication.exit(context)).isZero();
+    }
+
+    /** The driver's socket timeout on a pooled connection, as pgjdbc reports it. */
+    private static int networkTimeoutMillis(ConfigurableApplicationContext context) throws SQLException {
+        try (Connection connection = context.getBean(DataSource.class).getConnection()) {
+            return connection.getNetworkTimeout();
+        }
     }
 
     @Test

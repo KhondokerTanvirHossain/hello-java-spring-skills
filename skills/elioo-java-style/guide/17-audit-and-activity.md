@@ -125,7 +125,9 @@ headers are CloudEvents (§16) with `ce_id` the `auditId`, `ce_type` `<service>.
 `/<service>`. A service never creates it: the system's `strimzi/topics/<service>.audit.v1.yaml` does,
 and the service's Strimzi user gains write on that topic (`platform/kafka/`). The audit service's user
 reads every audit topic. Audit values are never in logs, headers or keys other than the entity key;
-logs carry the audit id and entity id only (§7).
+logs carry the audit id and entity id only (§7). The topic vouches for the service: the audit service
+quarantines an event whose `service` is not its topic's `<service>`, so an overridden `elioo.audit.topic`
+is refused there.
 
 ### Activity records
 

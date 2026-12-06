@@ -1,13 +1,17 @@
 package com.elioo.audit.core.messaging;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
@@ -51,7 +55,7 @@ import lombok.extern.slf4j.Slf4j;
  * <p>Meters: {@code elioo.messaging.retries} (tag {@code kind}, {@code transient} or {@code poison},
  * one per retry) and {@code elioo.messaging.paused.partitions}, the partitions the error handler has
  * paused now; the recoverer counts {@code elioo.audit.quarantined}. Log lines name topic, partition,
- * offset, key and event id, never the value: one WARN when a record starts waiting on an outage. A line
+ * offset, key (its length and hash) and event id (capped, control characters replaced), never the value: one WARN when a record starts waiting on an outage. A line
  * carries the failure's stack trace (D17), except for a constraint violation, whose driver text quotes
  * the row: that line names the constraint instead (P17).
  */
@@ -67,6 +71,13 @@ public final class ListenerErrors {
     private static final long POISON_INTERVAL_MILLIS = 1_000;
     /** 2 retries: 3 attempts in all. */
     private static final long POISON_RETRIES = 2;
+
+    /** The SHA-256 bytes a key is shown by: 12 hex digits, enough to tell keys apart in a log. */
+    private static final int KEY_HASH_BYTES = 6;
+    /** The longest {@code ce_id} a log line shows: a UUID is 36. */
+    private static final int EVENT_ID_MAX = 128;
+    /** Control characters and line or paragraph separators: anything that could end a log line. */
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
 
     private ListenerErrors() {
     }
@@ -136,15 +147,41 @@ public final class ListenerErrors {
         return false;
     }
 
-    /** The key as a log line shows it: raw key bytes (the audit listeners' records) as their UTF-8 text. */
+    /**
+     * The key as a log line shows it: its length and the first 12 hex digits of its SHA-256, never its bytes.
+     * A key is whatever a producer sent: shown raw it could forge log lines or fill them, and the hash still
+     * finds the record in the quarantine, which keeps the key itself.
+     */
     static String keyOf(ConsumerRecord<?, ?> record) {
-        return record.key() instanceof byte[] raw ? new String(raw, StandardCharsets.UTF_8)
-                : String.valueOf(record.key());
+        if (record.key() == null) {
+            return "null";
+        }
+        byte[] key = record.key() instanceof byte[] raw ? raw
+                : String.valueOf(record.key()).getBytes(StandardCharsets.UTF_8);
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(key);
+            return key.length + " bytes sha256:" + HexFormat.of().formatHex(hash, 0, KEY_HASH_BYTES);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing from this JVM", e);
+        }
     }
 
+    /**
+     * The {@code ce_id} header as a log line shows it: at most {@value #EVENT_ID_MAX} characters, every
+     * control character replaced by {@code ?}, so a forged header cannot start a log line of its own.
+     */
     static String eventIdOf(ConsumerRecord<?, ?> record) {
         Header header = record.headers().lastHeader(CloudEventHeaders.ID);
-        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
+        if (header == null || header.value() == null) {
+            return null;
+        }
+        String id = new String(header.value(), StandardCharsets.UTF_8);
+        if (id.length() > EVENT_ID_MAX) {
+            // Never half a surrogate pair at the cut.
+            int end = Character.isHighSurrogate(id.charAt(EVENT_ID_MAX - 1)) ? EVENT_ID_MAX - 1 : EVENT_ID_MAX;
+            id = id.substring(0, end);
+        }
+        return CONTROL.matcher(id).replaceAll("?");
     }
 
     /**

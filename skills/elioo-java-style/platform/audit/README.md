@@ -129,9 +129,14 @@ Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each record
 ## Alerts
 
 - `audit.quarantine.records` greater than 0: a record was set aside; look at it.
-- `audit.chain.intact` equal to 0: a verification found a broken chain.
+- `audit.chain.intact` not equal to 1 (after the first verification): a verification found a broken chain
+  (0), or failed before it could check every chain (0, and `audit.verify.failures` counts it): the database
+  or the digest destination could not be read.
 - `audit.digest.last-written` stale (older than a day and a half): digests have stopped.
 - `elioo.messaging.retries{kind=poison}` growing: an activity batch is stuck and the partition stalls.
+- Consumer-group lag of `audit` and `audit-activity` above 0 for more than an hour (or the oldest unconsumed
+  record older than an hour), from Kafka Exporter: ingest has stalled. The audit topics keep 7 days; a record
+  not consumed by then is lost.
 
 ## Deploying
 
@@ -139,3 +144,10 @@ Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each record
 (an internal ingress class; the public gateway never routes it), `networkpolicy.yaml`, `migrate-job.yaml` and
 `retention-cronjob.yaml`. Digests need an **object-locked bucket** in production; MinIO is only for tests and
 local runs. Follow `GO-LIVE.md`.
+
+**The digest bucket's credential.** The service writes digests, reads them back to verify and to offer them
+for download, and lists them; it never deletes one. Grant exactly, on the bucket and the prefix of
+`AUDIT_DIGEST_DESTINATION`: `s3:PutObject` and `s3:PutObjectRetention` (each digest is written with a
+compliance-mode retention) on `arn:aws:s3:::<bucket>/<prefix>*`, `s3:GetObject` on the same objects, and
+`s3:ListBucket` on `arn:aws:s3:::<bucket>` with the condition `s3:prefix` = `<prefix>`. No `s3:DeleteObject`,
+no `s3:BypassGovernanceRetention`, nothing on other prefixes.
