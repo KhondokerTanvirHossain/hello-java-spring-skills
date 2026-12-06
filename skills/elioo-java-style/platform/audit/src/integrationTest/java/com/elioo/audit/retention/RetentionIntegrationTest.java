@@ -620,7 +620,7 @@ class RetentionIntegrationTest {
         @Bean
         ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager, Clock clock) {
             return new ChainVerifier(dataSource, transactionManager, new FileDigestDestination(digests),
-                    new DigestSigner(KEY), clock, Period.ofYears(7));
+                    new DigestSigner(KEY), clock, Period.ofYears(7), java.time.Duration.ofMinutes(15));
         }
     }
 }

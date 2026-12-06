@@ -12,7 +12,8 @@ In this order.
       and kept. A lost key leaves earlier digests unverifiable; a changed one needs the old key kept for verifying.
 - [ ] An object-locked bucket for digests (recommended for production): object lock on, retention at least
       `AUDIT_RETENTION`, a credential for the service (AWS default chain) with exactly `s3:PutObject`,
-      `s3:PutObjectRetention`, `s3:GetObject` and `s3:ListBucket` on the digest prefix (README, "The digest bucket's
+      `s3:PutObjectRetention`, `s3:GetObject` and `s3:ListBucket` on the digest prefix (the list condition is
+      `StringLike` on `s3:prefix` = `<prefix>/audit-heads-*`; README, "The digest bucket's
       credential"): no `s3:DeleteObject`, no `s3:BypassGovernanceRetention`. `AUDIT_DIGEST_DESTINATION` is
       `s3://bucket/prefix` in the `audit-digest` Secret. A `file:/dir` destination or MinIO is for tests and local only.
 - [ ] Topics and users applied: `platform/kafka/strimzi` (`appointment.audit.v1`, `gateway.activity.v1`, the `audit`

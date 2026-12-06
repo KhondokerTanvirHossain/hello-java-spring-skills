@@ -69,7 +69,7 @@ public class DigestConfig {
     public ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
             DigestDestination digestDestination, DigestSigner digestSigner, Clock clock, AuditServiceProperties audit) {
         return new ChainVerifier(dataSource, transactionManager, digestDestination, digestSigner, clock,
-                audit.retention());
+                audit.retention(), audit.verify().socketTimeout());
     }
 
     /**

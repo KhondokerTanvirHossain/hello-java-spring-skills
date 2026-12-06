@@ -38,6 +38,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
 | `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 (Spring cron, always UTC: the zone is set in the code) |
 | `AUDIT_VERIFY_CRON` | `0 0 3 * * *` | the daily verification, 03:00 (UTC like the digest; the retention CronJob is pinned to `Etc/UTC`) |
+| `AUDIT_VERIFY_SOCKET_TIMEOUT` | `15m` | how long a verification waits on the database for one answer, in place of the pool's 60 s socket timeout (set on its own connection; `0` is no bound) |
 | `AUDIT_TRACE_URL_TEMPLATE` | empty | link to the tracing backend, with `{traceId}` in it |
 | `AUDIT_CONSOLE_ENABLED` | `true` | `false` for a Firebase system (below) |
 | `AUDIT_OIDC_ISSUER_URI` | empty | the realm's issuer; every ID token's `iss` is checked against it |
@@ -111,7 +112,10 @@ The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, 
 `audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
 `stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: nobody in the application can edit or
 remove an audit row. Only the owner drops partitions and writes the anchors that stand for them, in the
-retention run; the verifier trusts an anchor only over rows old enough for retention to have dropped them.
+retention run; the verifier trusts an anchor only over rows old enough for retention to have dropped them: every valid
+digest counts as a head for every stream (the one it lists, else 0), and the newest one signed before those rows
+(head below the gap) must be older than the retention bound. The one case left open: rows removed before any
+digest was signed after them, while every digest signed is older than the bound.
 
 ## Erasure
 
@@ -149,5 +153,6 @@ local runs. Follow `GO-LIVE.md`.
 for download, and lists them; it never deletes one. Grant exactly, on the bucket and the prefix of
 `AUDIT_DIGEST_DESTINATION`: `s3:PutObject` and `s3:PutObjectRetention` (each digest is written with a
 compliance-mode retention) on `arn:aws:s3:::<bucket>/<prefix>*`, `s3:GetObject` on the same objects, and
-`s3:ListBucket` on `arn:aws:s3:::<bucket>` with the condition `s3:prefix` = `<prefix>`. No `s3:DeleteObject`,
+`s3:ListBucket` on `arn:aws:s3:::<bucket>` with the condition `StringLike` on `s3:prefix` = `<prefix>/audit-heads-*` (the service lists with the prefix
+`<prefix>/audit-heads-`; a literal `<prefix>` condition denies that call; with no prefix, `audit-heads-*`). No `s3:DeleteObject`,
 no `s3:BypassGovernanceRetention`, nothing on other prefixes.

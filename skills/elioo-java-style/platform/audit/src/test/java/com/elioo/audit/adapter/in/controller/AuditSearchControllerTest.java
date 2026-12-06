@@ -21,7 +21,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
@@ -42,17 +44,17 @@ class AuditSearchControllerTest {
     @Test
     @DisplayName("a third export while two stream is a 409, unrecorded; once one has streamed, the next one runs")
     void thirdConcurrentExportIsRefused() throws IOException {
-        ResponseEntity<StreamingResponseBody> first = controller.export(QUERY, AUDITOR);
-        controller.export(QUERY, AUDITOR);
+        ResponseEntity<StreamingResponseBody> first = controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
+        controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
 
-        assertThatThrownBy(() -> controller.export(QUERY, AUDITOR))
+        assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest()))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         verify(auditor, times(2)).record(eq(ConsoleAuditor.Action.EXPORT), eq("auditor-1"), any(), any(), any());
 
         first.getBody().writeTo(new ByteArrayOutputStream());
 
-        assertThat(controller.export(QUERY, AUDITOR).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(controller.export(QUERY, AUDITOR, new MockHttpServletRequest()).getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
@@ -61,7 +63,45 @@ class AuditSearchControllerTest {
         doThrow(new IllegalStateException("console row refused")).when(auditor)
                 .record(any(), any(), any(), any(), any());
         for (int i = 0; i < 3; i++) {
-            assertThatThrownBy(() -> controller.export(QUERY, AUDITOR)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest())).isInstanceOf(IllegalStateException.class);
         }
+    }
+
+    @Test
+    @DisplayName("exports whose async request ends before their body runs (timeout, refused task) give their permits back")
+    void exportThatNeverStartsReleasesItsPermit() {
+        for (int i = 0; i < 2; i++) {
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            controller.export(QUERY, AUDITOR, request);
+            completes(request);
+        }
+
+        // Both permits are free again: two more run, a third is refused.
+        controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
+        controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
+        assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest()))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    @DisplayName("an export that streamed and then completes gives its permit back once, not twice")
+    void normalExportReleasesExactlyOnce() throws IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        controller.export(QUERY, AUDITOR, request).getBody().writeTo(new ByteArrayOutputStream());
+        completes(request);
+        completes(request);
+
+        // Exactly EXPORTS permits: two exports run, the third is refused (an over-release would admit it).
+        controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
+        controller.export(QUERY, AUDITOR, new MockHttpServletRequest());
+        assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest()))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    /** What Spring MVC does when the request's async processing is over, whichever way it ended. */
+    private static void completes(MockHttpServletRequest request) {
+        new ExportPermitInterceptor().afterCompletion(new ServletWebRequest(request), () -> null);
     }
 }

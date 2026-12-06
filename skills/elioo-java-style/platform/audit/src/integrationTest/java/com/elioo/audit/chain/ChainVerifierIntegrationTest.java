@@ -1,6 +1,7 @@
 package com.elioo.audit.chain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,13 +13,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import javax.sql.DataSource;
@@ -31,9 +36,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
@@ -246,6 +254,140 @@ class ChainVerifierIntegrationTest {
             assertThat(result.problem()).isEqualTo(Problem.MISSING_ROW);
             assertThat(result.firstBrokenSeq()).isEqualTo(1L);
         });
+    }
+
+    @Test
+    @DisplayName("rows written after a recent digest that does not name the stream, then deleted with an anchor in"
+            + " their place, are MISSING_ROW: that digest attests the stream's head was 0")
+    void digestOmittingTheStreamStillBoundsTheAnchor() throws SQLException {
+        new FileDigestDestination(digests).write(new DigestSigner(KEY).sign(NOW.minusSeconds(86_400), List.of()));
+        appendRows(STREAM, 8, UUID.randomUUID());
+        String hashOf3 = storedHash(STREAM, 3);
+
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('" + STREAM + "', 3, '"
+                + hashOf3 + "', now())");
+        asOwner("DELETE FROM audit.audit_event WHERE stream = '" + STREAM + "' AND seq <= 3");
+
+        VerificationReport report = verifier.verifyAll();
+        assertThat(report.intact()).isFalse();
+        assertThat(report.streams()).singleElement().satisfies(result -> {
+            assertThat(result.problem()).isEqualTo(Problem.MISSING_ROW);
+            assertThat(result.firstBrokenSeq()).isEqualTo(1L);
+        });
+    }
+
+    @Test
+    @DisplayName("a digest older than the retention bound that does not name the stream still lets a retention drop pass")
+    void oldDigestOmittingTheStreamStillBridges() throws SQLException {
+        Instant bound = NOW.atOffset(ZoneOffset.UTC).minus(RETENTION).plusDays(31).toInstant();
+        new FileDigestDestination(digests).write(new DigestSigner(KEY).sign(bound.minusSeconds(86_400), List.of()));
+        appendRows(STREAM, 8, UUID.randomUUID());
+        String hashOf3 = storedHash(STREAM, 3);
+
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('" + STREAM + "', 3, '"
+                + hashOf3 + "', now())");
+        asOwner("DELETE FROM audit.audit_event WHERE stream = '" + STREAM + "' AND seq <= 3");
+
+        VerificationReport report = verifier.verifyAll();
+        assertThat(report.intact()).isTrue();
+        assertThat(report.streams()).containsExactly(new StreamResult(STREAM, 5, null, null));
+    }
+
+    @Test
+    @DisplayName("every stream is enumerated: several with events, one with only a head, one with only an anchor")
+    void enumeratesEveryStream() throws SQLException {
+        appendRows("a-stream", 2, UUID.randomUUID());
+        appendRows("b-stream", 2, UUID.randomUUID());
+        appendRows("console", 1, UUID.randomUUID());
+        asOwner("INSERT INTO audit.stream_head (stream, last_seq, last_hash) VALUES ('only-head', 0, '"
+                + ChainHash.GENESIS + "')");
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('only-anchor', 4, '"
+                + "e".repeat(64) + "', now())");
+
+        VerificationReport report = verifier.verifyAll();
+
+        assertThat(report.streams()).extracting(StreamResult::stream)
+                .containsExactlyInAnyOrder("a-stream", "b-stream", "console", "only-head", "only-anchor");
+        assertThat(report.streams()).filteredOn(result -> result.stream().equals("only-head")).singleElement()
+                .satisfies(result -> assertThat(result.problem()).isNull());
+    }
+
+    @Test
+    @DisplayName("verify waits on the database longer than the pool's socketTimeout; a plain query on that pool does not")
+    void verifyOutlivesThePoolsSocketTimeout() throws Exception {
+        try (SingleConnectionDataSource pooled = shortSocketTimeout()) {
+            Thread holder = holdTableLock(Duration.ofMillis(2500));
+            VerificationReport report;
+            try {
+                report = verifierOn(pooled, Duration.ofSeconds(30)).verifyAll();
+            } finally {
+                holder.join();
+            }
+            assertThat(report.intact()).isTrue();
+            assertThat(pooled.getConnection().getNetworkTimeout()).as("the pool's timeout is back").isEqualTo(1000);
+        }
+        try (SingleConnectionDataSource pooled = shortSocketTimeout()) {
+            Thread holder = holdTableLock(Duration.ofMillis(2500));
+            try {
+                assertThatThrownBy(() -> new JdbcTemplate(pooled).queryForList("SELECT 1 FROM audit.audit_event"))
+                        .isInstanceOf(DataAccessException.class);
+            } finally {
+                holder.join();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a verify that fails still gives the connection its pooled network timeout back")
+    void failedVerifyRestoresTheNetworkTimeout() throws Exception {
+        try (SingleConnectionDataSource pooled = shortSocketTimeout()) {
+            try (Statement statement = pooled.getConnection().createStatement()) {
+                statement.execute("SET lock_timeout = '300ms'");
+            }
+            Thread holder = holdTableLock(Duration.ofMillis(2000));
+            try {
+                assertThatThrownBy(() -> verifierOn(pooled, Duration.ofSeconds(30)).verifyAll())
+                        .isInstanceOf(DataAccessException.class);
+            } finally {
+                holder.join();
+            }
+            assertThat(pooled.getConnection().getNetworkTimeout()).isEqualTo(1000);
+        }
+    }
+
+    /** One connection as the runtime user with the pool's socketTimeout cut to 1 s (the property is in seconds). */
+    private static SingleConnectionDataSource shortSocketTimeout() {
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(AuditDatabase.POSTGRES.getJdbcUrl(),
+                AuditDatabase.RUNTIME, AuditDatabase.RUNTIME_PASSWORD, true);
+        Properties properties = new Properties();
+        properties.setProperty("socketTimeout", "1");
+        dataSource.setConnectionProperties(properties);
+        return dataSource;
+    }
+
+    private static ChainVerifier verifierOn(DataSource dataSource, Duration verifyTimeout) {
+        return new ChainVerifier(dataSource, new DataSourceTransactionManager(dataSource),
+                new FileDigestDestination(digests), new DigestSigner(KEY), Clock.fixed(NOW, ZoneOffset.UTC), RETENTION,
+                verifyTimeout);
+    }
+
+    /** As the owner, holds an exclusive lock on audit_event for {@code hold}; returns once it is held. */
+    private static Thread holdTableLock(Duration hold) throws InterruptedException {
+        CountDownLatch locked = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            try (Connection owner = AuditDatabase.asOwner(); Statement statement = owner.createStatement()) {
+                owner.setAutoCommit(false);
+                statement.execute("LOCK TABLE audit.audit_event IN ACCESS EXCLUSIVE MODE");
+                locked.countDown();
+                Thread.sleep(hold.toMillis());
+                owner.commit();
+            } catch (SQLException | InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        holder.start();
+        assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+        return holder;
     }
 
     @Test
@@ -472,7 +614,8 @@ class ChainVerifierIntegrationTest {
         @Bean
         ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
                 FileDigestDestination destination, DigestSigner signer, Clock clock) {
-            return new ChainVerifier(dataSource, transactionManager, destination, signer, clock, RETENTION);
+            return new ChainVerifier(dataSource, transactionManager, destination, signer, clock, RETENTION,
+                    Duration.ofMinutes(15));
         }
 
         @Bean

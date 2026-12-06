@@ -36,11 +36,13 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.AuditDatabase;
@@ -229,6 +231,16 @@ class ConsolePagesIntegrationTest {
         assertThat(rows).hasSize(2);
         assertThat(rows.get(0)).startsWith("SEARCH|" + subject + "|").contains("\"subjectId\": \"" + subject + "\"");
         assertThat(rows.get(1)).startsWith("EXPORT|" + subject + "|").contains("\"subjectId\": \"" + subject + "\"");
+    }
+
+    @Test
+    @DisplayName("the export's permit release is registered for async requests, so an export that never starts gives it back")
+    void exportPermitInterceptorIsRegistered() {
+        Object interceptors = ReflectionTestUtils.getField(
+                context.getBean(RequestMappingHandlerAdapter.class), "callableInterceptors");
+
+        assertThat((Object[]) interceptors).extracting(interceptor -> interceptor.getClass().getSimpleName())
+                .contains("ExportPermitInterceptor");
     }
 
     @Test

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -28,6 +29,7 @@ import org.springframework.validation.annotation.Validated;
  * @param digestCron        when the digest job runs (Spring cron, always UTC)
  * @param verifyCron        when the verification job runs
  * @param traceUrlTemplate  a link to the tracing backend with {@code {traceId}} in it; blank shows the id only
+ * @param verify            how the verification reads the database
  * @param console           the auditors' console
  * @param activity          the gateway's activity records; bound from {@code elioo.activity.*}
  */
@@ -45,6 +47,7 @@ public record AuditServiceProperties(
         @NotNull String digestCron,
         @NotNull String verifyCron,
         String traceUrlTemplate,
+        @Valid @NotNull @DefaultValue Verify verify,
         @Valid @NotNull Console console,
         @Valid @NotNull Activity activity) {
 
@@ -55,8 +58,17 @@ public record AuditServiceProperties(
                 + dedupeRetention + ", partitionsAhead=" + partitionsAhead + ", digestDestination=" + digestDestination
                 + ", digestKey=" + (digestKey == null || digestKey.isEmpty() ? "(none)" : "(set)")
                 + ", digestS3Endpoint=" + digestS3Endpoint + ", digestS3Region=" + digestS3Region + ", digestCron="
-                + digestCron + ", verifyCron=" + verifyCron + ", traceUrlTemplate=" + traceUrlTemplate + ", console="
+                + digestCron + ", verifyCron=" + verifyCron + ", traceUrlTemplate=" + traceUrlTemplate + ", verify=" + verify + ", console="
                 + console + ", activity=" + activity + "]";
+    }
+
+    /**
+     * {@code elioo.audit.verify.*}.
+     *
+     * @param socketTimeout the longest the verification waits on the database for one answer, in place of the
+     *                      pool's socketTimeout; zero waits without bound
+     */
+    public record Verify(@NotNull @DefaultValue("15m") Duration socketTimeout) {
     }
 
     /**

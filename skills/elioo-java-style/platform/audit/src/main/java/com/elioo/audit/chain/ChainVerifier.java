@@ -1,8 +1,10 @@
 package com.elioo.audit.chain;
 
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.Period;
@@ -19,11 +21,14 @@ import java.util.Optional;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.sql.DataSource;
 
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,6 +39,7 @@ import com.elioo.audit.digest.DigestDestination;
 import com.elioo.audit.digest.DigestSigner;
 import com.elioo.audit.digest.HeadDigest;
 
+import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -54,15 +60,19 @@ import tools.jackson.databind.json.JsonMapper;
  *       retention dropped without an anchor at that seq (a later anchor exists) is past checking.</li>
  * </ul>
  * <p>An anchor stands for rows only retention may remove, and only the owner can write one. So it is
- * trusted only where retention can explain the rows it stands for: where the stream's newest signed digest
- * from before the last of those rows was written (a head below its seq) is older than now − retention + 31
- * days. A digest younger than that proves the rows arrived too recently to be past retention; the gap is
- * then {@link Problem#MISSING_ROW} at its first missing seq. This holds for an anchor that bridges a gap, one
- * that {@code stream_head} names past the last row, and one that a digest's head is checked against.
+ * trusted only where retention can explain the rows it stands for: where the newest valid digest from before
+ * the last of those rows was written is older than now − retention + 31 days. A valid digest holds a head for
+ * every stream, the one it lists or, for a stream it does not name, 0; it is "from before" a row when that head
+ * is below the row's seq. A digest younger than the bound proves the rows arrived too recently to be past
+ * retention; the gap is then {@link Problem#MISSING_ROW} at its first missing seq. This holds for an anchor
+ * that bridges a gap, one that {@code stream_head} names past the last row, and one that a digest's head is
+ * checked against. The one case left open: rows removed before any digest was signed after them, while every
+ * digest signed is older than the bound.
  *
  * <p>The first problem per stream is reported, at its seq. Digests are read before the rows, so a digest
  * written meanwhile never names a row the snapshot cannot see.
  */
+@Slf4j
 public class ChainVerifier {
 
     /**
@@ -72,18 +82,42 @@ public class ChainVerifier {
     private static final Period RETENTION_SLACK = Period.ofDays(31);
     /** Rows fetched per round trip: the cursor's window. */
     private static final int FETCH_SIZE = 500;
+    /**
+     * Every stream with a head, an anchor or an event. Events and anchors are walked as a loose index scan on the
+     * leading column of their primary key: each step is one index probe for the next stream, so the first answer
+     * does not wait for a scan of the whole table, which {@code SELECT DISTINCT stream} would (and the pool's
+     * socket timeout would cut it).
+     */
+    private static final String STREAMS = """
+            WITH RECURSIVE event_streams AS (
+                SELECT min(stream) AS stream FROM audit.audit_event
+                UNION ALL
+                SELECT (SELECT min(stream) FROM audit.audit_event WHERE stream > event_streams.stream)
+                FROM event_streams WHERE event_streams.stream IS NOT NULL
+            ), anchor_streams AS (
+                SELECT min(stream) AS stream FROM audit.chain_anchor
+                UNION ALL
+                SELECT (SELECT min(stream) FROM audit.chain_anchor WHERE stream > anchor_streams.stream)
+                FROM anchor_streams WHERE anchor_streams.stream IS NOT NULL
+            )
+            SELECT stream FROM audit.stream_head
+            UNION SELECT stream FROM anchor_streams WHERE stream IS NOT NULL
+            UNION SELECT stream FROM event_streams WHERE stream IS NOT NULL""";
     private static final String ROWS = """
             SELECT stream, seq, audit_id, service, service_version, entity_type, entity_id, subject_id, action, actor,
                 actor_type, actor_roles, occurred_at, received_at, trace_id, client_request_id,
                 changes::text AS changes, purpose, prev_hash, hash
             FROM audit.audit_event WHERE stream = ? ORDER BY seq""";
 
+    private final DataSource dataSource;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate snapshot;
     private final DigestDestination destination;
     private final DigestSigner signer;
     private final Clock clock;
     private final Period retention;
+    /** The network timeout verify reads with, in place of the pool's: a scan may compute for longer than that. */
+    private final int networkTimeoutMillis;
     /** Fractions as BigDecimal: a long fraction read as a double would hash differently from the one stored. */
     private final JsonMapper mapper = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -91,9 +125,13 @@ public class ChainVerifier {
 
     /**
      * @param retention {@code elioo.audit.retention}: an anchor is trusted only over rows that could be this old
+     * @param verifySocketTimeout {@code elioo.audit.verify.socket-timeout}: the longest verify waits on the
+     *                          database for one answer, in place of the pool's socketTimeout (zero: without bound)
      */
     public ChainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
-            DigestDestination destination, DigestSigner signer, Clock clock, Period retention) {
+            DigestDestination destination, DigestSigner signer, Clock clock, Period retention,
+            Duration verifySocketTimeout) {
+        this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource"));
         this.jdbc.setFetchSize(FETCH_SIZE);
         this.snapshot = new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
@@ -103,15 +141,14 @@ public class ChainVerifier {
         this.signer = Objects.requireNonNull(signer, "signer");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.retention = Objects.requireNonNull(retention, "retention");
+        this.networkTimeoutMillis = (int) Math.min(
+                Objects.requireNonNull(verifySocketTimeout, "verifySocketTimeout").toMillis(), Integer.MAX_VALUE);
     }
 
     /** Every stream: those with a head, an anchor, a row, or a head in a digest; and every digest file. */
     public VerificationReport verifyAll() {
         Digests digests = readDigests();
-        SortedSet<String> streams = new TreeSet<>(jdbc.queryForList("""
-                SELECT stream FROM audit.stream_head
-                UNION SELECT stream FROM audit.chain_anchor
-                UNION SELECT DISTINCT stream FROM audit.audit_event""", String.class));
+        SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(STREAMS, String.class)));
         streams.addAll(digests.heads().keySet());
         streams.addAll(digests.invalid().keySet());
         List<StreamResult> results = new ArrayList<>(verify(streams, digests));
@@ -124,9 +161,9 @@ public class ChainVerifier {
         Objects.requireNonNull(entityType, "entityType");
         Objects.requireNonNull(entityId, "entityId");
         Digests digests = readDigests();
-        SortedSet<String> streams = new TreeSet<>(jdbc.queryForList(
+        SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(
                 "SELECT DISTINCT stream FROM audit.audit_event WHERE entity_type = ? AND entity_id = ?", String.class,
-                entityType, entityId));
+                entityType, entityId)));
         return report(verify(streams, digests));
     }
 
@@ -135,7 +172,42 @@ public class ChainVerifier {
     }
 
     private List<StreamResult> verify(SortedSet<String> streams, Digests digests) {
-        return streams.stream().map(stream -> snapshot.execute(status -> verifyStream(stream, digests))).toList();
+        return streams.stream().map(stream -> inSnapshot(() -> verifyStream(stream, digests))).toList();
+    }
+
+    /** One read-only, repeatable-read transaction, its connection on the verify network timeout. */
+    private <T> T inSnapshot(Supplier<T> work) {
+        return snapshot.execute(status -> withNetworkTimeout(work));
+    }
+
+    /**
+     * Runs {@code work} on the transaction's connection with its network timeout set to the verify's, and puts
+     * the pool's back afterwards, also when {@code work} fails: the connection returns to the pool as it came.
+     */
+    private <T> T withNetworkTimeout(Supplier<T> work) {
+        Connection connection = DataSourceUtils.getConnection(dataSource);
+        try {
+            int pooled;
+            try {
+                pooled = connection.getNetworkTimeout();
+                connection.setNetworkTimeout(Runnable::run, networkTimeoutMillis);
+            } catch (SQLException e) {
+                throw new CannotGetJdbcConnectionException("Cannot set the verify network timeout", e);
+            }
+            try {
+                return work.get();
+            } finally {
+                try {
+                    connection.setNetworkTimeout(Runnable::run, pooled);
+                } catch (SQLException e) {
+                    // A connection that cannot take its timeout back is a dead one (the work may have timed out
+                    // on it); the pool drops it on return. Never hide the work's own failure.
+                    log.warn("Could not restore the pooled network timeout: {}", e.toString());
+                }
+            }
+        } finally {
+            DataSourceUtils.releaseConnection(connection, dataSource);
+        }
     }
 
     private StreamResult verifyStream(String stream, Digests digests) {
@@ -300,15 +372,18 @@ public class ChainVerifier {
 
     /**
      * Whether retention can explain the stream's rows up to {@code lastMissing} being gone: no valid digest
-     * younger than now − retention + {@link #RETENTION_SLACK} has a head below it. Such a digest was signed
-     * before that row arrived, so the row is younger than the digest and not yet past retention. A stream no
-     * digest of that age names keeps the anchors it has.
+     * younger than now − retention + {@link #RETENTION_SLACK} has a head below it. A valid digest holds a head
+     * for every stream: the one it lists, or 0 for a stream it does not name (the stream had no rows when it was
+     * signed). A digest with a head below {@code lastMissing} was signed before that row arrived, so the row is
+     * younger than the digest and not yet past retention. {@code true} only when no valid digest at all has such
+     * a head: with none signed before the rows (a service whose digests all postdate them, or none), an anchor
+     * cannot be told from a forged one, and is trusted.
      */
     private boolean retentionExplains(String stream, long lastMissing, Digests digests) {
         Instant bound = clock.instant().atOffset(ZoneOffset.UTC).minus(retention).plus(RETENTION_SLACK).toInstant();
-        return digests.heads().getOrDefault(stream, List.of()).stream()
-                .filter(signed -> signed.head().lastSeq() < lastMissing)
-                .map(SignedHead::createdAt)
+        return digests.valid().stream()
+                .filter(signed -> signed.lastSeqOf(stream) < lastMissing)
+                .map(ValidDigest::createdAt)
                 .max(Comparator.naturalOrder())
                 .map(newest -> !newest.isAfter(bound))
                 .orElse(true);
@@ -332,14 +407,14 @@ public class ChainVerifier {
     }
 
     /**
-     * Every digest the destination holds: the heads of those whose signature holds, by stream, each with its
-     * digest's {@code createdAt}; for those
-     * whose signature fails, each stream they name with the lowest seq named; the names of every digest
+     * Every digest the destination holds: those whose signature holds, each with its {@code createdAt} and its
+     * heads (also by stream, each with that {@code createdAt}); for those whose signature fails, each stream they name with the lowest seq named; the names of every digest
      * rejected, whether its signature fails or it is not a digest at all, so one that names no stream (or
      * whose heads were stripped) is still reported.
      */
     private Digests readDigests() {
         Map<String, List<SignedHead>> heads = new HashMap<>();
+        List<ValidDigest> valid = new ArrayList<>();
         Map<String, Long> invalid = new HashMap<>();
         List<String> rejected = new ArrayList<>();
         for (String name : destination.latestNames(Integer.MAX_VALUE)) {
@@ -354,12 +429,16 @@ public class ChainVerifier {
                 rejected.add(name);
                 continue;
             }
-            boolean valid = signer.valid(digest);
-            if (!valid) {
+            boolean signatureHolds = signer.valid(digest);
+            if (!signatureHolds) {
                 rejected.add(name);
+            } else {
+                Map<String, Long> lastSeqs = new HashMap<>();
+                digest.heads().forEach(head -> lastSeqs.merge(head.stream(), head.lastSeq(), Math::min));
+                valid.add(new ValidDigest(digest.createdAt(), lastSeqs));
             }
             for (HeadDigest.Head head : digest.heads()) {
-                if (valid) {
+                if (signatureHolds) {
                     heads.computeIfAbsent(head.stream(), stream -> new ArrayList<>())
                             .add(new SignedHead(head, digest.createdAt()));
                 } else {
@@ -368,7 +447,7 @@ public class ChainVerifier {
             }
         }
         rejected.sort(Comparator.naturalOrder());
-        return new Digests(heads, invalid, rejected);
+        return new Digests(heads, valid, invalid, rejected);
     }
 
     private StoredRow storedRow(ResultSet rs) throws SQLException {
@@ -392,6 +471,15 @@ public class ChainVerifier {
     private record SignedHead(HeadDigest.Head head, Instant createdAt) {
     }
 
-    private record Digests(Map<String, List<SignedHead>> heads, Map<String, Long> invalid, List<String> rejected) {
+    /** A digest whose signature holds: when it was made, and the head it names per stream (none named is 0). */
+    private record ValidDigest(Instant createdAt, Map<String, Long> lastSeqs) {
+
+        long lastSeqOf(String stream) {
+            return lastSeqs.getOrDefault(stream, 0L);
+        }
+    }
+
+    private record Digests(Map<String, List<SignedHead>> heads, List<ValidDigest> valid, Map<String, Long> invalid,
+            List<String> rejected) {
     }
 }

@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.ContentDisposition;
@@ -44,6 +47,11 @@ import lombok.extern.slf4j.Slf4j;
  * <p>An export holds a pooled connection for as long as it streams (up to {@code AUDIT_EXPORT_TIMEOUT}), and the
  * pool is shared with ingest, so at most {@value #EXPORTS} stream at once; another is refused with 409, before
  * it is recorded, and the auditor tries again when one has finished.
+ *
+ * <p>A permit is given back exactly once, on every path: by the streaming body when it ends, and by
+ * {@link ExportPermitInterceptor} when the request completes without the body having run (the async request
+ * timed out first, the task executor refused the body, the client left). The release is stored on the request
+ * under {@link #RELEASE_ATTRIBUTE} and ignores a second call.
  */
 @Controller
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -53,6 +61,8 @@ public class AuditSearchController {
     private static final String PAGE = "/audit";
     /** Exports streaming at once, at most: each holds one of the pool's connections. */
     static final int EXPORTS = 2;
+    /** The request attribute holding an export's idempotent permit release ({@link Runnable}). */
+    static final String RELEASE_ATTRIBUTE = AuditSearchController.class.getName() + ".exportRelease";
 
     private final ConsoleAuditor auditor;
     private final AuditQueries queries;
@@ -97,7 +107,8 @@ public class AuditSearchController {
 
     /** The whole search as CSV, a row at a time as it is read; the page number is ignored. */
     @GetMapping(PAGE + "/export.csv")
-    public ResponseEntity<StreamingResponseBody> export(@RequestParam Map<String, String> params, Authentication authentication) {
+    public ResponseEntity<StreamingResponseBody> export(@RequestParam Map<String, String> params,
+            Authentication authentication, HttpServletRequest request) {
         AuditSearch search;
         try {
             search = AuditSearch.of(params, clock).withPage(0);
@@ -109,13 +120,20 @@ public class AuditSearchController {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     EXPORTS + " exports are already running. Wait for one to finish, then try again.");
         }
+        AtomicBoolean released = new AtomicBoolean();
+        Runnable release = () -> {
+            if (released.compareAndSet(false, true)) {
+                exports.release();
+            }
+        };
         try {
             auditor.record(ConsoleAuditor.Action.EXPORT, ConsoleActors.actor(authentication),
                     ConsoleActors.roles(authentication), search.subjectId(), query);
         } catch (RuntimeException e) {
-            exports.release();
+            release.run();
             throw e;
         }
+        request.setAttribute(RELEASE_ATTRIBUTE, release);
         AuditSearch exported = search;
         StreamingResponseBody body = out -> {
             try {
@@ -135,7 +153,7 @@ public class AuditSearchController {
                 }
                 writer.flush();
             } finally {
-                exports.release();
+                release.run();
             }
         };
         return ResponseEntity.ok()
