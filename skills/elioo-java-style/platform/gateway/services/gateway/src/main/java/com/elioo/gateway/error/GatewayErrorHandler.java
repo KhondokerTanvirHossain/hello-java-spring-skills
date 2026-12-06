@@ -1,0 +1,78 @@
+package com.elioo.gateway.error;
+
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
+
+import org.springframework.core.annotation.Order;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebExceptionHandler;
+
+import com.elioo.gateway.core.validation.ErrorCode;
+
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.netty.channel.ConnectTimeoutException;
+import lombok.RequiredArgsConstructor;
+import reactor.core.publisher.Mono;
+
+/**
+ * Maps what a proxied call and the gateway's own Redis calls throw to the envelope. Ahead of the
+ * kit's last-resort handler, which takes anything not listed here. A committed response cannot be
+ * rewritten, so the error passes on.
+ */
+@Component
+@Order(-3)
+@RequiredArgsConstructor
+public class GatewayErrorHandler implements WebExceptionHandler {
+
+    private static final Duration RETRY_AFTER = Duration.ofSeconds(10);
+
+    private final Refusals refusals;
+
+    @Override
+    public Mono<Void> handle(ServerWebExchange exchange, Throwable ex) {
+        if (exchange.getResponse().isCommitted()) {
+            return Mono.error(ex);
+        }
+        for (Throwable t = ex; t != null; t = next(t)) {
+            Mono<Void> answer = answer(exchange, t);
+            if (answer != null) {
+                return answer;
+            }
+        }
+        return Mono.error(ex);
+    }
+
+    private Mono<Void> answer(ServerWebExchange exchange, Throwable t) {
+        if (t instanceof BodyTooLargeException) {
+            return refusals.refuse(exchange, ErrorCode.PAYLOAD_TOO_LARGE);
+        }
+        if (t instanceof CallNotPermittedException) {
+            return refusals.refuse(exchange, ErrorCode.SERVICE_UNAVAILABLE, RETRY_AFTER);
+        }
+        if (t instanceof TimeoutException
+                || t instanceof ResponseStatusException rse && rse.getStatusCode().isSameCodeAs(HttpStatus.GATEWAY_TIMEOUT)) {
+            return refusals.refuse(exchange, ErrorCode.UPSTREAM_TIMEOUT);
+        }
+        if (t instanceof ConnectException || t instanceof ConnectTimeoutException || t instanceof UnknownHostException) {
+            return refusals.refuse(exchange, ErrorCode.UPSTREAM_UNREACHABLE);
+        }
+        if (t instanceof RedisConnectionFailureException || t instanceof QueryTimeoutException
+                || t instanceof RedisSystemException) {
+            return refusals.refuse(exchange, ErrorCode.DOWNSTREAM_UNAVAILABLE, RETRY_AFTER);
+        }
+        return null;
+    }
+
+    private static Throwable next(Throwable t) {
+        Throwable cause = t.getCause();
+        return cause == t ? null : cause;
+    }
+}
