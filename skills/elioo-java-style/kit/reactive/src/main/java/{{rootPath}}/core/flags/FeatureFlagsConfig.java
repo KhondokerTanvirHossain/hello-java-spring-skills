@@ -1,6 +1,10 @@
 package {{root}}.core.flags;
 
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,8 +32,10 @@ import dev.openfeature.sdk.OpenFeatureAPI;
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ReactiveFlagRefresher} fetches the service's flags
- *       in the background; until the first fetch arrives the code defaults apply.</li>
- *   <li>{@code false} (the default): no refresher and no call to any server; the
+ *       in the background; until the first fetch arrives the code defaults apply. After a fetch it
+ *       registers the service's routes (functional ones included) and switches with the flags
+ *       server when {@link FlagRegistrar} says it is due (P47).</li>
+ *   <li>{@code false} (the default): no refresher, no registration and no call to any server; the
  *       {@code elioo.flags.local.*} flags are loaded once.</li>
  * </ul>
  *
@@ -119,11 +125,45 @@ public class FeatureFlagsConfig {
         return new FeatureGate(flagsClient, securityErrorWriter);
     }
 
+    /**
+     * When and what the service registers with the flags server (P47). The document is read when it
+     * is sent, after the context is up: the controllers' routes from {@link FeatureGateMapping}
+     * (none in a context without WebFlux), the functional routes from {@link FeatureGate} and the
+     * switches {@link FeatureSwitches} made.
+     */
+    @Bean
+    @ConditionalOnBooleanProperty("elioo.flags.enabled")
+    public FlagRegistrar flagRegistrar(FlagsProperties properties,
+                                       ObjectProvider<RequestMappingHandlerMapping> controllerMappings,
+                                       FeatureGate featureGate, FeatureSwitches featureSwitches, Clock clock,
+                                       @Value("${spring.application.name}") String service) {
+        return new FlagRegistrar(() -> new FlagRegistration(service, onePerFlag(Stream.concat(
+                controllerMappings.stream()
+                        .filter(FeatureGateMapping.class::isInstance).map(FeatureGateMapping.class::cast)
+                        .flatMap(mapping -> mapping.registeredRoutes().stream()),
+                featureGate.registeredRoutes().stream())), featureSwitches.registered()),
+                properties.server().registerToken(), properties.registrationInterval(), clock);
+    }
+
+    /**
+     * One route per flag: a flag that a controller route and a functional route both name is
+     * registered once. Both are released: startup refuses an unreleased route whose flag a released
+     * one names ({@link FeatureGate}); were one unreleased, the flag would register unreleased.
+     */
+    private static List<FlagRegistration.Route> onePerFlag(Stream<FlagRegistration.Route> routes) {
+        Map<String, Boolean> released = new TreeMap<>();
+        routes.forEach(route -> released.merge(route.flag(), route.released(), Boolean::logicalAnd));
+        return released.entrySet().stream()
+                .map(flag -> new FlagRegistration.Route(flag.getKey(), flag.getValue()))
+                .toList();
+    }
+
     @Bean
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public ReactiveFlagRefresher reactiveFlagRefresher(FlagsProperties properties,
                                                        FlagSnapshotUpdater flagSnapshotUpdater,
+                                                       FlagRegistrar flagRegistrar,
                                                        @Value("${spring.application.name}") String service) {
-        return new ReactiveFlagRefresher(properties, service, flagSnapshotUpdater);
+        return new ReactiveFlagRefresher(properties, service, flagSnapshotUpdater, flagRegistrar);
     }
 }

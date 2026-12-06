@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Accounts')}"></head>
+<body>
+<header th:replace="~{layout :: header}"></header>
+<main>
+ <h1>Accounts</h1>
+ <p th:if="${notice}" role="status" th:text="${notice}">Done.</p>
+ <ul th:if="${!#lists.isEmpty(errors)}" role="alert">
+  <li th:each="error : ${errors}" th:text="${error}">What is wrong</li>
+ </ul>
+ <table>
+  <thead>
+   <tr><th>Name</th><th>State</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+   <tr th:each="account : ${accounts}">
+    <td><span th:text="${account.username}">name</span><span th:if="${account.self}"> (you)</span></td>
+    <td>
+     <span th:text="${account.enabled} ? 'enabled' : 'disabled'">enabled</span><span th:if="${account.locked}">, locked</span><span th:if="${account.mustChangePassword}">, temporary password</span>
+    </td>
+    <td>
+     <form th:if="${account.enabled and !account.self}" th:action="@{/admin/users/{id}/disable(id=${account.id})}" method="post">
+      <button type="submit">Disable</button>
+     </form>
+     <form th:unless="${account.enabled}" th:action="@{/admin/users/{id}/enable(id=${account.id})}" method="post">
+      <button type="submit">Enable</button>
+     </form>
+     <form th:action="@{/admin/users/{id}/reset-password(id=${account.id})}" method="post">
+      <label>Temporary password <input type="password" name="password" autocomplete="new-password" required="required"/></label>
+      <button type="submit">Reset password</button>
+     </form>
+    </td>
+   </tr>
+  </tbody>
+ </table>
+ <h2>New account</h2>
+ <p>One account per person. Its password is temporary: it must be changed at the first sign-in. At least
+  <span th:text="${minLength}">12</span> characters.</p>
+ <form th:action="@{/admin/users}" method="post">
+  <label>Name <input type="text" name="username" th:value="${username}" autocomplete="off" required="required"/></label>
+  <label>Temporary password <input type="password" name="password" autocomplete="new-password" required="required"/></label>
+  <button type="submit">Create account</button>
+ </form>
+</main>
+</body>
+</html>

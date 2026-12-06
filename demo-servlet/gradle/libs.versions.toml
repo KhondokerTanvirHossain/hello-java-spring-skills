@@ -17,6 +17,8 @@ wiremock                    = "3.13.2"
 logstash                    = "9.0"
 resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
+ff4j                        = "3.0.0"
+openfeature                 = "1.23.0"
 
 [libraries]
 # Both stacks
@@ -31,6 +33,8 @@ testcontainers-kafka        = { module = "org.testcontainers:testcontainers-kafk
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
+ff4j-core                   = { module = "org.ff4j:ff4j-core",                                  version.ref = "ff4j" }
+openfeature-sdk             = { module = "dev.openfeature:sdk",                                 version.ref = "openfeature" }
 
 # Reactive stack
 springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }

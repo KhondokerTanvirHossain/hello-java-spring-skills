@@ -15,3 +15,6 @@ The service records an audit trail (GUIDE §17, accepted: P46): `elioo.audit.ena
   data subject is the patient (`@AuditSubject` on `patientId`).
 - Sensitive read: a doctor's read of one appointment by id (`getForDoctor`), `VIEWED` with the purpose `VIEW_RECORD`,
   recorded only once the appointment was found.
+
+The service reads its feature flags from the flags server (`skills/elioo-java-style/platform/flags-server`, run by `docker compose --profile app up -d`); its smoke test, from the repository root: `bash scripts/build-flags-server.sh --demo demo`.
+The flags server's image, `elioo-flags-server:local`, must exist first: build it from the repository root with `bash scripts/build-flags-server.sh --up`.

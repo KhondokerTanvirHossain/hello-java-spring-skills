@@ -1,0 +1,24 @@
+# GUIDE §10. The ordered list of changesets. New work appends one include at the end;
+# never edit an applied file. Liquibase runs as the schema owner (spring.liquibase.user); the
+# application runs as the runtime user, granted only what grant-runtime-user.sql gives it.
+databaseChangeLog:
+  - include:
+      file: db/changelog/create-schema.sql
+  - include:
+      file: db/changelog/create-ff4j-features-table.sql
+  - include:
+      file: db/changelog/create-ff4j-roles-table.sql
+  - include:
+      file: db/changelog/create-ff4j-custom-properties-table.sql
+  - include:
+      file: db/changelog/create-ff4j-properties-table.sql
+  - include:
+      file: db/changelog/create-console-user-table.sql
+  - include:
+      file: db/changelog/create-audit-event-table.sql
+  - include:
+      file: db/changelog/create-flag-registration-table.sql
+  - include:
+      file: db/changelog/grant-runtime-user.sql
+  - include:
+      file: db/changelog/constrain-console-user-username.sql

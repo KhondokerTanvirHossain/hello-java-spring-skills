@@ -1,9 +1,11 @@
-# GUIDE §6, §12, §16. Local only.
+# GUIDE §6, §12, §15, §16. Local only.
 #   docker compose up -d                 Postgres (one per service), the mock OAuth2 issuer and Kafka with
 #                                        its topics and a read-only UI (localhost:8085); run the apps
 #                                        from the IDE
 #   docker compose --profile app up -d   the same, plus both services' images, messaging on:
-#                                        appointment (localhost:8080) and reporting (localhost:8081)
+#                                        appointment (localhost:8080) and reporting (localhost:8081),
+#                                        and the flags server (its image first, from the repository root:
+#                                        bash scripts/build-flags-server.sh --up)
 #   docker compose --profile telemetry up -d
 #                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
 #                                        and the development backend (traces, metrics); Grafana on
@@ -14,6 +16,11 @@
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
 # in compose is fetched with -H "Host: mock-auth:8080".
+# With the app profile the service reads its flags from the flags server (GUIDE §15, P47), built
+# from ../skills/elioo-java-style/platform/flags-server as elioo-flags-server:local; its console is
+# localhost:8091/ff4j-console (admin, temporary password Temporary-Pass-1, changed at first sign-in).
+# An IDE run has flags off (application-local.properties), so the flags server and its database
+# start only with the app profile.
 services:
   postgres:
     image: postgres:17-alpine
@@ -120,6 +127,50 @@ services:
       kafka:
         condition: service_healthy
 
+  # The flags server's database: the server's own docker-compose.yml settings, under the app
+  # profile here, and on its own host port (5435: 5433 and 5434 are the two services' databases).
+  flags-db:
+    profiles: ["app"]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: flags
+      # The owner: Liquibase signs in as it. The init script adds the runtime user.
+      POSTGRES_USER: flags_owner
+      POSTGRES_PASSWORD: flags_owner
+    ports:
+      - "127.0.0.1:${FLAGS_DB_PORT:-5435}:5432"
+    volumes:
+      - ../skills/elioo-java-style/platform/flags-server/docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flags_owner -d flags"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  flags-server:
+    profiles: ["app"]
+    image: ${FLAGS_SERVER_IMAGE:-elioo-flags-server:local}
+    depends_on:
+      flags-db:
+        condition: service_healthy
+    environment:
+      FLAGS_DB_URL: jdbc:postgresql://flags-db:5432/flags
+      FLAGS_DB_USER: flags_app
+      FLAGS_DB_PASSWORD: flags_app
+      FLAGS_DB_MIGRATION_USER: flags_owner
+      FLAGS_DB_MIGRATION_PASSWORD: flags_owner
+      FLAGS_READ_TOKENS: local-read-token-0123456789-abcdefghijkl
+      FLAGS_REGISTER_TOKENS: local-register-token-0123456789-abcdefgh
+      FLAGS_BOOTSTRAP_ADMIN_USERNAME: admin
+      FLAGS_BOOTSTRAP_ADMIN_PASSWORD: Temporary-Pass-1
+      FLAGS_STALE_AFTER: 30d
+      FLAGS_SESSION_IDLE: 30m
+      # Plain HTTP locally; every other environment keeps the default, true.
+      FLAGS_COOKIE_SECURE: "false"
+      TRACING_SAMPLING: "0.0"
+    ports:
+      - "127.0.0.1:${FLAGS_PORT:-8091}:8080"
+
   appointment:
     profiles: ["app"]
     build:
@@ -141,6 +192,8 @@ services:
       otel-collector:
         condition: service_started
         required: false
+      flags-server:
+        condition: service_started
     environment:
       JWT_AUDIENCE: default
       SERVICE_VERSION: local
@@ -155,6 +208,13 @@ services:
       MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
       MESSAGING_ENABLED: "true"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
+      # its local tokens; a 2 s refresh so a console change shows within seconds.
+      FLAGS_ENABLED: "true"
+      FLAGS_SERVER_BASE_URL: http://flags-server:8080
+      FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
+      FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
+      FLAGS_REFRESH_INTERVAL: 2s
     ports:
       - "${APP_PORT:-8080}:8080"
 

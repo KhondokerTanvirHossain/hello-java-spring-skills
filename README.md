@@ -30,6 +30,7 @@ hello-java-spring-skills/
 ├── scripts/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
+│   ├── build-flags-server.sh          builds and tests the flags server; --up runs its image and smoke test
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
 ├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
@@ -39,13 +40,14 @@ hello-java-spring-skills/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
 │       ├── guide/                     the guide, one file per section, §0–§17; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P46, P48, P50), and the fixed defects
+│       ├── decisions.md               every proposal and verdict (P1–P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services: kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built)
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
+│   ├── flags-server/                  the flags server's compose smoke test (up.sh)
 │   └── sample/                        inputs of the proof harness, per stack
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
@@ -121,6 +123,12 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   runtime; guide §15, `core/flags` in the kit, and the sample proves a switch and an unreleased
   endpoint on both stacks. The design is
   [docs/superpowers/specs/2026-12-02-feature-flags-client-design.md](docs/superpowers/specs/2026-12-02-feature-flags-client-design.md).
+- The flags server (P47) was accepted on 2026-12-03: `platform/flags-server/` in the skill is the
+  ff4j server every service reads, with ff4j's console behind local sign-in, an audit trail of
+  every change, and create-only registration of each service's route flags and switches; guide
+  §15 and the server's README. `bash scripts/build-flags-server.sh --up` builds its image and runs
+  the smoke test. The design is
+  [docs/superpowers/specs/2026-12-03-ff4j-server-design.md](docs/superpowers/specs/2026-12-03-ff4j-server-design.md).
 - Defects found while building it are fixed under D20 (F10–F14 in `decisions.md`): three in the
   reactive base layer and one servlet outbound-error leak among them.
 - P36 to P40 were accepted and built on 2026-12-04: a pool rule for the reactive stack,

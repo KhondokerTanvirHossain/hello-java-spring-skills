@@ -185,6 +185,17 @@ class ArchitectureTest {
                     .because("use cases take and return DTOs; HTTP stays in the inbound adapter (decided: D7)");
 
     /**
+     * Feature flags are an adapter concern (P41): the route gate and the switch beans live in
+     * {@code core} and the slice's config, so no use case or domain object knows a flag exists.
+     */
+    @ArchTest
+    static final ArchRule domain_and_application_are_free_of_flags =
+            noClasses().that().resideInAnyPackage("..domain..", "..application..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "dev.openfeature..", "org.ff4j..", "com.elioo.appointment.core.flags..")
+                    .because("flags are decided at the edge; domain and application stay free of them (P41)");
+
+    /**
      * A slice reaches another slice through its use case and DTOs, never its domain (decided:
      * D16): a change inside one slice's domain cannot ripple into another.
      */

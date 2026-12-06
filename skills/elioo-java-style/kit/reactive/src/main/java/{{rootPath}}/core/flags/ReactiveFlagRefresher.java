@@ -1,16 +1,19 @@
 package {{root}}.core.flags;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.core.io.buffer.DataBufferLimitException;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import io.netty.channel.ChannelOption;
+import io.netty.handler.timeout.TimeoutException;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -45,6 +48,13 @@ import reactor.netty.resources.ConnectionProvider;
  *       released unread, so no body reaches an exception or a log line. An answer over
  *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
+ *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
+ *       (P47, spec §5.4), {@code POST} {@link FlagRegistration#PATH} as JSON with
+ *       {@code Authorization: Bearer <register token>} in place of the read token, on the same
+ *       client and scheduler, within the same call deadline. A 2xx is a success; any other status,
+ *       a timeout or no server fails it with its code only, and the next refresh tries again. It
+ *       starts after the fetch has replaced the snapshot (or failed), with its own error handling,
+ *       so it never delays or fails the fetch.</li>
  * </ul>
  */
 public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBean {
@@ -64,10 +74,17 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
     private final Duration interval;
     private final Duration callDeadline;
     private final FlagSnapshotUpdater updater;
+    private final FlagRegistrar registrar;
     private final Scheduler scheduler;
     private Disposable ticks;
 
+    /** A refresher that never registers ({@link FlagRegistrar#off()}). */
     public ReactiveFlagRefresher(FlagsProperties properties, String service, FlagSnapshotUpdater updater) {
+        this(properties, service, updater, FlagRegistrar.off());
+    }
+
+    public ReactiveFlagRefresher(FlagsProperties properties, String service, FlagSnapshotUpdater updater,
+                                 FlagRegistrar registrar) {
         FlagsProperties.Server server = properties.server();
         this.connectionProvider = connectionProvider(server);
         this.client = WebClient.builder()
@@ -84,6 +101,7 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
         this.interval = properties.refreshInterval();
         this.callDeadline = server.connectTimeout().plus(server.responseTimeout());
         this.updater = updater;
+        this.registrar = registrar;
         this.scheduler = Schedulers.newBoundedElastic(1, 16, POOL_NAME, 60, true);
     }
 
@@ -143,8 +161,16 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
         connectionProvider.dispose();
     }
 
-    /** One fetch; completes empty, never with an error: an error would end the ticks. */
+    /**
+     * One fetch, then the registration when it is due; completes empty, never with an error: an
+     * error would end the ticks.
+     */
     Mono<Void> refreshOnce() {
+        return fetch().then(registerIfDue());
+    }
+
+    /** The fetch; a failure is the updater's to report. */
+    private Mono<Void> fetch() {
         return call(FlagDocument.PROPERTIES_PATH, false)
                 .zipWhen(properties -> call(FlagDocument.GROUP_PATH, true).map(Optional::of)
                         .defaultIfEmpty(Optional.empty()))
@@ -160,6 +186,35 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
                 .then();
     }
 
+    /**
+     * Sends the registration when it is due; a failure is the registrar's to report, never the
+     * fetch's. Decided, sent and reported on the refresher's scheduler, never an event loop.
+     */
+    private Mono<Void> registerIfDue() {
+        return Mono.defer(() -> {
+            if (!registrar.due()) {
+                return Mono.<Void>empty();
+            }
+            byte[] document = registrar.registration().toJson().getBytes(StandardCharsets.UTF_8);
+            String token = registrar.token();
+            return client.post().uri(FlagRegistration.PATH)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(document)
+                    .exchangeToMono(response -> response.statusCode().is2xxSuccessful() ? response.releaseBody()
+                            : response.releaseBody().then(Mono.<Void>error(
+                                    FlagSnapshotUpdater.FetchFailure.status(response.statusCode().value()))))
+                    .onErrorMap(ReactiveFlagRefresher::timedOut,
+                            e -> new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.TIMEOUT))
+                    .timeout(callDeadline, Mono.error(() -> new FlagSnapshotUpdater.FetchFailure(
+                            FlagSnapshotUpdater.FetchFailure.TIMEOUT)), scheduler)
+                    .publishOn(scheduler)
+                    .doOnSuccess(done -> registrar.succeeded());
+        }).subscribeOn(scheduler)
+                .doOnError(registrar::failed)
+                .onErrorComplete();
+    }
+
     /** The body of one call, within its deadline; empty for the group's 404 (no feature left). */
     private Mono<String> call(String path, boolean group) {
         return client.get().uri(path, service).exchangeToMono(response -> body(response, group))
@@ -171,8 +226,17 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
 
     /** WebClient's refusal of a body over its in-memory limit, wherever it sits in the cause chain. */
     static boolean overCap(Throwable error) {
+        return causedBy(error, DataBufferLimitException.class);
+    }
+
+    /** The client's response timeout, wherever it sits in the cause chain: the call's deadline in all but name. */
+    static boolean timedOut(Throwable error) {
+        return causedBy(error, TimeoutException.class);
+    }
+
+    private static boolean causedBy(Throwable error, Class<? extends Throwable> type) {
         for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof DataBufferLimitException) {
+            if (type.isInstance(cause)) {
                 return true;
             }
         }

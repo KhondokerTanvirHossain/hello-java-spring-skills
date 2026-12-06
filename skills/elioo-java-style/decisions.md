@@ -921,6 +921,27 @@ Lean: accept.
 Guide section: 4, 9, 17
 Spec: `docs/superpowers/specs/2026-12-04-audit-activity-design.md`
 
+## P47 The flags server (ff4j), with registration
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-ff4j-server-design.md` (approved 2026-12-03).
+Today: services have no server to read; every service reads its flags from "a central ff4j server"
+(P41), and nothing provides one.
+Change: a web console for developers and the support team, with the same full rights for both;
+every API of every service listed without anyone creating it by hand, because services register
+their route flags and switches at startup, create-only; an audit trail of every change and every
+sign-in, readable in the console and editable by nobody; the read contract the client already
+speaks, unchanged; and least change, ff4j's own console wrapped with sign-in, audit, registration
+and two read endpoints of our own, never `ff4j-webapi`. It lives in the skill at
+`platform/flags-server/`, a single-module servlet service built from the servlet kit.
+Cost: one more service per environment (one replica, Postgres), its local accounts to look after,
+and ff4j's 2015-era console look; a small change to the kit's `core/flags` to register.
+Lean: accept.
+Guide section: 15
+Spec: `docs/superpowers/specs/2026-12-03-ff4j-server-design.md`
+
 ## P48 Auth contract and providers
 
 Status: accepted

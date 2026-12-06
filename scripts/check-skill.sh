@@ -103,7 +103,7 @@ guide_phrases() {
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
     12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14|otel-collector|grafana/otel-lgtm|OTEL_EXPORTER_OTLP_ENDPOINT' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
-    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
+    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
     17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
   esac
@@ -416,6 +416,8 @@ src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
 src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
 src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistration.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistrar.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -443,6 +445,8 @@ src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
 src/test/resources/flags/features.json
 src/test/resources/flags/features-group.json
@@ -476,6 +480,7 @@ src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ReactiveFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
@@ -538,6 +543,7 @@ src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ServletFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -858,10 +864,171 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md'; do
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' \
+                'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill
+}
+
+# --- platform ----------------------------------------------------------------
+# The flags server (P47): a complete service under platform/flags-server, built from the servlet
+# kit. Its core/ is a copy of the kit's, rendered with {{root}} = com.elioo.flags, so a fix in the
+# kit is never lost in the server; only ErrorCode.java may differ (a server's own codes). Its
+# catalog keeps the kit's Spring Boot and ff4j versions, and ff4j's REST module (JAX-RS, Jersey,
+# Swagger 1) never reaches its build (spec §4).
+PLATFORM_FLAGS_SERVER_FILES='settings.gradle
+build.gradle
+gradle/libs.versions.toml
+gradle/integration-test-suite.gradle
+gradle/spotless.gradle
+gradle/wrapper/gradle-wrapper.properties
+config/checkstyle/checkstyle.xml
+docker/init-db.sql
+src/main/java/com/elioo/flags/FlagsServerApplication.java
+src/main/java/com/elioo/flags/config/FlagsServerProperties.java
+src/main/java/com/elioo/flags/config/Ff4jConfig.java
+src/main/java/com/elioo/flags/console/ConsoleServletConfig.java
+src/main/resources/application.properties
+src/main/resources/logback-spring.xml
+src/main/resources/views/view-navbar.html
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
+src/main/resources/db/changelog/create-ff4j-features-table.sql
+src/main/resources/db/changelog/create-ff4j-roles-table.sql
+src/main/resources/db/changelog/create-ff4j-custom-properties-table.sql
+src/main/resources/db/changelog/create-ff4j-properties-table.sql
+src/main/resources/db/changelog/create-console-user-table.sql
+src/main/resources/db/changelog/create-audit-event-table.sql
+src/main/resources/db/changelog/create-flag-registration-table.sql
+src/main/resources/db/changelog/grant-runtime-user.sql
+src/integrationTest/java/com/elioo/flags/integration/AbstractFlagsServerTest.java
+src/integrationTest/java/com/elioo/flags/integration/SchemaIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/integration/SecurityChainsIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/ReadContractIntegrationTest.java
+src/main/java/com/elioo/flags/api/FlagReadController.java
+src/main/java/com/elioo/flags/api/StaticTokenFilter.java
+src/test/java/com/elioo/flags/api/StaticTokenFilterTest.java
+src/integrationTest/java/com/elioo/flags/integration/ConsoleTabsIntegrationTest.java
+src/test/java/com/elioo/flags/ClasspathTest.java
+src/test/java/com/elioo/flags/config/FlagsServerPropertiesTest.java
+src/main/java/com/elioo/flags/account/AccountService.java
+src/main/java/com/elioo/flags/account/AccountStateFilter.java
+src/main/java/com/elioo/flags/account/AdminUsersController.java
+src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsoleUser.java
+src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
+src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
+src/main/java/com/elioo/flags/account/ConsoleUsers.java
+src/main/java/com/elioo/flags/account/LoginController.java
+src/main/java/com/elioo/flags/account/PasswordController.java
+src/main/java/com/elioo/flags/account/PasswordPolicy.java
+src/main/java/com/elioo/flags/account/SignInEvents.java
+src/main/java/com/elioo/flags/api/BodyLimitFilter.java
+src/main/java/com/elioo/flags/api/FeatureJson.java
+src/main/java/com/elioo/flags/api/PropertyJson.java
+src/main/java/com/elioo/flags/api/Registrar.java
+src/main/java/com/elioo/flags/api/RegistrationController.java
+src/main/java/com/elioo/flags/api/RegistrationRequest.java
+src/main/java/com/elioo/flags/api/RegistrationResult.java
+src/main/java/com/elioo/flags/audit/Actor.java
+src/main/java/com/elioo/flags/audit/ActorType.java
+src/main/java/com/elioo/flags/audit/AuditController.java
+src/main/java/com/elioo/flags/audit/AuditEvent.java
+src/main/java/com/elioo/flags/audit/AuditQuery.java
+src/main/java/com/elioo/flags/audit/AuditTrail.java
+src/main/java/com/elioo/flags/audit/TargetType.java
+src/main/java/com/elioo/flags/config/SecurityConfig.java
+src/main/java/com/elioo/flags/console/OriginCheckFilter.java
+src/main/java/com/elioo/flags/console/StaleController.java
+src/main/java/com/elioo/flags/console/StaleFlags.java
+src/main/java/com/elioo/flags/console/StaleReport.java
+src/main/java/com/elioo/flags/store/AuditedFeatureStore.java
+src/main/java/com/elioo/flags/store/AuditedPropertyStore.java
+src/main/java/com/elioo/flags/store/FeatureState.java
+src/main/java/com/elioo/flags/store/PropertyState.java
+src/main/java/com/elioo/flags/store/RegisteredFlags.java
+src/main/resources/application-local.properties
+src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/static/img/db/db-audited.png
+src/main/resources/templates/audit.html
+src/main/resources/templates/layout.html
+src/main/resources/templates/login.html
+src/main/resources/templates/password.html
+src/main/resources/templates/stale.html
+src/main/resources/templates/users.html
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md'
+
+# The server's copied core: <kit layer>|<path under core/>. ErrorCode.java is copied too, but may
+# gain the server's own codes, so it is only required, never compared.
+PLATFORM_FLAGS_SERVER_CORE='common|config/ClockConfig.java
+common|config/LoggingConfig.java
+common|filters/HeaderNames.java
+common|filters/MDCKeys.java
+common|filters/RequestLogProperties.java
+common|filters/TraceIds.java
+common|response/ApiMeta.java
+common|response/ApiResponse.java
+common|response/PaginationMeta.java
+common|response/ProblemDetail.java
+common|util/Ids.java
+common|util/PiiMasker.java
+common|util/exception/AppException.java
+common|util/exception/ErrorCodes.java
+common|validation/ErrorCode.java
+servlet|adapter/in/web/GlobalExceptionHandler.java
+servlet|adapter/in/web/LastResortErrorHandler.java
+servlet|filters/IWebFilter.java
+servlet|security/SecurityErrorWriter.java'
+
+# Prints a version from a catalog's [versions] table.
+catalog_version() {
+  awk -v key="$2" -F'=' '
+    /^\[/ { inv = ($0 == "[versions]") ; next }
+    inv { k = $1; gsub(/[ \t]/, "", k); if (k == key) { v = $2; gsub(/[ \t"]/, "", v); print v; exit } }
+  ' "$1"
+}
+
+check_platform_flags_server() {
+  local before=$FAILS p=$S/platform/flags-server rel layer core kit_file copy v_kit v_server lib hits
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-flags-server.sh ] || fail platform "scripts/build-flags-server.sh missing"
+  while IFS= read -r rel; do
+    [ -f "$p/$rel" ] || fail platform "missing flags-server/$rel"
+  done <<< "$PLATFORM_FLAGS_SERVER_FILES"
+  [ -f tests/flags-server/up.sh ] || fail platform "tests/flags-server/up.sh missing"
+  for phrase in FLAGS_READ_TOKENS 'never routed by the gateway' 'CREATE ROLE'; do
+    grep -qF "$phrase" "$p/README.md" 2>/dev/null || fail platform "flags-server README lacks '$phrase'"
+  done
+  while IFS='|' read -r layer core; do
+    kit_file="$S/kit/$layer/src/main/java/{{rootPath}}/core/$core"
+    copy="$p/src/main/java/com/elioo/flags/core/$core"
+    [ -f "$copy" ] || { fail platform "missing flags-server core/$core (a copy of kit/$layer)"; continue; }
+    [ "$core" = validation/ErrorCode.java ] && continue
+    if ! sed 's/{{root}}/com.elioo.flags/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+      fail platform "flags-server core/$core differs from kit/$layer/.../core/$core (rendered with {{root}} = com.elioo.flags)"
+    fi
+  done <<< "$PLATFORM_FLAGS_SERVER_CORE"
+  # The contract test parses the server's answers with the clients' own parser: its copy of
+  # FlagDocument must be the kit's file, rendered with {{root}} = com.elioo.flags.kit.
+  copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java"
+  kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/FlagDocument.java"
+  if [ -f "$copy" ] && ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+    fail platform "flags-server FlagDocument copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
+  fi
+  for lib in spring-boot ff4j; do
+    v_kit=$(catalog_version "$S/kit/common/gradle/libs.versions.toml" "$lib")
+    v_server=$(catalog_version "$p/gradle/libs.versions.toml" "$lib" 2>/dev/null)
+    [ -n "$v_kit" ] && [ "$v_kit" = "$v_server" ] \
+      || fail platform "flags-server catalog: $lib is '${v_server:-none}', the kit's is '${v_kit:-none}'"
+  done
+  hits=$(grep -niE 'ff4j-webapi|jersey|swagger' "$p/build.gradle" 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail platform "flags-server build.gradle names ff4j's REST module: $h"; done <<< "$hits"
+  [ $FAILS -eq $before ] && ok platform_flags_server
 }
 
 # --- hygiene -----------------------------------------------------------------
@@ -1081,6 +1248,7 @@ check_platform() {
   check_platform_kafka
   check_platform_auth
   check_platform_audit
+  check_platform_flags_server
   [ $FAILS -eq $before ] && ok platform
 }
 

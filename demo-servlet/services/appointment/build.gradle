@@ -33,6 +33,8 @@ dependencies {
     // Messaging (GUIDE §16, accepted: P50). The Boot starter, not bare spring-kafka: Boot 4 keeps the Kafka
     // auto-configuration (KafkaTemplate, the listener container factory, spring.kafka.*) in the starter.
     implementation 'org.springframework.boot:spring-boot-starter-kafka'
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
@@ -40,7 +42,7 @@ dependencies {
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
-    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9)
+    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9), the flag refresher's (P41)
 }
 
 // MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
