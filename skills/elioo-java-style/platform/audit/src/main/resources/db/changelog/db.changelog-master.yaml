@@ -1,0 +1,19 @@
+# GUIDE §10, §17. The ordered list of changesets. New work appends one include at the end;
+# never edit an applied file.
+databaseChangeLog:
+  - include:
+      file: db/changelog/create-audit-schema.sql
+  - include:
+      file: db/changelog/create-audit-event-table.sql
+  - include:
+      file: db/changelog/create-activity-record-table.sql
+  - include:
+      file: db/changelog/create-chain-tables.sql
+  - include:
+      file: db/changelog/create-audit-dedupe-table.sql
+  - include:
+      file: db/changelog/create-audit-quarantine-table.sql
+  - include:
+      file: db/changelog/create-partition-function.sql
+  - include:
+      file: db/changelog/grant-runtime-user.sql
