@@ -40,7 +40,7 @@ class VerifyRun implements RunModeRunner {
 
     @Autowired
     VerifyRun(ChainVerifier verifier, ConsoleAuditor auditor) {
-        this(verifier, auditor, System.out);
+        this(verifier, auditor, RunOutput.stdout());
     }
 
     VerifyRun(ChainVerifier verifier, ConsoleAuditor auditor, PrintStream stdout) {

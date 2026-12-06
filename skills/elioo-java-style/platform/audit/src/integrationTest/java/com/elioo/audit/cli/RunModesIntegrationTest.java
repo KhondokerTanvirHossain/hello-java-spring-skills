@@ -167,6 +167,20 @@ class RunModesIntegrationTest {
     }
 
     @Test
+    @DisplayName("a file that appears at the target while the export is written is never replaced")
+    void targetAppearingDuringTheWriteIsNotOverwritten() throws IOException {
+        Path out = directory.resolve("export.csv");
+
+        assertThatThrownBy(() -> RunOptions.writeAtomically(out, writer -> {
+            writer.write("the export");
+            Files.writeString(out, "evidence");
+        })).isInstanceOf(IOException.class).hasMessageContaining("--elioo.audit.out");
+
+        assertThat(Files.readString(out)).isEqualTo("evidence");
+        assertThat(listing(directory)).containsExactly("export.csv");
+    }
+
+    @Test
     @DisplayName("when the self-audit row cannot be written, the run exits 1 and writes no file")
     void exportWithoutItsAuditRowWritesNoFile() throws SQLException {
         appendRows(SUBJECT, 2);

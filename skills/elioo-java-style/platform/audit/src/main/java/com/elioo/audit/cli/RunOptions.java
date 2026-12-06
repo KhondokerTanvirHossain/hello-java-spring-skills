@@ -3,10 +3,9 @@ package com.elioo.audit.cli;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -70,7 +69,7 @@ final class RunOptions {
 
     /**
      * Writes {@code content} to {@code target} atomically: a temporary file in the same directory (owner-only,
-     * the content is audit data), moved into place when whole. A failure leaves no file at {@code target} and
+     * the content is audit data), linked into place when whole (never replacing a file that appeared meanwhile). A failure leaves no file at {@code target} and
      * deletes the temporary one.
      */
     static void writeAtomically(Path target, Content content) throws IOException {
@@ -80,11 +79,12 @@ final class RunOptions {
             try (var writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
                 content.writeTo(writer);
             }
+            // A hard link, not a rename: rename replaces a file that appeared since the check, a link fails
+            // instead, so an existing audit file is never overwritten. The temporary name goes in the finally.
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                // Same directory, so this is rare; still no partial file at the target.
-                Files.move(temporary, target);
+                Files.createLink(target, temporary);
+            } catch (FileAlreadyExistsException e) {
+                throw new IOException("--" + OUT + " appeared while the file was written; nothing was published", e);
             }
         } finally {
             Files.deleteIfExists(temporary);

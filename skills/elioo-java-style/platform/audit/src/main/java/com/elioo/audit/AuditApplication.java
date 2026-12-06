@@ -1,6 +1,5 @@
 package com.elioo.audit;
 
-import java.io.PrintStream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -13,6 +12,8 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.MapPropertySource;
+
+import com.elioo.audit.cli.RunOutput;
 
 /**
  * The audit service's entry point (GUIDE §17). With no flag it serves. A run mode flag
@@ -49,10 +50,8 @@ public class AuditApplication {
         try {
             mode = RunMode.from(args);
         } catch (UsageException e) {
-            // No logging yet, and a usage error is for the operator at the terminal: one line on stderr (a result
-            // of the command line, not a log line, so not the SLF4J logger).
-            PrintStream terminal = System.err;
-            terminal.println("usage error: " + e.describe());
+            // No logging yet: one line for the operator at the terminal.
+            RunOutput.stderr().println("usage error: " + e.describe());
             return USAGE_ERROR;
         }
         ConfigurableApplicationContext context = start(args);
@@ -97,6 +96,8 @@ public class AuditApplication {
                 settings.put("spring.kafka.listener.auto-startup", "false");
                 settings.put("spring.liquibase.enabled", Boolean.toString(mode == RunMode.MIGRATE));
                 settings.put(LOG_TARGET_PROPERTY, "System.err");
+                // The local profile shows the banner, on stdout: a verify report must be the only thing there.
+                settings.put("spring.main.banner-mode", "off");
             }
             event.getEnvironment().getPropertySources().addFirst(new MapPropertySource("auditRunMode", settings));
         }
