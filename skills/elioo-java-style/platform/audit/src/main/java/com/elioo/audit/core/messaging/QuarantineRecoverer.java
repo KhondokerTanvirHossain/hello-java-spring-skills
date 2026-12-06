@@ -39,7 +39,7 @@ final class QuarantineRecoverer implements ConsumerRecordRecoverer {
         }
         quarantine.store(record, failure);
         log.error("Record quarantined: topic={} partition={} offset={} key={} eventId={} error={}",
-                record.topic(), record.partition(), record.offset(), record.key(),
+                record.topic(), record.partition(), record.offset(), ListenerErrors.keyOf(record),
                 ListenerErrors.eventIdOf(record), ListenerErrors.errorOf(failure),
                 ListenerErrors.stackTraceOf(failure));
         Counter.builder(QUARANTINED).tag("topic", record.topic())

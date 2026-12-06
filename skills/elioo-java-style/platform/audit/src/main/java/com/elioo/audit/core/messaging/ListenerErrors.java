@@ -136,6 +136,12 @@ public final class ListenerErrors {
         return false;
     }
 
+    /** The key as a log line shows it: raw key bytes (the audit listeners' records) as their UTF-8 text. */
+    static String keyOf(ConsumerRecord<?, ?> record) {
+        return record.key() instanceof byte[] raw ? new String(raw, StandardCharsets.UTF_8)
+                : String.valueOf(record.key());
+    }
+
     static String eventIdOf(ConsumerRecord<?, ?> record) {
         Header header = record.headers().lastHeader(CloudEventHeaders.ID);
         return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
@@ -231,7 +237,7 @@ public final class ListenerErrors {
                 log.warn("Listener failed on an unavailable dependency; its partitions pause and the record is"
                                 + " retried in place until it is applied: topic={} partition={} offset={} key={}"
                                 + " eventId={} error={}",
-                        record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record),
+                        record.topic(), record.partition(), record.offset(), keyOf(record), eventIdOf(record),
                         errorOf(failure), stackTraceOf(failure));
             }
         }
