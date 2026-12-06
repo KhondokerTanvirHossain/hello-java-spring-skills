@@ -17,3 +17,5 @@ databaseChangeLog:
       file: db/changelog/create-partition-function.sql
   - include:
       file: db/changelog/grant-runtime-user.sql
+  - include:
+      file: db/changelog/revoke-runtime-anchor-insert.sql

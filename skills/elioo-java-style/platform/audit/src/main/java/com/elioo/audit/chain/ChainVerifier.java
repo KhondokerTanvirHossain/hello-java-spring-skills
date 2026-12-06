@@ -3,7 +3,10 @@ package com.elioo.audit.chain;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.Period;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -50,11 +53,23 @@ import tools.jackson.databind.json.JsonMapper;
  *       heads must be the row or anchor at that seq ({@link Problem#DIGEST_MISMATCH}). A head whose row
  *       retention dropped without an anchor at that seq (a later anchor exists) is past checking.</li>
  * </ul>
- * The first problem per stream is reported, at its seq. Digests are read before the rows, so a digest
+ * <p>An anchor stands for rows only retention may remove, and only the owner can write one. So it is
+ * trusted only where retention can explain the rows it stands for: where the stream's newest signed digest
+ * from before the last of those rows was written (a head below its seq) is older than now − retention + 31
+ * days. A digest younger than that proves the rows arrived too recently to be past retention; the gap is
+ * then {@link Problem#MISSING_ROW} at its first missing seq. This holds for an anchor that bridges a gap, one
+ * that {@code stream_head} names past the last row, and one that a digest's head is checked against.
+ *
+ * <p>The first problem per stream is reported, at its seq. Digests are read before the rows, so a digest
  * written meanwhile never names a row the snapshot cannot see.
  */
 public class ChainVerifier {
 
+    /**
+     * Slack on the retention bound: partitions are dropped a whole month at a time, and a row is received a
+     * little after it occurred.
+     */
+    private static final Period RETENTION_SLACK = Period.ofDays(31);
     /** Rows fetched per round trip: the cursor's window. */
     private static final int FETCH_SIZE = 500;
     private static final String ROWS = """
@@ -68,13 +83,17 @@ public class ChainVerifier {
     private final DigestDestination destination;
     private final DigestSigner signer;
     private final Clock clock;
+    private final Period retention;
     /** Fractions as BigDecimal: a long fraction read as a double would hash differently from the one stored. */
     private final JsonMapper mapper = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .build();
 
+    /**
+     * @param retention {@code elioo.audit.retention}: an anchor is trusted only over rows that could be this old
+     */
     public ChainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
-            DigestDestination destination, DigestSigner signer, Clock clock) {
+            DigestDestination destination, DigestSigner signer, Clock clock, Period retention) {
         this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource"));
         this.jdbc.setFetchSize(FETCH_SIZE);
         this.snapshot = new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
@@ -83,6 +102,7 @@ public class ChainVerifier {
         this.destination = Objects.requireNonNull(destination, "destination");
         this.signer = Objects.requireNonNull(signer, "signer");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.retention = Objects.requireNonNull(retention, "retention");
     }
 
     /** Every stream: those with a head, an anchor, a row, or a head in a digest; and every digest file. */
@@ -125,7 +145,7 @@ public class ChainVerifier {
         // MVCC) without the anchors (chain_anchor is): a false MISSING_ROW. LOCK takes no snapshot, so the
         // snapshot is taken after the drop and sees it whole.
         jdbc.execute("LOCK TABLE audit.audit_event IN ACCESS SHARE MODE");
-        Walk walk = new Walk(stream);
+        Walk walk = new Walk(stream, digests);
         try (Stream<StoredRow> rows = jdbc.queryForStream(ROWS, (rs, rowNum) -> storedRow(rs), stream)) {
             Iterator<StoredRow> each = rows.iterator();
             while (each.hasNext()) {
@@ -135,7 +155,7 @@ public class ChainVerifier {
                 }
             }
         }
-        StreamResult head = checkHead(walk);
+        StreamResult head = checkHead(walk, digests);
         if (head != null) {
             return head;
         }
@@ -147,12 +167,14 @@ public class ChainVerifier {
     private final class Walk {
 
         private final String stream;
+        private final Digests digests;
         private long rowsChecked;
         private Long prevSeq;
         private String prevHash;
 
-        Walk(String stream) {
+        Walk(String stream, Digests digests) {
             this.stream = stream;
+            this.digests = digests;
         }
 
         /** Checks one row; the stream's result when it is broken, else null. */
@@ -171,6 +193,9 @@ public class ChainVerifier {
                 Optional<String> anchor = anchorAt(stream, seq - 1);
                 if (anchor.isEmpty()) {
                     return broken(prevSeq != null ? prevSeq + 1 : firstMissing(stream, seq), Problem.MISSING_ROW);
+                }
+                if (!retentionExplains(stream, seq - 1, digests)) {
+                    return broken(prevSeq != null ? prevSeq + 1 : 1, Problem.MISSING_ROW);
                 }
                 expectedPrev = anchor.get();
             }
@@ -199,8 +224,11 @@ public class ChainVerifier {
         }
     }
 
-    /** {@code stream_head} must be the newest of the last row read and the last anchor. */
-    private StreamResult checkHead(Walk walk) {
+    /**
+     * {@code stream_head} must be the newest of the last row read and the last anchor; an anchor past the last
+     * row stands for the rows after it, and must be one retention explains.
+     */
+    private StreamResult checkHead(Walk walk, Digests digests) {
         Optional<Point> last = Stream.of(Optional.ofNullable(walk.prevSeq).map(seq -> new Point(seq, walk.prevHash)),
                         lastAnchor(walk.stream))
                 .flatMap(Optional::stream)
@@ -212,7 +240,14 @@ public class ChainVerifier {
             return last.map(point -> walk.broken(point.seq(), Problem.HEAD_MISMATCH)).orElse(null);
         }
         Point expected = last.orElse(new Point(0, ChainHash.GENESIS));
-        return head.get().equals(expected) ? null : walk.broken(head.get().seq(), Problem.HEAD_MISMATCH);
+        if (!head.get().equals(expected)) {
+            return walk.broken(head.get().seq(), Problem.HEAD_MISMATCH);
+        }
+        long lastRow = walk.prevSeq == null ? 0 : walk.prevSeq;
+        if (expected.seq() > lastRow && !retentionExplains(walk.stream, expected.seq(), digests)) {
+            return walk.broken(lastRow + 1, Problem.MISSING_ROW);
+        }
+        return null;
     }
 
     /** A signature that fails names its streams; then each signed head must be in the chain, lowest seq first. */
@@ -222,33 +257,61 @@ public class ChainVerifier {
             return walk.broken(invalidAt, Problem.DIGEST_SIGNATURE_INVALID);
         }
         List<HeadDigest.Head> heads = digests.heads().getOrDefault(walk.stream, List.of()).stream()
+                .map(SignedHead::head)
                 .sorted(Comparator.comparingLong(HeadDigest.Head::lastSeq))
                 .toList();
         for (HeadDigest.Head head : heads) {
-            if (!matches(walk.stream, head)) {
-                return walk.broken(head.lastSeq(), Problem.DIGEST_MISMATCH);
+            StreamResult broken = check(walk, head, digests);
+            if (broken != null) {
+                return broken;
             }
         }
         return null;
     }
 
-    private boolean matches(String stream, HeadDigest.Head head) {
-        if (head.lastSeq() == 0) {
-            return ChainHash.GENESIS.equals(head.lastHash());
+    /** One signed head against the row, or the anchor, at its seq; the stream's result when it fails, else null. */
+    private StreamResult check(Walk walk, HeadDigest.Head head, Digests digests) {
+        String stream = walk.stream;
+        long seq = head.lastSeq();
+        if (seq == 0) {
+            return ChainHash.GENESIS.equals(head.lastHash()) ? null : walk.broken(seq, Problem.DIGEST_MISMATCH);
         }
         List<String> rows = jdbc.queryForList("SELECT hash FROM audit.audit_event WHERE stream = ? AND seq = ?",
-                String.class, stream, head.lastSeq());
+                String.class, stream, seq);
         if (!rows.isEmpty()) {
-            return rows.size() == 1 && rows.getFirst().equals(head.lastHash());
+            return rows.size() == 1 && rows.getFirst().equals(head.lastHash()) ? null
+                    : walk.broken(seq, Problem.DIGEST_MISMATCH);
         }
-        Optional<String> anchor = anchorAt(stream, head.lastSeq());
-        if (anchor.isPresent()) {
-            return anchor.get().equals(head.lastHash());
+        Optional<String> anchor = anchorAt(stream, seq);
+        boolean accepted = anchor.isPresent() ? anchor.get().equals(head.lastHash())
+                : Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS (SELECT 1 FROM audit.chain_anchor WHERE stream = ? AND seq > ?)", Boolean.class,
+                        stream, seq));
+        if (!accepted) {
+            return walk.broken(seq, Problem.DIGEST_MISMATCH);
         }
-        Boolean pastRetention = jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM audit.chain_anchor WHERE stream = ? AND seq > ?)", Boolean.class,
-                stream, head.lastSeq());
-        return Boolean.TRUE.equals(pastRetention);
+        if (!retentionExplains(stream, seq, digests)) {
+            Long rowBefore = jdbc.queryForObject("SELECT max(seq) FROM audit.audit_event WHERE stream = ? AND seq < ?",
+                    Long.class, stream, seq);
+            return walk.broken(rowBefore == null ? 1 : rowBefore + 1, Problem.MISSING_ROW);
+        }
+        return null;
+    }
+
+    /**
+     * Whether retention can explain the stream's rows up to {@code lastMissing} being gone: no valid digest
+     * younger than now − retention + {@link #RETENTION_SLACK} has a head below it. Such a digest was signed
+     * before that row arrived, so the row is younger than the digest and not yet past retention. A stream no
+     * digest of that age names keeps the anchors it has.
+     */
+    private boolean retentionExplains(String stream, long lastMissing, Digests digests) {
+        Instant bound = clock.instant().atOffset(ZoneOffset.UTC).minus(retention).plus(RETENTION_SLACK).toInstant();
+        return digests.heads().getOrDefault(stream, List.of()).stream()
+                .filter(signed -> signed.head().lastSeq() < lastMissing)
+                .map(SignedHead::createdAt)
+                .max(Comparator.naturalOrder())
+                .map(newest -> !newest.isAfter(bound))
+                .orElse(true);
     }
 
     private Optional<String> anchorAt(String stream, long seq) {
@@ -269,13 +332,14 @@ public class ChainVerifier {
     }
 
     /**
-     * Every digest the destination holds: the heads of those whose signature holds, by stream; for those
+     * Every digest the destination holds: the heads of those whose signature holds, by stream, each with its
+     * digest's {@code createdAt}; for those
      * whose signature fails, each stream they name with the lowest seq named; the names of every digest
      * rejected, whether its signature fails or it is not a digest at all, so one that names no stream (or
      * whose heads were stripped) is still reported.
      */
     private Digests readDigests() {
-        Map<String, List<HeadDigest.Head>> heads = new HashMap<>();
+        Map<String, List<SignedHead>> heads = new HashMap<>();
         Map<String, Long> invalid = new HashMap<>();
         List<String> rejected = new ArrayList<>();
         for (String name : destination.latestNames(Integer.MAX_VALUE)) {
@@ -296,7 +360,8 @@ public class ChainVerifier {
             }
             for (HeadDigest.Head head : digest.heads()) {
                 if (valid) {
-                    heads.computeIfAbsent(head.stream(), stream -> new ArrayList<>()).add(head);
+                    heads.computeIfAbsent(head.stream(), stream -> new ArrayList<>())
+                            .add(new SignedHead(head, digest.createdAt()));
                 } else {
                     invalid.merge(head.stream(), head.lastSeq(), Math::min);
                 }
@@ -323,6 +388,10 @@ public class ChainVerifier {
     private record Point(long seq, String hash) {
     }
 
-    private record Digests(Map<String, List<HeadDigest.Head>> heads, Map<String, Long> invalid, List<String> rejected) {
+    /** A head from a digest whose signature holds, with when that digest was made. */
+    private record SignedHead(HeadDigest.Head head, Instant createdAt) {
+    }
+
+    private record Digests(Map<String, List<SignedHead>> heads, Map<String, Long> invalid, List<String> rejected) {
     }
 }

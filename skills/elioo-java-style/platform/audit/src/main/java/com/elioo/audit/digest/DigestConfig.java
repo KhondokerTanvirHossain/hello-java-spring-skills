@@ -67,8 +67,9 @@ public class DigestConfig {
 
     @Bean
     public ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
-            DigestDestination digestDestination, DigestSigner digestSigner, Clock clock) {
-        return new ChainVerifier(dataSource, transactionManager, digestDestination, digestSigner, clock);
+            DigestDestination digestDestination, DigestSigner digestSigner, Clock clock, AuditServiceProperties audit) {
+        return new ChainVerifier(dataSource, transactionManager, digestDestination, digestSigner, clock,
+                audit.retention());
     }
 
     /**

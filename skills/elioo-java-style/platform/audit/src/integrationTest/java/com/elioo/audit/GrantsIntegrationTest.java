@@ -58,16 +58,14 @@ class GrantsIntegrationTest {
             try (Statement statement = connection.createStatement()) {
                 statement.executeUpdate("INSERT INTO audit.audit_dedupe (audit_id, received_at) VALUES ('"
                         + UUID.randomUUID() + "', now())");
-                statement.executeUpdate("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at)"
-                        + " VALUES ('grants:0', 1, '" + "b".repeat(64) + "', now())");
                 statement.executeUpdate("INSERT INTO audit.audit_quarantine (id, topic, partition, record_offset,"
                         + " error_class, quarantined_at) VALUES ('" + UUID.randomUUID()
                         + "', 'appointment.audit.v1', 0, 7, 'java.lang.IllegalStateException', now())");
                 statement.executeUpdate("INSERT INTO audit.stream_head (stream, last_seq, last_hash)"
                         + " VALUES ('grants:0', 1, '" + "a".repeat(64) + "')");
             }
-            for (String table : List.of("audit_event", "activity_record", "audit_dedupe", "chain_anchor",
-                    "audit_quarantine", "stream_head")) {
+            for (String table : List.of("audit_event", "activity_record", "audit_dedupe", "audit_quarantine",
+                    "stream_head")) {
                 assertThat(AuditRows.count(connection, "SELECT count(*) FROM audit." + table))
                         .as(table).isPositive();
             }
@@ -76,6 +74,16 @@ class GrantsIntegrationTest {
         try (Connection owner = AuditDatabase.asOwner(); Statement statement = owner.createStatement()) {
             statement.executeUpdate("TRUNCATE audit.audit_event, audit.activity_record, audit.audit_dedupe,"
                     + " audit.chain_anchor, audit.audit_quarantine, audit.stream_head");
+        }
+    }
+
+    @Test
+    @DisplayName("it reads anchors but cannot write one: only the owner's retention run anchors a dropped partition")
+    void runtimeUserCannotWriteAnAnchor() throws Exception {
+        try (Connection connection = AuditDatabase.asRuntime()) {
+            assertDenied(connection, "INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at)"
+                    + " VALUES ('grants:2', 1, '" + "b".repeat(64) + "', now())");
+            assertThat(AuditRows.count(connection, "SELECT count(*) FROM audit.chain_anchor")).isNotNegative();
         }
     }
 

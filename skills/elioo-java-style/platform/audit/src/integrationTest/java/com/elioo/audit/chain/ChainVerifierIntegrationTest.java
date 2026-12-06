@@ -14,6 +14,7 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.Period;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +68,8 @@ class ChainVerifierIntegrationTest {
     private static final JsonMapper DECIMALS = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .build();
+    /** The service's default audit retention, which the verifier bounds its trust in anchors by. */
+    private static final Period RETENTION = Period.ofYears(7);
     private static final byte[] KEY = "local-only-digest-key-0123456789abcdef".getBytes(StandardCharsets.UTF_8);
 
     private static Path digests;
@@ -173,6 +176,76 @@ class ChainVerifierIntegrationTest {
         VerificationReport report = verifier.verifyAll();
         assertThat(report.intact()).isTrue();
         assertThat(report.streams()).containsExactly(new StreamResult(STREAM, 5, null, null));
+    }
+
+    @Test
+    @DisplayName("rows deleted after a recent digest, with a forged anchor in their place, are MISSING_ROW:"
+            + " retention cannot have dropped rows that young")
+    void forgedAnchorOverYoungRowsReported() throws SQLException {
+        appendRows(STREAM, 5, UUID.randomUUID());
+        digestJob.run();
+        appendRows(STREAM, 7, UUID.randomUUID());
+        String hashOf9 = storedHash(STREAM, 9);
+
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('" + STREAM + "', 9, '"
+                + hashOf9 + "', now())");
+        asOwner("DELETE FROM audit.audit_event WHERE stream = '" + STREAM + "' AND seq BETWEEN 7 AND 9");
+
+        VerificationReport report = verifier.verifyAll();
+        assertThat(report.intact()).isFalse();
+        assertThat(report.streams()).singleElement().satisfies(result -> {
+            assertThat(result.problem()).isEqualTo(Problem.MISSING_ROW);
+            assertThat(result.firstBrokenSeq()).isEqualTo(7L);
+        });
+    }
+
+    @Test
+    @DisplayName("the newest rows deleted after a recent digest, a forged later anchor and stream_head moved onto it,"
+            + " are MISSING_ROW at the first row deleted")
+    void forgedTailAnchorReported() throws SQLException {
+        appendRows(STREAM, 12, UUID.randomUUID());
+        digestJob.run();
+        String forged = "f".repeat(64);
+
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('" + STREAM + "', 13, '"
+                + forged + "', now())");
+        asOwner("DELETE FROM audit.audit_event WHERE stream = '" + STREAM + "' AND seq >= 10");
+        asOwner("UPDATE audit.stream_head SET last_seq = 13, last_hash = '" + forged + "' WHERE stream = '" + STREAM
+                + "'");
+
+        VerificationReport report = verifier.verifyAll();
+        assertThat(report.intact()).isFalse();
+        assertThat(report.streams()).singleElement().satisfies(result -> {
+            assertThat(result.problem()).isEqualTo(Problem.MISSING_ROW);
+            assertThat(result.firstBrokenSeq()).isEqualTo(10L);
+        });
+    }
+
+    @Test
+    @DisplayName("an anchor over rows a digest saw before now − retention + 31 days still bridges them;"
+            + " a digest a day inside that bound makes the same gap MISSING_ROW")
+    void anchorTrustedOnlyBeyondTheRetentionBound() throws SQLException {
+        appendRows(STREAM, 8, UUID.randomUUID());
+        String hashOf3 = storedHash(STREAM, 3);
+        HeadDigest.Head headAt2 = new HeadDigest.Head(STREAM, 2, storedHash(STREAM, 2));
+        Instant bound = NOW.atOffset(ZoneOffset.UTC).minus(RETENTION).plusDays(31).toInstant();
+        FileDigestDestination destination = new FileDigestDestination(digests);
+        DigestSigner signer = new DigestSigner(KEY);
+        destination.write(signer.sign(bound.minusSeconds(86_400), List.of(headAt2)));
+
+        asOwner("INSERT INTO audit.chain_anchor (stream, seq, hash, anchored_at) VALUES ('" + STREAM + "', 3, '"
+                + hashOf3 + "', now())");
+        asOwner("DELETE FROM audit.audit_event WHERE stream = '" + STREAM + "' AND seq <= 3");
+
+        VerificationReport report = verifier.verifyAll();
+        assertThat(report.intact()).isTrue();
+        assertThat(report.streams()).containsExactly(new StreamResult(STREAM, 5, null, null));
+
+        destination.write(signer.sign(bound.plusSeconds(86_400), List.of(headAt2)));
+        assertThat(verifier.verifyAll().streams()).singleElement().satisfies(result -> {
+            assertThat(result.problem()).isEqualTo(Problem.MISSING_ROW);
+            assertThat(result.firstBrokenSeq()).isEqualTo(1L);
+        });
     }
 
     @Test
@@ -399,7 +472,7 @@ class ChainVerifierIntegrationTest {
         @Bean
         ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
                 FileDigestDestination destination, DigestSigner signer, Clock clock) {
-            return new ChainVerifier(dataSource, transactionManager, destination, signer, clock);
+            return new ChainVerifier(dataSource, transactionManager, destination, signer, clock, RETENTION);
         }
 
         @Bean

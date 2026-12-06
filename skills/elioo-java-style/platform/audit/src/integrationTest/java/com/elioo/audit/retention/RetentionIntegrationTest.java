@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import javax.sql.DataSource;
 
@@ -53,11 +54,13 @@ import com.elioo.audit.chain.ChainVerifier;
 import com.elioo.audit.chain.VerificationReport;
 import com.elioo.audit.chain.VerificationReport.Problem;
 import com.elioo.audit.chain.VerificationReport.StreamResult;
+import com.elioo.audit.digest.DigestJob;
 import com.elioo.audit.digest.DigestSigner;
 import com.elioo.audit.digest.FileDigestDestination;
 import com.elioo.audit.ingest.IncomingAuditEvent;
 import com.elioo.audit.store.AuditEventStore;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -107,7 +110,12 @@ class RetentionIntegrationTest {
 
     @BeforeEach
     @AfterEach
-    void clear() throws SQLException {
+    void clear() throws SQLException, IOException {
+        try (Stream<Path> files = Files.list(digests)) {
+            for (Path file : files.toList()) {
+                Files.delete(file);
+            }
+        }
         try (Connection owner = AuditDatabase.asOwner(); Statement statement = owner.createStatement()) {
             for (String partition : partitionsOf(AUDIT_EVENT)) {
                 if (partition.matches(".*" + TEST_YEARS + ".*")) {
@@ -210,10 +218,12 @@ class RetentionIntegrationTest {
         for (int day = 1; day <= 3; day++) {
             append(STREAM, Instant.parse("2019-04-0" + day + "T08:00:00Z"));
         }
+        digestAt("2019-04-04T02:30:00Z");
         append(STREAM, Instant.parse("2019-07-01T08:00:00Z"));
         append(STREAM, Instant.parse("2019-07-02T08:00:00Z"));
         append(OTHER, Instant.parse("2019-04-05T08:00:00Z"));
         append(OTHER, Instant.parse("2019-04-06T08:00:00Z"));
+        digestAt("2019-07-03T02:30:00Z");
         assertThat(verifier.verifyAll().intact()).as("before the drop").isTrue();
 
         maintenance("2020-06-15", Period.ofYears(1), Duration.ofDays(180)).dropExpired(LocalDate.parse("2020-06-15"));
@@ -269,11 +279,13 @@ class RetentionIntegrationTest {
         append(STREAM, Instant.parse("2019-11-10T08:00:00Z"));
         append(STREAM, Instant.parse("2019-11-11T08:00:00Z"));
         append(STREAM, Instant.parse("2019-11-12T08:00:00Z"));
+        digestAt("2019-11-13T02:30:00Z");
         append(STREAM, Instant.parse("2019-12-01T00:00:01Z"));
         append(STREAM, Instant.parse("2019-11-30T23:59:59Z"));
         append(STREAM, Instant.parse("2019-12-01T00:00:02Z"));
         append(STREAM, Instant.parse("2019-12-02T08:00:00Z"));
         append(STREAM, Instant.parse("2019-12-03T08:00:00Z"));
+        digestAt("2019-12-04T02:30:00Z");
 
         List<String> dropped = maintenance("2020-12-15", Period.ofYears(1), Duration.ofDays(180))
                 .dropExpired(LocalDate.parse("2020-12-15"));
@@ -390,6 +402,15 @@ class RetentionIntegrationTest {
         Clock clock = Clock.fixed(LocalDate.parse(today).atTime(3, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
         return new PartitionMaintenance(OWNER, new DataSourceTransactionManager(OWNER),
                 new PartitionMaintenance.Settings(auditRetention, activityRetention, Duration.ofDays(30), 3), clock);
+    }
+
+    /**
+     * A digest of every stream head as it stands, signed and dated {@code at}, as the daily digest job writes it:
+     * dated long before the verifier's now − retention, so the anchors retention writes after it stay trusted.
+     */
+    private static void digestAt(String at) {
+        new DigestJob(JdbcClient.create(RUNTIME), new FileDigestDestination(digests), new DigestSigner(KEY),
+                Clock.fixed(Instant.parse(at), ZoneOffset.UTC), new SimpleMeterRegistry()).run();
     }
 
     private static void append(String stream, Instant occurredAt) {
@@ -576,7 +597,7 @@ class RetentionIntegrationTest {
         @Bean
         ChainVerifier chainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager, Clock clock) {
             return new ChainVerifier(dataSource, transactionManager, new FileDigestDestination(digests),
-                    new DigestSigner(KEY), clock);
+                    new DigestSigner(KEY), clock, Period.ofYears(7));
         }
     }
 }

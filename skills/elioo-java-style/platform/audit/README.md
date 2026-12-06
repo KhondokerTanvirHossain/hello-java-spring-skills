@@ -108,9 +108,10 @@ GRANT CONNECT ON DATABASE audit TO audit_app;
 ```
 
 The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, `activity_record`,
-`audit_quarantine`, `audit_dedupe` and `chain_anchor`, and `SELECT, INSERT, UPDATE` on `stream_head`. It has
-no `DELETE`, no other `UPDATE`, no `TRUNCATE`: nobody in the application can edit or remove an audit row. Only
-the owner drops partitions, in the retention run.
+`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
+`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: nobody in the application can edit or
+remove an audit row. Only the owner drops partitions and writes the anchors that stand for them, in the
+retention run; the verifier trusts an anchor only over rows old enough for retention to have dropped them.
 
 ## Erasure
 
