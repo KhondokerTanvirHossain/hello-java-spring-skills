@@ -11,6 +11,7 @@ import org.slf4j.MDC;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.elioo.appointment.core.filters.HeaderNames;
@@ -32,12 +33,21 @@ import lombok.extern.slf4j.Slf4j;
  * {@link CallerBaggageFilter} once the request has left the chain: a tracing scope opened here would
  * close out of order with Spring Security's own and leave its span on the thread. Baggage is logging
  * only: the token wins over a caller's baggage, and a caller's {@code userId} that differs is one
- * WARN ({@link UserIdBaggage#WARNING}) that logs neither value. Baggage never authenticates; this
- * filter reads it only after a token has, and the caller's entry never enters the trace context
- * ({@code core/config/BaggageConfig}).
+ * WARN ({@link UserIdBaggage#WARNING}) that logs neither value. The one exception is a trusted
+ * internal service's own token (a JWT holding {@code elioo.security.service-role}): it acts for a
+ * user, so the {@code userId} it was sent is kept, with no WARN ({@link #userIdOf}); a service token
+ * sent none logs its own subject. Baggage never authenticates; this filter reads it only after a
+ * token has, and the caller's entry never enters the trace context ({@code core/config/BaggageConfig}),
+ * so a request with no token never carries one.
  */
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
+
+    private final String serviceAuthority;
+
+    public CallerContextFilter(SecurityProperties properties) {
+        this.serviceAuthority = properties.serviceAuthority();
+    }
 
     /** The authenticated caller's id (the token's subject), or null for none or an anonymous caller. */
     static String authenticatedSubject() {
@@ -49,6 +59,27 @@ public class CallerContextFilter extends OncePerRequestFilter {
         return authentication.getName();
     }
 
+    /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */
+    private static boolean isServiceToken(Authentication authentication, String serviceAuthority) {
+        return authentication instanceof JwtAuthenticationToken
+                && authentication.getAuthorities().stream().anyMatch(role -> serviceAuthority.equals(role.getAuthority()));
+    }
+
+    /**
+     * The {@code userId} the request logs and sends on, or null for an anonymous request: the
+     * token's subject, except that a service token keeps the {@code userId} its baggage names.
+     */
+    static String userIdOf(HttpServletRequest request, String serviceAuthority) {
+        String subject = authenticatedSubject();
+        if (subject == null) {
+            return null;
+        }
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        return isServiceToken(authentication, serviceAuthority)
+                ? UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE)).orElse(subject)
+                : subject;
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -57,11 +88,14 @@ public class CallerContextFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        MDC.put(MDCKeys.USER_ID, subject);
+        MDC.put(MDCKeys.USER_ID, userIdOf(request, serviceAuthority));
         try {
-            UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
-                .filter(claimed -> !claimed.equals(subject))
-                .ifPresent(claimed -> log.warn(UserIdBaggage.WARNING));
+            Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+            if (!isServiceToken(authentication, serviceAuthority)) {
+                UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
+                    .filter(claimed -> !claimed.equals(subject))
+                    .ifPresent(claimed -> log.warn(UserIdBaggage.WARNING));
+            }
             chain.doFilter(request, response);
         } finally {
             MDC.remove(MDCKeys.USER_ID);

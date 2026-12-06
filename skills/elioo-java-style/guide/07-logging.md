@@ -198,6 +198,13 @@ headers are read (the stack's server request is the only carrier it touches), so
 line before authentication, return when an earlier span is current again, or be sent on, not even
 from a public route, where no token replaces it. Every other carrier keeps it: a Kafka listener has
 no token, so the producer's `userId` baggage is what its lines carry.
+One caller keeps its baggage: a trusted internal service's own token, a client-credentials JWT whose
+roles (read from `elioo.security.roles-claim`, so the realm role under Keycloak) hold
+`elioo.security.service-role` (default `internal-service`, env `SERVICE_ROLE`). That service acts for
+a user, so the `userId` it was sent stays the line's `userId` and goes on downstream, with no WARN;
+sent none, its own subject is the `userId`. A user token still wins, and the role is read from the
+verified token only, never from a header; the filter re-reads the caller's `baggage` header itself,
+because `BaggageConfig` has already dropped it from the trace context. Never authorization.
 The baggage properties are `management.tracing.baggage.remote-fields=userId` and
 `management.tracing.baggage.correlation.fields=userId`, never `tag-fields`: `userId` is no span
 attribute. On the reactive stack the subject is written with `ReactorBaggage.append`, which needs
@@ -375,7 +382,7 @@ Tempo and Prometheus) beside the service (§12).
 - **Convention** [servlet] Work a request hands to another thread (an executor, `CompletableFuture`) does not carry the MDC: keep it on the request's own virtual thread, or copy the MDC into the task and clear it in `finally`.
 - **Enforced (kit)** A client's id (`client-request-id`, or `trace-id` without a gateway) is logged only if it is letters, digits and dashes, 64 at most, and is never the trace id. (accepted: P42)
 - **Enforced (kit)** Trace-Id (log field and response header) is the W3C trace id continued from traceparent; no trace-id header is sent downstream (LogContextIntegrationTest, PropagationIntegrationTest). (accepted: P42)
-- **Enforced (kit)** userId travels as W3C baggage on every outbound call made after authentication (not on a call made inside the security chain, such as the strict-mode revocation check); the token's subject wins over incoming baggage, with one WARN on a mismatch; baggage never authenticates (PropagationIntegrationTest). (accepted: P42)
+- **Enforced (kit)** userId travels as W3C baggage on every outbound call made after authentication (not on a call made inside the security chain, such as the strict-mode revocation check); the token's subject wins over incoming baggage, with one WARN on a mismatch; baggage never authenticates; a trusted service token (`internal-service`) keeps the `userId` it was sent, with no WARN (PropagationIntegrationTest). (accepted: P42)
 - **Enforced (kit)** Logs go to stdout, one JSON object per line, with the MDC keys and `service.name`, `service.version` and `deployment.environment`; a message with a newline stays one line (`LogContextIntegrationTest`). (accepted: P43)
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.

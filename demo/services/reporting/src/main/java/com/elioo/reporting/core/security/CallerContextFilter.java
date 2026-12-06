@@ -1,11 +1,13 @@
 package com.elioo.reporting.core.security;
 
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -31,8 +33,11 @@ import reactor.util.context.Context;
  * Reactor context with {@link ReactorBaggage}, so every outbound call carries
  * {@code baggage: userId=<subject>}. Baggage is logging only: the token wins over a caller's
  * baggage, and a caller's {@code userId} that differs is one WARN ({@link UserIdBaggage#WARNING})
- * that logs neither value. Baggage never authenticates; this filter reads it only after a token
- * has, and the caller's entry never enters the trace context ({@code core/config/BaggageConfig}).
+ * that logs neither value. The one exception is a trusted internal service's own token (a JWT
+ * holding {@code elioo.security.service-role}): it acts for a user, so the {@code userId} it was
+ * sent is kept, with no WARN; a service token sent none logs its own subject. Baggage never
+ * authenticates; this filter reads it only after a token has, and the caller's entry never enters
+ * the trace context ({@code core/config/BaggageConfig}), so a request with no token never carries one.
  * Two writers put {@code userId} in the MDC, the kit's context accessor and Boot's baggage
  * correlation, always with the same value, so neither can contradict the other.
  *
@@ -47,27 +52,42 @@ import reactor.util.context.Context;
 @Slf4j
 public class CallerContextFilter implements WebFilter {
 
+    private final String serviceAuthority;
+
+    public CallerContextFilter(SecurityProperties properties) {
+        this.serviceAuthority = properties.serviceAuthority();
+    }
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         return ReactiveSecurityContextHolder.getContext()
             .map(SecurityContext::getAuthentication)
             .filter(authentication -> authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken))
-            .map(Authentication::getName)
-            .flatMap(subject -> warnIfBaggageDiffers(exchange, subject)
-                .then(chain.filter(exchange))
-                .contextWrite(Context.of(MDCKeys.USER_ID, subject))
-                .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, subject)))
-                .thenReturn(true))
+            .flatMap(authentication -> {
+                String subject = authentication.getName();
+                Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
+                boolean service = isServiceToken(authentication);
+                String userId = service ? claimed.orElse(subject) : subject;
+                return warnIfBaggageDiffers(claimed, subject, service)
+                    .then(chain.filter(exchange))
+                    .contextWrite(Context.of(MDCKeys.USER_ID, userId))
+                    .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, userId)))
+                    .thenReturn(true);
+            })
             .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
             .then();
     }
 
-    /** One WARN, inside the request's context (so the line carries the subject as userId), when the caller's baggage names another. */
-    private static Mono<Void> warnIfBaggageDiffers(ServerWebExchange exchange, String subject) {
-        boolean differs = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE))
-            .filter(claimed -> !claimed.equals(subject))
-            .isPresent();
+    /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */
+    private boolean isServiceToken(Authentication authentication) {
+        return authentication instanceof JwtAuthenticationToken
+            && authentication.getAuthorities().stream().anyMatch(role -> serviceAuthority.equals(role.getAuthority()));
+    }
+
+    /** One WARN, inside the request's context (so the line carries the subject as userId), when a user token's caller's baggage names another. */
+    private static Mono<Void> warnIfBaggageDiffers(Optional<String> claimed, String subject, boolean service) {
+        boolean differs = !service && claimed.filter(userId -> !userId.equals(subject)).isPresent();
         return differs ? Mono.fromRunnable(() -> log.warn(UserIdBaggage.WARNING)) : Mono.empty();
     }
 }

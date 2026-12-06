@@ -102,10 +102,16 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
 
     private void call(String path, String subject, String traceId, boolean sampled, String marker, HttpStatus expected,
                       Consumer<HttpHeaders> callerHeaders) {
+        call(path, subject, new String[] {"PATIENT"}, traceId, sampled, marker, expected, callerHeaders);
+    }
+
+    /** The same call with the token's roles chosen: a service token carries the service role beside its route role. */
+    private void call(String path, String subject, String[] roles, String traceId, boolean sampled, String marker,
+                      HttpStatus expected, Consumer<HttpHeaders> callerHeaders) {
         restTestClient.get().uri(path + "?marker=" + marker)
                 .headers(headers -> {
                     if (subject != null) {
-                        headers.setBearerAuth(TestJwts.token(subject, "PATIENT"));
+                        headers.setBearerAuth(TestJwts.token(subject, roles));
                     }
                     headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, sampled));
                     callerHeaders.accept(headers);
@@ -239,5 +245,58 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
         assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).asString("u1"))
                 .as("userId on %s", line.path("message").asString()).isEqualTo("u1"));
         assertThat(output.getOut()).doesNotContain(other);
+    }
+
+    @Test
+    @DisplayName("a service token keeps the userId baggage it was sent: logged and sent downstream, with no warning (P42)")
+    void serviceTokenKeepsUserBaggage(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
+        String marker = "m-service-" + RUN;
+
+        call(OUTBOUND, "svc-1", new String[] {"PATIENT", "INTERNAL-SERVICE"}, traceId, true, marker, HttpStatus.OK,
+                headers -> headers.set(HeaderNames.BAGGAGE, "userId=u-1"));
+
+        assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).singleElement()
+                .satisfies(line -> assertThat(line.path("userId").asString()).isEqualTo("u-1"));
+        assertThat(downstreamCall().getHeader(HeaderNames.BAGGAGE)).contains("userId=u-1").doesNotContain("svc-1");
+        List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(warnings(lines)).isEmpty();
+        assertThat(lines).allSatisfy(line -> assertThat(line.path("userId").asString("u-1"))
+                .as("userId on %s", line.path("message").asString()).isEqualTo("u-1"));
+    }
+
+    @Test
+    @DisplayName("a user token still wins over the baggage: its subject is logged and sent, with one WARN (P42)")
+    void userTokenStillWins(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
+        String marker = "m-user-" + RUN;
+
+        call("u-2", traceId, true, marker, HttpStatus.OK, headers -> headers.set(HeaderNames.BAGGAGE, "userId=u-1"));
+
+        assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).singleElement()
+                .satisfies(line -> assertThat(line.path("userId").asString()).isEqualTo("u-2"));
+        assertThat(downstreamCall().getHeader(HeaderNames.BAGGAGE)).contains("userId=u-2").doesNotContain("u-1");
+        List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+        assertThat(warnings(lines)).singleElement()
+                .satisfies(line -> assertThat(line.path("level").asString()).isEqualTo("WARN"));
+        assertThat(lines).allSatisfy(line -> assertThat(line.path("userId").asString("u-2"))
+                .as("userId on %s", line.path("message").asString()).isEqualTo("u-2"));
+    }
+
+    @Test
+    @DisplayName("no token on a public route: a caller's userId baggage is on no line and not sent downstream (P42)")
+    void publicRouteDropsBaggage(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
+
+        call(PUBLIC_OUTBOUND, null, traceId, true, "m-drop-" + RUN, HttpStatus.OK,
+                headers -> headers.set(HeaderNames.BAGGAGE, "userId=u-1"));
+
+        assertThat(downstreamCall().containsHeader(HeaderNames.BAGGAGE) ? downstreamCall().getHeader(HeaderNames.BAGGAGE) : "")
+                .as("the downstream baggage").doesNotContain(MDCKeys.USER_ID);
+        List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).isMissingNode())
+                .as("userId on %s", line.path("message").asString()).isTrue());
     }
 }

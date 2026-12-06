@@ -133,7 +133,7 @@ public class SecurityConfig {
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(), authentication);
+        http.addFilterAfter(new CallerContextFilter(properties), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {
@@ -153,9 +153,10 @@ public class SecurityConfig {
      * ({@link CallerBaggageFilter}).
      */
     @Bean
-    public FilterRegistrationBean<CallerBaggageFilter> callerBaggageFilter(ObjectProvider<Tracer> tracer) {
+    public FilterRegistrationBean<CallerBaggageFilter> callerBaggageFilter(ObjectProvider<Tracer> tracer,
+                                                                          SecurityProperties properties) {
         FilterRegistrationBean<CallerBaggageFilter> registration =
-            new FilterRegistrationBean<>(new CallerBaggageFilter(tracer));
+            new FilterRegistrationBean<>(new CallerBaggageFilter(tracer, properties));
         registration.setOrder(SecurityFilterProperties.DEFAULT_FILTER_ORDER + 1);
         return registration;
     }

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class SecurityPropertiesTest {
 
     private static SecurityProperties withRoles(List<String> roles) {
-        return new SecurityProperties(SecurityMode.STANDARD, "x-identity", "roles", roles, "x-roles");
+        return new SecurityProperties(SecurityMode.STANDARD, "x-identity", "roles", roles, "x-roles", null);
     }
 
     @Test
@@ -51,5 +51,23 @@ class SecurityPropertiesTest {
     @DisplayName("a role segment needs the upper-case authority of the same name")
     void authorityIsUpperCase() {
         assertThat(SecurityProperties.authorityOf("night-nurse")).isEqualTo("NIGHT-NURSE");
+    }
+
+    @Test
+    @DisplayName("the service role is internal-service unless set, and its authority is the upper-case role with Spring's prefix")
+    void serviceRoleDefaultsToInternalService() {
+        assertThat(withRoles(null).serviceRole()).isEqualTo("internal-service");
+        assertThat(withRoles(null).serviceAuthority()).isEqualTo("ROLE_INTERNAL-SERVICE");
+        assertThat(new SecurityProperties(null, null, "roles", null, null, "svc").serviceAuthority()).isEqualTo("ROLE_SVC");
+    }
+
+    @Test
+    @DisplayName("a service role that is not a role segment, or is 'public', is refused")
+    void badServiceRoleIsRefused() {
+        assertThatThrownBy(() -> new SecurityProperties(null, null, "roles", null, null, "Internal_Service"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.security.service-role");
+        assertThatThrownBy(() -> new SecurityProperties(null, null, "roles", null, null, "public"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

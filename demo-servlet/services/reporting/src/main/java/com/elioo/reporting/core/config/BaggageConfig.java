@@ -16,7 +16,8 @@ import io.opentelemetry.context.propagation.ContextPropagators;
  * wrapped so that reading an inbound request (the server observation hands the propagator the
  * {@link HttpServletRequest}) drops that one entry ({@link UserIdBaggage#notExtracted}). The token's
  * subject, put by {@code CallerBaggageFilter} after authentication, is the only {@code userId} a
- * request logs and sends on. Every other carrier keeps it: a Kafka listener has no token, and
+ * request logs and sends on; the filter itself re-reads the caller's header for one case, a trusted
+ * service token (P42), which keeps the {@code userId} it was sent. Every other carrier keeps it: a Kafka listener has no token, and
  * continues the producer's {@code userId}. Without tracing (a slice test) there is nothing to wrap.
  */
 @Configuration(proxyBeanMethods = false)

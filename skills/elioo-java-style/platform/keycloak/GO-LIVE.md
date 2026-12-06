@@ -22,6 +22,9 @@ system's alone.
   neither). Put the console client's secret in the audit service's secret store as
   `AUDIT_CONSOLE_CLIENT_SECRET`. Ask the Keycloak team to give the realm role `auditor` to the
   support staff and the regulator's liaison who may read the audit trail, and to nobody else.
+- [ ] **3b. Service role.** Ask the Keycloak team to create the realm role `internal-service` and give
+  it to the service-account clients that call other services; their calls then keep the user's
+  `userId` baggage (P42). No overlay change.
 - [ ] **4. Set the four values on every service, and the provider on the gateway:**
   - `spring.security.oauth2.resourceserver.jwt.issuer-uri`: `https://auth.example/realms/<realm>`;
   - `spring.security.oauth2.resourceserver.jwt.jwk-set-uri`: the internal

@@ -19,7 +19,8 @@ import io.micrometer.tracing.Tracer;
  * Makes the authenticated caller's id the request's {@code userId} W3C baggage for the rest of the
  * request (GUIDE §7, accepted: P42), so it reaches the MDC (a correlation field) and every outbound
  * call carries {@code baggage: userId=<subject>} (a remote field). The subject is the one
- * {@link CallerContextFilter} logs; it is read from the security context, so a request the chain
+ * {@link CallerContextFilter} logs ({@link CallerContextFilter#userIdOf}: a trusted service token
+ * keeps the {@code userId} it was sent); it is read from the security context, so a request the chain
  * refused never gets here, and an anonymous caller puts no baggage. With no {@link Tracer} (a slice
  * test) there is no baggage.
  *
@@ -33,21 +34,23 @@ import io.micrometer.tracing.Tracer;
 public class CallerBaggageFilter extends OncePerRequestFilter {
 
     private final ObjectProvider<Tracer> tracer;
+    private final String serviceAuthority;
 
-    public CallerBaggageFilter(ObjectProvider<Tracer> tracer) {
+    public CallerBaggageFilter(ObjectProvider<Tracer> tracer, SecurityProperties properties) {
         this.tracer = tracer;
+        this.serviceAuthority = properties.serviceAuthority();
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String subject = CallerContextFilter.authenticatedSubject();
-        Tracer current = subject == null ? null : tracer.getIfAvailable();
+        String userId = CallerContextFilter.userIdOf(request, serviceAuthority);
+        Tracer current = userId == null ? null : tracer.getIfAvailable();
         if (current == null) {
             chain.doFilter(request, response);
             return;
         }
-        try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, subject)) {
+        try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, userId)) {
             chain.doFilter(request, response);
         }
     }

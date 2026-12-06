@@ -21,6 +21,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
@@ -41,7 +43,7 @@ import ch.qos.logback.core.read.ListAppender;
 @DisplayName("CallerContextFilter")
 class CallerContextFilterTest {
 
-    private final CallerContextFilter filter = new CallerContextFilter();
+    private final CallerContextFilter filter = new CallerContextFilter(new SecurityProperties(null, null, "roles", null, null, null));
     private final List<String> seen = new ArrayList<>();
     private final FilterChain recordUserId = (request, response) -> seen.add(MDC.get(MDCKeys.USER_ID));
 
@@ -149,5 +151,54 @@ class CallerContextFilterTest {
 
         assertThat(seen).containsExactly("user-a");
         assertThat(warnings()).isEmpty();
+    }
+
+    private static JwtAuthenticationToken jwtOf(String subject, String... authorities) {
+        Jwt jwt = Jwt.withTokenValue("t").header("alg", "none").subject(subject).build();
+        return new JwtAuthenticationToken(jwt, AuthorityUtils.createAuthorityList(authorities), subject);
+    }
+
+    @Test
+    @DisplayName("a service token keeps the userId its baggage names: in the MDC, and no warning")
+    void serviceTokenKeepsTheBaggageUserId() throws Exception {
+        authenticate(jwtOf("svc-1", "ROLE_INTERNAL-SERVICE"));
+
+        run(filter, "userId=u-1", recordUserId);
+
+        assertThat(seen).containsExactly("u-1");
+        assertThat(warnings()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a service token with no baggage logs its own subject (today's behaviour, kept)")
+    void serviceTokenWithoutBaggageLogsItsSubject() throws Exception {
+        authenticate(jwtOf("svc-1", "ROLE_INTERNAL-SERVICE"));
+
+        run(recordUserId);
+
+        assertThat(seen).containsExactly("svc-1");
+    }
+
+    @Test
+    @DisplayName("a user token holding another role is no service token: the subject wins, with one WARN")
+    void userTokenIsNotAServiceToken() throws Exception {
+        authenticate(jwtOf("u-2", "ROLE_DOCTOR"));
+
+        run(filter, "userId=u-1", recordUserId);
+
+        assertThat(seen).containsExactly("u-2");
+        assertThat(warnings()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("the service role is only read from a verified JWT: the same authority on another kind of authentication is no service")
+    void serviceRoleNeedsAJwt() throws Exception {
+        authenticate(UsernamePasswordAuthenticationToken.authenticated("svc-1", null,
+                AuthorityUtils.createAuthorityList("ROLE_INTERNAL-SERVICE")));
+
+        run(filter, "userId=u-1", recordUserId);
+
+        assertThat(seen).containsExactly("svc-1");
+        assertThat(warnings()).hasSize(1);
     }
 }

@@ -809,13 +809,18 @@ is kept as `client-request-id`); it sets `trace-id` to the W3C `traceId`, so `Tr
 is the only one that sets it; sampling is decided at the gateway and services follow the parent.
 In every service `userId` is a baggage remote and correlation field, so it reaches the MDC and
 every outbound call; it is for logging only, never authorization: the token stays the truth, and
-a mismatch logs a WARN. Tests: the gateway drops outside headers and forwards its own; an outbound
+a mismatch logs a WARN. One exception, decided 2026-12-05 (option b): a trusted internal service's
+own token, a client-credentials token whose realm roles hold the service role
+(`elioo.security.service-role`, default `internal-service`, read from the verified token only),
+keeps the `userId` its caller sent in baggage, with no WARN, so a user's id survives a hop through
+a service that calls another on the user's behalf; a user token still wins, and a `userId` claimed
+with no token (a public route) is dropped. Tests: the gateway drops outside headers and forwards its own; an outbound
 call carries `traceparent` and the baggage; log lines on other threads carry the same `traceId`
 and `userId`.
 Cost: one baggage field per service and a kit test; traces never join a client's own trace.
 Lean: accept.
 Guide section: 7
-Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway.
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway. The service-token rule (2026-12-05) is built in the kit and the demos' copies with the gateway build (Task 5A); the Keycloak team creates the realm role and gives it to the service accounts that call other services (platform/keycloak/GO-LIVE.md).
 
 ## P43 OpenTelemetry (OTLP) to a Collector instead of Zipkin
 

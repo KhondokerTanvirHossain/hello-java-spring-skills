@@ -42,12 +42,13 @@ import io.micrometer.tracing.Tracer;
 @DisplayName("CallerBaggageFilter")
 class CallerBaggageFilterTest {
 
+    private static final SecurityProperties PROPERTIES = new SecurityProperties(null, null, "roles", null, null, null);
     private static final ObjectProvider<Tracer> NO_TRACER = new StaticListableBeanFactory().getBeanProvider(Tracer.class);
 
     private final Tracer tracer = mock(Tracer.class);
     private final BaggageInScope baggage = mock(BaggageInScope.class);
     private final CallerBaggageFilter filter =
-            new CallerBaggageFilter(new StaticListableBeanFactory(Map.of("tracer", tracer)).getBeanProvider(Tracer.class));
+            new CallerBaggageFilter(new StaticListableBeanFactory(Map.of("tracer", tracer)).getBeanProvider(Tracer.class), PROPERTIES);
     private final FilterChain chain = mock(FilterChain.class);
 
     @BeforeEach
@@ -113,7 +114,7 @@ class CallerBaggageFilterTest {
     void withoutATracerTheRequestRuns() throws Exception {
         authenticate(UsernamePasswordAuthenticationToken.authenticated("user-a", null, List.of()));
 
-        run(new CallerBaggageFilter(NO_TRACER), chain);
+        run(new CallerBaggageFilter(NO_TRACER, PROPERTIES), chain);
 
         verify(chain).doFilter(any(), any());
     }
