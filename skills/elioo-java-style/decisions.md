@@ -960,6 +960,28 @@ Lean: accept.
 Guide section: 6
 Spec: `docs/superpowers/specs/2026-12-03-auth-design.md`
 
+## P49 The gateway
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-gateway-design.md`; services verify tokens and the
+auth server issues them, but nothing stands in front of both: no one door for rate limits, body
+limits, header hygiene, a trace id per request, or an activity record.
+Today: no front door.
+Change: the one door, as spec §1 and §3 describe it: a Spring Cloud Gateway service that routes
+by the `/api/v<n>/<service>/<role>/...` path, checks every token against the auth server on every
+request (no cache, failing closed), keeps the web session for Keycloak systems, limits rate and
+body size, strips and rewrites headers, starts every trace, and sends one activity record per
+request to Kafka. It holds no business logic and no database. Guide §6 and §7 gain its rules.
+Cost: one service, Redis, and a Kafka topic.
+Lean: accept.
+Guide section: 6, 7
+Spec: `docs/superpowers/specs/2026-12-03-gateway-design.md`
+Versions: Spring Cloud `2026.0.0` with Gateway `5.1.0` on Boot 4.1.3. The release train declares
+Boot 4.2.x, so the gateway sets `spring.cloud.compatibility-verifier.enabled=false` until the
+skill moves to 4.2; its tests prove routing on 4.1.3. `firebase-admin` `9.12.0`.
+
 ## P50 Event messaging on Kafka
 
 Status: accepted

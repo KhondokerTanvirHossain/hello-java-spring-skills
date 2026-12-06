@@ -1,0 +1,31 @@
+# Kit files the gateway copies, one kit-relative path per line (<layer>/<path in the layer>).
+# Each is rendered with kit-values.env and must equal the gateway's copy; see check_platform_gateway
+# in scripts/check-skill.sh. Where a copy lives:
+#   <layer>/src/main/java/{{rootPath}}/X  ->  services/gateway/src/main/java/<rootPath>/X
+#   <layer>/src/main/resources/X          ->  services/gateway/src/main/resources/X
+#   common/gradle/build.gradle            ->  build.gradle
+#   common/gradle/spotless.gradle         ->  gradle/spotless.gradle
+#   reactive/config/checkstyle/checkstyle.xml -> config/checkstyle/checkstyle.xml
+# core/validation/ErrorCode.java is not listed: it is the kit file plus error-codes.txt.
+# gradle/libs.versions.toml is not listed: it is checked as a superset of the kit's.
+common/gradle/build.gradle
+common/gradle/spotless.gradle
+reactive/config/checkstyle/checkstyle.xml
+common/src/main/java/{{rootPath}}/{{Application}}.java
+common/src/main/java/{{rootPath}}/core/config/ClockConfig.java
+common/src/main/java/{{rootPath}}/core/config/LoggingConfig.java
+common/src/main/java/{{rootPath}}/core/filters/HeaderNames.java
+common/src/main/java/{{rootPath}}/core/filters/MDCKeys.java
+common/src/main/java/{{rootPath}}/core/filters/RequestLogProperties.java
+common/src/main/java/{{rootPath}}/core/filters/TraceIds.java
+common/src/main/java/{{rootPath}}/core/response/ApiMeta.java
+common/src/main/java/{{rootPath}}/core/response/ApiResponse.java
+common/src/main/java/{{rootPath}}/core/response/PaginationMeta.java
+common/src/main/java/{{rootPath}}/core/response/ProblemDetail.java
+common/src/main/java/{{rootPath}}/core/util/PiiMasker.java
+common/src/main/java/{{rootPath}}/core/util/exception/AppException.java
+common/src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
+common/src/main/resources/logback-spring.xml
+reactive/src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
+reactive/src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
+reactive/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java

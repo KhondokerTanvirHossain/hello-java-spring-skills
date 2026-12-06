@@ -1,0 +1,15 @@
+# The integration tests' settings. The service URIs and the Redis address come from
+# AbstractGatewayIntegrationTest, which starts WireMock and Redis once.
+elioo:
+  gateway:
+    services:
+      appointment:
+        uri: ${it.appointment.url}
+      health-record:
+        uri: ${it.health-record.url}
+    activity:
+      enabled: false
+management:
+  tracing:
+    sampling:
+      probability: 1.0

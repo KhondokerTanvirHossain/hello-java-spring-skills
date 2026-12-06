@@ -1,0 +1,90 @@
+// services/gateway/build.gradle (P49). GUIDE §2. Every non-BOM version comes from the catalog; the
+// Spring Cloud BOM manages the Gateway and circuit-breaker starters. No database: no R2DBC, no Liquibase.
+plugins {
+    id 'org.springframework.boot'
+}
+
+bootJar {
+    archiveFileName = 'gateway.jar'
+}
+
+dependencyManagement {
+    imports {
+        mavenBom "org.springframework.cloud:spring-cloud-dependencies:${libs.versions.spring.cloud.get()}"
+    }
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'            // web sign-in (Keycloak systems)
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JOSE: token and ID-token decoding
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis-reactive'               // rate limits, refresh locks
+    implementation 'org.springframework.boot:spring-boot-starter-session-data-redis'                // sessions live in Redis
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'                     // Micrometer Tracing on the OpenTelemetry bridge; OTLP export (P43)
+    implementation 'org.springframework.cloud:spring-cloud-starter-gateway-server-webflux'
+    implementation 'org.springframework.cloud:spring-cloud-starter-circuitbreaker-reactor-resilience4j'
+    implementation 'org.apache.kafka:kafka-clients'                                                 // the activity producer (A§5.6)
+    implementation libs.firebase.admin
+    implementation libs.logstash.encoder
+    implementation libs.resilience4j.micrometer
+
+    testImplementation 'io.projectreactor:reactor-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation libs.wiremock
+}
+
+apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+// A unit run that names integration tests (--tests) matches nothing in the other suite.
+tasks.withType(Test).configureEach {
+    filter.failOnNoMatchingTests = false
+}
+
+// Excluded from coverage: wiring, data shapes, and core/, the kit's copies, whose tests live in the
+// kit (check_platform_gateway proves each copy equals the kit's). The gateway's own packages
+// (route, auth, limit, ...) count in full.
+def jacocoExcludes = [
+    '**/config/**',
+    '**/dto/**',
+    '**/*Application.class',
+    '**/exception/**',
+    '**/core/**'
+]
+
+// Coverage counts every suite the build runs: the filters are proved by the integrationTest suite.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect { fileTree(dir: it, exclude: jacocoExcludes) }))
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(jacocoTestReport.classDirectories)
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}

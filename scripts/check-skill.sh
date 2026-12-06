@@ -3,7 +3,7 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 #
@@ -1243,12 +1243,79 @@ check_platform_audit() {
   done
 }
 
+# Prints a file with every {{key}} of the gateway's kit-values.env filled in.
+gateway_render() {
+  perl -pe 'BEGIN { open(my $f, "<", $ENV{GW_VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
+    s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge' "$@"
+}
+
+# Prints a catalog's entries as comparable lines: comments and blank lines gone, spaces squeezed.
+catalog_lines() {
+  sed -E 's/#.*$//; s/[[:space:]]+/ /g; s/^ //; s/ $//' "$1" | grep -v '^$'
+}
+
+# platform/gateway/ (P49): the kit files it copies must equal the kit's, rendered with its
+# kit-values.env (kit-files.txt lists them and says where each copy lives). ErrorCode.java is the
+# kit file plus error-codes.txt at the kit's anchor; the catalog is a superset of the kit's.
+# scripts/build-gateway.sh runs this part first and prints its first failure.
+check_platform_gateway() {
+  local before=$FAILS g=$S/platform/gateway rel in dest shown kit_ec anchor='// Domain codes go here, one block per slice' line
+  [ -d "$g" ] || { fail platform "$g missing"; return; }
+  [ -f scripts/build-gateway.sh ] || fail platform "scripts/build-gateway.sh missing"
+  for rel in kit-values.env kit-files.txt error-codes.txt settings.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle; do
+    [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
+  done
+  [ -f "$g/kit-values.env" ] && [ -f "$g/kit-files.txt" ] || return
+  export GW_VALUES=$g/kit-values.env
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=${rel#*/}
+    case $in in
+      gradle/build.gradle)                dest=build.gradle ;;
+      gradle/spotless.gradle)             dest=gradle/spotless.gradle ;;
+      config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
+      src/main/java/*)                    dest=services/gateway/src/main/java/${in#src/main/java/} ;;
+      src/main/resources/*)               dest=services/gateway/src/main/resources/${in#src/main/resources/} ;;
+      *) fail platform "kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | gateway_render)
+    shown=${dest#services/gateway/src/main/java/com/elioo/gateway/}
+    if [ ! -f "$g/$dest" ]; then
+      fail platform "kit drift in $shown (missing)"
+    elif ! gateway_render "$S/kit/$rel" | diff -q - "$g/$dest" >/dev/null 2>&1; then
+      fail platform "kit drift in $shown"
+    fi
+  done < "$g/kit-files.txt"
+  # ErrorCode.java: the kit file with error-codes.txt inserted after the anchor line.
+  dest=$g/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java
+  kit_ec=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+  if [ ! -f "$dest" ]; then
+    fail platform "kit drift in core/validation/ErrorCode.java (missing)"
+  else
+    grep -qF "$anchor" "$kit_ec" || fail platform "the kit's ErrorCode.java has no anchor line '$anchor'"
+    if ! gateway_render "$kit_ec" | CODES=$g/error-codes.txt ANCHOR=$anchor perl -0pe \
+         'BEGIN { local $/; open(my $f, "<", $ENV{CODES}) or die; $c = <$f>; } s/(\Q$ENV{ANCHOR}\E\n)/$1$c/' \
+         | diff -q - "$dest" >/dev/null 2>&1; then
+      fail platform "kit drift in core/validation/ErrorCode.java"
+    fi
+  fi
+  # The catalog: every line of the kit's, unchanged, and the gateway's own on top.
+  if [ -f "$g/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$g/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "gateway catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  [ $FAILS -eq $before ] && ok platform_gateway
+}
+
 check_platform() {
   local before=$FAILS
   check_platform_kafka
   check_platform_auth
   check_platform_audit
   check_platform_flags_server
+  check_platform_gateway
   [ $FAILS -eq $before ] && ok platform
 }
 
@@ -1256,7 +1323,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
