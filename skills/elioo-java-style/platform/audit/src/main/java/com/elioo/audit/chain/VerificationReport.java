@@ -9,8 +9,9 @@ import java.util.List;
  *
  * @param intact    true when no stream has a problem
  * @param checkedAt when the verification ran
- * @param streams   one result per stream checked; a digest file that could not be read at all is listed
- *                  under its own name, with {@link Problem#DIGEST_SIGNATURE_INVALID}
+ * @param streams   one result per stream checked; from {@code verifyAll}, also every digest rejected (its
+ *                  signature fails, or it is not a digest at all), under its own name, with
+ *                  {@link Problem#DIGEST_SIGNATURE_INVALID}
  */
 public record VerificationReport(boolean intact, Instant checkedAt, List<StreamResult> streams) {
 

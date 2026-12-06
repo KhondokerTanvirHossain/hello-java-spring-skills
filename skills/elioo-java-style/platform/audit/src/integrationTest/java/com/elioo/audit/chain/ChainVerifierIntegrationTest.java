@@ -204,16 +204,34 @@ class ChainVerifierIntegrationTest {
         VerificationReport tampered = verifier.verifyAll();
 
         assertThat(tampered.intact()).isFalse();
-        assertThat(tampered.streams()).singleElement().satisfies(result -> {
-            assertThat(result.stream()).isEqualTo(STREAM);
-            assertThat(result.problem()).isEqualTo(Problem.DIGEST_SIGNATURE_INVALID);
-            assertThat(result.firstBrokenSeq()).isEqualTo(4L);
-        });
+        assertThat(tampered.streams()).containsExactly(
+                new StreamResult(STREAM, 4, 4L, Problem.DIGEST_SIGNATURE_INVALID),
+                new StreamResult(digest.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID));
 
         Files.writeString(file, "{\"createdAt\": \"not a digest");
         VerificationReport corrupt = verifier.verifyAll();
         assertThat(corrupt.intact()).isFalse();
         assertThat(corrupt.streams()).contains(new StreamResult(digest.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID));
+    }
+
+    @Test
+    @DisplayName("a digest naming no stream is still checked: one signed with another key, one with its heads stripped")
+    void digestWithoutHeadsStillChecked() throws IOException {
+        appendRows(STREAM, 4, UUID.randomUUID());
+        HeadDigest stripped = digestJob.run();
+        Path file = digests.resolve(stripped.name());
+        Files.write(file, new HeadDigest(stripped.createdAt(), List.of(), stripped.signature()).toJson());
+        HeadDigest otherKey = new DigestSigner("another-local-digest-key-0123456789abcd".getBytes(StandardCharsets.UTF_8))
+                .sign(NOW.minusSeconds(86_400), List.of());
+        new FileDigestDestination(digests).write(otherKey);
+
+        VerificationReport report = verifier.verifyAll();
+
+        assertThat(report.intact()).isFalse();
+        assertThat(report.streams()).containsExactly(
+                new StreamResult(STREAM, 4, null, null),
+                new StreamResult(otherKey.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID),
+                new StreamResult(stripped.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID));
     }
 
     @Test

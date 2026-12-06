@@ -94,7 +94,7 @@ public class ChainVerifier {
         streams.addAll(digests.heads().keySet());
         streams.addAll(digests.invalid().keySet());
         List<StreamResult> results = new ArrayList<>(verify(streams, digests));
-        digests.unreadable().forEach(name -> results.add(new StreamResult(name, 0, null, Problem.DIGEST_SIGNATURE_INVALID)));
+        digests.rejected().forEach(name -> results.add(new StreamResult(name, 0, null, Problem.DIGEST_SIGNATURE_INVALID)));
         return report(results);
     }
 
@@ -263,13 +263,14 @@ public class ChainVerifier {
 
     /**
      * Every digest the destination holds: the heads of those whose signature holds, by stream; for those
-     * whose signature fails, each stream they name with the lowest seq named; the names of files that are
-     * not digests at all.
+     * whose signature fails, each stream they name with the lowest seq named; the names of every digest
+     * rejected, whether its signature fails or it is not a digest at all, so one that names no stream (or
+     * whose heads were stripped) is still reported.
      */
     private Digests readDigests() {
         Map<String, List<HeadDigest.Head>> heads = new HashMap<>();
         Map<String, Long> invalid = new HashMap<>();
-        List<String> unreadable = new ArrayList<>();
+        List<String> rejected = new ArrayList<>();
         for (String name : destination.latestNames(Integer.MAX_VALUE)) {
             Optional<byte[]> bytes = destination.read(name);
             if (bytes.isEmpty()) {
@@ -279,10 +280,13 @@ public class ChainVerifier {
             try {
                 digest = HeadDigest.fromJson(bytes.get());
             } catch (IllegalArgumentException e) {
-                unreadable.add(name);
+                rejected.add(name);
                 continue;
             }
             boolean valid = signer.valid(digest);
+            if (!valid) {
+                rejected.add(name);
+            }
             for (HeadDigest.Head head : digest.heads()) {
                 if (valid) {
                     heads.computeIfAbsent(head.stream(), stream -> new ArrayList<>()).add(head);
@@ -291,8 +295,8 @@ public class ChainVerifier {
                 }
             }
         }
-        unreadable.sort(Comparator.naturalOrder());
-        return new Digests(heads, invalid, unreadable);
+        rejected.sort(Comparator.naturalOrder());
+        return new Digests(heads, invalid, rejected);
     }
 
     private StoredRow storedRow(ResultSet rs) throws SQLException {
@@ -312,6 +316,6 @@ public class ChainVerifier {
     private record Point(long seq, String hash) {
     }
 
-    private record Digests(Map<String, List<HeadDigest.Head>> heads, Map<String, Long> invalid, List<String> unreadable) {
+    private record Digests(Map<String, List<HeadDigest.Head>> heads, Map<String, Long> invalid, List<String> rejected) {
     }
 }
