@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Not allowed - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>You are signed in, but you are not an auditor</h1>
+    <p>The audit console is for users with the auditor role. This refusal has been recorded.</p>
+    <form method="post" th:action="@{/logout}">
+        <button type="submit">Sign out</button>
+    </form>
+</main>
+</body>
+</html>

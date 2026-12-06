@@ -12,6 +12,8 @@ testing {
             dependencies {
                 implementation project()
                 implementation 'org.springframework.boot:spring-boot-starter-test'
+                implementation 'org.springframework.boot:spring-boot-starter-webmvc-test'      // MockMvc, for the console's security
+                implementation 'org.springframework.security:spring-security-test'              // oidcLogin() and csrf()
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
                 implementation catalog.findLibrary('testcontainers-postgres').get()
