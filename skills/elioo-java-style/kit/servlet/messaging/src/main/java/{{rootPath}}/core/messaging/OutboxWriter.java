@@ -1,6 +1,7 @@
 package {{root}}.core.messaging;
 
 import java.sql.Types;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -47,19 +48,38 @@ public final class OutboxWriter {
      * @throws IllegalStateException without an actual transaction
      */
     public void write(String topic, UUID key, ChangeType change, long version, Object data) {
+        requireTransaction();
+        // In order: the tombstone's seq follows its event's.
+        for (OutboxEvent event : events.eventsFor(topic, key, change, version, data)) {
+            insert(event);
+        }
+    }
+
+    /**
+     * Inserts events built elsewhere, in order, in the caller's transaction: for a topic whose value
+     * is not an entity envelope (the audit trail's {@code core/audit/AuditOutbox}).
+     *
+     * @throws IllegalStateException without an actual transaction
+     */
+    public void writeEvents(List<OutboxEvent> rows) {
+        requireTransaction();
+        rows.forEach(this::insert);
+    }
+
+    private static void requireTransaction() {
         // A synchronization alone is not a transaction (PROPAGATION_SUPPORTS, NOT_SUPPORTED): ask for an actual one.
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("OutboxWriter needs the caller's transaction");
         }
-        // In order: the tombstone's seq follows its event's.
-        for (OutboxEvent event : events.eventsFor(topic, key, change, version, data)) {
-            jdbcClient.sql(insert)
-                    .param("id", event.id())
-                    .param("topic", event.topic())
-                    .param("key", event.key())
-                    .param("headers", mapper.writeValueAsString(event.headers()))
-                    .param("payload", event.payload(), Types.VARCHAR)
-                    .update();
-        }
+    }
+
+    private void insert(OutboxEvent event) {
+        jdbcClient.sql(insert)
+                .param("id", event.id())
+                .param("topic", event.topic())
+                .param("key", event.key())
+                .param("headers", mapper.writeValueAsString(event.headers()))
+                .param("payload", event.payload(), Types.VARCHAR)
+                .update();
     }
 }

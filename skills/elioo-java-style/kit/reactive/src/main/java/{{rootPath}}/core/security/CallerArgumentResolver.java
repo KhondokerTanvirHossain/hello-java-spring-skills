@@ -51,6 +51,11 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
                 .switchIfEmpty(Mono.error(() -> new AppException(ErrorCode.AUTH_REQUIRED)));
     }
 
+    /** The caller an authentication stands for; for kit code outside the controllers (the audit trail). */
+    public static Caller callerOf(Authentication authentication) {
+        return toCaller(authentication);
+    }
+
     static Caller toCaller(Authentication authentication) {
         Set<String> roles = authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)

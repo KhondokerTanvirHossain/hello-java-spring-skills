@@ -291,6 +291,17 @@ class ArchitectureTest {
                     .because("Kafka stays in the kit and the inbound messaging adapters (P50)");
 
     /**
+     * The audit trail is written by the outbound messaging adapters only (P46): a use case holds its
+     * port and never an {@code AuditOutbox}. The class is named, not imported, so the rule compiles in
+     * a service without messaging; with no such class the rule passes.
+     */
+    @ArchTest
+    static final ArchRule audit_outbox_only_in_messaging_adapters =
+            noClasses().that().resideOutsideOfPackages("..adapter.out.messaging..", ROOT + ".core.audit..")
+                    .should().dependOnClassesThat().haveFullyQualifiedName(ROOT + ".core.audit.AuditOutbox")
+                    .because("an audit event is recorded by the outbound messaging adapters, in the write's transaction (P46)");
+
+    /**
      * The annotation is named, not imported, so the rule compiles in a service without Kafka on its
      * classpath; with no such method the rule passes.
      */

@@ -599,6 +599,12 @@ src/test/resources/audit/audit-event-v1.json'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
+src/main/java/{{rootPath}}/core/audit/AuditJob.java
+src/main/java/{{rootPath}}/core/audit/AuditConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditStartupCheck.java
+src/test/java/{{rootPath}}/core/audit/AuditStartupCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/audit/AuditOutboxIntegrationTest.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
@@ -618,6 +624,12 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegr
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
+src/main/java/{{rootPath}}/core/audit/AuditJob.java
+src/main/java/{{rootPath}}/core/audit/AuditConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditStartupCheck.java
+src/test/java/{{rootPath}}/core/audit/AuditStartupCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/audit/AuditOutboxIntegrationTest.java
 src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 src/main/java/{{rootPath}}/core/messaging/RelayLock.java
