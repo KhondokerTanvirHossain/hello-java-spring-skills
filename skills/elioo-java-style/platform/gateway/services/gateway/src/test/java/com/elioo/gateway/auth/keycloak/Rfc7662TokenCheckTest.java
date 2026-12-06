@@ -194,4 +194,58 @@ class Rfc7662TokenCheckTest {
         assertThat(event.getFormattedMessage()).doesNotContain(token).doesNotContain("secret-body")
                 .contains("5xx");
     }
+
+    /** A check with a key cache of its own, so a test can break the key set without touching the others. */
+    private static Rfc7662TokenCheck freshCheck() {
+        KeycloakEndpoints endpoints = KeycloakEndpoints.of(
+                URI.create("https://auth.example/realms/demo"), URI.create(server.baseUrl()));
+        var client = KeycloakAuthConfig.introspectionClient(new AuthProperties.Introspection(
+                Duration.ofMillis(300), Duration.ofSeconds(1), 200, Duration.ofMillis(500), 1000));
+        return new Rfc7662TokenCheck(client, endpoints, "demo-gateway", "s3cret",
+                KeycloakAuthConfig.preCheck(endpoints, client));
+    }
+
+    @Test
+    void expiredTokenIsInactiveWithoutAskingTheAuthServer() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\"}");
+
+        TokenVerdict verdict = freshCheck().check(keycloak.signAccessToken("u1", Duration.ofMinutes(-10)))
+                .block(Duration.ofSeconds(5));
+
+        assertThat(verdict).isEqualTo(new TokenVerdict.Inactive("expired"));
+        server.verify(0, postRequestedFor(urlEqualTo(FakeKeycloak.INTROSPECT_PATH)));
+    }
+
+    @Test
+    void garbageTokenIsInactiveWithoutAskingTheAuthServer() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\"}");
+
+        TokenVerdict verdict = freshCheck().check("abc").block(Duration.ofSeconds(5));
+
+        assertThat(verdict).isEqualTo(new TokenVerdict.Inactive("malformed"));
+        server.verify(0, postRequestedFor(urlEqualTo(FakeKeycloak.INTROSPECT_PATH)));
+    }
+
+    @Test
+    void keySetDownIsUnavailableWithoutAskingTheAuthServer() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\"}");
+        server.stubFor(WireMock.get(urlEqualTo(FakeKeycloak.CERTS_PATH)).willReturn(aResponse().withStatus(500)));
+
+        TokenVerdict verdict = freshCheck().check(token).block(Duration.ofSeconds(5));
+
+        assertThat(verdict).isEqualTo(new TokenVerdict.Unavailable("keys"));
+        server.verify(0, postRequestedFor(urlEqualTo(FakeKeycloak.INTROSPECT_PATH)));
+    }
+
+    @Test
+    void nonJsonKeySetIsUnavailableNotInactive() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\"}");
+        server.stubFor(WireMock.get(urlEqualTo(FakeKeycloak.CERTS_PATH)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json").withBody("not json")));
+
+        TokenVerdict verdict = freshCheck().check(token).block(Duration.ofSeconds(5));
+
+        assertThat(verdict).isEqualTo(new TokenVerdict.Unavailable("keys"));
+        server.verify(0, postRequestedFor(urlEqualTo(FakeKeycloak.INTROSPECT_PATH)));
+    }
 }
