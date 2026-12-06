@@ -5,10 +5,14 @@ elioo:
     services:
       appointment:
         uri: ${it.appointment.url}
-      health-record:
-        uri: ${it.health-record.url}
+        versions:
+          v1: ${it.health-record.url}
     activity:
       enabled: false
+    auth:
+      keycloak:
+        public-issuer: https://auth.it.example/realms/demo
+        internal-url: ${it.keycloak.url}
 management:
   tracing:
     sampling:
