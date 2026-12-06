@@ -9,6 +9,7 @@
 #   discovery, key-set, roles-exist, audience-scope, audience-scope-default-gateway,
 #   audience-scope-default-mobile, realm-default-scopes, gateway-client, mobile-client,
 #   token-lifespan, refresh-rotation, brute-force.
+#   With AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL both set: audit-role, audit-client.
 # Token level (--tokens; dev and staging only, refused when ENVIRONMENT=prod in the file or the
 # environment, or when the two differ): the configuration checks, then the test user
 # TEST_USERNAME signs in through <SYSTEM_AUDIENCE>-conformance (made by apply-overlay.sh
@@ -236,6 +237,7 @@ if [ "$TOKENS" = 1 ]; then
   require_vars TEST_USER_PASSWORD
 fi
 require_vars KC_URL KC_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID MOBILE_CLIENT_ID
+audit_console_check
 require_vars KC_ADMIN_USER KC_ADMIN_PASSWORD
 KC_URL=${KC_URL%/}
 printf '%s\n' "$SYSTEM_AUDIENCE" | LC_ALL=C grep -Eq '^[a-z][a-z0-9-]*$' \
@@ -331,6 +333,23 @@ if jq_ok "$mob" '.[0] | (.publicClient == true and .attributes["pkce.code.challe
   check mobile-client 0 ""
 else
   check mobile-client 1 "$MOBILE_CLIENT_ID must be public with PKCE S256 and direct grants and implicit off"
+fi
+
+if [ "$AUDIT_CONSOLE" = 1 ]; then
+  if printf '%s' "$roles" | jq -e 'any(.[]; (.name | ascii_downcase) == "auditor")' >/dev/null 2>&1; then
+    check audit-role 0 ""
+  else
+    check audit-role 1 "the realm role auditor is missing"
+  fi
+  audit=$(admin_get "/clients?clientId=$AUDIT_CONSOLE_CLIENT_ID") || audit='[]'
+  if jq_ok "$audit" '.[0] | (.publicClient == false and .standardFlowEnabled == true
+      and .directAccessGrantsEnabled == false
+      and any(.protocolMappers[]?; .protocolMapper == "oidc-usermodel-realm-role-mapper"
+        and .config["claim.name"] == "realm_access.roles" and .config["id.token.claim"] == "true"))'; then
+    check audit-client 0 ""
+  else
+    check audit-client 1 "$AUDIT_CONSOLE_CLIENT_ID must exist, confidential with standard flow on and direct grants off, with a realm-roles mapper for realm_access.roles that has id.token.claim true"
+  fi
 fi
 
 if jq_ok "$realm" '(.accessTokenLifespan | type) == "number" and .accessTokenLifespan <= 300'; then

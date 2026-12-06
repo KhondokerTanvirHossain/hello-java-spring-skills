@@ -7,6 +7,9 @@
 #     and the gateway client into aud (Keycloak 26 introspects only for a client in the audience);
 #   - basic, roles and the audience scope as realm default scopes;
 #   - the realm roles in ROLES, compared regardless of case, created lower-case, never deleted;
+#   - with AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL both set: the realm role auditor and the
+#     audit console's client (confidential, standard flow, PKCE S256) with a mapper that puts the
+#     realm roles into its ID token as realm_access.roles;
 #   - the gateway and mobile clients, merged and never replaced: redirect URIs and default scopes are
 #     added, only the security fields are enforced (each change is reported), nothing is removed;
 #   - the realm's security settings, raised and never lowered: access token lifespan 300 s at most,
@@ -77,6 +80,13 @@ case $KC_REALM in
   */* | *[[:space:]]*) die 2 "KC_REALM '$KC_REALM' is not a realm name" ;;
 esac
 [ -n "$(split_list "$ROLES")" ] || die 2 "ROLES holds no role"
+audit_console_check
+if [ "$AUDIT_CONSOLE" = 1 ]; then
+  case $AUDIT_CONSOLE_BASE_URL in
+    http://?* | https://?*) AUDIT_CONSOLE_BASE_URL=${AUDIT_CONSOLE_BASE_URL%/} ;;
+    *) die 2 "AUDIT_CONSOLE_BASE_URL must start with http:// or https://" ;;
+  esac
+fi
 
 # --- preflight 5: the test client is never made in prod ---------------------------------------
 # Refused when the file or the environment says prod, or when the two disagree.
@@ -278,7 +288,7 @@ ensure_roles() {
     body=$(jq -cn --arg r "$role" '{name: $r}')
     kc_call "create role $role" create roles -r "$KC_REALM" -f - <<<"$body"
     created role "$role"
-  done 3<<<"$(split_list "$ROLES")"
+  done 3<<<"$(split_list "$ROLES"; [ "$AUDIT_CONSOLE" = 1 ] && echo auditor)"
 }
 
 # --- clients --------------------------------------------------------------------------------
@@ -342,17 +352,18 @@ MERGE_PLAN='
       )
     }'
 
-# merge_client CLIENT_ID DESIRED_JSON URIS_JSON POST_LOGOUT_JSON: DESIRED_JSON holds the enforced
+# merge_client CLIENT_ID DESIRED_JSON URIS_JSON POST_LOGOUT_JSON [CREATE_ONLY_JSON]: DESIRED_JSON holds the enforced
 # security fields (the flags and the PKCE attribute). A missing client is created in full. An
 # existing one is merged: each differing enforced field is reported and set, each missing redirect
 # and post-logout URI is added, and nothing else (web origins, back-channel logout, custom
-# attributes) is sent. Leaves CLIENT_UUID set.
+# attributes) is sent. CREATE_ONLY_JSON (default {}) is laid over a new client only, such as
+# webOrigins [] (Keycloak otherwise derives web origins from the redirect URIs). Leaves CLIENT_UUID set.
 merge_client() {
-  local cid=$1 desired=$2 uris=$3 post=$4 body plan field old new uri
+  local cid=$1 desired=$2 uris=$3 post=$4 extra=${5:-\{\}} body plan field old new uri
   client_uuid "$cid"
   if [ -z "$CLIENT_UUID" ]; then
-    body=$(jq -cn --arg id "$cid" --argjson d "$desired" --argjson uris "$uris" --argjson post "$post" '
-      $d + {clientId: $id, protocol: "openid-connect", enabled: true, redirectUris: $uris}
+    body=$(jq -cn --arg id "$cid" --argjson d "$desired" --argjson uris "$uris" --argjson post "$post" --argjson extra "$extra" '
+      $d + $extra + {clientId: $id, protocol: "openid-connect", enabled: true, redirectUris: $uris}
       | if ($post | length) > 0 then .attributes["post.logout.redirect.uris"] = ($post | join("##")) else . end')
     kc_call "create client $cid" create clients -r "$KC_REALM" -f - -i <<<"$body"
     CLIENT_UUID=$KC_OUT
@@ -395,6 +406,41 @@ ensure_mobile_client() {
   uris=$(split_list "$MOBILE_REDIRECT_URIS" | jq -R . | jq -cs .)
   merge_client "$MOBILE_CLIENT_ID" "$desired" "$uris" '[]'
   ensure_client_default_scopes "$CLIENT_UUID" "$MOBILE_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+}
+
+# The audit console: a confidential client, no direct grants, no audience scope (its tokens reach no
+# service), and a mapper that puts the realm roles into the ID token, where the console reads them.
+AUDIT_MAPPER_NAME="realm roles in ID token"
+AUDIT_MAPPER_CONFIG='{"claim.name": "realm_access.roles", "multivalued": "true", "id.token.claim": "true",
+  "access.token.claim": "true", "userinfo.token.claim": "true", "jsonType.label": "String"}'
+ensure_audit_console_client() {
+  local desired uris post mapper body diffs key old new
+  desired='{"publicClient": false, "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
+    "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
+    "attributes": {"pkce.code.challenge.method": "S256"}}'
+  uris=$(jq -cn --arg u "$AUDIT_CONSOLE_BASE_URL/login/oauth2/code/keycloak" '[$u]')
+  post=$(jq -cn --arg u "$AUDIT_CONSOLE_BASE_URL/" '[$u]')
+  merge_client "$AUDIT_CONSOLE_CLIENT_ID" "$desired" "$uris" "$post" '{"webOrigins": []}'
+  AUDIT_UUID=$CLIENT_UUID
+  client_uuid "$AUDIT_CONSOLE_CLIENT_ID"
+  mapper=$(jq -c --arg n "$AUDIT_MAPPER_NAME" 'first(.protocolMappers[]? | select(.name == $n)) // empty' <<<"$CLIENT_JSON")
+  if [ -z "$mapper" ]; then
+    body=$(jq -cn --arg n "$AUDIT_MAPPER_NAME" --argjson c "$AUDIT_MAPPER_CONFIG" \
+      '{name: $n, protocol: "openid-connect", protocolMapper: "oidc-usermodel-realm-role-mapper", config: $c}')
+    kc_call "add the $AUDIT_MAPPER_NAME mapper to $AUDIT_CONSOLE_CLIENT_ID" \
+      create "clients/$AUDIT_UUID/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$body"
+    added client "$AUDIT_CONSOLE_CLIENT_ID" protocolMappers "$AUDIT_MAPPER_NAME"
+    return 0
+  fi
+  diffs=$(jq -r --argjson want "$AUDIT_MAPPER_CONFIG" '.config as $have | $want | to_entries[]
+    | select($have[.key] != .value) | [.key, ($have[.key] // "(none)"), .value] | @tsv' <<<"$mapper")
+  [ -n "$diffs" ] || return 0
+  body=$(jq -c --argjson want "$AUDIT_MAPPER_CONFIG" '.config += $want' <<<"$mapper")
+  kc_call "update the $AUDIT_MAPPER_NAME mapper of $AUDIT_CONSOLE_CLIENT_ID" \
+    update "clients/$AUDIT_UUID/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
+  while IFS=$'\t' read -r key old new; do
+    changed client "$AUDIT_CONSOLE_CLIENT_ID" "mapper $AUDIT_MAPPER_NAME $key" "$old" "$new"
+  done <<<"$diffs"
 }
 
 # --- the test client and user (--test-client, --remove-test-client) ----------------------------
@@ -598,6 +644,8 @@ ensure_realm_default_scopes
 ensure_roles
 ensure_gateway_client
 ensure_mobile_client
+AUDIT_UUID=""
+[ "$AUDIT_CONSOLE" = 0 ] || ensure_audit_console_client
 ensure_realm_security
 if [ "$MODE" = test-client ]; then
   ensure_test_client
@@ -606,4 +654,8 @@ fi
 
 printf 'secret: read it in the admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or with kcadm get clients/%s/client-secret; it goes into the gateway'"'"'s secret store, never into a file in git\n' \
   "$GATEWAY_CLIENT_ID" "$GATEWAY_UUID"
+if [ "$AUDIT_CONSOLE" = 1 ]; then
+  printf 'secret: the audit console client secret: admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or kcadm get clients/%s/client-secret; it goes into the audit service'"'"'s secret store as AUDIT_CONSOLE_CLIENT_SECRET, never into a file in git\n' \
+    "$AUDIT_CONSOLE_CLIENT_ID" "$AUDIT_UUID"
+fi
 printf 'overlay: %s changes\n' "$CHANGES"

@@ -217,6 +217,9 @@ expect_line run-1 '^created client-scope demo-api-audience$'
 expect_line run-1 '^changed client demo-gateway: directAccessGrantsEnabled true -> false$'
 expect_line run-1 '^added client demo-gateway: redirectUris http://localhost:8080/login/oauth2/code/keycloak$'
 expect_line run-1 '^created client demo-mobile$'
+expect_line run-1 '^created role auditor$'
+expect_line run-1 '^created client demo-audit$'
+expect_line run-1 '^secret: the audit console client secret'
 expect_line run-1 '^changed realm demo: revokeRefreshToken false -> true$'
 expect_line run-1 '^changed realm demo: bruteForceProtected false -> true$'
 expect_line run-1 '^changed realm demo: failureFactor [0-9]+ -> 5$'
@@ -323,6 +326,23 @@ for client in demo-gateway demo-mobile; do
 done
 pass mobile-client
 
+# --- step: audit-client -----------------------------------------------------------------------
+expect_admin "/admin/realms/demo/clients?clientId=demo-audit" \
+  '.[0] | (.publicClient == false and .standardFlowEnabled == true and .directAccessGrantsEnabled == false
+       and .implicitFlowEnabled == false and .serviceAccountsEnabled == false
+       and .attributes["pkce.code.challenge.method"] == "S256"
+       and .redirectUris == ["http://localhost:18090/login/oauth2/code/keycloak"]
+       and .attributes["post.logout.redirect.uris"] == "http://localhost:18090/" and (.webOrigins // []) == [])' \
+  "demo-audit is not a confidential PKCE client with the console redirect URI"
+expect_admin "/admin/realms/demo/clients?clientId=demo-audit" \
+  'any(.[0].protocolMappers[]; .name == "realm roles in ID token" and .protocolMapper == "oidc-usermodel-realm-role-mapper"
+     and .config["claim.name"] == "realm_access.roles" and .config["multivalued"] == "true"
+     and .config["id.token.claim"] == "true" and .config["access.token.claim"] == "true"
+     and .config["userinfo.token.claim"] == "true" and .config["jsonType.label"] == "String")' \
+  "demo-audit has no realm roles mapper for the ID token"
+expect_admin /admin/realms/demo/roles 'any(.[]; .name == "auditor")' "realm demo has no role auditor"
+pass audit-client
+
 # --- step: realm-security ---------------------------------------------------------------------
 expect_admin /admin/realms/demo \
   '(.accessTokenLifespan <= 300) and .revokeRefreshToken == true and .refreshTokenMaxReuse == 0
@@ -353,20 +373,29 @@ pass strict-2 "overlay: 0 changes"
 
 # --- step: conformance-config ---------------------------------------------------------------
 # The configuration level, read-only, against the realm the overlay has just set up.
-CONFIG_CHECKS="discovery key-set roles-exist audience-scope audience-scope-default-gateway audience-scope-default-mobile realm-default-scopes gateway-client mobile-client token-lifespan refresh-rotation brute-force"
+CONFIG_CHECKS="discovery key-set roles-exist audience-scope audience-scope-default-gateway audience-scope-default-mobile realm-default-scopes gateway-client mobile-client token-lifespan refresh-rotation brute-force audit-role audit-client"
 run_conformance conformance-config 0 --
 for check in $CONFIG_CHECKS; do
   expect_line conformance-config "^ok   $check\$"
 done
-expect_line conformance-config '^conformance: 12 passed, 0 failed$'
-pass conformance-config "12 checks"
+expect_line conformance-config '^conformance: 14 passed, 0 failed$'
+pass conformance-config "14 checks"
 
 # --- step: conformance-strict -----------------------------------------------------------------
 # Configuration is allowed in prod.
 run_conformance conformance-strict 0 KC_REALM=demo-strict SYSTEM_AUDIENCE=strict-api \
   GATEWAY_CLIENT_ID=strict-gateway MOBILE_CLIENT_ID=strict-mobile ENVIRONMENT=prod --
-expect_line conformance-strict '^conformance: 12 passed, 0 failed$'
+expect_line conformance-strict '^conformance: 14 passed, 0 failed$'
 pass conformance-strict "demo-strict, prod"
+
+# --- step: refuse-audit-half ------------------------------------------------------------------
+# One of the two keys alone stops the overlay and the check before any call, naming both.
+{ grep -v '^AUDIT_CONSOLE_BASE_URL=' "$KC_DIR/demo.env"; } > "$LOGS/audit-half.env"
+run_overlay refuse-audit-half 2 -- --env "$LOGS/audit-half.env"
+expect_line refuse-audit-half 'AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL go together'
+run_conformance refuse-audit-half-conformance 2 -- --env "$LOGS/audit-half.env"
+expect_line refuse-audit-half-conformance 'AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL go together'
+pass refuse-audit-half
 
 # --- step: conformance-detects ----------------------------------------------------------------
 # A drifted realm fails the check; the overlay repairs it; the check passes again.
@@ -379,8 +408,23 @@ expect_line conformance-detects '^FAIL mobile-client: '
 run_overlay repair 0 --
 expect_line repair '^changed client demo-mobile: directAccessGrantsEnabled true -> false$'
 run_conformance conformance-repaired 0 --
-expect_line conformance-repaired '^conformance: 12 passed, 0 failed$'
+expect_line conformance-repaired '^conformance: 14 passed, 0 failed$'
 pass conformance-detects "mobile-client failed, repaired, passes"
+
+# --- step: audit-mapper-drift ---------------------------------------------------------------------
+# A mapper that left the ID token out is caught by the check, and the overlay puts it back.
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-audit" | jq -r '.[0].id')
+mapper=$(admin_api GET "/admin/realms/demo/clients/$uuid/protocol-mappers/models" \
+  | jq -c 'first(.[] | select(.name == "realm roles in ID token")) | .config["id.token.claim"] = "false"')
+printf '%s' "$mapper" > "$LOGS/audit-mapper-drift.json"
+admin_do PUT "/admin/realms/demo/clients/$uuid/protocol-mappers/models/$(printf '%s' "$mapper" | jq -r .id)" "$LOGS/audit-mapper-drift.json"
+run_conformance audit-drift 1 --
+expect_line audit-drift '^FAIL audit-client: '
+run_overlay audit-repair 0 --
+expect_line audit-repair '^changed client demo-audit: mapper realm roles in ID token id.token.claim false -> true$'
+run_conformance audit-repaired 0 --
+expect_line audit-repaired '^conformance: 14 passed, 0 failed$'
+pass audit-mapper-drift "id.token.claim false failed, repaired, passes"
 
 # --- step: conformance-tokens -----------------------------------------------------------------
 # The token level: the test user signs in through demo-api-conformance, the gateway client
@@ -390,10 +434,10 @@ run_conformance conformance-tokens 0 -- --tokens
 for check in $CONFIG_CHECKS $TOKEN_CHECKS; do
   expect_line conformance-tokens "^ok   $check\$"
 done
-expect_line conformance-tokens '^conformance: 19 passed, 0 failed$'
+expect_line conformance-tokens '^conformance: 21 passed, 0 failed$'
 expect_no_line conformance-tokens "$TEST_PW"
 expect_no_line conformance-tokens 'eyJ'
-pass conformance-tokens "19 checks"
+pass conformance-tokens "21 checks"
 
 # --- step: refuse-prod-tokens -----------------------------------------------------------------
 # The refusal comes before any call: the unreachable KC_URL is never tried.

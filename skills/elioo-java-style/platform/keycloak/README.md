@@ -47,7 +47,18 @@ team's.
      `waitIncrementSeconds=60`, `maxFailureWaitSeconds=900`);
    - a password policy (`length(12) and notUsername and notEmail and passwordHistory(3)`), only
      when the realm has none.
-6. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
+6. **The audit console** (only when `AUDIT_CONSOLE_CLIENT_ID` and `AUDIT_CONSOLE_BASE_URL` are both
+   set; one alone stops the overlay, naming both). The realm role `auditor`, and a confidential
+   client `AUDIT_CONSOLE_CLIENT_ID`: standard flow on; direct grants, implicit and service accounts
+   off; PKCE S256; redirect URI `<AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/keycloak`, post-logout
+   redirect `<AUDIT_CONSOLE_BASE_URL>/`, no web origins. It carries a mapper `realm roles in ID
+   token` (`realm_access.roles`, also in the access token and userinfo): the console reads the
+   roles from the ID token, so a mapper without `id.token.claim` refuses every auditor. The overlay
+   adds no audience scope; the console's tokens reach no service. The overlay prints where to read
+   the client secret; it goes into the audit service's secret store as `AUDIT_CONSOLE_CLIENT_SECRET`.
+   Give `auditor` to the people who may read the audit trail (support and the regulator's liaison),
+   and to nobody else; the Keycloak team assigns it, the overlay never assigns it.
+7. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
    `roles` puts `realm_access.roles` into tokens and into introspection.
 
 **It never touches** flows, the theme, identity providers (Google stays the team's), user
@@ -96,6 +107,7 @@ disagree.
 | `ROLES` | `patient,doctor,admin` | the union of the services' `elioo.security.roles` |
 | `GATEWAY_CLIENT_ID`, `GATEWAY_BASE_URL` | `health-gateway`, `https://app.dev.example` | the gateway's client, and the address users reach the gateway on |
 | `MOBILE_CLIENT_ID`, `MOBILE_REDIRECT_URIS` | `health-mobile`, `com.example.health:/oauth2redirect` | the mobile client, and its redirect URIs |
+| `AUDIT_CONSOLE_CLIENT_ID`, `AUDIT_CONSOLE_BASE_URL` | `health-audit`, `https://audit.internal.example` | optional, both or neither: the audit console's client, and the address auditors reach the console on |
 | `ENVIRONMENT` | `dev`, `staging` or `prod` | the test client and the token level run in `dev` and `staging` only; any other value refuses them |
 | `TEST_USERNAME`, `TEST_ROLE`, `TEST_USER_ATTRIBUTES` | `conformance-user`, `patient`, `mobile=01700000000` | the test user (dev and staging only) |
 
@@ -198,7 +210,8 @@ Each check prints `ok   <check>` or `FAIL <check>: <detail>`, then
 `conformance: <p> passed, <f> failed`. Exit 0 when all pass, 1 when any fails, 2 for usage or a
 refusal.
 
-- **Configuration** (12 checks, read-only): `discovery`, `key-set`, `roles-exist`,
+- **Configuration** (12 checks, plus `audit-role` and `audit-client` when both audit console keys
+  are set; read-only): `discovery`, `key-set`, `roles-exist`,
   `audience-scope`, `audience-scope-default-gateway`, `audience-scope-default-mobile`,
   `realm-default-scopes`, `gateway-client`, `mobile-client`, `token-lifespan`,
   `refresh-rotation`, `brute-force`.

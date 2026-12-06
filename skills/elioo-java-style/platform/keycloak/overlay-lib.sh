@@ -9,13 +9,15 @@
 #   require_vars VAR...     exit 2 naming the first empty one
 #   split_list STRING       one trimmed, non-empty item per line of a comma list
 #   lower STRING            the string in lower case
+#   audit_console_check     sets AUDIT_CONSOLE (1 when both audit console keys are set, else 0);
+#                           exit 2 naming both keys when only one is set
 #   test_user_defaults      sets TEST_USERNAME, TEST_ROLE and TEST_CLIENT_ID for the test client
 #   die CODE MESSAGE        "FAIL $PROG: MESSAGE" on stdout, exit CODE
 #
 # Bash 3.2 compatible.
 
 # The keys an overlay.env may hold. Secrets and admin credentials are never among them.
-OVERLAY_KEYS="KC_URL KC_REALM KC_ADMIN_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID GATEWAY_BASE_URL MOBILE_CLIENT_ID MOBILE_REDIRECT_URIS ENVIRONMENT TEST_USERNAME TEST_ROLE TEST_USER_ATTRIBUTES"
+OVERLAY_KEYS="KC_URL KC_REALM KC_ADMIN_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID GATEWAY_BASE_URL MOBILE_CLIENT_ID MOBILE_REDIRECT_URIS ENVIRONMENT TEST_USERNAME TEST_ROLE TEST_USER_ATTRIBUTES AUDIT_CONSOLE_CLIENT_ID AUDIT_CONSOLE_BASE_URL"
 
 die() {
   local code=$1
@@ -45,6 +47,15 @@ split_list() {
     [ -n "$item" ] && printf '%s\n' "$item"
   done
   return 0
+}
+
+audit_console_check() {
+  AUDIT_CONSOLE=0
+  if [ -n "${AUDIT_CONSOLE_CLIENT_ID:-}" ] && [ -n "${AUDIT_CONSOLE_BASE_URL:-}" ]; then
+    AUDIT_CONSOLE=1
+  elif [ -n "${AUDIT_CONSOLE_CLIENT_ID:-}" ] || [ -n "${AUDIT_CONSOLE_BASE_URL:-}" ]; then
+    die 2 "AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL go together: set both or neither"
+  fi
 }
 
 require_vars() {

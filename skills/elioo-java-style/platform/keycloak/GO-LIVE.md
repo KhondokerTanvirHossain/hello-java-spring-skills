@@ -17,6 +17,11 @@ system's alone.
   `TEST_USER_PASSWORD` in the environment). A second run must print `overlay: 0 changes`.
 - [ ] **3. Put the gateway client's secret in the gateway's secret store.** Read it where the
   overlay's `secret:` line says. It never goes into a file in git.
+- [ ] **3a. Audit console (only if the system runs the audit service's console).** Set
+  `AUDIT_CONSOLE_CLIENT_ID` and `AUDIT_CONSOLE_BASE_URL` in `overlay.env` before step 2 (both or
+  neither). Put the console client's secret in the audit service's secret store as
+  `AUDIT_CONSOLE_CLIENT_SECRET`. Ask the Keycloak team to give the realm role `auditor` to the
+  support staff and the regulator's liaison who may read the audit trail, and to nobody else.
 - [ ] **4. Set the four values on every service, and the provider on the gateway:**
   - `spring.security.oauth2.resourceserver.jwt.issuer-uri`: `https://auth.example/realms/<realm>`;
   - `spring.security.oauth2.resourceserver.jwt.jwk-set-uri`: the internal
