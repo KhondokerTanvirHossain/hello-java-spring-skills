@@ -5,7 +5,6 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 import org.springframework.core.Ordered;
-import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -15,10 +14,8 @@ import com.elioo.gateway.core.filters.HeaderNames;
 import com.elioo.gateway.core.filters.TraceIds;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.error.Refusals;
+import com.elioo.gateway.trace.CurrentTrace;
 
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.TraceContext;
-import io.micrometer.tracing.handler.TracingObservationHandler.TracingContext;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 
@@ -47,7 +44,7 @@ public class HeaderHygieneFilter implements WebFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         exchange.getResponse().getHeaders().set(HeaderNames.TRACE_ID,
-                TraceIds.w3cOrNew(currentTraceId(exchange)));
+                TraceIds.w3cOrNew(CurrentTrace.traceId(exchange)));
 
         List<String> keys = exchange.getRequest().getHeaders().getValuesAsList(IDEMPOTENCY_KEY);
         boolean keyPresent = exchange.getRequest().getHeaders().containsHeader(IDEMPOTENCY_KEY);
@@ -67,16 +64,6 @@ public class HeaderHygieneFilter implements WebFilter, Ordered {
                 }))
                 .build();
         return chain.filter(clean);
-    }
-
-    /** The trace id of the request's server span; null when no trace runs. */
-    private static String currentTraceId(ServerWebExchange exchange) {
-        return ServerRequestObservationContext.findCurrent(exchange.getAttributes())
-                .map(observation -> observation.<TracingContext>get(TracingContext.class))
-                .map(TracingContext::getSpan)
-                .map(Span::context)
-                .map(TraceContext::traceId)
-                .orElse(null);
     }
 
     @Override
