@@ -12,7 +12,7 @@ metadata:
     app.kubernetes.io/name: audit
 spec:
   schedule: "30 3 * * *"
-  timeZone: Etc/UTC   # the verify cron (AUDIT_VERIFY_CRON) is read in the server's time zone, UTC in the image; keep both in UTC
+  timeZone: Etc/UTC   # the verify cron (AUDIT_VERIFY_CRON) is always UTC (zone set in code), so both run on one clock
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

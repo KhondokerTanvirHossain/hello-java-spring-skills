@@ -42,7 +42,7 @@ public class DigestJob {
                 .register(registry);
     }
 
-    @Scheduled(cron = "${elioo.audit.digest-cron}")
+    @Scheduled(cron = "${elioo.audit.digest-cron}", zone = "Etc/UTC")
     void scheduled() {
         run();
     }

@@ -35,7 +35,7 @@ public class VerifyJob {
                 .register(registry);
     }
 
-    @Scheduled(cron = "${elioo.audit.verify-cron}")
+    @Scheduled(cron = "${elioo.audit.verify-cron}", zone = "Etc/UTC")
     void scheduled() {
         run();
     }

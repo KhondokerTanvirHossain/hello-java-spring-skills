@@ -36,7 +36,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_DIGEST_DESTINATION` | none (required) | `s3://bucket/prefix` (object-locked bucket) or `file:/dir` |
 | `AUDIT_DIGEST_KEY` | none (required) | HMAC-SHA-256 key, at least 32 bytes; a shorter one refuses the start |
 | `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
-| `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 (the server's time zone: UTC in the image) |
+| `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 (Spring cron, always UTC: the zone is set in the code) |
 | `AUDIT_VERIFY_CRON` | `0 0 3 * * *` | the daily verification, 03:00 (UTC like the digest; the retention CronJob is pinned to `Etc/UTC`) |
 | `AUDIT_TRACE_URL_TEMPLATE` | empty | link to the tracing backend, with `{traceId}` in it |
 | `AUDIT_CONSOLE_ENABLED` | `true` | `false` for a Firebase system (below) |

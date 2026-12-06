@@ -25,7 +25,7 @@ import org.springframework.validation.annotation.Validated;
  *                          out of {@link #toString()}
  * @param digestS3Endpoint  the S3 endpoint for an {@code s3://} destination; blank is the SDK's own
  * @param digestS3Region    the S3 region for an {@code s3://} destination; blank is the SDK's default chain
- * @param digestCron        when the digest job runs (Spring cron, the server's time zone)
+ * @param digestCron        when the digest job runs (Spring cron, always UTC)
  * @param verifyCron        when the verification job runs
  * @param traceUrlTemplate  a link to the tracing backend with {@code {traceId}} in it; blank shows the id only
  * @param console           the auditors' console
