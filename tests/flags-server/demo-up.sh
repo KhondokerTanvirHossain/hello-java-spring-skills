@@ -35,6 +35,8 @@ compose() { docker compose -p "$PROJECT" --profile app "$@"; }
 down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 cleanup() {
   down
+  # The image this run built (about 450 MB); FLAGS_SMOKE_KEEP_IMAGE=1 keeps it.
+  [ "${FLAGS_SMOKE_KEEP_IMAGE:-0}" = 1 ] || docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
   rm -f "$JAR" "$BODY"
 }
 trap cleanup EXIT
@@ -83,9 +85,11 @@ step "image"
 docker build -q -t "$IMAGE" . >/dev/null || die "docker build of the demo's image failed"
 echo "$IMAGE"
 
-step "stack: the demo, its database and issuer, the flags server and its database"
+step "stack: the demo, its database, issuer and Kafka, the flags server and its database"
 down
-compose up -d --no-build || die "compose up failed"
+# Only these two and what they depend on (their database, issuer, Kafka for the outbox): the messaging
+# side's reporting service shares the profile, and its image is not built here.
+compose up -d --no-build appointment flags-server || die "compose up failed"
 wait_up 180 "$FLAGS"
 wait_up 180 "$APP"
 
