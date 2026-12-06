@@ -60,6 +60,7 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.awssdk.s3             // the digest destination s3://bucket/prefix, object-locked
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

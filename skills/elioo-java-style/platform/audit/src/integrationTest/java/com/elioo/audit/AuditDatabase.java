@@ -1,5 +1,9 @@
 package com.elioo.audit;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -19,6 +23,10 @@ public final class AuditDatabase {
     public static final String OWNER_PASSWORD = "audit_owner_local";
     public static final String RUNTIME = "audit_app";
     public static final String RUNTIME_PASSWORD = "audit_app_local";
+    /** A digest key for tests only: 32 bytes or more, as the service requires. */
+    public static final String DIGEST_KEY = "local-only-digest-key-0123456789abcdef";
+    /** Where the runs of one test JVM write digests: a {@code file:} destination, as a local run's. */
+    public static final Path DIGESTS = digestDirectory();
 
     public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("audit")
@@ -46,11 +54,29 @@ public final class AuditDatabase {
             "--AUDIT_DB_PASSWORD=" + RUNTIME_PASSWORD,
             "--AUDIT_DB_MIGRATION_USER=" + OWNER,
             "--AUDIT_DB_MIGRATION_PASSWORD=" + OWNER_PASSWORD,
+            digestArgs()[0],
+            digestArgs()[1],
         };
         String[] all = new String[fixed.length + extra.length];
         System.arraycopy(extra, 0, all, 0, extra.length);
         System.arraycopy(fixed, 0, all, extra.length, fixed.length);
         return all;
+    }
+
+    /**
+     * The digest destination and key a service run needs (GUIDE §17: a service run without them refuses to
+     * start), as the command line carries them.
+     */
+    public static String[] digestArgs() {
+        return new String[] {"--AUDIT_DIGEST_DESTINATION=" + DIGESTS.toUri(), "--AUDIT_DIGEST_KEY=" + DIGEST_KEY};
+    }
+
+    private static Path digestDirectory() {
+        try {
+            return Files.createTempDirectory("audit-digests");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     public static Connection asOwner() throws SQLException {

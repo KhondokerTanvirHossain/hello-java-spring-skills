@@ -19,8 +19,12 @@ import org.springframework.validation.annotation.Validated;
  * @param retention         how long an audit row is kept, counted from its {@code occurred_at}
  * @param dedupeRetention   how long an {@code audit_dedupe} row is kept: well past the topic's own 7 days
  * @param partitionsAhead   how many months beyond the current one the retention run mode keeps partitions for
- * @param digestDestination where the daily head digest goes: {@code s3://bucket/prefix} or {@code file:/dir}; blank is none
- * @param digestKey         the HMAC-SHA-256 key that signs the digests; never logged
+ * @param digestDestination where the daily head digest goes: {@code s3://bucket/prefix} or {@code file:/dir}; required
+ *                          in every run but migrate (digest/DigestConfig)
+ * @param digestKey         the HMAC-SHA-256 key that signs the digests, at least 32 bytes; never logged, and left
+ *                          out of {@link #toString()}
+ * @param digestS3Endpoint  the S3 endpoint for an {@code s3://} destination; blank is the SDK's own
+ * @param digestS3Region    the S3 region for an {@code s3://} destination; blank is the SDK's default chain
  * @param digestCron        when the digest job runs (Spring cron, the server's time zone)
  * @param verifyCron        when the verification job runs
  * @param traceUrlTemplate  a link to the tracing backend with {@code {traceId}} in it; blank shows the id only
@@ -36,11 +40,24 @@ public record AuditServiceProperties(
         @Min(1) int partitionsAhead,
         String digestDestination,
         String digestKey,
+        String digestS3Endpoint,
+        String digestS3Region,
         @NotNull String digestCron,
         @NotNull String verifyCron,
         String traceUrlTemplate,
         @Valid @NotNull Console console,
         @Valid @NotNull Activity activity) {
+
+    /** Every setting but the digest key, which is a secret: shown as set or not. */
+    @Override
+    public String toString() {
+        return "AuditServiceProperties[topics=" + topics + ", retention=" + retention + ", dedupeRetention="
+                + dedupeRetention + ", partitionsAhead=" + partitionsAhead + ", digestDestination=" + digestDestination
+                + ", digestKey=" + (digestKey == null || digestKey.isEmpty() ? "(none)" : "(set)")
+                + ", digestS3Endpoint=" + digestS3Endpoint + ", digestS3Region=" + digestS3Region + ", digestCron="
+                + digestCron + ", verifyCron=" + verifyCron + ", traceUrlTemplate=" + traceUrlTemplate + ", console="
+                + console + ", activity=" + activity + "]";
+    }
 
     /**
      * {@code elioo.audit.console.*}.

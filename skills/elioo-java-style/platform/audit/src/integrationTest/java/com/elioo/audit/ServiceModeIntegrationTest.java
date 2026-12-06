@@ -1,6 +1,9 @@
 package com.elioo.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.Arrays;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,6 +11,11 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.web.context.WebApplicationContext;
+
+import com.elioo.audit.digest.DigestJob;
+import com.elioo.audit.digest.VerifyJob;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /** Which run mode holds which credentials (GUIDE §17). */
 @DisplayName("The service run mode")
@@ -20,6 +28,8 @@ class ServiceModeIntegrationTest {
             "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
             "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
             "--server.port=0",
+            AuditDatabase.digestArgs()[0],
+            AuditDatabase.digestArgs()[1],
         };
     }
 
@@ -48,6 +58,31 @@ class ServiceModeIntegrationTest {
         assertThat(context.getEnvironment().getProperty("spring.datasource.username")).isEqualTo(AuditDatabase.OWNER);
         assertThat(context.getEnvironment().getActiveProfiles()).contains("owner");
         assertThat(context).isNotInstanceOf(WebApplicationContext.class);
+        assertThat(context.getBeansOfType(DigestJob.class)).as("jobs are the service's alone").isEmpty();
         assertThat(SpringApplication.exit(context)).isZero();
+    }
+
+    @Test
+    @DisplayName("it schedules the digest and verify jobs; the chain gauge reads -1 until the first verification")
+    void serviceSchedulesDigestAndVerifyJobs() {
+        try (ConfigurableApplicationContext context = AuditApplication.start(serviceArgs())) {
+            assertThat(context.getBeansOfType(DigestJob.class)).hasSize(1);
+            assertThat(context.getBeansOfType(VerifyJob.class)).hasSize(1);
+            MeterRegistry meters = context.getBean(MeterRegistry.class);
+            assertThat(meters.get("audit.chain.intact").gauge().value()).isEqualTo(-1.0);
+            assertThat(meters.get("audit.digest.last-written").gauge().value()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("without a digest destination it refuses to start, naming the setting")
+    void serviceWithoutDigestDestinationRefused() {
+        String[] withoutDestination = Arrays.stream(serviceArgs())
+                .filter(arg -> !arg.startsWith("--AUDIT_DIGEST_DESTINATION="))
+                .toArray(String[]::new);
+
+        assertThatThrownBy(() -> AuditApplication.start(withoutDestination))
+                .rootCause()
+                .hasMessageContaining("AUDIT_DIGEST_DESTINATION");
     }
 }

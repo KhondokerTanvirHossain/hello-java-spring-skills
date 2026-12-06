@@ -80,6 +80,8 @@ class AuditIngestIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                AuditDatabase.digestArgs()[0],
+                AuditDatabase.digestArgs()[1],
                 "--MESSAGING_ENABLED=true",
                 "--AUDIT_TOPICS=" + TOPIC,
                 "--KAFKA_BOOTSTRAP_SERVERS=" + KAFKA.getBootstrapServers());

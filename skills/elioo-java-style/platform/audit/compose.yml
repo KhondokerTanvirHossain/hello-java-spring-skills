@@ -47,5 +47,8 @@ services:
       AUDIT_DB_USER: audit_app
       AUDIT_DB_PASSWORD: audit_app_local   # local only
       AUDIT_COOKIE_SECURE: "false"
+      # Digests to a directory in the container: a local run has no object-locked bucket.
+      AUDIT_DIGEST_DESTINATION: file:/tmp/audit-digests
+      AUDIT_DIGEST_KEY: local-only-digest-key-0123456789abcdef   # local only
     ports:
       - "${AUDIT_PORT:-8085}:8080"

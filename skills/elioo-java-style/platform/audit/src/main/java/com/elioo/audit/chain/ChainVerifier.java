@@ -1,0 +1,317 @@
+package com.elioo.audit.chain;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+import javax.sql.DataSource;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.elioo.audit.chain.VerificationReport.Problem;
+import com.elioo.audit.chain.VerificationReport.StreamResult;
+import com.elioo.audit.digest.DigestDestination;
+import com.elioo.audit.digest.DigestSigner;
+import com.elioo.audit.digest.HeadDigest;
+
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Verifies the hash chains (GUIDE §17) against the database and the signed head digests. Per stream, in
+ * one read-only, repeatable-read transaction (so an append made meanwhile is not half seen), rows read in
+ * {@code seq} order across every monthly partition through a cursor, never the whole stream in memory:
+ * <ul>
+ *   <li>each row's hash is recomputed from the row as read back ({@code changes} with fractions as
+ *       BigDecimal, times as instants), and must be the stored one ({@link Problem#HASH_MISMATCH});</li>
+ *   <li>its {@code prev_hash} must be the previous row's hash; where the previous row is gone (a dropped
+ *       partition), the {@code chain_anchor} at {@code seq − 1}; for seq 1, {@link ChainHash#GENESIS}
+ *       ({@link Problem#PREV_HASH_MISMATCH}); none of them, the row before is {@link Problem#MISSING_ROW};</li>
+ *   <li>{@code stream_head} must be the last row or anchor ({@link Problem#HEAD_MISMATCH});</li>
+ *   <li>every digest's signature must hold ({@link Problem#DIGEST_SIGNATURE_INVALID}), and each of its
+ *       heads must be the row or anchor at that seq ({@link Problem#DIGEST_MISMATCH}). A head whose row
+ *       retention dropped without an anchor at that seq (a later anchor exists) is past checking.</li>
+ * </ul>
+ * The first problem per stream is reported, at its seq. Digests are read before the rows, so a digest
+ * written meanwhile never names a row the snapshot cannot see.
+ */
+public class ChainVerifier {
+
+    /** Rows fetched per round trip: the cursor's window. */
+    private static final int FETCH_SIZE = 500;
+    private static final String ROWS = """
+            SELECT stream, seq, audit_id, service, service_version, entity_type, entity_id, subject_id, action, actor,
+                actor_type, actor_roles, occurred_at, received_at, trace_id, client_request_id,
+                changes::text AS changes, purpose, prev_hash, hash
+            FROM audit.audit_event WHERE stream = ? ORDER BY seq""";
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate snapshot;
+    private final DigestDestination destination;
+    private final DigestSigner signer;
+    private final Clock clock;
+    /** Fractions as BigDecimal: a long fraction read as a double would hash differently from the one stored. */
+    private final JsonMapper mapper = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .build();
+
+    public ChainVerifier(DataSource dataSource, PlatformTransactionManager transactionManager,
+            DigestDestination destination, DigestSigner signer, Clock clock) {
+        this.jdbc = new JdbcTemplate(Objects.requireNonNull(dataSource, "dataSource"));
+        this.jdbc.setFetchSize(FETCH_SIZE);
+        this.snapshot = new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
+        this.snapshot.setReadOnly(true);
+        this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        this.destination = Objects.requireNonNull(destination, "destination");
+        this.signer = Objects.requireNonNull(signer, "signer");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** Every stream: those with a head, an anchor, a row, or a head in a digest; and every digest file. */
+    public VerificationReport verifyAll() {
+        Digests digests = readDigests();
+        SortedSet<String> streams = new TreeSet<>(jdbc.queryForList("""
+                SELECT stream FROM audit.stream_head
+                UNION SELECT stream FROM audit.chain_anchor
+                UNION SELECT DISTINCT stream FROM audit.audit_event""", String.class));
+        streams.addAll(digests.heads().keySet());
+        streams.addAll(digests.invalid().keySet());
+        List<StreamResult> results = new ArrayList<>(verify(streams, digests));
+        digests.unreadable().forEach(name -> results.add(new StreamResult(name, 0, null, Problem.DIGEST_SIGNATURE_INVALID)));
+        return report(results);
+    }
+
+    /** Every stream holding a row about that entity, each verified whole. */
+    public VerificationReport verifyEntity(String entityType, UUID entityId) {
+        Objects.requireNonNull(entityType, "entityType");
+        Objects.requireNonNull(entityId, "entityId");
+        Digests digests = readDigests();
+        SortedSet<String> streams = new TreeSet<>(jdbc.queryForList(
+                "SELECT DISTINCT stream FROM audit.audit_event WHERE entity_type = ? AND entity_id = ?", String.class,
+                entityType, entityId));
+        return report(verify(streams, digests));
+    }
+
+    private VerificationReport report(List<StreamResult> results) {
+        return new VerificationReport(results.stream().allMatch(StreamResult::intact), clock.instant(), results);
+    }
+
+    private List<StreamResult> verify(SortedSet<String> streams, Digests digests) {
+        return streams.stream().map(stream -> snapshot.execute(status -> verifyStream(stream, digests))).toList();
+    }
+
+    private StreamResult verifyStream(String stream, Digests digests) {
+        Walk walk = new Walk(stream);
+        try (Stream<StoredRow> rows = jdbc.queryForStream(ROWS, (rs, rowNum) -> storedRow(rs), stream)) {
+            Iterator<StoredRow> each = rows.iterator();
+            while (each.hasNext()) {
+                StreamResult broken = walk.accept(each.next());
+                if (broken != null) {
+                    return broken;
+                }
+            }
+        }
+        StreamResult head = checkHead(walk);
+        if (head != null) {
+            return head;
+        }
+        StreamResult digest = checkDigests(walk, digests);
+        return digest != null ? digest : new StreamResult(stream, walk.rowsChecked, null, null);
+    }
+
+    /** The rows of one stream, one at a time, in seq order. */
+    private final class Walk {
+
+        private final String stream;
+        private long rowsChecked;
+        private Long prevSeq;
+        private String prevHash;
+
+        Walk(String stream) {
+            this.stream = stream;
+        }
+
+        /** Checks one row; the stream's result when it is broken, else null. */
+        StreamResult accept(StoredRow row) {
+            rowsChecked++;
+            long seq = row.row().seq();
+            String expectedPrev;
+            if (prevSeq != null && seq <= prevSeq) {
+                // A second row at a seq already seen: it cannot chain to the row before it.
+                return broken(seq, Problem.PREV_HASH_MISMATCH);
+            } else if (prevSeq != null && seq == prevSeq + 1) {
+                expectedPrev = prevHash;
+            } else if (prevSeq == null && seq == 1) {
+                expectedPrev = ChainHash.GENESIS;
+            } else {
+                Optional<String> anchor = anchorAt(stream, seq - 1);
+                if (anchor.isEmpty()) {
+                    return broken(prevSeq != null ? prevSeq + 1 : firstMissing(stream, seq), Problem.MISSING_ROW);
+                }
+                expectedPrev = anchor.get();
+            }
+            if (!expectedPrev.equals(row.prevHash())) {
+                return broken(seq, Problem.PREV_HASH_MISMATCH);
+            }
+            if (!row.hash().equals(recomputed(row))) {
+                return broken(seq, Problem.HASH_MISMATCH);
+            }
+            prevSeq = seq;
+            prevHash = row.hash();
+            return null;
+        }
+
+        StreamResult broken(long seq, Problem problem) {
+            return new StreamResult(stream, rowsChecked, seq, problem);
+        }
+    }
+
+    /** The row's hash from its fields; a row whose fields have no canonical form cannot be the one hashed. */
+    private static String recomputed(StoredRow row) {
+        try {
+            return ChainHash.next(row.prevHash(), row.row());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** {@code stream_head} must be the newest of the last row read and the last anchor. */
+    private StreamResult checkHead(Walk walk) {
+        Optional<Point> last = Stream.of(Optional.ofNullable(walk.prevSeq).map(seq -> new Point(seq, walk.prevHash)),
+                        lastAnchor(walk.stream))
+                .flatMap(Optional::stream)
+                .max(Comparator.comparingLong(Point::seq));
+        Optional<Point> head = jdbc.query("SELECT last_seq, last_hash FROM audit.stream_head WHERE stream = ?",
+                (rs, rowNum) -> new Point(rs.getLong("last_seq"), rs.getString("last_hash")), walk.stream).stream()
+                .findFirst();
+        if (head.isEmpty()) {
+            return last.map(point -> walk.broken(point.seq(), Problem.HEAD_MISMATCH)).orElse(null);
+        }
+        Point expected = last.orElse(new Point(0, ChainHash.GENESIS));
+        return head.get().equals(expected) ? null : walk.broken(head.get().seq(), Problem.HEAD_MISMATCH);
+    }
+
+    /** A signature that fails names its streams; then each signed head must be in the chain, lowest seq first. */
+    private StreamResult checkDigests(Walk walk, Digests digests) {
+        Long invalidAt = digests.invalid().get(walk.stream);
+        if (invalidAt != null) {
+            return walk.broken(invalidAt, Problem.DIGEST_SIGNATURE_INVALID);
+        }
+        List<HeadDigest.Head> heads = digests.heads().getOrDefault(walk.stream, List.of()).stream()
+                .sorted(Comparator.comparingLong(HeadDigest.Head::lastSeq))
+                .toList();
+        for (HeadDigest.Head head : heads) {
+            if (!matches(walk.stream, head)) {
+                return walk.broken(head.lastSeq(), Problem.DIGEST_MISMATCH);
+            }
+        }
+        return null;
+    }
+
+    private boolean matches(String stream, HeadDigest.Head head) {
+        if (head.lastSeq() == 0) {
+            return ChainHash.GENESIS.equals(head.lastHash());
+        }
+        List<String> rows = jdbc.queryForList("SELECT hash FROM audit.audit_event WHERE stream = ? AND seq = ?",
+                String.class, stream, head.lastSeq());
+        if (!rows.isEmpty()) {
+            return rows.size() == 1 && rows.getFirst().equals(head.lastHash());
+        }
+        Optional<String> anchor = anchorAt(stream, head.lastSeq());
+        if (anchor.isPresent()) {
+            return anchor.get().equals(head.lastHash());
+        }
+        Boolean pastRetention = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM audit.chain_anchor WHERE stream = ? AND seq > ?)", Boolean.class,
+                stream, head.lastSeq());
+        return Boolean.TRUE.equals(pastRetention);
+    }
+
+    private Optional<String> anchorAt(String stream, long seq) {
+        return jdbc.queryForList("SELECT hash FROM audit.chain_anchor WHERE stream = ? AND seq = ?", String.class,
+                stream, seq).stream().findFirst();
+    }
+
+    private Optional<Point> lastAnchor(String stream) {
+        return jdbc.query("SELECT seq, hash FROM audit.chain_anchor WHERE stream = ? ORDER BY seq DESC LIMIT 1",
+                (rs, rowNum) -> new Point(rs.getLong("seq"), rs.getString("hash")), stream).stream().findFirst();
+    }
+
+    /** The first seq missing before {@code seq}: just after the highest anchor below it, else 1. */
+    private long firstMissing(String stream, long seq) {
+        Long anchored = jdbc.queryForObject("SELECT max(seq) FROM audit.chain_anchor WHERE stream = ? AND seq < ?",
+                Long.class, stream, seq);
+        return anchored == null ? 1 : anchored + 1;
+    }
+
+    /**
+     * Every digest the destination holds: the heads of those whose signature holds, by stream; for those
+     * whose signature fails, each stream they name with the lowest seq named; the names of files that are
+     * not digests at all.
+     */
+    private Digests readDigests() {
+        Map<String, List<HeadDigest.Head>> heads = new HashMap<>();
+        Map<String, Long> invalid = new HashMap<>();
+        List<String> unreadable = new ArrayList<>();
+        for (String name : destination.latestNames(Integer.MAX_VALUE)) {
+            Optional<byte[]> bytes = destination.read(name);
+            if (bytes.isEmpty()) {
+                continue;
+            }
+            HeadDigest digest;
+            try {
+                digest = HeadDigest.fromJson(bytes.get());
+            } catch (IllegalArgumentException e) {
+                unreadable.add(name);
+                continue;
+            }
+            boolean valid = signer.valid(digest);
+            for (HeadDigest.Head head : digest.heads()) {
+                if (valid) {
+                    heads.computeIfAbsent(head.stream(), stream -> new ArrayList<>()).add(head);
+                } else {
+                    invalid.merge(head.stream(), head.lastSeq(), Math::min);
+                }
+            }
+        }
+        unreadable.sort(Comparator.naturalOrder());
+        return new Digests(heads, invalid, unreadable);
+    }
+
+    private StoredRow storedRow(ResultSet rs) throws SQLException {
+        ChainRow row = new ChainRow(rs.getString("stream"), rs.getLong("seq"), rs.getObject("audit_id", UUID.class),
+                rs.getString("service"), rs.getString("service_version"), rs.getString("entity_type"),
+                rs.getObject("entity_id", UUID.class), rs.getObject("subject_id", UUID.class), rs.getString("action"),
+                rs.getString("actor"), rs.getString("actor_type"), Arrays.asList((String[]) rs.getArray("actor_roles").getArray()),
+                rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
+                rs.getObject("received_at", OffsetDateTime.class).toInstant(), rs.getString("trace_id"),
+                rs.getString("client_request_id"), mapper.readTree(rs.getString("changes")), rs.getString("purpose"));
+        return new StoredRow(row, rs.getString("prev_hash"), rs.getString("hash"));
+    }
+
+    private record StoredRow(ChainRow row, String prevHash, String hash) {
+    }
+
+    private record Point(long seq, String hash) {
+    }
+
+    private record Digests(Map<String, List<HeadDigest.Head>> heads, Map<String, Long> invalid, List<String> unreadable) {
+    }
+}

@@ -69,6 +69,8 @@ class ActivityIngestIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                AuditDatabase.digestArgs()[0],
+                AuditDatabase.digestArgs()[1],
                 "--MESSAGING_ENABLED=true",
                 "--KAFKA_BOOTSTRAP_SERVERS=" + KAFKA.getBootstrapServers());
         meters = context.getBean(MeterRegistry.class);

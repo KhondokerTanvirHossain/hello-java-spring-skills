@@ -1,6 +1,7 @@
 # gradle/libs.versions.toml: the kit's catalog (GUIDE §2, P4), plus what only the audit service
-# uses: the S3 client for the digest destination, and the Kafka and MinIO Testcontainers modules for
-# its tests. Bump the shared versions with the kit's catalog, never apart from it.
+# uses: the S3 client for the digest destination, and the Kafka Testcontainers module for its tests
+# (MinIO runs as a plain container: the MinIO module expects the upstream image, no longer published).
+# Bump the shared versions with the kit's catalog, never apart from it.
 [versions]
 spring-boot                 = "4.1.3"
 spring-dependency-management = "1.1.7"
@@ -18,7 +19,7 @@ resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
 ff4j                        = "3.0.0"
 openfeature                 = "1.23.0"
-# 2.60.0: the latest release on Maven Central on 2026-12-06.
+# 2.60.0: the latest release on Maven Central on 2026-12-06 (checked again for the digest destination).
 awssdk                      = "2.60.0"
 
 [libraries]
@@ -31,7 +32,6 @@ logstash-encoder            = { module = "net.logstash.logback:logstash-logback-
 testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
 testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
 testcontainers-kafka       = { module = "org.testcontainers:testcontainers-kafka",             version.ref = "testcontainers" }
-testcontainers-minio       = { module = "org.testcontainers:testcontainers-minio",             version.ref = "testcontainers" }
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
