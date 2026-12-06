@@ -84,7 +84,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 13. Adding a slice
 ## 14. Decisions
 ## 15. Feature flags
-## 16. Messaging'
+## 16. Messaging
+## 17. Audit and activity'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -104,6 +105,7 @@ guide_phrases() {
     13) echo 'TDD|Postgres Testcontainers' ;;
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
+    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
   esac
 }
 
@@ -135,11 +137,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 17 (§0–§16), in order:"
+    fail guide "level-2 headings differ from the required 18 (§0–§17), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15 16; do
+  for n in $(seq 1 13) 15 16 17; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -856,7 +858,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md'; do
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill

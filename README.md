@@ -38,11 +38,11 @@ hello-java-spring-skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
-│       ├── guide/                     the guide, one file per section, §0–§16; per-stack parts under ### Reactive / ### Servlet
+│       ├── guide/                     the guide, one file per section, §0–§17; per-stack parts under ### Reactive / ### Servlet
 │       ├── decisions.md               every proposal and verdict (P1–P46, P48, P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services: kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool)
+│       └── platform/                  what a system runs beside its services: kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
@@ -98,6 +98,7 @@ bash scripts/build-sample.sh --functional     # the slice in router + handler st
 bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes only if the build fails on that rule
 bash scripts/build-sample.sh --up             # image, compose stack with Collector and development backend, real token, create and list, trace and metrics in the backend, JSON logs on stdout
 bash scripts/build-sample.sh --messaging      # a modifier (default mode, --kit-only or --violation): the service also publishes and consumes, with the messaging kit and templates (§16)
+bash scripts/build-sample.sh --audit          # a modifier (default mode; implies --messaging): the slice is audited, with the audit templates (§17)
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
@@ -139,4 +140,10 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   a consumer keeps its own `*_view` copy with one version-conditional write; guide §16, the opt-in
   `messaging/` folders of the kit and templates, and `platform/kafka/` to run Kafka. The design is
   [docs/superpowers/specs/2026-12-04-messaging-design.md](docs/superpowers/specs/2026-12-04-messaging-design.md).
+- An audit trail and activity records (P46) were accepted on 2026-12-04: a service records every change
+  of an audited entity, and every read a use case marks sensitive, as an outbox row in the change's own
+  transaction (the `core/audit` classes sit in the messaging layer); the gateway emits one activity record
+  per request; the audit service in `platform/audit/` keeps both, with a console, export, verification and
+  retention. Guide §17. The design is
+  [docs/superpowers/specs/2026-12-04-audit-activity-design.md](docs/superpowers/specs/2026-12-04-audit-activity-design.md).
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.

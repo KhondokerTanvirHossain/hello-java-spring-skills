@@ -32,7 +32,8 @@ services/health-record/                  (or the repo root, single module)
 │   │   ├── util/exception/              AppException, ErrorCodes
 │   │   ├── event/                       in-process ApplicationEvents
 │   │   ├── flags/                       the route gate, FeatureSwitches, @Unreleased (§15)
-│   │   └── messaging/                   only in a service that publishes or consumes (§16)
+│   │   ├── messaging/                   only in a service that publishes or consumes (§16)
+│   │   └── audit/                       only in a service that audits (§17); inside the messaging layer
 │   ├── patient/                         another slice
 │   ├── devicesync/adapter/out/api/      an outbound HTTP adapter
 │   └── vitalsign/                       the example slice
@@ -44,11 +45,13 @@ services/health-record/                  (or the repo root, single module)
 │       │   ├── port/in/dto/request/RecordVitalSignRequestDto.java
 │       │   ├── port/in/dto/response/VitalSignResponseDto.java
 │       │   ├── port/out/VitalSignPersistencePort.java
+│       │   ├── port/out/dto/VitalSignAuditView.java   only when it audits (§17)
 │       │   └── service/VitalSignService.java
 │       ├── adapter/
 │       │   ├── in/controller/VitalSignController.java
 │       │   ├── in/messaging/PatientChangeListener.java   only when it keeps a copy (§16)
 │       │   ├── out/messaging/VitalSignChangeAdapter.java   only when it publishes (§16)
+│       │   ├── out/messaging/VitalSignAuditAdapter.java   only when it audits (§17)
 │       │   ├── out/persistence/VitalSignPersistenceAdapter.java
 │       │   ├── out/persistence/entity/VitalSignEntity.java
 │       │   ├── out/persistence/repository/VitalSignR2dbcRepository.java
@@ -95,6 +98,7 @@ instead (§3). Until the shared starters exist, a new project copies it from
 | `core/util/exception/ErrorCodes.java` | `ErrorCodes.of(e)`: what a pass-through log line may say about a failure (§7) | |
 | `core/event/` | In-process Spring `ApplicationEvent`s consumed inside this service | Contracts with other services: those are Kafka events through the outbox (§16) |
 | `core/messaging/` | Only in a service that publishes or consumes (§16): `OutboxWriter`, the relay, `EventEnvelope`, `ChangeType`, `ViewSql`, the producer and listener configuration and error handler, `MessagingProperties`, the `Republisher` contract | A slice's event types, or a Kafka type used from a slice |
+| `core/audit/` | Only in a service that audits (§17), inside the messaging layer: the audit event model (`AuditEvent`, `AuditEventFactory`, `AuditDiff`, `@AuditSecret`, `@AuditSubject`), `AuditOutbox`, `AuditJob`, `AuditConfig`, `AuditStartupCheck` | A slice's audit view, or `AuditOutbox` used outside an `adapter/out/messaging/` class |
 | `core/flags/` | Feature flags (§15): the local ff4j snapshot and its refresher, the OpenFeature provider, the route gate, `@Unreleased`, `FeatureSwitches` | A slice reading the flag server, or a flag type in `domain` or `application` |
 
 ### A slice
@@ -121,6 +125,8 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
 | `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/out/messaging/{{Feature}}ChangeAdapter.java`, `{{Feature}}ChangedV1.java` | Only when the slice publishes (§16): the adapter implements `{{Feature}}ChangePort` and writes the event to the outbox in the caller's transaction; the record is the topic's public view (`data`) | A Kafka type; the table's shape in the record |
+| `application/port/out/dto/{{Feature}}AuditView.java`, `application/port/out/{{Feature}}AuditPort.java` | Only when the slice audits (§17): the record the trail shows (one `@AuditSubject` `UUID`, `@AuditSecret` on every secret) and the port the use case calls after its write | An entity or a domain object in the view; a secret without `@AuditSecret` |
+| `adapter/out/messaging/{{Feature}}AuditAdapter.java` | Only when the slice audits (§17): implements `{{Feature}}AuditPort` and writes the event through `AuditOutbox` in the caller's transaction; the only place that touches `AuditOutbox` | `AuditOutbox` anywhere else; a value in a log line |
 | `adapter/in/messaging/{{Source}}ChangeListener.java`, `dto/` | Only when the slice keeps a copy of another service's entity (§16): a listener that reads the record and calls an inbound use case; `dto/` holds this service's copy of the owner's public view | A Kafka listener returning anything but `void`; a call to the database |
 | `adapter/in/router/`, `adapter/in/handler/` | Only in a functional repo (§6) | Both styles in one service |
 | `config/{{Feature}}SwitchConfig.java` | Only when the slice switches a port between implementations (§15): the one bean from `FeatureSwitches.choose(…)`. A domain policy's variants are plain Java in `domain/`, built here; an outbound choice's variants are `*ClientAdapter` beans and the switch bean is `@Primary` | The one slice class that uses `FeatureSwitches` (elsewhere a slice imports from `core.flags` only `@Unreleased`); one switch per port type; no other wiring of the slice's own |

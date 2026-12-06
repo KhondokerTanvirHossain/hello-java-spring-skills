@@ -24,11 +24,15 @@ Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer: the 
 stacks, in each stack's types (`### Reactive`, `### Servlet` below).
 
 Read with the lock, `findOwnedForUpdate(id, ownerId)` (or `findByIdForUpdate(id)`), before an update whose
-"before" values matter, such as the audit trail's old values (P46's design §5.1). It runs one
+"before" values matter, such as the audit trail's old values (§17). It runs one
 `SELECT … FOR UPDATE` on the live row, then reads the row, so a second writer waits and reads the first
 writer's values; the lock holds until the transaction ends, and outside a transaction the call is refused.
 A writer waiting on a locking read waits without a bound unless its transaction sets `lock_timeout` or a
 statement timeout.
+
+The audit columns (`created_by`, `created_at`, `updated_by`, `updated_at`) stay: they show the last change
+only, are edited with the row, and record no read. The audit trail, which keeps every change and the reads
+a use case marks sensitive, outside the row and for years, is §17.
 
 Deleting is soft: `updateOwned(id, ownerId, Map.of("deletedAt", Instant.now(clock)))` (or `update(id, …)`
 for an entity with no owner); both stamp `updated_at` and `updated_by` themselves.

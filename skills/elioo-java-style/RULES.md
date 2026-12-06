@@ -275,3 +275,14 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread (Checkstyle `blockCall` suppression; violation fixture `checkstyle_block_outside_listener`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
+
+## §17 Audit and activity (`guide/17-audit-and-activity.md`)
+
+- **Enforced (kit)** Every write of an audited entity calls its audit port after the persistence write in the same transaction; `AuditOutbox` refuses outside a transaction (`AuditOutboxIntegrationTest`). (accepted: P46)
+- **Enforced (kit)** `@AuditSecret` components are never recorded, changed or not (`AuditDiffTest`). (accepted: P46)
+- **Enforced** Only `adapter/out/messaging/` uses `AuditOutbox` (`audit_outbox_only_in_messaging_adapters`). (accepted: P46)
+- **Convention** A sensitive read records a view after it succeeded, never before; a failed read records nothing. (accepted: P46)
+- **Convention** An audited update reads its row with `findByIdForUpdate` or `findOwnedForUpdate` first. (accepted: P46)
+- **Convention** Every audit view names its data subject with one `@AuditSubject` (a `UUID`), or none when no person is the subject. (accepted: P46)
+- **Convention** Each audited use case copies `auditsChangeInSameTransaction`, `auditsSensitiveRead` or `doesNotAuditFailedRead`. (accepted: P46)
+- **Convention** Audit values are never logged; logs carry the audit id and entity id only. (accepted: P46)
