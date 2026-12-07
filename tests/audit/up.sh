@@ -6,33 +6,46 @@
 # signed digest, an activity record from gateway.activity.v1, the console's own rows, the refusal of a user
 # without the role auditor, the health probes and the one-shot retention run.
 # Usage: bash tests/audit/up.sh      (the images must exist: build-audit.sh --up builds them)
+# The stack is the demo's own docker-compose.yml (which runs the audit service with the demo's settings: its
+# topic, Kafka, Keycloak's realm demo and console client demo-audit, digests to a directory) with
+# docker-compose.ports.yml over it (appointment on a host port: the smoke calls it without the gateway). It
+# starts appointment and the audit service with what they need: their databases, Kafka, the flags server and
+# Keycloak with its overlay and seed one-shots (the seed hands the console its client secret). No gateway:
+# the console's sign-in goes to Keycloak's public address (auth.localhost:GATEWAY_PORT, the issuer), which
+# curl reaches on Keycloak's own host port (--connect-to). Tokens for the API: Keycloak's direct grant for the
+# seeded users (tests/lib/demo-auth.sh).
 # Environment: AUDIT_SMOKE_DEMO (demo-servlet, the default, or demo); AUDIT_IMAGE and IMAGE (the audit and
-#   appointment images); host ports POSTGRES_PORT, AUTH_PORT, APP_PORT, KAFKA_PORT, AUDIT_POSTGRES_PORT,
-#   KEYCLOAK_PORT. The console is on localhost:18090, the redirect URI platform/keycloak/demo.env registers.
-# On exit the stack and its volumes are removed (compose project elioo-audit-smoke); the images stay unless
-# SMOKE_RM_IMAGES=1.
+#   appointment images; the flags server's is elioo-flags-server:local, or FLAGS_SERVER_IMAGE); host ports
+#   POSTGRES_PORT, KEYCLOAK_PORT, APP_PORT, KAFKA_PORT, AUDIT_POSTGRES_PORT, AUDIT_PORT (the console; the seed
+#   registers its redirect URI), FLAGS_PORT, FLAGS_DB_PORT, and GATEWAY_PORT (the issuer's port).
+# On exit the stack and its volumes are removed (compose project elioo-audit-smoke), and the Keycloak
+# one-shots' image it built; the other images stay unless SMOKE_RM_IMAGES=1.
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO=$(cd ../.. && pwd)
-KC_DIR=$REPO/skills/elioo-java-style/platform/keycloak
 CONTRACT=$REPO/skills/elioo-java-style/platform/audit/src/test/resources/contract/activity-record-v1.json
 
 export AUDIT_SMOKE_DEMO=${AUDIT_SMOKE_DEMO:-demo-servlet}
 export AUDIT_IMAGE=${AUDIT_IMAGE:-elioo-audit-smoke-audit:smoke} IMAGE=${IMAGE:-elioo-audit-smoke-appointment:smoke}
-export POSTGRES_PORT=${POSTGRES_PORT:-56453} AUTH_PORT=${AUTH_PORT:-58191} APP_PORT=${APP_PORT:-58180} \
+export KEYCLOAK_OVERLAY_IMAGE=elioo-audit-smoke-keycloak-overlay:smoke
+export POSTGRES_PORT=${POSTGRES_PORT:-56453} KEYCLOAK_PORT=${KEYCLOAK_PORT:-58191} APP_PORT=${APP_PORT:-58180} \
   KAFKA_PORT=${KAFKA_PORT:-59194} AUDIT_POSTGRES_PORT=${AUDIT_POSTGRES_PORT:-56454} \
-  KEYCLOAK_PORT=${KEYCLOAK_PORT:-18080} AUDIT_PORT=18090
+  AUDIT_PORT=${AUDIT_PORT:-58190} FLAGS_PORT=${FLAGS_PORT:-58192} FLAGS_DB_PORT=${FLAGS_DB_PORT:-56455} \
+  GATEWAY_PORT=${GATEWAY_PORT:-58189}
 PROJECT=elioo-audit-smoke
+DEMO_DIR=$REPO/$AUDIT_SMOKE_DEMO
 CONSOLE=http://localhost:$AUDIT_PORT
-# The issuer's address, the same inside the compose network and from here (see compose.yml).
-KC=http://keycloak:8080
-KC_ROUTE=(--connect-to "keycloak:8080:127.0.0.1:$KEYCLOAK_PORT")
+# Keycloak's public address (the issuer the ID token names, the login form's action), reached on its host port.
+KC=http://auth.localhost:$GATEWAY_PORT
+KC_ROUTE=(--connect-to "auth.localhost:$GATEWAY_PORT:127.0.0.1:$KEYCLOAK_PORT")
 ACTIVITY_TOPIC=gateway.activity.v1
 WORK=$(mktemp -d)
 
-compose() { docker compose -p "$PROJECT" -f compose.yml --profile app "$@"; }
+compose() { docker compose -p "$PROJECT" --project-directory "$DEMO_DIR" -f "$DEMO_DIR/docker-compose.yml" \
+  -f "$DEMO_DIR/docker-compose.ports.yml" "$@"; }
 cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm -f "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
   if [ "${SMOKE_RM_IMAGES:-0}" = 1 ]; then
     docker image rm -f "$AUDIT_IMAGE" "$IMAGE" >/dev/null 2>&1 || true
   fi
@@ -49,20 +62,22 @@ kcadm() { compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config /tmp
 free_kb=$(df -Pk . | awk 'NR == 2 { print $4 }')
 [ "$free_kb" -ge $((5 * 1024 * 1024)) ] || fail "under 5 GB free ($((free_kb / 1024)) MB)"
 
-# --- the demo's API, with tokens from its mock issuer ------------------------------------------------
-# A fresh token for every call (the mock's tokens live 5 minutes). The Host header makes the mock name
-# itself as the services see it (http://mock-auth:8080/default).
+# --- the demo's API, with tokens from Keycloak ------------------------------------------------------
+# A fresh token for every call (Keycloak's tokens live 5 minutes), for a seeded user (patient1, doctor1).
+# shellcheck source=tests/lib/demo-auth.sh
+. "$REPO/tests/lib/demo-auth.sh"
 token() {
-  curl -sf -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \
-    -d grant_type=client_credentials -d client_id="$1" -d client_secret=any -d role="$2" \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+  local t
+  t=$(demo_token "$1")
+  [ -n "$t" ] || fail "no token for $1: $(demo_token_answer "$1" | head -c 300)"
+  echo "$t"
 }
 # $1 the JSON answer, $2 a field under its data: prints that field.
 data_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"][sys.argv[2]])' "$1" "$2"; }
-# api METHOD PATH CLIENT ROLE [JSON]: prints the body, then the status on its own last line.
+# api METHOD PATH USER [JSON]: prints the body, then the status on its own last line.
 api() {
-  local args=(-s -w '\n%{http_code}' -X "$1" "localhost:$APP_PORT$2" -H "Authorization: Bearer $(token "$3" "$4")")
-  [ $# -lt 5 ] || args+=(-H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" -d "$5")
+  local args=(-s -w '\n%{http_code}' -X "$1" "localhost:$APP_PORT$2" -H "Authorization: Bearer $(token "$3")")
+  [ $# -lt 4 ] || args+=(-H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" -d "$4")
   curl "${args[@]}"
 }
 expect_status() {  # $1 the answer of api, $2 the status, $3 what
@@ -84,14 +99,13 @@ wait_up() {  # $1 the URL, $2 what
 # sign_in USER PASSWORD JAR: opens the console, follows it to Keycloak's form, posts the user's password
 # (on stdin, never a command line) and follows the redirects back. Prints the status of the page it lands on
 # and leaves that page in $WORK/landing.html.
+# Keycloak marks its cookies Secure on a *.localhost address; demo_kc_cookies keeps them for curl over HTTP.
 sign_in() {
   local form action
-  form=$(curl -sS -L "${KC_ROUTE[@]}" -c "$3" -b "$3" "$CONSOLE/audit") || fail "the console did not lead to Keycloak"
-  action=$(printf '%s' "$form" | python3 -c '
-import html, re, sys
-tag = re.search(r"<form\b[^>]*\bid=\"kc-form-login\"[^>]*>", sys.stdin.read())
-url = re.search(r"\baction=\"([^\"]+)\"", tag.group(0)) if tag else None
-print(html.unescape(url.group(1)) if url else "")')
+  form=$(curl -sS -L "${KC_ROUTE[@]}" -c "$3" -b "$3" -D "$WORK/kc-headers" "$CONSOLE/audit") \
+    || fail "the console did not lead to Keycloak"
+  demo_kc_cookies "$WORK/kc-headers" "$3"
+  action=$(printf '%s' "$form" | demo_form_action)
   case $action in "$KC"/realms/demo/*) ;; *) fail "no Keycloak login form for $1 (action: ${action:-none})" ;; esac
   printf '%s' "$2" | curl -sS -L "${KC_ROUTE[@]}" -c "$3" -b "$3" -o "$WORK/landing.html" -w '%{http_code}' \
     --data-urlencode "username=$1" --data-urlencode "password@-" --data-urlencode "credentialId=" "$action"
@@ -138,25 +152,23 @@ search_until() {
 }
 
 step "1. stack up; appointment and audit healthy; the retention run exits 0"
+compose build -q overlay >/dev/null || fail "the Keycloak one-shots' image did not build"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
-compose up -d --no-build --wait --wait-timeout 300 keycloak kafka || fail "Keycloak or Kafka not healthy"
-# The demo realm gets the audit console's client demo-audit and the role auditor (platform/keycloak/demo.env).
-env KC_URL="$KC" KC_DOCKER_NETWORK="${PROJECT}_default" KC_ADMIN_USER=admin KC_ADMIN_PASSWORD=admin \
-  bash "$KC_DIR/apply-overlay.sh" --env "$KC_DIR/demo.env" > "$WORK/overlay.log" 2>&1 \
-  || { cat "$WORK/overlay.log" >&2; fail "the Keycloak overlay failed"; }
-grep -q '^created client demo-audit$' "$WORK/overlay.log" || fail "the overlay did not create client demo-audit"
+# The overlay one-shot gives the demo realm the audit console's client demo-audit and the role auditor
+# (platform/keycloak/demo.env); the seed one-shot hands the console its secret; the topics job makes
+# appointment.audit.v1 and gateway.activity.v1. The audit service starts after all three.
+compose up -d --no-build appointment audit || fail "compose up failed"
+for one_shot in overlay seed; do
+  for _ in $(seq 1 240); do
+    [ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' "$one_shot")" = "exited 0" ] && break
+    sleep 1
+  done
+  [ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' "$one_shot")" = "exited 0" ] \
+    || { compose logs --tail 40 "$one_shot" >&2; fail "the Keycloak $one_shot one-shot did not exit 0"; }
+done
+compose logs --no-color overlay | grep -q 'created client demo-audit$' || fail "the overlay did not create client demo-audit"
 kcadm config credentials --server http://localhost:8080 --realm master --user admin --password admin >/dev/null
-client=$(kcadm get clients -r demo -q clientId=demo-audit --fields id | jq -r '.[0].id')
-AUDIT_CONSOLE_CLIENT_SECRET=$(kcadm get "clients/$client/client-secret" -r demo | jq -r .value)
-case $AUDIT_CONSOLE_CLIENT_SECRET in "" | null) fail "no secret for demo-audit" ;; esac
-export AUDIT_CONSOLE_CLIENT_SECRET
-# The gateway's topic: the demo has no gateway, so its topic list has none (platform/kafka/strimzi/topics).
-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-  --topic "$ACTIVITY_TOPIC" --partitions 6 --replication-factor 1 \
-  --config cleanup.policy=delete --config retention.ms=259200000 >/dev/null
-# appointment first: it waits for the demo's topics, which the audit service subscribes to.
-compose up -d --no-build appointment
-compose up -d --no-build audit
+demo_token_init || fail "could not read the conformance client's secret from Keycloak"
 wait_up "localhost:$APP_PORT/actuator/health" "appointment health"
 wait_up "$CONSOLE/actuator/health" "audit health"
 wait_up "$CONSOLE/actuator/health/liveness" "audit liveness"
@@ -193,18 +205,18 @@ kcadm add-roles -r demo --uusername audit-smoke --rolename auditor || fail "kcad
 
 step "3. patient and doctor: profiles, a booking, the doctor accepts it and reads it by id"
 DAY=$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1))')
-answer=$(api POST /api/v1/appointment/doctor/me smoke-doctor DOCTOR '{ "fullName": "Dr. Audit Smoke", "specialty": "Cardiology" }')
+answer=$(api POST /api/v1/appointment/doctor/me doctor1 '{ "fullName": "Dr. Audit Smoke", "specialty": "Cardiology" }')
 expect_status "$answer" 201 "doctor registration"
 doctor_id=$(data_field "$(echo "$answer" | sed '$d')" id)
-answer=$(api POST /api/v1/appointment/patient/me smoke-patient PATIENT '{ "fullName": "Audit Patient", "dateOfBirth": "1990-04-12" }')
+answer=$(api POST /api/v1/appointment/patient/me patient1 '{ "fullName": "Audit Patient", "dateOfBirth": "1990-04-12" }')
 expect_status "$answer" 201 "patient registration"
 patient_id=$(data_field "$(echo "$answer" | sed '$d')" id)
-answer=$(api POST /api/v1/appointment/patient/appointments smoke-patient PATIENT \
+answer=$(api POST /api/v1/appointment/patient/appointments patient1 \
   "{ \"doctorId\": \"$doctor_id\", \"startsAt\": \"${DAY}T10:00:00Z\", \"reason\": \"Audit smoke\" }")
 expect_status "$answer" 201 "booking"
 appointment_id=$(data_field "$(echo "$answer" | sed '$d')" id)
-expect_status "$(api POST "/api/v1/appointment/doctor/appointments/$appointment_id/accept" smoke-doctor DOCTOR)" 200 "accept"
-expect_status "$(api GET "/api/v1/appointment/doctor/appointments/$appointment_id" smoke-doctor DOCTOR)" 200 "the doctor's read"
+expect_status "$(api POST "/api/v1/appointment/doctor/appointments/$appointment_id/accept" doctor1)" 200 "accept"
+expect_status "$(api GET "/api/v1/appointment/doctor/appointments/$appointment_id" doctor1)" 200 "the doctor's read"
 echo "patient=$patient_id doctor=$doctor_id appointment=$appointment_id"
 
 step "4. audit-smoke signs in through Keycloak's form; the patient's trail within 10 s"

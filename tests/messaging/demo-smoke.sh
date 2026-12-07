@@ -6,31 +6,38 @@
 # reporting.dlt.appointment.appointment.v1 with the error class and no message, and the partition moves
 # on) and dlt-replay.sh's refusal of a compacted source topic without --key (exit 2).
 # Usage: bash tests/messaging/demo-smoke.sh <demo dir>     (demo or demo-servlet)
+# The demo's docker-compose.yml with docker-compose.ports.yml over it (the two services on host ports: the smoke
+# calls them without the gateway), starting appointment, reporting and the Keycloak seed with what they need
+# (their databases, Kafka, the flags server, Keycloak). Tokens: Keycloak's direct grant for the seeded users
+# (tests/lib/demo-auth.sh). Needs the flags server's image (elioo-flags-server:local, or FLAGS_SERVER_IMAGE).
 # Host ports, the compose project and the image tags can be set from the environment; the defaults stay
 # clear of tests/sample/up.sh and its --up runs:
 #   SMOKE_PROJECT, SMOKE_APPOINTMENT_IMAGE, SMOKE_REPORTING_IMAGE, POSTGRES_PORT, REPORTING_POSTGRES_PORT,
-#   AUTH_PORT, APP_PORT, REPORTING_PORT, KAFKA_PORT, KAFKA_UI_PORT.
-# On exit the stack and its volumes are removed, then the two images it built (SMOKE_KEEP_IMAGES=1 keeps
-# them, to iterate). Docker's build cache is shared with every other build on the machine and is left
-# alone; SMOKE_PRUNE_BUILD_CACHE=1 prunes it too, when the disk is short.
+#   KEYCLOAK_PORT, APP_PORT, REPORTING_PORT, KAFKA_PORT, KAFKA_UI_PORT, FLAGS_PORT, FLAGS_DB_PORT.
+# On exit the stack and its volumes are removed, then the three images it built (the two services' and the
+# Keycloak one-shots'; SMOKE_KEEP_IMAGES=1 keeps them, to iterate). Docker's build cache is shared with every
+# other build on the machine and is left alone; SMOKE_PRUNE_BUILD_CACHE=1 prunes it too, when the disk is short.
 set -euo pipefail
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$1"
 
 export IMAGE=${SMOKE_APPOINTMENT_IMAGE:-elioo-messaging-smoke-appointment:smoke}
 export REPORTING_IMAGE=${SMOKE_REPORTING_IMAGE:-elioo-messaging-smoke-reporting:smoke}
+export KEYCLOAK_OVERLAY_IMAGE=elioo-messaging-smoke-keycloak-overlay:smoke
 export POSTGRES_PORT=${POSTGRES_PORT:-55443} REPORTING_POSTGRES_PORT=${REPORTING_POSTGRES_PORT:-55444} \
-  AUTH_PORT=${AUTH_PORT:-58091} APP_PORT=${APP_PORT:-58081} REPORTING_PORT=${REPORTING_PORT:-58082} \
-  KAFKA_PORT=${KAFKA_PORT:-59094} KAFKA_UI_PORT=${KAFKA_UI_PORT:-58085}
+  KEYCLOAK_PORT=${KEYCLOAK_PORT:-58091} APP_PORT=${APP_PORT:-58081} REPORTING_PORT=${REPORTING_PORT:-58082} \
+  KAFKA_PORT=${KAFKA_PORT:-59094} KAFKA_UI_PORT=${KAFKA_UI_PORT:-58085} FLAGS_PORT=${FLAGS_PORT:-58092} \
+  FLAGS_DB_PORT=${FLAGS_DB_PORT:-55445}
 PROJECT=${SMOKE_PROJECT:-elioo-messaging-smoke}
 TOPIC=appointment.appointment.v1
 DLT=reporting.dlt.$TOPIC
 KBIN=/opt/kafka/bin
 
-compose() { docker compose -p "$PROJECT" --profile app "$@"; }
+compose() { docker compose -p "$PROJECT" -f docker-compose.yml -f docker-compose.ports.yml "$@"; }
 cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   if [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
-    docker image rm -f "$IMAGE" "$REPORTING_IMAGE" >/dev/null 2>&1 || true
+    docker image rm -f "$IMAGE" "$REPORTING_IMAGE" "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
   fi
   if [ "${SMOKE_PRUNE_BUILD_CACHE:-0}" = 1 ]; then
     docker builder prune -f >/dev/null 2>&1 || true
@@ -48,12 +55,15 @@ start_reporting() { docker start "$(compose ps -aq reporting)" > /dev/null; }
 free_kb=$(df -Pk . | awk 'NR == 2 { print $4 }')
 [ "$free_kb" -ge $((5 * 1024 * 1024)) ] || { echo "FAIL: under 5 GB free ($((free_kb / 1024)) MB)"; exit 1; }
 
-# A fresh token for every call: the mock's tokens live 5 minutes, and the smoke takes longer. The Host
-# header makes the mock name itself as the services see it (http://mock-auth:8080/default).
+# A fresh token for every call: Keycloak's tokens live 5 minutes, and the smoke takes longer. token USER: a
+# seeded user's (patient1, doctor1, admin1), through Keycloak's direct grant on its host port.
+# shellcheck source=tests/lib/demo-auth.sh
+. "$REPO/tests/lib/demo-auth.sh"
 token() {
-  curl -sf -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \
-    -d grant_type=client_credentials -d client_id="$1" -d client_secret=any -d role="$2" \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+  local t
+  t=$(demo_token "$1")
+  [ -n "$t" ] || fail "no token for $1: $(demo_token_answer "$1" | head -c 300)"
+  echo "$t"
 }
 # $1 the JSON answer, $2 a field under its data ("id"): prints that field.
 data_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"][sys.argv[2]])' "$1" "$2"; }
@@ -71,7 +81,7 @@ wait_up() {  # $1 the host port, $2 the service
 book() {  # prints the new appointment's id
   local answer
   answer=$(curl -s -w '\n%{http_code}' -X POST "localhost:$APP_PORT/api/v1/appointment/patient/appointments" \
-    -H "Authorization: Bearer $(token smoke-patient PATIENT)" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $(token patient1)" -H 'Content-Type: application/json' \
     -H "Idempotency-Key: $(uuidgen)" \
     -d "{ \"doctorId\": \"$doctor_id\", \"startsAt\": \"${DAY}T10:00:00Z\", \"reason\": \"Messaging smoke\" }")
   [ "$(echo "$answer" | tail -1)" = "201" ] || fail "booking answered: $answer"
@@ -82,14 +92,14 @@ cancel() {
   local code
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
     "localhost:$APP_PORT/api/v1/appointment/patient/appointments/$1/cancel" \
-    -H "Authorization: Bearer $(token smoke-patient PATIENT)")
+    -H "Authorization: Bearer $(token patient1)")
   [ "$code" = "200" ] || fail "cancel of $1 answered $code"
 }
 
 # The doctor's live appointments on DAY, from reporting's copy (0 when the doctor has no entry).
 count() {
   curl -s "localhost:$REPORTING_PORT/api/v1/reporting/admin/appointments/daily-counts?from=$DAY&to=$DAY" \
-    -H "Authorization: Bearer $(token smoke-admin ADMIN)" \
+    -H "Authorization: Bearer $(token admin1)" \
     | python3 -c '
 import json, sys
 try:
@@ -110,24 +120,30 @@ expect_count() {  # $1 the count, $2 within seconds, measured from $3 (ms; defau
 }
 
 step "1. images, stack, health"
-compose build -q appointment reporting
+compose build -q appointment reporting overlay
 compose down -v --remove-orphans >/dev/null 2>&1 || true
-compose up -d --no-build
+compose up -d --no-build appointment reporting seed
 wait_up "$APP_PORT" appointment
 wait_up "$REPORTING_PORT" reporting
+for _ in $(seq 1 120); do
+  [ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' seed)" = "exited 0" ] && break
+  sleep 1
+done
+[ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' seed)" = "exited 0" ] || fail "the Keycloak seed did not exit 0"
+demo_token_init || fail "could not read the conformance client's secret from Keycloak"
 
 step "2. tokens; the doctor and the patient register"
 DAY=$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1))')
 registered=$(curl -s -w '\n%{http_code}' -X POST "localhost:$APP_PORT/api/v1/appointment/doctor/me" \
-  -H "Authorization: Bearer $(token smoke-doctor DOCTOR)" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $(token doctor1)" -H 'Content-Type: application/json' \
   -d '{ "fullName": "Dr. Smoke Test", "specialty": "Cardiology" }')
 [ "$(echo "$registered" | tail -1)" = "201" ] || fail "doctor registration answered: $registered"
 doctor_id=$(data_field "$(echo "$registered" | sed '$d')" id)
 registered=$(curl -s -w '\n%{http_code}' -X POST "localhost:$APP_PORT/api/v1/appointment/patient/me" \
-  -H "Authorization: Bearer $(token smoke-patient PATIENT)" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $(token patient1)" -H 'Content-Type: application/json' \
   -d '{ "fullName": "Smoke Patient", "dateOfBirth": "1990-04-12" }')
 [ "$(echo "$registered" | tail -1)" = "201" ] || fail "patient registration answered: $registered"
-token smoke-admin ADMIN > /dev/null || fail "no ADMIN token"
+token admin1 > /dev/null
 echo "doctor=$doctor_id day=$DAY"
 
 step "3. a booking reaches the copy within 5 s"

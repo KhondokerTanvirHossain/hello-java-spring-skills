@@ -3,10 +3,14 @@
 # image and compose stack with the flags server, the demo's registration of its route flags, and a
 # route switched off and on again from the console, as a person would.
 # Usage: bash tests/flags-server/demo-up.sh <demo dir (with Dockerfile and docker-compose.yml)>
-# Needs the flags server's image, elioo-flags-server:local (build-flags-server.sh builds it).
+# Needs the flags server's image, elioo-flags-server:local (build-flags-server.sh builds it). The demo's
+# docker-compose.yml with docker-compose.ports.yml over it (appointment on a host port: the smoke calls it
+# without the gateway), starting appointment, the flags server and the Keycloak seed with what they need; the
+# token is Keycloak's direct grant for the seeded patient1 (tests/lib/demo-auth.sh).
 # Every HTTP call tolerates a transport error (curl's code 000), so a wait retries it and a check
 # names it in its FAIL line.
 set -euo pipefail
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 [ $# -eq 1 ] && [ -f "$1/Dockerfile" ] && [ -f "$1/docker-compose.yml" ] || {
   echo "usage: $0 <demo dir (with Dockerfile and docker-compose.yml)>" >&2
   exit 2
@@ -15,10 +19,11 @@ cd "$1"
 
 export IMAGE=${IMAGE:-elioo-demo-appointment:flags-smoke}
 export FLAGS_SERVER_IMAGE=${FLAGS_SERVER_IMAGE:-elioo-flags-server:local}
+export KEYCLOAK_OVERLAY_IMAGE=elioo-demo-flags-keycloak-overlay:flags-smoke
 # Host ports: apart from the sample smoke's (elioo-sample-smoke) and the server smoke's
 # (elioo-flags-smoke), so the three can run at once; each can be moved from the environment.
-export POSTGRES_PORT=${POSTGRES_PORT:-55443} AUTH_PORT=${AUTH_PORT:-58093} APP_PORT=${APP_PORT:-58083}
-export FLAGS_DB_PORT=${FLAGS_DB_PORT:-55446} FLAGS_PORT=${FLAGS_PORT:-58096}
+export POSTGRES_PORT=${POSTGRES_PORT:-55443} KEYCLOAK_PORT=${KEYCLOAK_PORT:-58093} APP_PORT=${APP_PORT:-58083}
+export FLAGS_DB_PORT=${FLAGS_DB_PORT:-55446} FLAGS_PORT=${FLAGS_PORT:-58096} KAFKA_PORT=${KAFKA_PORT:-59096}
 PROJECT=elioo-demo-flags
 APP=http://localhost:$APP_PORT
 FLAGS=http://localhost:$FLAGS_PORT
@@ -31,12 +36,13 @@ TEMP_PASSWORD=Temporary-Pass-1
 NEW_PASSWORD=Demo-Admin-Pass-2
 JAR=$(mktemp)
 BODY=$(mktemp)
-compose() { docker compose -p "$PROJECT" --profile app "$@"; }
+compose() { docker compose -p "$PROJECT" -f docker-compose.yml -f docker-compose.ports.yml "$@"; }
 down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 cleanup() {
   down
-  # The image this run built (about 450 MB); FLAGS_SMOKE_KEEP_IMAGE=1 keeps it.
-  [ "${FLAGS_SMOKE_KEEP_IMAGE:-0}" = 1 ] || docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
+  # The images this run built (the demo's, about 450 MB, and the Keycloak one-shots'); FLAGS_SMOKE_KEEP_IMAGE=1
+  # keeps them.
+  [ "${FLAGS_SMOKE_KEEP_IMAGE:-0}" = 1 ] || docker image rm -f "$IMAGE" "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
   rm -f "$JAR" "$BODY"
 }
 trap cleanup EXIT
@@ -83,21 +89,28 @@ toggle() {
 
 step "image"
 docker build -q -t "$IMAGE" . >/dev/null || die "docker build of the demo's image failed"
-echo "$IMAGE"
+compose build -q overlay >/dev/null || die "the Keycloak one-shots' image did not build"
+echo "$IMAGE $KEYCLOAK_OVERLAY_IMAGE"
 
-step "stack: the demo, its database, issuer and Kafka, the flags server and its database"
+step "stack: the demo, its database and Kafka, the flags server and its database, Keycloak and its seed"
 down
-# Only these two and what they depend on (their database, issuer, Kafka for the outbox): the messaging
-# side's reporting service shares the profile, and its image is not built here.
-compose up -d --no-build appointment flags-server || die "compose up failed"
+# Only these and what they depend on (their databases, Kafka for the outbox, Keycloak): the rest of the
+# platform (the gateway, reporting, the audit service) is not started here.
+compose up -d --no-build appointment flags-server seed || die "compose up failed"
 wait_up 180 "$FLAGS"
 wait_up 180 "$APP"
+for _ in $(seq 1 120); do
+  [ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' seed)" = "exited 0" ] && break
+  sleep 1
+done
+[ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' seed)" = "exited 0" ] || die "the Keycloak seed did not exit 0"
 
-step "a PATIENT token from the mock issuer (issuer as the service sees it: http://mock-auth:8080/default)"
-token=$(curl -s -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \
-  -d grant_type=client_credentials -d client_id=smoke-patient -d client_secret=any -d role=PATIENT \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' 2>/dev/null || true)
-[ -n "$token" ] || die "no token from the mock issuer"
+step "a token for patient1 (role patient) from Keycloak's direct grant"
+# shellcheck source=tests/lib/demo-auth.sh
+. "$REPO/tests/lib/demo-auth.sh"
+demo_token_init || die "could not read the conformance client's secret from Keycloak"
+token=$(demo_token patient1)
+[ -n "$token" ] || die "no token for patient1 from Keycloak"
 
 step "GET $ROUTE answers 200"
 code=$(call_route)
