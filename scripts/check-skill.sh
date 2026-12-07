@@ -1085,7 +1085,7 @@ check_platform_kafka() {
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/audit.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
              compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
     [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
   done
@@ -1147,10 +1147,10 @@ check_platform_kafka() {
       [ -f "$d/services/$t/src/integrationTest/java/com/elioo/$t/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
         || fail platform "$d/services/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
     done
-    # The demos' kafka/ holds copies of the platform's scripts and their three topics; a copy never drifts.
+    # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
-               topics/appointment.audit.v1.yaml; do
+               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done
@@ -1309,6 +1309,10 @@ check_platform_gateway() {
         || fail platform "gateway catalog lacks the kit's line: $line"
     done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
   fi
+  # The activity record's contract: a byte copy of the audit service's, so producer and consumer never drift.
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
+    || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 

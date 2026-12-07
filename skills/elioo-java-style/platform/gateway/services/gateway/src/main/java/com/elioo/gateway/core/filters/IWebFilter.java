@@ -8,6 +8,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatusCode;
@@ -18,6 +20,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 
+import com.elioo.gateway.activity.ActivityRecorder;
 import com.elioo.gateway.activity.RouteMasks;
 import com.elioo.gateway.edge.GatewayAttributes;
 import com.elioo.gateway.route.RouteTarget;
@@ -57,6 +60,17 @@ public class IWebFilter implements WebFilter {
 
     /** Each open request's line, by its response, until it is written. */
     private final Map<ServerHttpResponse, Runnable> pending = new ConcurrentHashMap<>();
+    /** Makes the request's activity record (A§5.6) at the same moment; none when activity is off. */
+    private final ObjectProvider<ActivityRecorder> activity;
+
+    public IWebFilter() {
+        this(null);
+    }
+
+    @Autowired
+    public IWebFilter(ObjectProvider<ActivityRecorder> activity) {
+        this.activity = activity;
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -104,6 +118,20 @@ public class IWebFilter implements WebFilter {
             long startedAtNanos) {
         if (logged.compareAndSet(false, true)) {
             accessLine(exchange, traceId, clientRequestId, startedAtNanos);
+            recordActivity(exchange, traceId, startedAtNanos);
+        }
+    }
+
+    /** One activity record, offered to the queue and nothing more; a failure here never reaches the request. */
+    private void recordActivity(ServerWebExchange exchange, String traceId, long startedAtNanos) {
+        ActivityRecorder recorder = activity != null ? activity.getIfAvailable() : null;
+        if (recorder == null) {
+            return;
+        }
+        try {
+            recorder.record(exchange, traceId, (System.nanoTime() - startedAtNanos) / 1_000_000);
+        } catch (RuntimeException e) {
+            log.warn("activity record not made: {}", e.toString());
         }
     }
 
