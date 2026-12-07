@@ -5,13 +5,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.server.session.WebSessionIdResolver;
 
 import com.elioo.gateway.auth.GuardedTokenCheck;
 import com.elioo.gateway.auth.TokenCheck;
 import com.elioo.gateway.auth.TokenCheckConfig;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.auth.keycloak.KeycloakAuthConfig;
+import com.elioo.gateway.auth.keycloak.KeycloakClientRegistrationConfig;
+import com.elioo.gateway.auth.keycloak.SessionTokenSource;
+import com.elioo.gateway.auth.keycloak.WebSessionConfig;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -25,7 +30,8 @@ class FirebaseSystemContextTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
-            .withUserConfiguration(KeycloakAuthConfig.class, FirebaseConfig.class, TokenCheckConfig.class)
+            .withUserConfiguration(KeycloakAuthConfig.class, KeycloakClientRegistrationConfig.class,
+                    WebSessionConfig.class, FirebaseConfig.class, TokenCheckConfig.class)
             .withBean(CircuitBreakerRegistry.class, CircuitBreakerRegistry::ofDefaults)
             .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
             .withBean(FirebaseVerifier.class, () -> token -> "uid-1");
@@ -37,6 +43,9 @@ class FirebaseSystemContextTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).doesNotHaveBean(WebClient.class);
+                    assertThat(context).doesNotHaveBean(ReactiveClientRegistrationRepository.class);
+                    assertThat(context).doesNotHaveBean(SessionTokenSource.class);
+                    assertThat(context).doesNotHaveBean(WebSessionIdResolver.class);
                     TokenCheck check = context.getBean(TokenCheck.class);
                     assertThat(check).isInstanceOf(GuardedTokenCheck.class);
                     assertThat(check.check("t").block()).isEqualTo(new TokenVerdict.Active("uid-1"));

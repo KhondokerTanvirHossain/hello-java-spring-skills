@@ -83,4 +83,16 @@ class FirebaseChainsIntegrationTest extends AbstractGatewayIntegrationTest {
         client.post().uri(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer good-token").cookie("SESSION", "s1")
                 .bodyValue("{}").exchange().expectStatus().isOk();
     }
+
+    /** Web sign-in is Keycloak's: on a Firebase system its paths are nobody's, and no session is started. */
+    @Test
+    void noWebSignInOrLogout() {
+        var start = client.get().uri("/oauth2/authorization/keycloak").exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().doesNotExist(HttpHeaders.LOCATION)
+                .expectBody().returnResult();
+        client.post().uri("/logout").exchange().expectStatus().isNotFound();
+
+        assertThat(start.getResponseCookies()).doesNotContainKey("SESSION");
+    }
 }

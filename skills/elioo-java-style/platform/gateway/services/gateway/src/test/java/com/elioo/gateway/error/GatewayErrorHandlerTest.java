@@ -25,6 +25,8 @@ import com.elioo.gateway.core.security.SecurityErrorWriter;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.lettuce.core.RedisCommandTimeoutException;
+import io.lettuce.core.RedisConnectionException;
 import io.netty.channel.ConnectTimeoutException;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
@@ -117,6 +119,17 @@ class GatewayErrorHandlerTest {
         void redisSystemException() throws Exception {
             answer(new RedisSystemException("odd", new RuntimeException()),
                     HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM_UNAVAILABLE", "10");
+        }
+
+        /** Spring Session's reactive repository passes Lettuce's own errors on untranslated. */
+        @Test
+        void lettuceCommandTimeout() throws Exception {
+            answer(new RedisCommandTimeoutException("HGETALL"), HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM_UNAVAILABLE", "10");
+        }
+
+        @Test
+        void lettuceConnectionRefused() throws Exception {
+            answer(new RedisConnectionException("refused"), HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM_UNAVAILABLE", "10");
         }
     }
 

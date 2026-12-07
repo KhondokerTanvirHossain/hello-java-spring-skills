@@ -18,6 +18,7 @@ import org.springframework.web.server.WebExceptionHandler;
 import com.elioo.gateway.core.validation.ErrorCode;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.lettuce.core.RedisException;
 import io.netty.channel.ConnectTimeoutException;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
@@ -64,8 +65,9 @@ public class GatewayErrorHandler implements WebExceptionHandler {
         if (t instanceof ConnectException || t instanceof ConnectTimeoutException || t instanceof UnknownHostException) {
             return refusals.refuse(exchange, ErrorCode.UPSTREAM_UNREACHABLE);
         }
+        // Lettuce's own RedisException too: Spring Session's reactive repository does not translate it.
         if (t instanceof RedisConnectionFailureException || t instanceof QueryTimeoutException
-                || t instanceof RedisSystemException) {
+                || t instanceof RedisSystemException || t instanceof RedisException) {
             return refusals.refuse(exchange, ErrorCode.DOWNSTREAM_UNAVAILABLE, RETRY_AFTER);
         }
         return null;

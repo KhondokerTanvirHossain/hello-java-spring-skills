@@ -1,7 +1,9 @@
 package com.elioo.gateway.support;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 
 import java.security.KeyPair;
@@ -28,13 +30,15 @@ import com.nimbusds.jwt.SignedJWT;
  * A Keycloak played by WireMock, shared by the unit and integration suites: an RSA key (more can be
  * added to play a rotation), its key set at the realm's certs path, and a signer for access tokens.
  * Tokens carry both audiences the real overlay puts in (the system's and the gateway client's).
- * Sign-in endpoints are added by the tests that need them.
+ * For web sign-in it also plays the code exchange ({@link #stubSignIn}) and signs ID tokens.
  */
 public final class FakeKeycloak {
 
     public static final String REALM = "demo";
     public static final String CERTS_PATH = "/realms/" + REALM + "/protocol/openid-connect/certs";
     public static final String INTROSPECT_PATH = "/realms/" + REALM + "/protocol/openid-connect/token/introspect";
+    public static final String TOKEN_PATH = "/realms/" + REALM + "/protocol/openid-connect/token";
+    public static final String USERINFO_PATH = "/realms/" + REALM + "/protocol/openid-connect/userinfo";
     public static final String SYSTEM_AUDIENCE = "demo-api";
     public static final String GATEWAY_CLIENT_ID = "demo-gateway";
 
@@ -79,6 +83,41 @@ public final class FakeKeycloak {
         return sign(signingKey, sub, validFor);
     }
 
+    /**
+     * An ID token for the gateway's client: the realm's issuer, {@code aud} and {@code azp} the gateway
+     * client, and the {@code nonce} the authorization request sent (as sent, already hashed).
+     */
+    public String signIdToken(String nonce, String sub) {
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .issuer(issuer)
+                .subject(sub)
+                .audience(GATEWAY_CLIENT_ID)
+                .claim("azp", GATEWAY_CLIENT_ID)
+                .claim("nonce", nonce)
+                .issueTime(Date.from(now))
+                .expirationTime(Date.from(now.plus(Duration.ofMinutes(5))))
+                .jwtID(UUID.randomUUID().toString())
+                .build();
+        return sign(signingKey, claims);
+    }
+
+    /**
+     * The code exchange at the token endpoint answers these tokens (a 5-minute access token), and
+     * userinfo answers {@code sub}. Publishes the key set, so the ID token can be verified.
+     */
+    public void stubSignIn(String accessToken, String refreshToken, String idToken, String sub) {
+        publishKeys();
+        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=authorization_code"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody("{\"access_token\":\"" + accessToken + "\",\"token_type\":\"Bearer\","
+                                + "\"expires_in\":300,\"refresh_token\":\"" + refreshToken + "\","
+                                + "\"id_token\":\"" + idToken + "\",\"scope\":\"openid\"}")));
+        server.stubFor(get(urlEqualTo(USERINFO_PATH)).willReturn(aResponse()
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"sub\":\"" + sub + "\"}")));
+    }
+
     /** A token signed by a key that is not and never will be in the key set. */
     public String signWithUnknownKey(String sub) {
         return sign(newKey(), sub, Duration.ofMinutes(10));
@@ -97,6 +136,10 @@ public final class FakeKeycloak {
                 .expirationTime(Date.from(expires))
                 .jwtID(UUID.randomUUID().toString())
                 .build();
+        return sign(key, claims);
+    }
+
+    private static String sign(RSAKey key, JWTClaimsSet claims) {
         try {
             SignedJWT jwt = new SignedJWT(
                     new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);

@@ -160,4 +160,70 @@ class TokenCheckWebFilterTest {
         verify(refusals, never()).refuse(any(), eq(ErrorCode.AUTH_REQUIRED));
         assertThat(passed.get()).isNull();
     }
+
+    @Test
+    void inactiveTellsTheSourceThen401() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Inactive("revoked")));
+        AtomicReference<ServerWebExchange> told = new AtomicReference<>();
+        TokenSource session = new TokenSource() {
+            @Override
+            public Mono<Optional<String>> token(ServerWebExchange exchange) {
+                return Mono.just(Optional.of("t1"));
+            }
+
+            @Override
+            public Mono<Void> rejected(ServerWebExchange exchange) {
+                return Mono.fromRunnable(() -> told.set(exchange));
+            }
+        };
+        MockServerWebExchange exchange = exchange(TOKEN_ROUTE, null);
+
+        run(session, exchange);
+
+        assertThat(told.get()).isSameAs(exchange);
+        verify(refusals).refuse(any(), eq(ErrorCode.AUTH_REQUIRED));
+        assertThat(passed.get()).isNull();
+    }
+
+    @Test
+    void aSourceThatCannotBeEndedStillAnswers401() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Inactive("revoked")));
+        TokenSource session = new TokenSource() {
+            @Override
+            public Mono<Optional<String>> token(ServerWebExchange exchange) {
+                return Mono.just(Optional.of("t1"));
+            }
+
+            @Override
+            public Mono<Void> rejected(ServerWebExchange exchange) {
+                return Mono.error(new IllegalStateException("redis down"));
+            }
+        };
+
+        run(session, exchange(TOKEN_ROUTE, null));
+
+        verify(refusals).refuse(any(), eq(ErrorCode.AUTH_REQUIRED));
+        assertThat(passed.get()).isNull();
+    }
+
+    @Test
+    void aSourceThatFailsIs503WithoutACheck() {
+        run(exchange -> Mono.error(new IllegalStateException("session unreadable")), exchange(TOKEN_ROUTE, "Bearer t1"));
+
+        verify(tokenCheck, never()).check(any());
+        verify(refusals).refuse(any(), eq(ErrorCode.DOWNSTREAM_UNAVAILABLE), eq(Duration.ofSeconds(10)));
+        assertThat(passed.get()).isNull();
+    }
+
+    @Test
+    void aFailureAfterTheCheckIsNotTakenForTheSources() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("u1")));
+        WebFilterChain failing = exchange -> Mono.error(new IllegalStateException("downstream"));
+
+        StepVerifier.create(new TokenCheckWebFilter(tokenCheck, refusals, bearer())
+                        .filter(exchange(TOKEN_ROUTE, "Bearer t1"), failing))
+                .verifyErrorMessage("downstream");
+
+        verify(refusals, never()).refuse(any(), any(), any());
+    }
 }

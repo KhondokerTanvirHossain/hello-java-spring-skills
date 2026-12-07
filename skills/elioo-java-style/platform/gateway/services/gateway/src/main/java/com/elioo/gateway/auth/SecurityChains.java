@@ -1,5 +1,6 @@
 package com.elioo.gateway.auth;
 
+import java.net.URI;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -7,9 +8,18 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.oauth2.client.oidc.web.server.logout.OidcClientInitiatedServerLogoutSuccessHandler;
+import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.server.ServerAuthorizationRequestRepository;
+import org.springframework.security.oauth2.client.web.server.ServerOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.server.ServerOAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.authentication.logout.ServerLogoutSuccessHandler;
+import org.springframework.security.web.server.authentication.logout.WebSessionServerLogoutHandler;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 import org.springframework.security.web.server.csrf.CsrfWebFilter;
@@ -18,9 +28,13 @@ import org.springframework.security.web.server.savedrequest.NoOpServerRequestCac
 import org.springframework.security.web.server.util.matcher.AndServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher.MatchResult;
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.web.server.ServerWebExchange;
 
+import com.elioo.gateway.auth.keycloak.CsrfCookieWebFilter;
 import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
+import com.elioo.gateway.auth.keycloak.KeycloakProperties;
+import com.elioo.gateway.auth.keycloak.SessionTokenSource;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.Hosts;
 import com.elioo.gateway.error.Refusals;
@@ -34,15 +48,17 @@ import reactor.core.publisher.Mono;
  *       chosen what reaches Keycloak, whose own headers and cookies pass untouched;</li>
  *   <li>{@code Authorization: Bearer} and no {@code SESSION} cookie (mobile, and every Firebase
  *       client): no session, no CSRF, the bearer is checked;</li>
- *   <li>everything else. On Keycloak systems the session chain: the session's token is checked, and
- *       CSRF applies to an unsafe method on a request that has a {@code SESSION} cookie (an anonymous
- *       request has no session to ride, bearer or not). On Firebase systems there are no sessions: the
- *       twin of chain 2.</li>
+ *   <li>everything else. On Keycloak systems the session chain (web sign-in, spec §5.4): sign-in at
+ *       {@code /oauth2/authorization/keycloak} and {@code /login/oauth2/code/keycloak}, logout at
+ *       {@code POST /logout}; the session's token is checked and relayed, and the client's own
+ *       {@code Authorization} never is; an inactive token ends the session. CSRF applies to an unsafe
+ *       method on a request that has a {@code SESSION} cookie (an anonymous request has no session to
+ *       ride, bearer or not). On Firebase systems there are no sessions: the twin of chain 2.</li>
  * </ol>
  * In every chain Spring Security writes no headers (SecurityHeadersFilter owns them), there is no form
- * login, HTTP basic, logout page or saved request, and a refusal is the envelope: 401
- * {@code AUTH_REQUIRED} or 403 {@code AUTH_FORBIDDEN}, never a redirect. The decision itself is
- * {@link TokenCheckWebFilter}'s, so authorization lets every exchange through to it.
+ * login, HTTP basic, login or logout page or saved request, and a refusal is the envelope: 401
+ * {@code AUTH_REQUIRED} or 403 {@code AUTH_FORBIDDEN}, never a redirect to a login page. The decision
+ * itself is {@link TokenCheckWebFilter}'s, so authorization lets every exchange through to it.
  */
 @Configuration
 public class SecurityChains {
@@ -52,9 +68,6 @@ public class SecurityChains {
 
     private static final String KEYCLOAK = "keycloak";
     private static final String PROVIDER = "elioo.gateway.auth.provider";
-
-    /** The session's token. No sign-in is wired yet, so no session holds one. */
-    private static final TokenSource SESSION_TOKENS = exchange -> Mono.just(Optional.empty());
 
     private static final TokenSource BEARER_TOKENS = exchange -> Mono.just(BearerTokens.from(exchange.getRequest()));
 
@@ -68,6 +81,7 @@ public class SecurityChains {
                 .securityMatcher(matcher(exchange -> Hosts.isAuthHost(exchange.getRequest(), endpoints)))
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .build();
     }
 
@@ -83,17 +97,47 @@ public class SecurityChains {
     @Bean
     @Order(3)
     @ConditionalOnProperty(name = PROVIDER, havingValue = KEYCLOAK, matchIfMissing = true)
-    public SecurityWebFilterChain sessionChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
+    public SecurityWebFilterChain sessionChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            SessionTokenSource sessionTokens, ReactiveClientRegistrationRepository clientRegistrations,
+            ServerOAuth2AuthorizedClientRepository authorizedClients,
+            ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver,
+            ServerAuthorizationRequestRepository<OAuth2AuthorizationRequest> authorizationRequests,
+            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak) {
         return common(http, refusals)
+                .oauth2Login(login -> login
+                        .clientRegistrationRepository(clientRegistrations)
+                        .authorizedClientRepository(authorizedClients)
+                        .authorizationRequestResolver(authorizationRequestResolver)
+                        .authorizationRequestRepository(authorizationRequests)
+                        .authenticationFailureHandler((exchange, failure) ->
+                                refusals.refuse(exchange.getExchange(), ErrorCode.AUTH_REQUIRED)))
                 .csrf(csrf -> csrf
-                        .csrfTokenRepository(CookieServerCsrfTokenRepository.withHttpOnlyFalse())
+                        .csrfTokenRepository(csrfTokens)
+                        // Plain, not XOR-masked: the web app echoes the cookie's value as it is.
                         .csrfTokenRequestHandler(new ServerCsrfTokenRequestAttributeHandler())
                         .requireCsrfProtectionMatcher(new AndServerWebExchangeMatcher(
                                 CsrfWebFilter.DEFAULT_CSRF_MATCHER, matcher(SecurityChains::hasSessionCookie)))
                         .accessDeniedHandler((exchange, denied) -> refusals.refuse(exchange, ErrorCode.AUTH_FORBIDDEN)))
-                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, SESSION_TOKENS),
+                .addFilterAfter(new CsrfCookieWebFilter(), SecurityWebFiltersOrder.CSRF)
+                .logout(logout -> logout
+                        .requiresLogout(ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/logout"))
+                        .logoutHandler(handlers -> handlers.add(new WebSessionServerLogoutHandler()))
+                        .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak)))
+                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens),
                         SecurityWebFiltersOrder.AUTHORIZATION)
                 .build();
+    }
+
+    /** Off to Keycloak's end-session endpoint with the ID token as hint; Keycloak then sends the browser to {@code /}. */
+    private static ServerLogoutSuccessHandler rpInitiatedLogout(ReactiveClientRegistrationRepository clientRegistrations,
+            KeycloakProperties keycloak) {
+        String home = keycloak.publicBaseUrl().toString().replaceAll("/+$", "") + "/";
+        OidcClientInitiatedServerLogoutSuccessHandler handler =
+                new OidcClientInitiatedServerLogoutSuccessHandler(clientRegistrations);
+        handler.setPostLogoutRedirectUri(home);
+        // No signed-in session (nothing to end at Keycloak): straight home.
+        handler.setLogoutSuccessUrl(URI.create(home));
+        return handler;
     }
 
     @Bean
@@ -108,6 +152,7 @@ public class SecurityChains {
         return common(http, refusals)
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, BEARER_TOKENS),
                         SecurityWebFiltersOrder.AUTHORIZATION);
     }
@@ -117,7 +162,6 @@ public class SecurityChains {
                 .headers(ServerHttpSecurity.HeaderSpec::disable)
                 .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
-                .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((exchange, failure) -> refusals.refuse(exchange, ErrorCode.AUTH_REQUIRED))
