@@ -79,6 +79,21 @@ public abstract class AbstractGatewayIntegrationTest {
         return token;
     }
 
+    /**
+     * Empties the suite's Redis. A test that runs rate limits with small buckets calls it before and after,
+     * so no other test inherits its half-empty buckets (tests run one at a time).
+     */
+    protected static void flushRedis() {
+        try {
+            redis.execInContainer("redis-cli", "flushall");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Forgets every stub and every recorded request, so one test never sees another's. */
     protected static void resetServers() {
         appointment.resetAll();
