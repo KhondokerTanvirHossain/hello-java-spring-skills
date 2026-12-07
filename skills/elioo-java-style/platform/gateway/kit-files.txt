@@ -3,11 +3,13 @@
 # in scripts/check-skill.sh. Where a copy lives:
 #   <layer>/src/main/java/{{rootPath}}/X  ->  services/gateway/src/main/java/<rootPath>/X
 #   <layer>/src/main/resources/X          ->  services/gateway/src/main/resources/X
+#   common/Dockerfile                     ->  Dockerfile
 #   common/gradle/build.gradle            ->  build.gradle
 #   common/gradle/spotless.gradle         ->  gradle/spotless.gradle
 #   reactive/config/checkstyle/checkstyle.xml -> config/checkstyle/checkstyle.xml
 # core/validation/ErrorCode.java is not listed: it is the kit file plus error-codes.txt.
 # gradle/libs.versions.toml is not listed: it is checked as a superset of the kit's.
+common/Dockerfile
 common/gradle/build.gradle
 common/gradle/spotless.gradle
 reactive/config/checkstyle/checkstyle.xml

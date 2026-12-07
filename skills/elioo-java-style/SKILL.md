@@ -15,7 +15,7 @@ Files next to this one:
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
-- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
+- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), the gateway (`platform/gateway/`, P49), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
 
 ## First, read the repo
 

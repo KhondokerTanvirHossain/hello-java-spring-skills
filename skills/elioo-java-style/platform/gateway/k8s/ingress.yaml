@@ -1,0 +1,31 @@
+# P49, an example. TLS ends here; the gateway sees plain http from the ingress's pod range (elioo.gateway.trusted-proxies).
+# The app host sends the gateway's paths to it and everything else to the web app. The auth host sends everything to the
+# gateway, which lets only Keycloak's allowlisted paths through. Management (8081) and the flags server are never routed.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+  annotations:
+    # The gateway enforces the body limit (1 MB, a route may raise it) with its own 413 in the envelope; the ingress's
+    # own cap must sit above the largest route limit, or the ingress answers first with a plain page (ingress-nginx).
+    nginx.ingress.kubernetes.io/proxy-body-size: 16m
+spec:
+  ingressClassName: public   # the cluster's public ingress class; replace with its name
+  tls:
+    - hosts: [app.example, auth.example]
+      secretName: gateway-tls
+  rules:
+    - host: app.example
+      http:
+        paths:
+          - {path: /api, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
+          - {path: /oauth2, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
+          - {path: /login, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
+          - {path: /logout, pathType: Exact, backend: {service: {name: gateway, port: {name: http}}}}
+          - {path: /, pathType: Prefix, backend: {service: {name: web, port: {name: http}}}}
+    - host: auth.example
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}

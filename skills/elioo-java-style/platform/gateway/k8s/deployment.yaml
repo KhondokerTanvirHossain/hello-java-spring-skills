@@ -1,0 +1,123 @@
+# P49. The gateway: two replicas or more, stateless apart from Redis. Secrets by reference only.
+# Namespace: apply with `kubectl -n <gateway namespace>`; the Secrets and ConfigMaps named here live there.
+# Management (port 8081) carries the probes only: the Service does not expose it and no route reaches it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+    spec:
+      # Spread the replicas: one node's loss must not take both.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: gateway
+          image: registry.example.org/gateway:1.0.0   # replace with your registry and the released tag; never latest
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 8081
+          # The plain settings (hosts, URLs, pool sizes): ConfigMap gateway-env.
+          envFrom:
+            - configMapRef:
+                name: gateway-env
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: k8s
+            # application-k8s.yml (the route table, the trusted proxies) is mounted from ConfigMap gateway-config.
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: /config/
+            - name: SERVICE_VERSION
+              value: "1.0.0"
+            - name: DEPLOYMENT_ENVIRONMENT
+              value: production
+            # Keycloak systems: the gateway client's secret. (A Firebase system needs none: only FIREBASE_PROJECT_ID,
+            # in the ConfigMap, and the pod's application default credentials.)
+            - name: GATEWAY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: gateway-secrets, key: client-secret}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: gateway-secrets, key: redis-password}
+            # Kafka (platform/kafka/GO-LIVE.md): the gateway user's Secret, which Strimzi creates, copied into
+            # this namespace with the cluster CA. These are the activity producer's own settings.
+            - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef: {name: gateway, key: sasl.jaas.config}
+            - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SSL_TRUSTSTORE_TYPE
+              value: PEM
+            - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SSL_TRUSTSTORE_LOCATION
+              value: /etc/kafka-ca/ca.crt
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4318
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: kafka-ca
+              mountPath: /etc/kafka-ca
+              readOnly: true
+            # The JVM's perf data and the web server's work directory live under /tmp; the root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+          # Liveness is the process alone. Readiness never asks Redis or the auth server: an outage of either
+          # must not empty the load balancer (mobile traffic needs neither Redis nor, on a public route, Keycloak).
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: management}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap:
+            name: gateway-config
+        - name: tmp
+          emptyDir: {}
+        - name: kafka-ca
+          secret:
+            secretName: elioo-kafka-cluster-ca-cert
+            items:
+              - {key: ca.crt, path: ca.crt}

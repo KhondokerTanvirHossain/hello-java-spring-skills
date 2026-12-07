@@ -1274,6 +1274,7 @@ check_platform_gateway() {
     case $rel in ''|\#*) continue ;; esac
     in=${rel#*/}
     case $in in
+      Dockerfile)                         dest=Dockerfile ;;
       gradle/build.gradle)                dest=build.gradle ;;
       gradle/spotless.gradle)             dest=gradle/spotless.gradle ;;
       config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
@@ -1313,6 +1314,19 @@ check_platform_gateway() {
   cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
     "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
     || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  # The image, the manifests and the README (the rest of the gateway's delivery).
+  for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
+    [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
+  done
+  if [ -f "$g/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  for f in "$g"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+  done
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 

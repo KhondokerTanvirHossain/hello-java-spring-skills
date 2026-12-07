@@ -62,6 +62,27 @@ if ! bash scripts/check-skill.sh platform_gateway >>"$LOG" 2>&1; then
   fail "${first#FAIL platform: }"
 fi
 
+# --- manifests: plain YAML, parsed (kubectl when there is one, else a YAML library) ------------------
+shopt -s nullglob
+manifests=("$SRC"/k8s/*.yaml)
+shopt -u nullglob
+[ ${#manifests[@]} -gt 0 ] || fail "no k8s manifests"
+for f in "${manifests[@]}"; do
+  if command -v kubectl >/dev/null 2>&1 \
+     && kubectl apply --dry-run=client --validate=false -f "$f" >>"$LOG" 2>&1; then
+    continue
+  fi
+  # No kubectl, or no cluster for it to ask: every document must still parse.
+  if python3 -c 'import yaml' 2>/dev/null; then
+    python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f" >>"$LOG" 2>&1 \
+      || fail "${f#$REPO/} does not parse"
+  elif command -v ruby >/dev/null 2>&1; then
+    ruby -ryaml -e 'YAML.load_stream(File.read(ARGV[0]))' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse"
+  else
+    fail "no kubectl, PyYAML or ruby to check ${f#$REPO/}"
+  fi
+done
+
 # --- lay out the project (no build output, no Finder litter) ---------------------------
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -113,6 +134,17 @@ total=${tests% *}
 skipped=${tests#* }
 [ "$total" -gt 0 ] || fail "no test ran"
 [ "$skipped" -eq 0 ] || fail "$skipped test(s) skipped"
+# --- image: builds from the laid-out project and runs as uid 10001 ------------------------------------
+if [ "$MODE" = build ]; then
+  free=$(df -Pk "$REPO" | awk 'NR == 2 { print int($4 / 1048576) }')
+  [ "${free:-0}" -ge 5 ] || fail "under 5 GB free: not building the image"
+  IMAGE=elioo-gw-image-check:$$
+  docker build -t "$IMAGE" "$OUT" >>"$LOG" 2>&1 || fail "image build failed"
+  uid=$(docker run --rm --entrypoint id "$IMAGE" -u 2>>"$LOG")
+  docker rmi "$IMAGE" >>"$LOG" 2>&1
+  [ "$uid" = 10001 ] || fail "the image runs as uid '$uid', not 10001"
+  echo "ok   gateway image (uid=$uid), ${#manifests[@]} manifests"
+fi
 if [ "$MODE" = tests ]; then
   echo "ok   gateway --tests ${PATTERNS[*]} ($total tests)"
 else
