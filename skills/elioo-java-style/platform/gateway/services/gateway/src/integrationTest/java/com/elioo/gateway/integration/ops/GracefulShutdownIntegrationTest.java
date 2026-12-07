@@ -10,6 +10,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.core.env.Environment;
 
+import com.elioo.gateway.activity.ActivitySender;
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
 
 /**
@@ -34,7 +35,7 @@ class GracefulShutdownIntegrationTest extends AbstractGatewayIntegrationTest {
                 .toList();
         assertThat(graceful).as("the web server's graceful shutdown lifecycle").isNotEmpty();
         // A higher phase stops first: the sender drains once the web server has finished with its requests.
-        int sender = Integer.MAX_VALUE - 4096; // ActivitySender.getPhase(); the sender is off in this suite
+        int sender = ActivitySender.PHASE;
         assertThat(graceful).allSatisfy(lifecycle -> assertThat(lifecycle.getPhase()).isGreaterThan(sender));
     }
 }

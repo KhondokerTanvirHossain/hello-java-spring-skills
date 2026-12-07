@@ -24,6 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Slf4j
 public final class ActivitySender implements SmartLifecycle {
 
+    /** Below the web server's shutdown phases, so the sender stops after them and drains what is left. */
+    public static final int PHASE = Integer.MAX_VALUE - 4096;
+
     static final String THREAD_NAME = "elioo-activity-sender";
     private static final Duration POLL = Duration.ofMillis(100);
     private static final Duration DRAIN = Duration.ofSeconds(5);
@@ -79,7 +82,7 @@ public final class ActivitySender implements SmartLifecycle {
     /** Starts before the web server takes requests and stops after it has finished with them. */
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE - 4096;
+        return PHASE;
     }
 
     private void run() {
