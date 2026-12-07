@@ -1,10 +1,12 @@
 package {{root}}.core.flags;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -42,7 +44,9 @@ import lombok.extern.slf4j.Slf4j;
  *       method, is the {@code GET} route's flag.</li>
  *   <li>An {@code @Unreleased} mapping that takes a released one's requests (equal to it but for
  *       its condition and its path variables' names) refuses startup ({@link #refuseShadowing}),
- *       as two equal mappings do without the gate.</li>
+ *       as two equal mappings do without the gate. So does one whose route flag a released mapping
+ *       names too, whatever their params, headers or media types: one flag cannot keep one route
+ *       hidden and the other on.</li>
  * </ul>
  * Every controller this mapping serves is gated the same way, libraries' own included (springdoc's
  * {@code /v3/api-docs}): they get a flag name like any route and answer normally while no such flag
@@ -50,6 +54,8 @@ import lombok.extern.slf4j.Slf4j;
  * without subscribing: the caller is the one {@link CallerContextFilter} recorded on the exchange,
  * in the security chain, which has run before any mapping. The decision is an in-memory lookup:
  * nothing blocks the event loop.
+ *
+ * <p>{@link #registeredRoutes()} lists the service's own routes for the flags server (P47).
  */
 @Slf4j
 public class FeatureGateMapping extends RequestMappingHandlerMapping {
@@ -106,12 +112,78 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
     }
 
     /**
+     * The service's routes, for its registration with the flags server (P47, spec §5.4): each path
+     * pattern of each mapping, once per declared method, as its route flag, sorted by flag.
+     *
+     * <ul>
+     *   <li>Released when the mapping has no {@code @Unreleased}. No flag is both: startup refuses
+     *       an {@code @Unreleased} mapping whose flag a released one names ({@link #refuseShadowing}).
+     *       Mappings that differ only in params, headers or media types name one flag, listed once.</li>
+     *   <li>Only the service's own controllers: a handler whose type is under
+     *       {@code org.springframework.} or {@code org.springdoc.} (springdoc's
+     *       {@code /v3/api-docs}) is left out.</li>
+     *   <li>A mapping that declares no method is left out, with one DEBUG line: its flag's method is
+     *       only known per request.</li>
+     * </ul>
+     */
+    public List<FlagRegistration.Route> registeredRoutes() {
+        Map<String, Boolean> released = new TreeMap<>();
+        getHandlerMethods().forEach((info, handler) -> {
+            if (isFrameworks(handler.getBeanType())) {
+                return;
+            }
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            RequestMappingInfo route = condition == null ? info : condition.route;
+            Set<RequestMethod> methods = route.getMethodsCondition().getMethods();
+            if (methods.isEmpty()) {
+                log.debug("Route not registered, it declares no method: handler={}", handler);
+                return;
+            }
+            route.getPatternsCondition().getPatterns().forEach(pattern -> methods.forEach(method -> released.merge(
+                    RouteGateRule.routeFlag(method.name(), pattern.getPatternString()), condition == null,
+                    Boolean::logicalAnd)));
+        });
+        return released.entrySet().stream()
+                .map(flag -> new FlagRegistration.Route(flag.getKey(), flag.getValue()))
+                .toList();
+    }
+
+    /**
+     * Every controller route as {@code "<METHOD> <pattern>"} ({@code *} when the mapping declares
+     * no method), whether it is {@code @Unreleased}, and its handler: for {@link FeatureGate}'s
+     * check across controller and functional routes.
+     */
+    List<ControllerRoute> controllerRoutes() {
+        List<ControllerRoute> routes = new ArrayList<>();
+        getHandlerMethods().forEach((info, handler) -> {
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            RouteFlag.of(condition == null ? info : condition.route, handler).forEach(flag -> routes.add(
+                    new ControllerRoute(flag.method() + " " + flag.pattern(), condition != null, handler)));
+        });
+        return routes;
+    }
+
+    /** A controller route: {@code "<METHOD> <pattern>"}, whether it is unreleased, and its handler. */
+    record ControllerRoute(String key, boolean unreleased, HandlerMethod handler) {
+    }
+
+    private static boolean isFrameworks(Class<?> handlerType) {
+        String name = handlerType.getName();
+        return name.startsWith("org.springframework.") || name.startsWith("org.springdoc.");
+    }
+
+    /**
      * Refuses an {@code @Unreleased} mapping that takes a released one's requests: the same method
      * (or any method) and a pattern of the same shape ({@link RouteGateRule#patternShape}: path
      * variables count without their names), with equal params, headers, consumes and produces.
      * Spring sees two different mappings, both matching with equal specificity, and prefers the one
      * with the condition, so the unreleased route would silently answer in the released one's place
      * while its flag is on; without the gate, the two are an ambiguous mapping.
+     *
+     * <p>It also refuses an {@code @Unreleased} mapping whose route flag a released mapping names,
+     * whatever their params, headers, consumes and produces; a mapping that declares no method names
+     * every method's flag. One flag is one switch for both routes: the released route registers it
+     * on (or it is on already), and the unreleased route, more specific by its params, answers.
      */
     static void refuseShadowing(Map<RequestMappingInfo, HandlerMethod> handlerMethods) {
         Map<RouteShape, HandlerMethod> released = new HashMap<>();
@@ -130,6 +202,63 @@ public class FeatureGateMapping extends RequestMappingHandlerMapping {
                         + "Give them different mappings.");
             }
         });
+        refuseSharedFlags(handlerMethods);
+    }
+
+    private static void refuseSharedFlags(Map<RequestMappingInfo, HandlerMethod> handlerMethods) {
+        Map<String, List<RouteFlag>> releasedByPattern = new HashMap<>();
+        List<RouteFlag> unreleased = new ArrayList<>();
+        handlerMethods.forEach((info, handler) -> {
+            UnreleasedCondition condition = unreleasedConditionOf(info);
+            if (condition != null) {
+                unreleased.addAll(RouteFlag.of(condition.route, handler));
+            } else {
+                RouteFlag.of(info, handler).forEach(released -> releasedByPattern
+                        .computeIfAbsent(released.pattern(), pattern -> new ArrayList<>()).add(released));
+            }
+        });
+        for (RouteFlag hidden : unreleased) {
+            for (RouteFlag on : releasedByPattern.getOrDefault(hidden.pattern(), List.of())) {
+                String flag = hidden.sharedWith(on);
+                if (flag != null) {
+                    throw new IllegalStateException("Shared route flag: the @Unreleased " + hidden.handler()
+                            + " and the released " + on.handler() + " share the route flag " + flag
+                            + " (params, headers and media types do not count; a mapping that declares no method "
+                            + "names every method's flag). The released route turns it on, so the unreleased "
+                            + "route would answer (P41). Give the unreleased route its own path or method.");
+                }
+            }
+        }
+    }
+
+    /** One method ({@code *} when the mapping declares none) and one pattern of a mapping, with its handler. */
+    private record RouteFlag(String method, String pattern, HandlerMethod handler) {
+
+        private static final String ANY = "*";
+
+        static List<RouteFlag> of(RequestMappingInfo info, HandlerMethod handler) {
+            Set<RequestMethod> declared = info.getMethodsCondition().getMethods();
+            List<String> methods = declared.isEmpty() ? List.of(ANY) : declared.stream().map(Enum::name).toList();
+            return info.getPatternsCondition().getPatterns().stream()
+                    .map(PathPattern::getPatternString)
+                    .flatMap(pattern -> methods.stream().map(method -> new RouteFlag(method, pattern, handler)))
+                    .toList();
+        }
+
+        /** The route flag both name; null when they name none in common. */
+        String sharedWith(RouteFlag other) {
+            if (!pattern.equals(other.pattern)) {
+                return null;
+            }
+            if (method.equals(other.method) || ANY.equals(other.method)) {
+                return flagOf(method);
+            }
+            return ANY.equals(method) ? flagOf(other.method) : null;
+        }
+
+        private String flagOf(String flagMethod) {
+            return RouteGateRule.routeFlag(ANY.equals(flagMethod) ? "<METHOD>" : flagMethod, pattern);
+        }
     }
 
     /** One method and one pattern of a mapping, its variables unnamed, with the mapping's other conditions. */

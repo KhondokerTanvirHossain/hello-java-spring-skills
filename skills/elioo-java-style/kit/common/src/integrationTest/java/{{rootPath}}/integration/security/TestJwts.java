@@ -4,6 +4,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.nimbusds.jose.JOSEException;
@@ -34,17 +35,22 @@ public final class TestJwts {
 
     /** A valid five-minute token for the subject, with the given roles in the "roles" claim. */
     public static String token(String subject, String... roles) {
-        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of(roles));
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of("roles", List.of(roles)));
+    }
+
+    /** A valid five-minute token for the subject carrying one claim, whatever its shape (a nested object, a string). */
+    public static String withClaim(String subject, String claim, Object value) {
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of(claim, value));
     }
 
     /** Valid in every way but the audience: a token the issuer minted for another service. */
     public static String forAudience(String subject, String audience) {
-        return sign(KEY, ISSUER, audience, subject, Instant.now().plusSeconds(300), List.of());
+        return sign(KEY, ISSUER, audience, subject, Instant.now().plusSeconds(300), Map.of());
     }
 
     /** Valid in every way but the issuer. */
     public static String fromIssuer(String subject, String issuer) {
-        return sign(KEY, issuer, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of());
+        return sign(KEY, issuer, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of());
     }
 
     /** The public key as a JWK Set document, as an issuer serves it. */
@@ -53,16 +59,16 @@ public final class TestJwts {
     }
 
     public static String expired(String subject) {
-        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().minusSeconds(120), List.of());
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().minusSeconds(120), Map.of());
     }
 
     public static String signedByOtherKey(String subject) {
-        return sign(OTHER_KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), List.of());
+        return sign(OTHER_KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of());
     }
 
     /** A valid signature and expiry, but no subject: nobody to call the caller. */
     public static String withoutSubject() {
-        return sign(KEY, ISSUER, AUDIENCE, null, Instant.now().plusSeconds(300), List.of());
+        return sign(KEY, ISSUER, AUDIENCE, null, Instant.now().plusSeconds(300), Map.of());
     }
 
     public static RSAPublicKey publicKey() {
@@ -74,17 +80,17 @@ public final class TestJwts {
     }
 
     private static String sign(RSAKey key, String issuer, String audience, String subject, Instant expiresAt,
-                               List<String> roles) {
+                               Map<String, Object> extraClaims) {
         try {
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                     .issuer(issuer)
                     .audience(audience)
                     .subject(subject)
                     .issueTime(Date.from(Instant.now().minusSeconds(600)))
                     .expirationTime(Date.from(expiresAt))
-                    .jwtID(UUID.randomUUID().toString())
-                    .claim("roles", roles)
-                    .build();
+                    .jwtID(UUID.randomUUID().toString());
+            extraClaims.forEach(builder::claim);
+            JWTClaimsSet claims = builder.build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();

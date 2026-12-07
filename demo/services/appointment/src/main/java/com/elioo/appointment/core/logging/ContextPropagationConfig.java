@@ -13,8 +13,8 @@ import io.micrometer.context.ThreadLocalAccessor;
 /**
  * Puts the request's own MDC keys on every log line, on every thread (GUIDE §7, decided: D18).
  *
- * <p>The request filters write {@code Trace-Id}, {@code Method}, {@code Uri} and {@code userId}
- * into the Reactor context. With {@code spring.reactor.context-propagation=auto}, Reactor restores
+ * <p>The request filters write {@code Trace-Id}, {@code client-request-id}, {@code Method},
+ * {@code Uri} and {@code userId} into the Reactor context. With {@code spring.reactor.context-propagation=auto}, Reactor restores
  * the accessors registered here around every signal, on whichever thread runs it, and puts the
  * previous values back afterwards: nothing leaks to the next request. Micrometer Tracing does the
  * same for {@code traceId} and {@code spanId}. This replaces the old {@code HooksConfig}.
@@ -23,7 +23,7 @@ import io.micrometer.context.ThreadLocalAccessor;
 public class ContextPropagationConfig {
 
     static final List<String> PROPAGATED_KEYS =
-            List.of(MDCKeys.REQUEST_TRACE_ID, MDCKeys.METHOD, MDCKeys.URI, MDCKeys.USER_ID);
+            List.of(MDCKeys.REQUEST_TRACE_ID, MDCKeys.CLIENT_REQUEST_ID, MDCKeys.METHOD, MDCKeys.URI, MDCKeys.USER_ID);
 
     public ContextPropagationConfig() {
         ContextRegistry registry = ContextRegistry.getInstance();

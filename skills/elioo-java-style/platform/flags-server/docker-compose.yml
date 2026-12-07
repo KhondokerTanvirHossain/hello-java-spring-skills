@@ -1,0 +1,45 @@
+# Local run (GUIDE §12): the database alone for development (./gradlew bootRun with the "local"
+# profile), or the whole stack with `docker compose --profile app up -d`. Every value below is for
+# local use only; no real environment shares them.
+# Ports are variables so another stack on the machine does not clash.
+services:
+  flags-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: flags
+      # The owner: Liquibase signs in as it. The init script adds the runtime user.
+      POSTGRES_USER: flags_owner
+      POSTGRES_PASSWORD: flags_owner
+    ports:
+      - "127.0.0.1:${FLAGS_DB_PORT:-55436}:5432"
+    volumes:
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flags_owner -d flags"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  flags-server:
+    profiles: ["app"]
+    image: ${IMAGE:-elioo-flags-server:local}
+    depends_on:
+      flags-db:
+        condition: service_healthy
+    environment:
+      FLAGS_DB_URL: jdbc:postgresql://flags-db:5432/flags
+      FLAGS_DB_USER: flags_app
+      FLAGS_DB_PASSWORD: flags_app
+      FLAGS_DB_MIGRATION_USER: flags_owner
+      FLAGS_DB_MIGRATION_PASSWORD: flags_owner
+      FLAGS_READ_TOKENS: local-read-token-0123456789-abcdefghijkl
+      FLAGS_REGISTER_TOKENS: local-register-token-0123456789-abcdefgh
+      FLAGS_BOOTSTRAP_ADMIN_USERNAME: admin
+      FLAGS_BOOTSTRAP_ADMIN_PASSWORD: Temporary-Pass-1
+      # Plain HTTP locally; every other environment keeps the default, true.
+      FLAGS_STALE_AFTER: 30d
+      FLAGS_SESSION_IDLE: 30m
+      FLAGS_COOKIE_SECURE: "false"
+      TRACING_SAMPLING: "0.0"
+    ports:
+      - "127.0.0.1:${FLAGS_APP_PORT:-58086}:8080"

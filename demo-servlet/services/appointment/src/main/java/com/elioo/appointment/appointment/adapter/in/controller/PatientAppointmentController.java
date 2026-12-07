@@ -23,6 +23,7 @@ import com.elioo.appointment.appointment.application.port.in.AppointmentUseCase;
 import com.elioo.appointment.appointment.application.port.in.dto.request.RequestAppointmentRequestDto;
 import com.elioo.appointment.appointment.application.port.in.dto.response.AppointmentResponseDto;
 import com.elioo.appointment.appointment.domain.AppointmentStatus;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
 import com.elioo.appointment.core.response.ApiResponse;
 import com.elioo.appointment.core.response.PaginationMeta;
 import com.elioo.appointment.core.security.Caller;
@@ -30,6 +31,7 @@ import com.elioo.appointment.core.util.exception.ErrorCodes;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,7 +46,10 @@ import lombok.extern.slf4j.Slf4j;
  *   <li>POST /api/v1/appointment/patient/appointments/{id}/cancel - cancel it</li>
  * </ul>
  *
- * <p>The {@link Caller} is the verified token's subject (GUIDE §6). HTTP binding only; plain return
+ * <p>The {@link Caller} is the verified token's subject (GUIDE §6). Requesting one is idempotent
+ * (GUIDE §6, accepted: P44): it needs an {@code Idempotency-Key} header, a UUID per user action that
+ * the client resends unchanged on a retry, and the retry answers the first appointment instead of
+ * booking a second; without the header it is 400 {@code FIELD_REQUIRED}. HTTP binding only; plain return
  * types, the request runs on its own virtual thread. The list's order is fixed (latest start first),
  * so it takes {@code page} and {@code size} only, each in bounds (400 otherwise).
  */
@@ -59,15 +64,19 @@ public class PatientAppointmentController {
 
     @Operation(summary = "Request an appointment",
         description = "Any day, any time in the future; starts as REQUESTED. 400 APPOINTMENT_START_NOT_IN_FUTURE; "
-            + "404 PATIENT_NOT_FOUND (no profile) or DOCTOR_NOT_FOUND.")
+            + "404 PATIENT_NOT_FOUND (no profile) or DOCTOR_NOT_FOUND.",
+        parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
+            description = "A UUID per user action; resend the same one on a retry"))
     @PostMapping
     public ResponseEntity<ApiResponse<AppointmentResponseDto>> request(
             @Parameter(hidden = true) Caller caller,
+            @Parameter(hidden = true) IdempotencyKey key,
             @Valid @RequestBody RequestAppointmentRequestDto request) {
         log.debug("POST /patient/appointments");
         try {
             ResponseEntity<ApiResponse<AppointmentResponseDto>> response = ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.created(useCase.request(caller, request), "Appointment requested successfully"));
+                .body(ApiResponse.created(useCase.request(caller, request, key.withCommand(request)),
+                    "Appointment requested successfully"));
             log.debug("POST /patient/appointments done: status={}", response.getStatusCode());
             return response;
         } catch (RuntimeException e) {

@@ -1,0 +1,17 @@
+// Spotless: formatting the build can enforce (GUIDE §12). Deliberately not a full
+// reformatter; these rules cover what actually drifts. Applied from the root build.
+spotless {
+    java {
+        target 'src/**/*.java'
+        removeUnusedImports()
+        importOrder('java', 'javax', 'jakarta', 'org', 'com', '')
+        trimTrailingWhitespace()
+        endWithNewline()
+        leadingTabsToSpaces(4)
+    }
+    format 'misc', {
+        target '*.gradle', '*.md', '.gitignore', 'src/**/*.properties', 'src/**/*.yml', 'src/**/*.yaml'
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+}

@@ -1,0 +1,10 @@
+# For the platform smokes only (tests/messaging/demo-smoke.sh, tests/flags-server/demo-up.sh, tests/audit/up.sh),
+# laid over docker-compose.yml with -f: the two services on host ports, so a smoke can call them without the
+# gateway. A normal run never uses it: the gateway is the one way in.
+services:
+  appointment:
+    ports:
+      - "127.0.0.1:${APP_PORT:-58180}:8080"
+  reporting:
+    ports:
+      - "127.0.0.1:${REPORTING_PORT:-58182}:8080"

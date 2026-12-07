@@ -55,4 +55,31 @@ class FlagsPropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("elioo.flags.server.connect-timeout");
     }
+
+    @Test
+    @DisplayName("the registration interval is 24 hours for the four-argument constructor")
+    void registrationIntervalDefaultsTo24h() {
+        assertThat(new FlagsProperties(false, null, Duration.ofSeconds(10), Map.of()).registrationInterval())
+                .isEqualTo(Duration.ofHours(24));
+        assertThat(new FlagsProperties.Server("http://ff4j:8080", null, SECOND, SECOND).registerToken()).isNull();
+    }
+
+    @Test
+    @DisplayName("a registration interval under one millisecond is refused")
+    void registrationIntervalBelowOneMilliRefused() {
+        assertThatThrownBy(() -> new FlagsProperties(false, null, Duration.ofSeconds(10), Duration.ZERO, Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.flags.registration-interval");
+    }
+
+    @Test
+    @DisplayName("a blank register token is none; toString never shows it")
+    void registerTokenNeverInToString() {
+        FlagsProperties.Server withToken = new FlagsProperties.Server("http://ff4j:8080", null, SECOND, SECOND,
+                " r3gister ");
+
+        assertThat(withToken.registerToken()).isEqualTo("r3gister");
+        assertThat(withToken.toString()).doesNotContain("r3gister").contains("registerToken=***");
+        assertThat(new FlagsProperties.Server("http://ff4j:8080", null, SECOND, SECOND, " ").registerToken()).isNull();
+    }
 }

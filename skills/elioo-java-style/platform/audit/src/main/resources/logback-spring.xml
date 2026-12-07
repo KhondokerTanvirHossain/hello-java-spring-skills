@@ -1,0 +1,53 @@
+<!-- GUIDE §7. Logs go to stdout, one JSON object per line, and to no file (accepted: P43; D13 amended
+     2026-12-03): the platform collects a container's stdout, and a file would need a volume and a cap.
+     Each line carries the MDC keys, the encoder's own fields and the three resource fields every span
+     and metric also carries. The coloured text form is for a developer's terminal, under the local
+     profile only; every other profile set, the compose image's included, logs JSON.
+     Stack traces keep their exception messages (D17 amended 2026-11-24); the code's own lines log ids,
+     never values. -->
+<configuration>
+    <springProperty scope="context" name="appName" source="spring.application.name"/>
+    <springProperty scope="context" name="serviceVersion"
+                    source="management.opentelemetry.resource-attributes.service.version" defaultValue="unknown"/>
+    <!-- System.out for the service; System.err in a one-shot run mode (set by AuditApplication), whose stdout
+         is its result: a verify report goes there, and nothing else may. -->
+    <springProperty scope="context" name="logTarget" source="elioo.audit.log-target" defaultValue="System.out"/>
+    <springProperty scope="context" name="environment"
+                    source="management.opentelemetry.resource-attributes.deployment.environment" defaultValue="unknown"/>
+
+    <!-- Each appender is declared inside the profile that uses it: an appender declared but not
+         referenced makes Logback print a status block at startup, and stdout carries JSON only. -->
+    <springProfile name="local">
+        <!-- stdout, readable and coloured: the local profile only -->
+        <appender name="Text" class="ch.qos.logback.core.ConsoleAppender">
+            <target>${logTarget}</target>
+            <encoder>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [client-request-id: %X{client-request-id:-}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="Text"/>
+        </root>
+    </springProfile>
+    <springProfile name="!local">
+        <!-- stdout, one JSON object per line: a newline or a quote in a message is escaped, never a new line -->
+        <appender name="Json" class="ch.qos.logback.core.ConsoleAppender">
+            <target>${logTarget}</target>
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <!-- the springProperty values above reach a line only under their resource names -->
+                <includeContext>false</includeContext>
+                <includeMdcKeyName>traceId</includeMdcKeyName>
+                <includeMdcKeyName>spanId</includeMdcKeyName>
+                <includeMdcKeyName>Trace-Id</includeMdcKeyName>
+                <includeMdcKeyName>client-request-id</includeMdcKeyName>
+                <includeMdcKeyName>userId</includeMdcKeyName>
+                <includeMdcKeyName>Method</includeMdcKeyName>
+                <includeMdcKeyName>Uri</includeMdcKeyName>
+                <customFields>{"service.name":"${appName}","service.version":"${serviceVersion}","deployment.environment":"${environment}"}</customFields>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="Json"/>
+        </root>
+    </springProfile>
+</configuration>

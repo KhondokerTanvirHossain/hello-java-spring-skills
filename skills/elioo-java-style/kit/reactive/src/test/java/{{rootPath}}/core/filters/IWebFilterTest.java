@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,8 +22,13 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import reactor.util.context.ContextView;
 
-/** The request filter (GUIDE §7): one line per request, header names never values, paths it skips. */
+/**
+ * The request filter (GUIDE §7): one line per request, header names never values, paths it skips,
+ * {@code Trace-Id} a W3C trace id and a client's id only logged (accepted: P42). Here no observation
+ * runs, so {@code Trace-Id} is new; LogContextIntegrationTest proves it continues the caller's trace.
+ */
 @DisplayName("IWebFilter")
 class IWebFilterTest {
 
@@ -79,19 +85,81 @@ class IWebFilterTest {
         assertThat(logged.list).isEmpty();
     }
 
+    /** The Reactor context the chain runs with. */
+    private static ContextView contextSeenByTheChain(MockServerHttpRequest request) {
+        AtomicReference<ContextView> seen = new AtomicReference<>();
+        WebFilterChain chain = exchange -> Mono.deferContextual(context -> {
+            seen.set(context);
+            return Mono.empty();
+        });
+        StepVerifier.create(filter(true, List.of()).filter(MockServerWebExchange.from(request), chain)).verifyComplete();
+        return seen.get();
+    }
+
     @Test
-    @DisplayName("returns the client's safe trace id, or a new one for a hostile value")
-    void traceIdHeader() {
-        MockServerWebExchange safe = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/things")
+    @DisplayName("with no trace running, Trace-Id is a new 32-hex id")
+    void traceIdHeaderIsNewWithoutATrace() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/things").build());
+
+        StepVerifier.create(filter(true, List.of()).filter(exchange, DONE)).verifyComplete();
+
+        assertThat(exchange.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID)).matches("[0-9a-f]{32}");
+    }
+
+    @Test
+    @DisplayName("a bare trace-id header is only a client id: in the context as client-request-id, never the Trace-Id")
+    void bareTraceIdHeaderIsOnlyAClientId() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/things")
                 .header(HeaderNames.TRACE_ID, "local-123").build());
-        MockServerWebExchange hostile = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/things")
-                .header(HeaderNames.TRACE_ID, "x\r\nforged").build());
-        IWebFilter filter = filter(true, List.of());
+        AtomicReference<ContextView> seen = new AtomicReference<>();
+        WebFilterChain chain = traced -> Mono.deferContextual(context -> {
+            seen.set(context);
+            return Mono.empty();
+        });
 
-        StepVerifier.create(filter.filter(safe, DONE)).verifyComplete();
-        StepVerifier.create(filter.filter(hostile, DONE)).verifyComplete();
+        StepVerifier.create(filter(true, List.of()).filter(exchange, chain)).verifyComplete();
 
-        assertThat(safe.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID)).isEqualTo("local-123");
-        assertThat(hostile.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID)).matches("[0-9a-f]{32}");
+        assertThat(seen.get().<String>get(MDCKeys.CLIENT_REQUEST_ID)).isEqualTo("local-123");
+        assertThat(seen.get().<String>get(MDCKeys.REQUEST_TRACE_ID)).isNotEqualTo("local-123").matches("[0-9a-f]{32}");
+        assertThat(exchange.getResponse().getHeaders().getFirst(HeaderNames.TRACE_ID)).isNotEqualTo("local-123");
+    }
+
+    @Test
+    @DisplayName("client-request-id wins over a bare trace-id")
+    void clientRequestIdWinsOverTraceId() {
+        ContextView context = contextSeenByTheChain(MockServerHttpRequest.get("/api/v1/things")
+                .header(HeaderNames.CLIENT_REQUEST_ID, "cr-2").header(HeaderNames.TRACE_ID, "local-456").build());
+
+        assertThat(context.<String>get(MDCKeys.CLIENT_REQUEST_ID)).isEqualTo("cr-2");
+    }
+
+    @Test
+    @DisplayName("a hostile client id is dropped, not replaced: no client-request-id in the context")
+    void hostileClientIdsAreDropped() {
+        assertThat(contextSeenByTheChain(MockServerHttpRequest.get("/api/v1/things")
+                .header(HeaderNames.CLIENT_REQUEST_ID, "x\r\nforged").build()).hasKey(MDCKeys.CLIENT_REQUEST_ID)).isFalse();
+        assertThat(contextSeenByTheChain(MockServerHttpRequest.get("/api/v1/things")
+                .header(HeaderNames.TRACE_ID, "x\r\nforged").build()).hasKey(MDCKeys.CLIENT_REQUEST_ID)).isFalse();
+    }
+
+    @Test
+    @DisplayName("hands the chain the received-at time and adds no trace-id header")
+    void chainSeesTheReceivedAtTime() {
+        AtomicReference<SeenHeaders> seen = new AtomicReference<>();
+        WebFilterChain chain = traced -> {
+            seen.set(new SeenHeaders(traced.getRequest().getHeaders().getFirst(HeaderNames.TRACE_ID),
+                    traced.getRequest().getHeaders().getFirst(HeaderNames.REQUEST_RECEIVED_AT)));
+            return Mono.empty();
+        };
+
+        StepVerifier.create(filter(true, List.of())
+                .filter(MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/things").build()), chain)).verifyComplete();
+
+        assertThat(seen.get().receivedAt()).isEqualTo("2026-11-21T08:00:00Z");
+        assertThat(seen.get().traceId()).isNull();
+    }
+
+    /** The two headers the chain saw. */
+    private record SeenHeaders(String traceId, String receivedAt) {
     }
 }

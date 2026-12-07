@@ -1,0 +1,46 @@
+# Go-live checklist: the audit service
+
+In this order.
+
+- [ ] The database volume is encrypted by the platform, and the connection to it uses TLS (`sslmode=verify-full`
+      in `AUDIT_DB_URL`). The database is the audit service's own; no other service has a user on it.
+- [ ] Both users exist (README, "The database users"): the owner (migrate and retention only) and the runtime
+      user. Their passwords are in the secret store as `audit-db-owner` and `audit-db-runtime`.
+- [ ] The migrate job has run: `kubectl apply -f k8s/migrate-job.yaml`, then wait for it to complete (exit 0). Run
+      it again before every release that changes the schema, before the new Deployment rolls out.
+- [ ] The digest key is in the secret store (`audit-digest`, key `key`): at least 32 random bytes, generated once
+      and kept. A lost key leaves earlier digests unverifiable; a changed one needs the old key kept for verifying.
+- [ ] An object-locked bucket for digests (recommended for production): object lock on, retention at least
+      `AUDIT_RETENTION`, a credential for the service (AWS default chain) with exactly `s3:PutObject`,
+      `s3:PutObjectRetention`, `s3:GetObject` and `s3:ListBucket` on the digest prefix (the list condition is
+      `StringLike` on `s3:prefix` = `<prefix>/audit-heads-*`; README, "The digest bucket's
+      credential"): no `s3:DeleteObject`, no `s3:BypassGovernanceRetention`. `AUDIT_DIGEST_DESTINATION` is
+      `s3://bucket/prefix` in the `audit-digest` Secret. A `file:/dir` destination or MinIO is for tests and local only.
+- [ ] Topics and users applied: `platform/kafka/strimzi` (`appointment.audit.v1`, `gateway.activity.v1`, the `audit`
+      user and each audited service's user). Copy the `audit` user's Secret and the cluster CA into the audit
+      namespace (`platform/kafka/GO-LIVE.md`). `AUDIT_TOPICS` lists every audit topic.
+      The console's activity tab stays empty until the gateway plan supplies the gateway's `KafkaUser` (write on
+      `gateway.activity.v1`) and its activity emitter; nothing here produces activity records.
+- [ ] The Keycloak overlay has run with `AUDIT_CONSOLE_CLIENT_ID` and `AUDIT_CONSOLE_BASE_URL`
+      (`platform/keycloak/README.md`, step 6). Its client secret is in the secret store as `audit-console-client`;
+      `AUDIT_OIDC_ISSUER_URI` is the realm's issuer. The realm role `auditor` is assigned to named people only (support
+      and the regulator's liaison), never to a group that grows by itself. A Firebase system sets
+      `AUDIT_CONSOLE_ENABLED=false` instead.
+- [ ] The Deployment is applied: one replica, `Recreate`. Check it is Ready, and that it carries no owner
+      credentials: `kubectl get deploy audit -o yaml | grep -c AUDIT_DB_MIGRATION` prints `0`.
+- [ ] Internal ingress only: `ingress-internal.yaml` uses the internal ingress class, and `networkpolicy.yaml` admits
+      only the internal ingress controller's namespace. The console is never routed by the public gateway; check
+      the gateway's routes and the public ingress classes do not name it.
+- [ ] The retention CronJob is scheduled (`k8s/retention-cronjob.yaml`, 03:30, `concurrencyPolicy: Forbid`,
+      owner credentials, digest destination and key). It must not overlap the verify run (03:00,
+      `AUDIT_VERIFY_CRON`): retention's 10 s `lock_timeout` fails a run that meets a long verify (exit 1, retried the
+      next day). If verification takes longer than 30 minutes, move one of them.
+- [ ] Alerts: `audit.quarantine.records > 0`; `audit.chain.intact != 1` after the first verification (broken, or
+      the verification failed: `audit.verify.failures`); a stale `audit.digest.last-written`;
+      `elioo.messaging.retries{kind=poison}` growing (a stuck activity batch); consumer-group lag of `audit` and
+      `audit-activity` above 0 for more than an hour (Kafka Exporter; the audit topics keep 7 days); a failed
+      retention or migrate Job.
+- [ ] The smoke: sign in to the console as a named auditor (a user without `auditor` is refused); search for a
+      record of a service that audits; export it to CSV; run verify and see every stream intact; confirm the four
+      actions appear as rows with actor type `AUDITOR`; confirm a digest file appears in the bucket the next
+      morning.

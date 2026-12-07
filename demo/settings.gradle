@@ -10,3 +10,4 @@ rootProject.name = 'elioo-demo'
 
 // services: deployables (GUIDE §1)
 include 'services:appointment'
+include 'services:reporting'

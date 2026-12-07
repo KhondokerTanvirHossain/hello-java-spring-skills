@@ -1,0 +1,18 @@
+# The gateway (GUIDE §17): writes its activity records to gateway.activity.v1, consumes nothing.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: gateway
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: gateway.activity.v1
+          patternType: literal
+        operations: [Write, Describe]

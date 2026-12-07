@@ -302,6 +302,7 @@ Change: `<totalSizeCap>${LOG_TOTAL_SIZE_CAP:-1GB}</totalSizeCap>` on both rollin
 Cost: none; the oldest archives are deleted first when the cap is reached.
 Lean: accept.
 Guide section: 7
+Note: no log files since P43; nothing left to cap.
 
 ## P19 The guide says how to apply the kit in a Spring Boot 3 repo
 
@@ -491,7 +492,7 @@ argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 | D1 | RFC 9457; does the error response change? | Keep the envelope: an RFC 9457 problem inside `error`; Spring's own errors keep their status | §8 |
 | D2 | Instant or LocalDateTime? | Type per job; time from an injected `Clock` (P16) | §5 |
 | D3 | Publishing and changing shared libraries | Ten steps and a team policy; override by property, then extension point, then a dated escape hatch. Confirmed 2026-11-29: 90 days of security fixes for the previous major, one library owner approves | §3 |
-| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally | §6 |
+| D4 | JWT in every service; local runs | `standard` (JWT verified locally) by default, `strict` with a revocation check, `trust-gateway` for demos; record-level checks; mock issuer locally; `aud` names the system (amended 2026-12-03) | §6 |
 | D5 | `@Data` on domain classes | By layer: always-valid domain, record DTOs, Lombok entities; ArchUnit and Checkstyle | §5 |
 | D6 | Anemic or rich domain | L1 always valid mandatory; L2 where a rule exists; L3 opt-in | §5 |
 | D7 | Spring's benefits; where DTOs live | DTOs in `port/in`; no web types in `application` | §5 |
@@ -500,7 +501,7 @@ argued from; this table binds (accepted: P27). Rules carry `(decided: D<n>)`.
 | D10 | Id type | `uuid` with UUIDv7 for new tables | §9, §10 |
 | D11 | Audit columns | Spring Data auditing; NOT NULL, no default | §9, §10 |
 | D12 | Liquibase style | No `IF NOT EXISTS` (schema excepted); P13; migrate at startup for now | §10 |
-| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them) | §7, §12 |
+| D13 | Log files or stdout | Files plus console, on a mounted volume (P18 caps them). Amended 2026-12-03 by P43: JSON on stdout, no log files | §7, §12 |
 | D14 | Dockerfile | The fixed, non-root, layered Dockerfile | §12 |
 | D15 | Spring Boot 4 | New services only; the kit runs on 4.1.3 | §2 |
 | D16 | Slices sharing domain types | DTOs across slices; ArchUnit stops domain imports | §4, §5 |
@@ -534,7 +535,7 @@ Defects fixed at once under D20, each with the test that failed on it first.
 - F7 2026-11-21: `PiiMasker.username` showed a 6-character value in full. Test:
   `PiiMaskerTest.defaultMasksEverything` (`"ABC123"` → `****`).
 - F8 2026-11-21: a client-sent `trace-id` reached the logs unchecked (a newline could forge a
-  line). Test: `TraceIdsTest.replacesHostileInput`.
+  line). Tests: `TraceIdsTest.invalidW3cIdIsReplaced`, `TraceIdsTest.clientRequestIdDropsHostileInput`.
 
 - F9 2026-11-24: the kit's integration tests replaced `elioo.security.roles` with
   `{{role}},patient,doctor`, so a slice route under `doctor` passed its tests even when
@@ -576,6 +577,7 @@ Defects fixed at once under D20, each with the test that failed on it first.
 
 ## Amendments
 
+- D4, 2026-12-03 (auth design §5.2): a token's `aud` names the system, not the service — one user token is forwarded between the system's services, and the audience check still refuses another system's tokens; roles are read from `elioo.security.roles-claim`, a claim name or a dotted path, and match regardless of case (token and trust-gateway header).
 - D17, 2026-11-24 (Tanvir, on P24): "Developers must see everything except PII. No exception can
   be cut. If that means an error prints PII, then be it, but I can't lose important error info."
   Stack traces in every appender keep their exception messages; `MessageFreeThrowableConverter`
@@ -657,8 +659,8 @@ Guide section: 0, 2, 5, 6, 7, 8, 9, 11, 12, 13
 
 ## P36 Pool rule for the reactive stack
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: spec `docs/superpowers/specs/2026-12-01-servlet-stack-design.md` §5.4a and §5.11;
 `docs/evidence/2026-11-30-reactive-vs-virtual-threads/README.md` (pool size moved throughput more
@@ -674,8 +676,8 @@ Guide section: 9
 
 ## P37 A constrained handler parameter answers FIELD_INVALID on both stacks
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: the two handlers: `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java` and
 `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java` both let Spring's
@@ -691,8 +693,8 @@ Guide section: 8
 
 ## P38 Connection/transaction-acquire failures answer DATABASE_ERROR on both stacks
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `kit/servlet/…/core/adapter/in/web/GlobalExceptionHandler.java:118-125` and
 `kit/reactive/…/core/adapter/in/web/GlobalExceptionHandler.java:108-110` answer any exception no
@@ -719,8 +721,8 @@ Guide section: 8, 9
 
 ## P39 A page-size cap in the kit
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `templates/servlet/main/adapter/in/controller/{{Feature}}Controller.java:91` takes a
 `Pageable` with `@PageableDefault(size = 20, …)` and no cap, so Spring Data's resolver clamps any
@@ -736,14 +738,17 @@ the reactive kit gets the equivalent, a `ReactivePageableHandlerMethodArgumentRe
 `setMaxPageSize(100)` (Boot's `spring.data.web.pageable.*` binds on servlet only), for an endpoint
 that takes a `Pageable`; a test per stack. The property clamps (a `size` of 500 answers 100 rows);
 whether a `size` above the cap should answer 400, as the demos do, is part of this decision.
-Cost: a client that asked for more than 100 rows gets 100 (or a 400), and pages through the rest.
+Decided 2026-12-04: a `size` above the cap answers 400 `FIELD_INVALID` naming `size` (as the demos
+do), not a silent clamp; the kit's resolver setting stays as the second net.
+Cost: a client that asks for more than 100 rows gets 400 `FIELD_INVALID` naming `size`, and pages
+through the rest 100 at a time.
 Lean: accept.
 Guide section: 6, 9
 
 ## P40 A pattern for a role that reads across owners
 
-Status: proposed
-Decided: -
+Status: accepted
+Decided: 2026-12-04
 Proposed: 2026-12-01
 Evidence: `tests/behaviour/results-2026-12-01.md:90-92` (held-out H4, now tuning scenario 11: a
 pharmacist's pending-refill queue spans every patient; two of three runs wrote named cross-owner
@@ -786,4 +791,256 @@ Lean: accept.
 Guide section: 2, 4, 5, 8, 15
 Spec: `docs/superpowers/specs/2026-12-02-feature-flags-client-design.md`
 
-## Next id: P42
+## P42 The gateway starts every trace; userId travels as baggage
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: §7 today: `traceId` (W3C, Micrometer Tracing) and `Trace-Id` (`IWebFilter`) are two
+different values, so a client's `Trace-Id` does not open the trace; `userId` comes from the token
+each service receives, so after the first service-to-service hop the user is lost from the logs; a
+client outside can send `traceparent` and `baggage` and join or pollute traces.
+Today: each service starts or continues a trace on its own; `userId` reaches only the first
+service's log lines.
+Change: built with the gateway. The gateway is the trust boundary: it drops incoming
+`traceparent`, `tracestate` and `baggage` from outside and starts a fresh trace (a client's own id
+is kept as `client-request-id`); it sets `trace-id` to the W3C `traceId`, so `Trace-Id` and
+`traceId` are one value everywhere; after introspection it puts `userId=<sub>` in W3C baggage and
+is the only one that sets it; sampling is decided at the gateway and services follow the parent.
+In every service `userId` is a baggage remote and correlation field, so it reaches the MDC and
+every outbound call; it is for logging only, never authorization: the token stays the truth, and
+a mismatch logs a WARN. One exception, decided 2026-12-05 (option b): a trusted internal service's
+own token, a client-credentials token whose realm roles hold the service role
+(`elioo.security.service-role`, default `internal-service`, read from the verified token only),
+keeps the `userId` its caller sent in baggage, with no WARN, so a user's id survives a hop through
+a service that calls another on the user's behalf; a user token still wins, and a `userId` claimed
+with no token (a public route) is dropped. Tests: the gateway drops outside headers and forwards its own; an outbound
+call carries `traceparent` and the baggage; log lines on other threads carry the same `traceId`
+and `userId`.
+Cost: one baggage field per service and a kit test; traces never join a client's own trace.
+Lean: accept.
+Guide section: 7
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half is built with the gateway (P49). The service-token rule (2026-12-05) is built in the kit and the demos' copies with the gateway build (Task 5A); the Keycloak team creates the realm role and gives it to the service accounts that call other services (platform/keycloak/GO-LIVE.md).
+
+## P43 OpenTelemetry (OTLP) to a Collector instead of Zipkin
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: today traces go from every service straight to Zipkin (`spring-boot-starter-zipkin`),
+logs to a file volume, and metrics are not exported; changing a backend means changing every
+service; head sampling loses most errors; personal data cannot be dropped in one place.
+Today: Micrometer Tracing on Brave, Zipkin reporter per service; JSON logs to a file volume.
+Change: built with the gateway. Services keep Micrometer as their API; the bridge underneath
+becomes OpenTelemetry: traces and metrics are pushed over OTLP to an OpenTelemetry Collector by a
+batching, asynchronous exporter that never blocks a request; logs are JSON on stdout, read by the
+Collector on the node. Propagation stays W3C, so services can move one at a time. The Collector
+(not the services) adds Kubernetes attributes, redacts sensitive attributes, tail-samples (every
+error and slow trace, a share of the rest) and exports to whatever backends run (Zipkin, Graylog
+and Prometheus at first). Locally `--up` runs a Collector and one all-in-one development image.
+Scope: this skill owns what services emit, up to the Collector; the Collector per environment and
+the backends (several stacks to choose from) belong to a separate observability skill. The
+contract between them: OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT`; `service.name`, `service.version`,
+`deployment.environment` on every signal; JSON logs on stdout, one object per line, with
+`traceId`, `spanId`, `userId`, `Trace-Id`, level, logger, message; W3C `traceparent` and `userId`
+baggage (P42); Micrometer's standard metric names with latency histograms; no personal or health
+data in span attributes or metric tags (P32, P33), redaction in the Collector being a second net.
+Cost: one more component to run (the Collector) and its config under review; OTel's Java logging
+and Boot integration are newer than Brave and Zipkin, so versions are pinned and tests prove
+behaviour, not config.
+Lean: accept.
+Guide section: 2, 7, 12
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half is built with the gateway (P49).
+The Collector per environment and the backends stay with the observability skill.
+
+## P44 Idempotency-Key for endpoints a client may send twice
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-03
+Evidence: gateway discussion 2026-12-03: a mobile client that loses the network after the server
+saved a booking or payment retries and creates a duplicate; the gateway cannot prevent it, because
+only the service knows whether the write committed.
+Today: no kit support; a retried POST creates a second record.
+Change: as the spec. A marked endpoint takes the kit's `IdempotencyKey`, resolved from the
+`Idempotency-Key` header (missing: 400 `FIELD_REQUIRED`; another form: 400 `FIELD_INVALID`); the
+template's create is marked. The use case calls the kit's `claim(key)` explicitly, first inside its
+own transaction, and `complete(key, resultType, resultId, statusCode)` last, so the claim commits
+or rolls back with the business write; no filter or aspect. The kit stores the key, the caller's
+subject, a fingerprint of the request and the result's id, type and status, never the response. A
+retry with the same key and request re-reads the resource by that id as it is now and answers the
+stored status; the same key with another request answers 422 `IDEMPOTENCY_KEY_REUSED`; a retry
+while the first still runs waits up to 5 s, then 409 `IDEMPOTENCY_IN_PROGRESS`; keys expire after
+24 hours (`elioo.idempotency.ttl`). The gateway only passes the header through, checked for length
+and characters, and never retries a non-idempotent method. The spec's `elioo.idempotency.enabled`
+switch is dropped (ruling R13): the changeset and the expiry job ship in every service, because
+every slice's create is marked by default.
+Cost: one table, its expiry job and two explicit calls in each marked use case, per service.
+Lean: accept.
+Guide section: 6, 9
+Spec: `docs/superpowers/specs/2026-12-04-idempotency-design.md`
+
+## P45 Caching and read models for data many services need
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-03
+Evidence: discussion 2026-12-03: user profile data is read by every service on most requests and
+changes rarely; calling the user service each time couples every service's latency and uptime to
+it; a Redis every service reads directly is a shared database with a shared schema.
+Today: the guide has no caching section; nothing stops a service from reading another's Redis.
+Change: as the specs. A guide section on caching with two patterns, chosen by
+one rule: where the service consumes events, a read model (the owner publishes change events, each
+consumer keeps its own table of only the fields it uses); where it does not, a cached client (an
+in-process cache with a stated expiry and size limit in front of the outbound adapter). Small,
+stable fields that decide access may travel as token claims. A Redis cache is private to the
+service that owns it; no service reads another service's Redis or database.
+Cost: a kit cached-client pattern (Caffeine inside the outbound adapter, every cache declaring
+its size and expiry, stale values served for transient failures only), and a read-model pattern
+with messaging.
+Lean: accept.
+Guide section: 9
+Spec: `docs/superpowers/specs/2026-12-04-cached-client-design.md` (the cached client), `docs/superpowers/specs/2026-12-04-messaging-design.md` (read models)
+
+## P46 An audit trail and activity records outside the request path
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-03
+Evidence: discussion 2026-12-03: audit columns (`AuditStamp`) keep only the last change, record no
+reads, and can be edited with the row; logs are sampled, expire and are not an audit trail; a
+synchronous write to an audit store would put its latency and uptime on every request.
+Today: audit columns per row only.
+Change: as the spec (§5). Two streams. Audit trail: the kit's `core/audit` (in the messaging layer,
+off unless `elioo.audit.enabled=true`) turns an entity's audit view records into an audit event, drops
+every `@AuditSecret` component, keeps only the changed fields, names the data subject
+(`@AuditSubject`), and writes it through the outbox in the business transaction; sensitive reads are
+recorded too. An audit service keeps the events append-only: a hash chain per stream, signed head
+digests outside the database, a quarantine instead of a dead-letter topic, monthly partitions, a
+separate retention job and an auditor console. Activity records: the gateway emits one event per
+request asynchronously through a bounded buffer, never blocking the request; the audit service
+stores them (a lost event is counted, not retried forever). Audit columns stay.
+Cost: an outbox row per audited change or sensitive read, an audit service with its own database,
+a retention job and digest storage, and a view record per audited entity.
+Lean: accept.
+Guide section: 4, 9, 17
+Spec: `docs/superpowers/specs/2026-12-04-audit-activity-design.md`
+
+## P47 The flags server (ff4j), with registration
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-ff4j-server-design.md` (approved 2026-12-03).
+Today: services have no server to read; every service reads its flags from "a central ff4j server"
+(P41), and nothing provides one.
+Change: a web console for developers and the support team, with the same full rights for both;
+every API of every service listed without anyone creating it by hand, because services register
+their route flags and switches at startup, create-only; an audit trail of every change and every
+sign-in, readable in the console and editable by nobody; the read contract the client already
+speaks, unchanged; and least change, ff4j's own console wrapped with sign-in, audit, registration
+and two read endpoints of our own, never `ff4j-webapi`. It lives in the skill at
+`platform/flags-server/`, a single-module servlet service built from the servlet kit.
+Cost: one more service per environment (one replica, Postgres), its local accounts to look after,
+and ff4j's 2015-era console look; a small change to the kit's `core/flags` to register.
+Lean: accept.
+Guide section: 15
+Spec: `docs/superpowers/specs/2026-12-03-ff4j-server-design.md`
+
+## P48 Auth contract and providers
+
+Status: accepted
+Decided: 2026-12-03
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-auth-design.md`; §6 says how a service verifies a
+token but not which auth server issues it, or what that server must issue.
+Today: services verify JWTs from any issuer; nothing sets a realm up or checks one.
+Change: the contract C1–C13 goes into guide §6; Keycloak is used for complicated systems, set up
+by the `platform/keycloak` overlay and checked by `conformance.sh`; Firebase is used for simple
+systems and proofs of concept, with its relaxations written down, plus a role tool; the kit's claim
+path and case rule (spec §5.2) and D4's audience wording are part of this decision and built by
+the kit plan.
+Cost: a second source of realm setup (settled by order and the export); Firebase's relaxations.
+Lean: accept.
+Guide section: 6
+Spec: `docs/superpowers/specs/2026-12-03-auth-design.md`
+
+## P49 The gateway
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-03
+Evidence: `docs/superpowers/specs/2026-12-03-gateway-design.md`; services verify tokens and the
+auth server issues them, but nothing stands in front of both: no one door for rate limits, body
+limits, header hygiene, a trace id per request, or an activity record.
+Today: no front door.
+Change: the one door, as spec §1 and §3 describe it: a Spring Cloud Gateway service that routes
+by the `/api/v<n>/<service>/<role>/...` path, checks every token against the auth server on every
+request (no cache, failing closed), keeps the web session for Keycloak systems, limits rate and
+body size, strips and rewrites headers, starts every trace, and sends one activity record per
+request to Kafka. It holds no business logic and no database. Guide §6 and §7 gain its rules.
+Cost: one service, Redis, and a Kafka topic.
+Lean: accept.
+Guide section: 6, 7
+Spec: `docs/superpowers/specs/2026-12-03-gateway-design.md`
+Versions: Spring Cloud `2026.0.0` with Gateway `5.1.0` on Boot 4.1.3. The release train declares
+Boot 4.2.x, so the gateway sets `spring.cloud.compatibility-verifier.enabled=false` until the
+skill moves to 4.2; its tests prove routing on 4.1.3. `firebase-admin` `9.12.0`.
+
+## P50 Event messaging on Kafka
+
+Status: accepted
+Decided: 2026-12-04
+Proposed: 2026-12-04
+Evidence: discussion 2026-12-04: services copy each other's data through events (P45's read
+models); a publish inside the request or after the commit can be lost or can contradict the
+database; a listener that returns a `Mono` processes a partition's records concurrently and
+loses their order.
+Today: no messaging in the guide or the kit; P45 names read models "with messaging".
+Change: as the spec. Kafka carries the events. A service publishes a change through an outbox table
+written in the same transaction, relayed by one instance at a time; a consumer keeps its own
+`*_view` copy with one conditional upsert by the owner's version, and offsets are committed after
+the write. Failures retry in place when a dependency is down and dead-letter after 3 attempts
+otherwise. The kit's messaging pieces are opt-in and copied only by a service that publishes or
+consumes. Four architecture rules and a Checkstyle split keep Kafka types in the kit and the
+inbound messaging adapters, listeners returning `void`, copies out of `BaseEntity`, and `block()`
+only in a `*Listener` class of `adapter/in/messaging`.
+Cost: an outbox table and relay per publishing service, a view table and listener per consuming
+service, a Kafka cluster with its topics, and a dead-letter procedure.
+Lean: accept.
+Guide section: 4, 5, 9, 10, 12, 16
+Spec: `docs/superpowers/specs/2026-12-04-messaging-design.md`
+Versions: Boot 4.1.3's BOM manages `kafka.version` 4.2.2 (clients) and `spring-kafka.version`
+4.1.3, used as they are; Kafka auto-configuration comes from `spring-boot-starter-kafka`, not a bare
+`spring-kafka`. Docker image `apache/kafka:4.2.2`. Strimzi `1.3.1` (2026-11-04). kafbat
+`ghcr.io/kafbat/kafka-ui:v1.5.1` (2026-11-20). `mikefarah/yq` `v4.54.3` (2026-11-09).
+Testcontainers' `testcontainers-kafka` follows the catalog's `testcontainers` version.
+Plain-path default: P50 introduced `spring.r2dbc.pool.validation-depth=remote` in the reactive
+kit's `application.properties` (GUIDE §9 pool rule), in every reactive service, messaging or not:
+r2dbc-pool's local check only asks whether the socket is open, so a database that stops answering
+left a statement waiting with no bound; with remote it fails within `max-acquire-time`, at one round
+trip per connection handed out.
+Accepted limitation: a listener's outage pauses its partition once it surfaces as an error. A
+database that refuses or resets connections does at once. On the servlet stack, one that stops
+answering without either can hang the listener: Hikari skips its alive check for a connection used
+in the last 500 ms, and JDBC has no socket timeout. On both stacks, a statement already running when
+the database stops answering waits with no bound, until Kafka's `max.poll.interval.ms` ends the
+consumer's membership and the partition is assigned again (the upsert is idempotent).
+Accepted limitation (hand-off window): a leader whose lock session ended finishes the round it is
+in while the next leader already sends. With Kafka failing, a send of that round can wait up to
+`delivery.timeout.ms` (30 s) and land after the new leader's newer events of the same key: a live key
+can end on an older version on the compacted topic (copies never go back), and a key deleted in that
+time comes back after its tombstone, on the topic and in every copy. It needs a forced leader change
+during a Kafka outage; the lock session's TCP keepalives (45 s) make a lost leader's session end
+sooner, not the window smaller. Mitigation, by the operator after such a change: republish the
+service's topics and send that time's `DELETED` events again (`platform/kafka/GO-LIVE.md`, Runbook).
+No takeover delay: it would hold back every start's first send by the window's length.
+Beyond the spec: data topics also set `min.compaction.lag.ms=604800000` (= `delete.retention.ms`):
+the spec's "a consumer away longer than 7 days must rebuild" holds only if compaction leaves every
+record, `DELETED` included, for 7 days; otherwise a lagging consumer may read only the tombstone, which
+removes only a copy already marked deleted, and keep the live copy for good. Cost: 7 days of full
+history per data topic on disk. The relay's lock session sets TCP keepalives (30 s idle, 3 probes 5 s
+apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
+kernel's two hours.
+
+## Next id: P51

@@ -9,6 +9,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -18,6 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -31,11 +33,27 @@ import com.elioo.appointment.integration.security.TestSecurityConfig;
  * <p>Tokens are real and signed ({@code TestJwts}); {@link TestSecurityConfig} verifies them with
  * the test key. Add {@code @Import} of the test configurations that replace other outside
  * services (notification sender) on this class.
+ *
+ * <p>Tests trace as production does ({@code @AutoConfigureTracing}): spans, trace ids and the W3C
+ * headers are real; only the network export to a Collector is off. The export switches are a
+ * {@code @TestPropertySource}, not a dynamic property, so a subclass's own
+ * {@code @DynamicPropertySource} can turn them back on (the telemetry export test does): dynamic
+ * properties outrank these, while the base's dynamic properties are registered after a subclass's
+ * and would win.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
 @Import(TestSecurityConfig.class)
+@AutoConfigureTracing
+@TestPropertySource(properties = {
+    "management.tracing.export.otlp.enabled=false",
+    "management.otlp.metrics.export.enabled=false",
+    // The service audits (messaging.properties), and audit refuses to start without messaging: every context
+    // runs with it on. The relay is off, so no test needs a broker unless it extends the messaging base.
+    "elioo.messaging.enabled=true",
+    "elioo.messaging.relay.enabled=false"
+})
 public abstract class AbstractIntegrationTest {
 
     /** The service's schema; cleanup sweeps every base table in it. */
@@ -80,7 +98,6 @@ public abstract class AbstractIntegrationTest {
         // the one container takes 100 connections in all: a context opens only the connections it
         // uses. The pool's maximum stays the service's own.
         registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
-        registry.add("management.tracing.enabled", () -> "false");
         registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> TestJwts.AUDIENCE);
         // The service's own roles, from application.properties, plus two roles only the kit's own
         // tests use: a slice route under a role the service forgot to list still fails to start here.

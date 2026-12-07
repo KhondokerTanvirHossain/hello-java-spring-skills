@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import {{root}}.core.idempotency.IdempotencyKey;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.PaginationMeta;
 import {{root}}.core.security.Caller;
@@ -30,6 +31,7 @@ import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,7 +46,10 @@ import lombok.extern.slf4j.Slf4j;
  * </ul>
  *
  * <p>The {@link Caller} is the verified token's subject and roles (GUIDE §6, decided: D4), never
- * an id from the path or body. HTTP binding only: no business rule lives in this class. Plain
+ * an id from the path or body. The create is idempotent (GUIDE §6, accepted: P44): it needs an
+ * {@code Idempotency-Key} header, a UUID per user action that the client resends unchanged on a
+ * retry, and the retry answers the first record instead of a second one; without the header it is
+ * 400 {@code FIELD_REQUIRED}. HTTP binding only: no business rule lives in this class. Plain
  * return types: the request runs on its own virtual thread.
  */
 @RestController
@@ -58,11 +63,14 @@ public class {{Feature}}Controller {
 
     @Operation(
         summary = "Create a {{Feature}}",
-        description = "FILL: what it does and which ErrorCodes it can answer with."
+        description = "FILL: what it does and which ErrorCodes it can answer with.",
+        parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
+            description = "A UUID per user action; resend the same one on a retry")
     )
     @PostMapping
     public ResponseEntity<ApiResponse<{{Feature}}ResponseDto>> create(
             @Parameter(hidden = true) Caller caller,
+            @Parameter(hidden = true) IdempotencyKey key,
             @Valid @RequestBody Create{{Feature}}RequestDto request) {
 
         log.debug("POST /{{role}}/{{resource}}");
@@ -70,7 +78,7 @@ public class {{Feature}}Controller {
         try {
             ResponseEntity<ApiResponse<{{Feature}}ResponseDto>> response = ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(ApiResponse.created(useCase.create(caller, request), "{{Feature}} created successfully"));
+                .body(ApiResponse.created(useCase.create(caller, request, key.withCommand(request)), "{{Feature}} created successfully"));
             log.debug("POST /{{role}}/{{resource}} done: status={}", response.getStatusCode());
             return response;
         } catch (RuntimeException e) {

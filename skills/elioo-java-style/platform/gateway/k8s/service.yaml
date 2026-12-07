@@ -1,0 +1,15 @@
+# P49. The traffic port only. Management (8081) is not exposed: no Service, no Ingress and no route reaches it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -1,0 +1,5 @@
+    RATE_LIMITED(429, "Too many requests"),
+    PAYLOAD_TOO_LARGE(413, "Request body too large"),
+    UPSTREAM_UNREACHABLE(502, "The service could not be reached"),
+    SERVICE_UNAVAILABLE(503, "The service is temporarily unavailable"),
+    UPSTREAM_TIMEOUT(504, "The service did not answer in time"),

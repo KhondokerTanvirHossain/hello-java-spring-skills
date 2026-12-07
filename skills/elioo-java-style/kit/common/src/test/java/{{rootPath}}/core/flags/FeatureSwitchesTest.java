@@ -191,4 +191,19 @@ class FeatureSwitchesTest {
         assertThat(policy.hashCode()).isEqualTo(policy.hashCode());
         assertThat(logged.list).isEmpty();
     }
+
+    @Test
+    @DisplayName("registered() lists every chosen switch by full name, with sorted variants and the default")
+    void registeredListsEveryChosenSwitch() {
+        assertThat(switches.registered()).isEmpty();
+
+        policy();
+        switches.choose("billing.mode", Cancellation.class, Map.of("b", REFUND, "a", PLAIN), "b");
+        policy();
+
+        assertThat(switches.registered()).containsExactly(
+                new FlagRegistration.Switch("meds.appointment.cancellation", java.util.List.of("plain", "refund"),
+                        "refund"),
+                new FlagRegistration.Switch("meds.billing.mode", java.util.List.of("a", "b"), "b"));
+    }
 }

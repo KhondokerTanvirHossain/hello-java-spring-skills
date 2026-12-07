@@ -5,6 +5,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +43,7 @@ public final class FeatureSwitches {
     private final Client client;
     private final String service;
     private final Set<String> warnedBadValues = ConcurrentHashMap.newKeySet();
+    private final Map<String, FlagRegistration.Switch> registered = new ConcurrentHashMap<>();
 
     public FeatureSwitches(Client client, String service) {
         if (client == null || service == null || service.isBlank()) {
@@ -75,7 +78,14 @@ public final class FeatureSwitches {
             }
         });
         Switch<T> handler = new Switch<>(service + "." + name, port, Map.copyOf(variants), defaultVariant);
+        registered.put(handler.flag, new FlagRegistration.Switch(handler.flag, List.copyOf(variants.keySet()),
+                defaultVariant));
         return port.cast(Proxy.newProxyInstance(port.getClassLoader(), new Class<?>[] {port}, handler));
+    }
+
+    /** Every switch {@link #choose} made so far, by full name, for the registration (P47). */
+    public List<FlagRegistration.Switch> registered() {
+        return registered.values().stream().sorted(Comparator.comparing(FlagRegistration.Switch::name)).toList();
     }
 
     /** How many unknown values are remembered now (bounded by {@link #REMEMBERED_BAD_VALUES}). */

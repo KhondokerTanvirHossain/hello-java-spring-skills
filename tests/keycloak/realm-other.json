@@ -1,0 +1,7 @@
+{
+  "realm": "demo-other",
+  "enabled": true,
+  "clientScopes": [
+    {"name": "other-api-audience", "protocol": "openid-connect"}
+  ]
+}

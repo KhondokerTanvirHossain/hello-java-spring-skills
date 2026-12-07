@@ -2,19 +2,24 @@ package {{root}}.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
-import java.util.UUID;
+
+import jakarta.validation.constraints.Min;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Value;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.WebFilter;
 
@@ -24,6 +29,7 @@ import {{root}}.core.validation.ErrorCode;
 import {{root}}.integration.security.TestJwts;
 
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -32,11 +38,27 @@ import tools.jackson.databind.json.JsonMapper;
  * without a token, security answers 401 before routing.
  */
 @DisplayName("Error responses")
-@Import(ErrorResponseIntegrationTest.FailingFilter.class)
+@ExtendWith(OutputCaptureExtension.class)
+@Import({ErrorResponseIntegrationTest.Routes.class, ErrorResponseIntegrationTest.FailingFilter.class})
 class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
-    @Value("${spring.application.name}")
-    private String appName;
+    private static final String BASE = "/api/v1/test/kit-a";
+    private static final JsonMapper JSON = new JsonMapper();
+
+    /** Test-only routes: two with a constrained parameter, one named by its request name. */
+    @RestController
+    static class Routes {
+
+        @GetMapping(BASE + "/counted")
+        String counted(@RequestParam @Min(1) int count) {
+            return "counted";
+        }
+
+        @GetMapping(BASE + "/named")
+        String named(@RequestParam("n") @Min(1) int count) {
+            return "named";
+        }
+    }
 
     @Test
     @DisplayName("an unknown route is 404 in the envelope, with an Instant timestamp")
@@ -81,6 +103,33 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
         assertThat(body).doesNotContain("01700000001");
     }
 
+    @Test
+    @DisplayName("a constrained handler parameter out of range is 400 FIELD_INVALID naming the parameter, never its value")
+    void constrainedParameterIsFieldInvalid() {
+        String body = webTestClient.get().uri(BASE + "/counted?count=-7")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(body).contains("\"code\":\"FIELD_INVALID\"").contains("\"detail\":\"Invalid fields: count\"");
+        assertThat(body).doesNotContain("-7");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter is named as the client sent it: its request name")
+    void constrainedParameterUsesItsRequestName() {
+        webTestClient.get().uri(BASE + "/named?n=0")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid fields: n");
+    }
+
     /** A filter that fails for one path: an error raised outside every handler. */
     @TestConfiguration
     static class FailingFilter {
@@ -98,12 +147,12 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("an error raised in a filter is 500 INTERNAL_ERROR in the envelope; its query stays out of the logs, its message is kept")
-    void filterErrorIsEnvelopedAndKeepsItsMessage() throws Exception {
-        String traceId = "t-filter-boom-" + UUID.randomUUID().toString().substring(0, 8);
+    void filterErrorIsEnvelopedAndKeepsItsMessage(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
         webTestClient.get().uri("/api/v1/test/kit-a/filter-boom?mobile=01799999999")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
-                    headers.set(HeaderNames.TRACE_ID, traceId);
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                 })
                 .exchange()
                 .expectStatus().isEqualTo(500)
@@ -111,13 +160,12 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.success").isEqualTo(false)
                 .jsonPath("$.error.code").isEqualTo("INTERNAL_ERROR");
 
-        List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
+        List<String> lines = LogLines.json(output).stream().map(JsonNode::toString).toList();
         assertThat(lines).as("log lines of this request").anyMatch(line -> line.contains(traceId));
         // The code's own lines (the "message" field) carry the path, never the query. A library's
         // exception text may hold it: Reactor's checkpoint names the full URI inside the stack trace,
         // which D17 as amended on 2026-11-24 keeps.
-        JsonMapper json = new JsonMapper();
-        List<String> messages = lines.stream().map(line -> json.readTree(line).path("message").asString()).toList();
+        List<String> messages = LogLines.json(output).stream().map(line -> line.path("message").asString()).toList();
         assertThat(messages).as("our own log lines").anyMatch(message -> message.contains("/api/v1/test/kit-a/filter-boom"));
         assertThat(messages).noneMatch(message -> message.contains("01799999999"));
         assertThat(lines).as("the stack trace keeps its message (D17 amended 2026-11-24)")
@@ -137,25 +185,47 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("a 5xx AppException raised in a filter is logged at ERROR, a 4xx one at WARN")
-    void filterServerErrorIsLoggedAtError() throws Exception {
-        String traceId = "t-filter-db-" + UUID.randomUUID().toString().substring(0, 8);
+    void filterServerErrorIsLoggedAtError(CapturedOutput output) {
+        String traceId = TestTraceparents.newTraceId();
         webTestClient.get().uri("/api/v1/test/kit-a/filter-db-down")
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
-                    headers.set(HeaderNames.TRACE_ID, traceId);
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                 })
                 .exchange()
                 .expectStatus().isEqualTo(500)
                 .expectBody()
                 .jsonPath("$.error.code").isEqualTo("DATABASE_ERROR");
 
-        List<String> lines = Files.readAllLines(Path.of(System.getProperty("LOG_DIR"), appName, "app-json.log"));
         // The handler runs after the filter chain has unwound, so its line has no Trace-Id: it is
-        // found by its path. The log file outlives the build, so a run without clean finds earlier
-        // runs' lines too: hence not empty, never exactly one (F15).
-        assertThat(lines).filteredOn(line -> line.contains("/api/v1/test/kit-a/filter-db-down") && line.contains("DATABASE_ERROR"))
+        // found by its path.
+        assertThat(LogLines.json(output)).filteredOn(line -> line.toString().contains("/api/v1/test/kit-a/filter-db-down")
+                        && line.toString().contains("DATABASE_ERROR"))
                 .as("the handler's line for this request")
                 .isNotEmpty()
-                .allSatisfy(line -> assertThat(line).contains("\"level\":\"ERROR\""));
+                .allSatisfy(line -> assertThat(line.path("level").asString()).isEqualTo("ERROR"));
+    }
+
+    @Test
+    @DisplayName("the envelope's meta.requestId is the Trace-Id response header: refused, routed and filter errors alike (P42)")
+    void requestIdIsTheTraceIdHeader() {
+        for (String path : List.of(BASE + "/nope", BASE + "/filter-boom")) {
+            for (boolean withToken : List.of(true, false)) {
+                EntityExchangeResult<String> result = webTestClient.get().uri(path)
+                        .headers(headers -> {
+                            if (withToken) {
+                                headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
+                            }
+                        })
+                        .exchange()
+                        .expectBody(String.class)
+                        .returnResult();
+
+                String traceId = result.getResponseHeaders().getFirst(HeaderNames.TRACE_ID);
+                assertThat(traceId).as("Trace-Id of %s (token: %s)", path, withToken).matches("[0-9a-f]{32}");
+                assertThat(JSON.readTree(result.getResponseBody()).path("meta").path("requestId").asString())
+                        .as("meta.requestId of %s (token: %s)", path, withToken).isEqualTo(traceId);
+            }
+        }
     }
 }

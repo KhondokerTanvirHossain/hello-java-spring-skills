@@ -67,6 +67,31 @@ public class {{Remote}}ClientAdapter implements {{Remote}}ClientPort {
         this.calls.setTaskDecorator(new ContextPropagatingTaskDecorator());   // the trace follows the call
     }
 
+    // To cache this call (GUIDE §9, Caching and read models). There is no cache until you add one:
+    // only where the data changes rarely, no event of it reaches this service, and a few minutes'
+    // staleness is acceptable.
+    //   1. Take the kit's CachedLookups in the constructor; name the cache after the remote, in
+    //      kebab-case ("<remote>" below):
+    //          public {{Remote}}ClientAdapter({{Remote}}Client client, CircuitBreakerRegistry circuitBreakerRegistry,
+    //                  CachedLookups cachedLookups) {
+    //              …
+    //              this.cache = cachedLookups.create("<remote>");   // CachedLookup<Key, List<{{Remote}}{{Feature}}Dto>>
+    //          }
+    //      The package-private test constructor takes CachedLookups too.
+    //   2. Wrap the breaker call, inside the try, keyed by everything the call depends on
+    //      (record Key(String {{ownerCamel}}Id, Instant since)). A key that changes on every call (a
+    //      `since` computed from now) never hits: cache only calls whose key repeats. An empty list
+    //      is not cached:
+    //          List<{{Remote}}{{Feature}}Dto> found = cache.get(new Key({{ownerCamel}}Id, since), key -> Optional
+    //                          .ofNullable(circuitBreaker.executeSupplier(() -> withinTimeout(
+    //                                  () -> client.fetchSince(key.{{ownerCamel}}Id(), key.since()))))
+    //                          .filter(dtos -> !dtos.isEmpty()))
+    //                  .orElse(List.of());
+    //   3. Set its size and expiry in application.properties, or the service refuses to start:
+    //          elioo.cache.<remote>.max-size=10000
+    //          elioo.cache.<remote>.expire-after-write=5m
+    //      A value older than that answers only a transient failure, for serve-stale-for (1h by default).
+    //   4. The comment at the cache says what it caches and why it may be that stale.
     @Override
     public List<{{Feature}}> fetchSince(String {{ownerCamel}}Id, Instant since) {
         log.debug("Fetching from {{Remote}}: {{ownerCamel}}Id={}, since={}", {{ownerCamel}}Id, since);

@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.security.TestJwts;
@@ -20,6 +21,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     private static final String ROLE = "{{ROLE}}";
     private static final String IDENTITY = "user-a";
     private static final String OTHER_IDENTITY = "user-b";
+    private static final String KEY_HEADER = "Idempotency-Key";
     private static final String VALID_BODY = """
             { "type": "EXAMPLE", "value": 120 }
             """;
@@ -44,6 +46,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
 
         restTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(VALID_BODY)
                 .exchange()
@@ -67,6 +70,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
     void unknownIdentity() {
         restTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token("user-unknown", ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(VALID_BODY)
                 .exchange()
@@ -96,6 +100,7 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
         AtomicReference<String> id = new AtomicReference<>();
         restTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(VALID_BODY)
                 .exchange()
@@ -235,5 +240,136 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .expectBody()
                 .jsonPath("$.success").isEqualTo(false)
                 .jsonPath("$.error.code").isEqualTo("FIELD_INVALID");
+    }
+
+    // Idempotency-Key (GUIDE §6, §9, accepted: P44). The kit's IdempotencyIntegrationTest covers the
+    // rest: the same body under another path variable, a concurrent retry, the 5 s wait, rollbacks.
+
+    /** A create as the caller, with the given key and body. */
+    private RestTestClient.ResponseSpec createWithKey(String identity, String key, String body) {
+        return restTestClient.post().uri(URI)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
+                .header(KEY_HEADER, key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange();
+    }
+
+    /** Asserts a 201 and returns the created id. */
+    private static String createdId(RestTestClient.ResponseSpec response) {
+        AtomicReference<String> id = new AtomicReference<>();
+        response.expectStatus().isCreated()
+                .expectBody()
+                .jsonPath("$.data.id").value(value -> id.set(value.toString()));
+        return id.get();
+    }
+
+    private long countRows(String sql, String name, Object value) {
+        return jdbcClient.sql(sql)
+                .param(name, value)
+                .query(Long.class)
+                .single();
+    }
+
+    @Test
+    @DisplayName("a create without Idempotency-Key is 400 FIELD_REQUIRED, and nothing is stored")
+    void missingKeyIs400() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+
+        restTestClient.post().uri(URI)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(VALID_BODY)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_REQUIRED");
+
+        assertThat(countRows("SELECT count(*) FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("a retry with the same key and body answers 201 with the same id")
+    void retryReplaysSameIdAndStatus() {
+        given{{Owner}}(IDENTITY);
+        String key = UUID.randomUUID().toString();
+
+        String first = createdId(createWithKey(IDENTITY, key, VALID_BODY));
+        String retry = createdId(createWithKey(IDENTITY, key, VALID_BODY));
+
+        assertThat(retry).isEqualTo(first);
+    }
+
+    @Test
+    @DisplayName("a retry writes nothing: one {{table}} row and one idempotency_key row")
+    void retryWritesNothing() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+        String key = UUID.randomUUID().toString();
+
+        createdId(createWithKey(IDENTITY, key, VALID_BODY));
+        createdId(createWithKey(IDENTITY, key, VALID_BODY));
+
+        assertThat(countRows("SELECT count(*) FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isEqualTo(1L);
+        assertThat(countRows("SELECT count(*) FROM {{schema}}.idempotency_key WHERE idem_key = :k", "k", key))
+                .isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("the same key with another body is 422 IDEMPOTENCY_KEY_REUSED")
+    void differentBodyIs422() {
+        given{{Owner}}(IDENTITY);
+        String key = UUID.randomUUID().toString();
+        createdId(createWithKey(IDENTITY, key, VALID_BODY));
+
+        createWithKey(IDENTITY, key, """
+                        { "type": "EXAMPLE", "value": 121 }
+                        """)
+                .expectStatus().isEqualTo(422)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
+    }
+
+    @Test
+    @DisplayName("keys are scoped per user: the same key and body from two callers create two records")
+    void keysAreScopedPerUser() {
+        given{{Owner}}(IDENTITY);
+        given{{Owner}}(OTHER_IDENTITY);
+        String key = UUID.randomUUID().toString();
+
+        String mine = createdId(createWithKey(IDENTITY, key, VALID_BODY));
+        String theirs = createdId(createWithKey(OTHER_IDENTITY, key, VALID_BODY));
+
+        assertThat(theirs).isNotEqualTo(mine);
+    }
+
+    @Test
+    @DisplayName("a retry after the record was deleted is 404 {{FEATURE}}_NOT_FOUND, like any read of it")
+    void replayOfDeletedResourceIs404() {
+        given{{Owner}}(IDENTITY);
+        String key = UUID.randomUUID().toString();
+        String id = createdId(createWithKey(IDENTITY, key, VALID_BODY));
+        jdbcClient.sql("UPDATE {{schema}}.{{table}} SET deleted_at = now() WHERE id = :id")
+                .param("id", UUID.fromString(id))
+                .update();
+
+        createWithKey(IDENTITY, key, VALID_BODY)
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("{{FEATURE}}_NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("a refused create keeps no key: once the {{owner}} exists, the same key and body create the record")
+    void retryAfterRefusalRunsAgain() {
+        String key = UUID.randomUUID().toString();
+        createWithKey(IDENTITY, key, VALID_BODY)
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("{{OWNER}}_NOT_FOUND");
+        given{{Owner}}(IDENTITY);
+
+        createdId(createWithKey(IDENTITY, key, VALID_BODY));
     }
 }

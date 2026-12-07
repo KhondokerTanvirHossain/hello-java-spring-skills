@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Activity - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>Activity</h1>
+    <form method="get" th:action="@{/activity}">
+        <p>
+            <label>User id <input type="text" name="userId" th:value="${form['userId']}"></label>
+            <label>IP address <input type="text" name="clientIp" th:value="${form['clientIp']}"></label>
+            <label>Trace id <input type="text" name="traceId" th:value="${form['traceId']}"></label>
+        </p>
+        <p>
+            <label>From (date or time, UTC; default the last 30 days)
+                <input type="text" name="from" th:value="${form['from']}"></label>
+            <label>To <input type="text" name="to" th:value="${form['to']}"></label>
+        </p>
+        <button type="submit">Search</button>
+    </form>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+    <th:block th:if="${rows != null}">
+        <p th:text="${rows.size() + ' rows on this page.'}">0 rows on this page.</p>
+        <p th:if="${rows.isEmpty()}">Nothing matches.</p>
+        <table th:unless="${rows.isEmpty()}">
+            <thead>
+            <tr>
+                <th>When (UTC)</th>
+                <th>User</th>
+                <th>IP address</th>
+                <th>Method</th>
+                <th>Route</th>
+                <th>Status</th>
+                <th>Ms</th>
+                <th>App</th>
+                <th>Platform</th>
+                <th>Gateway</th>
+                <th>Trace</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="row : ${rows}" th:with="traceUrl=${@traceLinks.url(row.traceId())}">
+                <td th:text="${row.occurredAt()}">2026-12-06T10:00:00Z</td>
+                <td th:text="${row.userId()}">user</td>
+                <td th:text="${row.clientIp()}">10.0.0.1</td>
+                <td th:text="${row.method()}">GET</td>
+                <td th:text="${row.route()}">/route</td>
+                <td th:text="${row.status()}">200</td>
+                <td th:text="${row.durationMs()}">12</td>
+                <td th:text="${row.appVersion()}">1.0</td>
+                <td th:text="${row.platform()}">ios</td>
+                <td th:text="${row.gatewayInstance()}">gateway-0</td>
+                <td>
+                    <a th:if="${traceUrl != null}" th:href="${traceUrl}" rel="noopener noreferrer"
+                       th:text="${row.traceId()}">trace</a>
+                    <span th:if="${traceUrl == null}" th:text="${row.traceId()}">trace</span>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <p>
+            <a th:if="${previousUrl != null}" th:href="${previousUrl}">Previous page</a>
+            <a th:if="${nextUrl != null}" th:href="${nextUrl}">Next page</a>
+        </p>
+    </th:block>
+</main>
+</body>
+</html>

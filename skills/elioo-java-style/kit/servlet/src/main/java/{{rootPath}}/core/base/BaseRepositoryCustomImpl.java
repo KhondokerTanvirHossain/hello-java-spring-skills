@@ -31,6 +31,7 @@ import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.sql.IdentifierProcessing;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
@@ -49,11 +50,18 @@ import {{root}}.core.validation.ErrorCode;
  * bound. Only a live row is updated. The update goes around Spring Data's auditing, so it stamps
  * the {@code @LastModifiedDate} and {@code @LastModifiedBy} columns itself, from the same
  * providers, and refuses an audit column as a key (decided: D11).
+ *
+ * <p>For a {@link PublishedEntity} every {@code UPDATE} also sets {@code version = version + 1} in
+ * the same statement, and {@code version} is refused as a key: it is a publish counter, not
+ * {@code @Version} (P50).
+ *
+ * <p>{@link #findByIdForUpdate} locks the row first and reads it after, inside the caller's transaction.
  */
 public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements GenericRepositoryCustom<T> {
 
     protected static final String ID = "id";
     private static final String SOFT_DELETE_FIELD = "deletedAt";
+    private static final String VERSION_FIELD = "version";
     private static final String SYSTEM = "system";
     /** PostgreSQL is the service's database (GUIDE §9): its identifier rules, as Spring Data JDBC applies them. */
     private static final IdentifierProcessing IDENTIFIERS = JdbcPostgresDialect.INSTANCE.getIdentifierProcessing();
@@ -66,6 +74,8 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
     private final AuditorAware<String> auditor;
     private final RelationalPersistentEntity<?> mapping;
     private final RelationalPersistentProperty softDelete;
+    /** The publish counter of a {@link PublishedEntity}; null for any other entity. */
+    private final RelationalPersistentProperty publishCounter;
 
     protected BaseRepositoryCustomImpl(JdbcAggregateTemplate template, JdbcClient jdbcClient, Class<T> entityClass,
                                        DateTimeProvider dateTimeProvider, AuditorAware<String> auditor) {
@@ -78,11 +88,37 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         this.mapping = converter.getMappingContext().getRequiredPersistentEntity(entityClass);
         // Through the mapping, so a deletedAt inherited from a base class counts too.
         this.softDelete = mapping.getPersistentProperty(SOFT_DELETE_FIELD);
+        this.publishCounter = PublishedEntity.class.isAssignableFrom(entityClass)
+            ? mapping.getRequiredPersistentProperty(VERSION_FIELD)
+            : null;
     }
 
     @Override
     public Optional<T> findLiveById(UUID id) {
         return selectOneLive(Criteria.where(ID).is(id));
+    }
+
+    @Override
+    public Optional<T> findByIdForUpdate(UUID id) {
+        return lockThenRead(Criteria.where(ID).is(id), "findByIdForUpdate");
+    }
+
+    /**
+     * The locking read behind {@link #findByIdForUpdate}: refuses outside a transaction, locks the
+     * live row {@code match} picks with one {@code SELECT id … FOR UPDATE} (table and columns from the
+     * mapping, values bound), then reads it through the live read in the same transaction, so a
+     * writer that waited on the lock reads the values the first writer committed.
+     */
+    protected Optional<T> lockThenRead(Criteria match, String method) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(method + " needs a transaction: the lock ends with it");
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String sql = "SELECT " + column(mapping.getRequiredIdProperty())
+            + " FROM " + mapping.getQualifiedTableName().toSql(IDENTIFIERS)
+            + " WHERE " + where(match, params) + " FOR UPDATE";
+        boolean locked = !jdbcClient.sql(sql).paramSource(params).query((rs, row) -> row).list().isEmpty();
+        return locked ? selectOneLive(match) : Optional.empty();
     }
 
     /** The one live row matching the criteria, if any. */
@@ -132,6 +168,9 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
             bind(params, name, property, value);
             assignments.add(column(property) + " = :" + name);
         });
+        if (publishCounter != null) {
+            assignments.add(column(publishCounter) + " = " + column(publishCounter) + " + 1");
+        }
         String sql = "UPDATE " + mapping.getQualifiedTableName().toSql(IDENTIFIERS)
             + " SET " + String.join(", ", assignments)
             + " WHERE " + where(match, params);
@@ -142,12 +181,16 @@ public abstract class BaseRepositoryCustomImpl<T extends BaseEntity> implements 
         return template.findOne(Query.query(Criteria.where(ID).is(id)), entityClass).orElseThrow(() -> notFound(id));
     }
 
-    /** Every key must be a mapped property of the entity, never the id and never an audit column. */
+    /**
+     * Every key must be a mapped property of the entity, never the id, never an audit column and
+     * never a published entity's {@code version}.
+     */
     private Map<RelationalPersistentProperty, Object> toUpdate(Map<String, Object> fields) {
         Map<RelationalPersistentProperty, Object> values = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : fields.entrySet()) {
             RelationalPersistentProperty property = mapping.getPersistentProperty(entry.getKey());
-            if (property == null || property.isIdProperty() || isAuditColumn(property)) {
+            if (property == null || property.isIdProperty() || isAuditColumn(property)
+                || property.equals(publishCounter)) {
                 throw new AppException(ErrorCode.FIELD_INVALID, entry.getKey());
             }
             values.put(property, entry.getValue());

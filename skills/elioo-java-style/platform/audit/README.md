@@ -1,0 +1,158 @@
+# Audit service
+
+The platform's audit and activity store (GUIDE §17). One small service, one replica, its own Postgres,
+shared with nothing.
+
+## What it stores, and who reads it
+
+- **Audit rows.** Every change to a record of an audited service (and every sensitive read), as the
+  service published it on its `<service>.audit.v1` topic: who, what, when, before and after, why. Each
+  row is chained to the one before it in its stream (`hash = SHA-256(prev_hash || canonical JSON)`), so an
+  edited or removed row breaks the chain, and a signed daily digest of every stream's head is written
+  outside the database.
+- **Activity records.** One record per request that passed the gateway (`gateway.activity.v1`): caller,
+  method, route (no query string, ids masked), status, time. Kept shorter than audit rows.
+- **Quarantine.** A record the service cannot store (unparseable, claims to be the console, repeats a
+  JSON key) is kept as raw bytes in `audit_quarantine`, never dropped, never dead-lettered.
+- **Readers.** Auditors (support for disputes, the regulator's liaison) through the console, signed in
+  with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify and digest download
+  is itself an audit row, written before the result is returned. Nobody else reads it; no service calls it.
+
+It is internal only and **never routed by the gateway**.
+
+## Environment variables
+
+Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret store), never in a file.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AUDIT_DB_URL` | none (required) | JDBC URL of the audit database |
+| `AUDIT_DB_USER`, `AUDIT_DB_PASSWORD` | none (required) | the runtime user (SQL below) |
+| `AUDIT_DB_MIGRATION_USER`, `AUDIT_DB_MIGRATION_PASSWORD` | none | the owner; read only by the migrate and retention run modes, never given to the service |
+| `AUDIT_TOPICS` | empty | the audit topics to consume, comma-separated; listed topics need `MESSAGING_ENABLED=true` |
+| `ACTIVITY_TOPIC` | `gateway.activity.v1` | the activity topic |
+| `AUDIT_RETENTION` | `7y` | how long an audit row is kept, counted from its `occurred_at` |
+| `ACTIVITY_RETENTION` | `180d` | how long an activity record is kept |
+| `AUDIT_DIGEST_DESTINATION` | none (required) | `s3://bucket/prefix` (object-locked bucket) or `file:/dir` |
+| `AUDIT_DIGEST_KEY` | none (required) | HMAC-SHA-256 key, at least 32 bytes; a shorter one refuses the start |
+| `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
+| `AUDIT_DIGEST_CRON` | `0 30 2 * * *` | the daily digest, 02:30 (Spring cron, always UTC: the zone is set in the code) |
+| `AUDIT_VERIFY_CRON` | `0 0 3 * * *` | the daily verification, 03:00 (UTC like the digest; the retention CronJob is pinned to `Etc/UTC`) |
+| `AUDIT_VERIFY_SOCKET_TIMEOUT` | `15m` | how long a verification waits on the database for one answer, in place of the pool's 60 s socket timeout (set on its own connection; `0` is no bound) |
+| `AUDIT_TRACE_URL_TEMPLATE` | empty | link to the tracing backend, with `{traceId}` in it |
+| `AUDIT_CONSOLE_ENABLED` | `true` | `false` for a Firebase system (below) |
+| `AUDIT_OIDC_ISSUER_URI` | empty | the realm's issuer; every ID token's `iss` is checked against it |
+| `AUDIT_CONSOLE_CLIENT_ID`, `AUDIT_CONSOLE_CLIENT_SECRET` | `audit`, empty | the confidential client `<system>-audit` |
+| `AUDIT_SESSION_IDLE` | `30m` | an idle console session ends |
+| `AUDIT_COOKIE_SECURE` | `true` | `false` only for a local run over plain HTTP |
+| `AUDIT_EXPORT_TIMEOUT` | `10m` | the longest a CSV export may stream |
+| `MESSAGING_ENABLED` | `false` | `true` where the service consumes |
+| `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
+| `SERVER_PORT` | `8080` | HTTP port |
+| `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT` | `10`, `3000` | the pool |
+| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default; the service makes no downstream calls today) |
+| `SHUTDOWN_PHASE_TIMEOUT` | `50s` | each shutdown phase; keep `terminationGracePeriodSeconds` above twice this |
+| `TRACING_SAMPLING` | `1.0` | share of root traces kept |
+| `APP_LOG_LEVEL` | `INFO` | log level of `com.elioo.audit` |
+| `SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `unknown`, `unknown`, `http://localhost:4318` | telemetry |
+
+**Explicit OIDC endpoints.** The issuer alone is enough where the service reaches the identity provider
+at the same address the browser does. Where it does not (a container, an internal address), keep
+`AUDIT_OIDC_ISSUER_URI` as the address the ID token names and add the three endpoints as environment
+variables: `SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_AUTHORIZATION_URI` (the browser's address),
+`..._TOKEN_URI` and `..._JWK_SET_URI` (the service's address). The registration is read when the first
+auditor signs in, so an identity provider that is down stops sign-in and nothing else.
+
+**Do not set `SPRING_AUTOCONFIGURE_EXCLUDE`.** `application.properties` excludes Boot's OAuth2 client
+auto-configuration (the run modes have no identity provider to ask); an environment variable of that name
+replaces the whole list, and the service then reads the endpoints at start in every run mode.
+
+## Run modes
+
+The image's argument selects the mode; none serves. Every mode except migrate needs the digest destination
+and key (A run records itself in the `console` stream). One-shot modes log to **stderr**; stdout is the run's
+result. Exit 0 done, 1 failed or a problem found, 2 usage error.
+
+| Argument | Runs as | Does |
+| --- | --- | --- |
+| `--elioo.audit.migrate` | owner | Liquibase: the schema, the grants. Once per release, before the new version rolls out |
+| `--elioo.audit.retention-run` | owner | creates the coming months' partitions, drops those past retention, prunes `audit_dedupe`, writes anchors |
+| `--elioo.audit.verify --elioo.audit.operator=<id>` | runtime | verifies every chain against the database and the digests; report on stdout or `--elioo.audit.out=<file>` |
+| `--elioo.audit.export=subject:<uuid>\|entity:<type>:<uuid>\|actor:<id> --elioo.audit.operator=<id>` | runtime | the console's CSV to a file; optional `--elioo.audit.from`, `--elioo.audit.to`, `--elioo.audit.out` |
+
+Schedule apart: the service verifies at 03:00 (`AUDIT_VERIFY_CRON`) and the retention CronJob runs at 03:30.
+They must not overlap. Retention takes locks with a 10 s `lock_timeout`; a run that meets a long verify fails
+(exit 1) and runs again the next day. If a verify takes longer than 30 minutes, move one of the two.
+
+## Adding a service's topic
+
+1. The service sets `elioo.audit.enabled=true` in its own committed `messaging.properties` (GUIDE §17).
+2. Add `<service>.audit.v1` to `AUDIT_TOPICS` (comma-separated) and redeploy the audit service.
+3. Add its topic file `platform/kafka/strimzi/topics/<service>.audit.v1.yaml` (copy `appointment.audit.v1.yaml`:
+   3 partitions, delete, 7 days) and list it in `strimzi/kustomization.yaml` and `strimzi/one-node/kustomization.yaml`.
+4. Add `write` and `describe` on that topic to the service's `KafkaUser` (`strimzi/users/<service>.yaml`).
+5. Add `read` and `describe` on it to the audit `KafkaUser` (`strimzi/users/audit.yaml`).
+6. Apply the topic and both users before the service runs with `elioo.audit.enabled=true`.
+
+## The database users
+
+Two users on the audit database, which no other service uses.
+
+```sql
+-- the owner: migrate and retention run modes only
+CREATE ROLE audit_owner LOGIN PASSWORD '<from the secret store>';
+ALTER DATABASE audit OWNER TO audit_owner;
+REVOKE ALL ON DATABASE audit FROM PUBLIC;
+-- the runtime user: the service
+CREATE ROLE audit_app LOGIN PASSWORD '<from the secret store>';
+GRANT CONNECT ON DATABASE audit TO audit_app;
+```
+
+The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, `activity_record`,
+`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
+`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: nobody in the application can edit or
+remove an audit row. Only the owner drops partitions and writes the anchors that stand for them, in the
+retention run; the verifier trusts an anchor only over rows old enough for retention to have dropped them: every valid
+digest counts as a head for every stream (the one it lists, else 0), and the newest one signed before those rows
+(head below the gap) must be older than the retention bound. The one case left open: rows removed before any
+digest was signed after them, while every digest signed is older than the bound.
+
+## Erasure
+
+Audit rows are not erased on request. They stay for `AUDIT_RETENTION` (default 7 years), then their monthly
+partition is dropped. That retention is the one place a jurisdiction's rule is applied: set it to what the
+law of the system's jurisdiction requires. Values that are secrets never reach the audit trail (`@AuditSecret`
+fields are dropped before publishing).
+
+## Firebase systems
+
+A system on Firebase has no Keycloak, so no console sign-in. Set `AUDIT_CONSOLE_ENABLED=false`: the service
+still ingests, signs digests and verifies on schedule. Search and export are run modes, started as one-off
+Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
+
+## Alerts
+
+- `audit.quarantine.records` greater than 0: a record was set aside; look at it.
+- `audit.chain.intact` not equal to 1 (after the first verification): a verification found a broken chain
+  (0), or failed before it could check every chain (0, and `audit.verify.failures` counts it): the database
+  or the digest destination could not be read.
+- `audit.digest.last-written` stale (older than a day and a half): digests have stopped.
+- `elioo.messaging.retries{kind=poison}` growing: an activity batch is stuck and the partition stalls.
+- Consumer-group lag of `audit` and `audit-activity` above 0 for more than an hour (or the oldest unconsumed
+  record older than an hour), from Kafka Exporter: ingest has stalled. The audit topics keep 7 days; a record
+  not consumed by then is lost.
+
+## Deploying
+
+`k8s/` holds the manifests: `deployment.yaml` (one replica, `Recreate`), `service.yaml`, `ingress-internal.yaml`
+(an internal ingress class; the public gateway never routes it), `networkpolicy.yaml`, `migrate-job.yaml` and
+`retention-cronjob.yaml`. Digests need an **object-locked bucket** in production; MinIO is only for tests and
+local runs. Follow `GO-LIVE.md`.
+
+**The digest bucket's credential.** The service writes digests, reads them back to verify and to offer them
+for download, and lists them; it never deletes one. Grant exactly, on the bucket and the prefix of
+`AUDIT_DIGEST_DESTINATION`: `s3:PutObject` and `s3:PutObjectRetention` (each digest is written with a
+compliance-mode retention) on `arn:aws:s3:::<bucket>/<prefix>*`, `s3:GetObject` on the same objects, and
+`s3:ListBucket` on `arn:aws:s3:::<bucket>` with the condition `StringLike` on `s3:prefix` = `<prefix>/audit-heads-*` (the service lists with the prefix
+`<prefix>/audit-heads-`; a literal `<prefix>` condition denies that call; with no prefix, `audit-heads-*`). No `s3:DeleteObject`,
+no `s3:BypassGovernanceRetention`, nothing on other prefixes.

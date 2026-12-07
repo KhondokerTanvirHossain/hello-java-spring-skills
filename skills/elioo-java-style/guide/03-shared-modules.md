@@ -31,7 +31,7 @@ description = 'Request/response logging, MDC propagation, one exception handler'
 dependencies {
     api project(':shared:core-commons')
     api 'org.springframework.boot:spring-boot-starter-webflux'
-    api 'io.micrometer:micrometer-tracing-bridge-brave'
+    api 'io.micrometer:micrometer-tracing-bridge-otel'
 
     implementation 'org.springframework.boot:spring-boot-autoconfigure'
     annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'

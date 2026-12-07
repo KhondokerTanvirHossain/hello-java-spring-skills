@@ -30,20 +30,32 @@ hello-java-spring-skills/
 ├── scripts/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
+│   ├── build-flags-server.sh          builds and tests the flags server; --up runs its image and smoke test
+│   ├── build-audit.sh                 builds and tests the audit service; --up runs it beside a demo and the smoke test
+│   ├── build-demo-images.sh           builds every image a demo's one `docker compose up` needs
+│   ├── build-gateway.sh               builds and tests the gateway; --up runs the demo platform behind it and the smoke test
+│   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
-├── demo/                              the appointment service built with the skill, reactive stack
-├── demo-servlet/                      the same service on the servlet stack (same endpoints, codes, tests)
+├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
+├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests)
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
-│       ├── guide/                     the guide, one file per section, §0–§15; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P41), and the fixed defects
+│       ├── guide/                     the guide, one file per section, §0–§17; per-stack parts under ### Reactive / ### Servlet
+│       ├── decisions.md               every proposal and verdict (P1–P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
-│       └── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
+│   ├── audit/                         the audit service's compose smoke test (up.sh)
+│   ├── keycloak/                      realms and clients the Keycloak overlay tests use
+│   ├── lib/                           shell helpers the smoke tests share (demo sign-in)
+│   ├── messaging/                     the demos' messaging smoke test
+│   ├── flags-server/                  the flags server's compose smoke test (up.sh)
+│   ├── gateway/                       the gateway's compose smoke test (up.sh)
 │   └── sample/                        inputs of the proof harness, per stack
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
@@ -62,7 +74,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 ## Check the content
 
 ```bash
-bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene
+bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
 ```
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,
@@ -94,8 +106,17 @@ bash scripts/build-sample.sh                  # kit + one slice: unit, ArchUnit,
 bash scripts/build-sample.sh --kit-only       # a new project on day one
 bash scripts/build-sample.sh --functional     # the slice in router + handler style (reactive only)
 bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes only if the build fails on that rule
-bash scripts/build-sample.sh --up             # image, compose stack, real token, create and list, logs on the volume
+bash scripts/build-sample.sh --up             # image, compose stack with Collector and development backend, real token, create and list, trace and metrics in the backend, JSON logs on stdout
+bash scripts/build-sample.sh --messaging      # a modifier (default mode, --kit-only or --violation): the service also publishes and consumes, with the messaging kit and templates (§16)
+bash scripts/build-sample.sh --audit          # a modifier (default mode; implies --messaging): the slice is audited, with the audit templates (§17)
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
+```
+
+Run a demo's whole platform (gateway, Keycloak, services, Kafka and reporting, flags server,
+audit service and console, telemetry) with one compose; the demo's README walks the full cycle:
+
+```bash
+bash scripts/build-demo-images.sh demo-servlet && cd demo-servlet && docker compose up -d
 ```
 
 Inputs live in [tests/sample/](tests/sample/) (fixtures and violations per stack); the rendered
@@ -117,10 +138,39 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   runtime; guide §15, `core/flags` in the kit, and the sample proves a switch and an unreleased
   endpoint on both stacks. The design is
   [docs/superpowers/specs/2026-12-02-feature-flags-client-design.md](docs/superpowers/specs/2026-12-02-feature-flags-client-design.md).
+- The flags server (P47) was accepted on 2026-12-03: `platform/flags-server/` in the skill is the
+  ff4j server every service reads, with ff4j's console behind local sign-in, an audit trail of
+  every change, and create-only registration of each service's route flags and switches; guide
+  §15 and the server's README. `bash scripts/build-flags-server.sh --up` builds its image and runs
+  the smoke test. The design is
+  [docs/superpowers/specs/2026-12-03-ff4j-server-design.md](docs/superpowers/specs/2026-12-03-ff4j-server-design.md).
 - Defects found while building it are fixed under D20 (F10–F14 in `decisions.md`): three in the
   reactive base layer and one servlet outbound-error leak among them.
-- Waiting for a decision: P36 (pool rule for reactive), P37 (`FIELD_INVALID` for a constrained
-  parameter), P38 (`DATABASE_ERROR` when no connection can be had), P39 (a page-size cap), P40
-  (a role that reads across owners).
-- `demo/` and `demo-servlet/` build green with `./gradlew build` in each.
+- P36 to P40 were accepted and built on 2026-12-04: a pool rule for the reactive stack,
+  `FIELD_INVALID` for a constrained parameter, `DATABASE_ERROR` when no connection can be had, a
+  page-size cap of 100, and reads across owners.
+- `Idempotency-Key` on a create (P44) and the cached outbound client (P45) were accepted: the
+  designs are
+  [docs/superpowers/specs/2026-12-04-idempotency-design.md](docs/superpowers/specs/2026-12-04-idempotency-design.md)
+  and
+  [docs/superpowers/specs/2026-12-04-cached-client-design.md](docs/superpowers/specs/2026-12-04-cached-client-design.md).
+- `demo/` and `demo-servlet/` build green with `./gradlew build` in each, and booking an
+  appointment is idempotent in both.
+- Telemetry (P42, P43) is built in the kit and both demos: traces and metrics over OTLP to a
+  Collector, JSON logs on stdout, `userId` as baggage; the gateway starts every trace and sets the `userId` baggage (P49).
+- Event messaging on Kafka (P50) was accepted on 2026-12-04: a service publishes a data change
+  through an outbox table written in the same transaction and relayed by one instance at a time, and
+  a consumer keeps its own `*_view` copy with one version-conditional write; guide §16, the opt-in
+  `messaging/` folders of the kit and templates, and `platform/kafka/` to run Kafka. The design is
+  [docs/superpowers/specs/2026-12-04-messaging-design.md](docs/superpowers/specs/2026-12-04-messaging-design.md).
+- An audit trail and activity records (P46) were accepted on 2026-12-04: a service records every change
+  of an audited entity, and every read a use case marks sensitive, as an outbox row in the change's own
+  transaction (the `core/audit` classes sit in the messaging layer); the gateway emits one activity record
+  per request; the audit service in `platform/audit/` keeps both, with a console, export, verification and
+  retention. Guide §17. The design is
+  [docs/superpowers/specs/2026-12-04-audit-activity-design.md](docs/superpowers/specs/2026-12-04-audit-activity-design.md).
+- The gateway (P49) was accepted on 2026-12-04: `platform/gateway/` is the one door into a system. It checks
+  the token on every request, signs web users in (BFF), limits rate and size, applies timeouts and breakers, cleans
+  headers, starts the trace and records activity. Both demos run behind it. Guide §6 "Behind the gateway" and §7
+  "At the gateway". `bash scripts/build-gateway.sh` builds and tests it; `--up` runs the demo platform behind it.
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.

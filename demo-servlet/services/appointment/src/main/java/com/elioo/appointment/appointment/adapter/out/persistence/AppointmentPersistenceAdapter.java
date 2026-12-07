@@ -98,6 +98,20 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
     }
 
     @Override
+    public Optional<Appointment> findLiveByIdAndPatientForUpdate(UUID id, UUID patientId) {
+        try {
+            Optional<Appointment> found = repository.findOwnedForUpdate(id, patientId).map(mapper::toDomain);
+            log.debug("Appointment read for update: id={}, found={}", id, found.isPresent());
+            return found;
+        } catch (AppException | IllegalStateException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Appointment read for update failed: id={}", id, e);
+            throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e);
+        }
+    }
+
+    @Override
     public Page<Appointment> findLiveByDoctor(UUID doctorId, AppointmentStatus status, Pageable pageable) {
         Criteria criteria = byStatus(status);
         Pageable latestFirst = latestFirst(pageable);
@@ -129,6 +143,20 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
     }
 
     @Override
+    public Optional<Appointment> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId) {
+        try {
+            Optional<Appointment> found = repository.findLiveByIdAndDoctorForUpdate(id, doctorId).map(mapper::toDomain);
+            log.debug("Appointment read for update: id={}, found={}", id, found.isPresent());
+            return found;
+        } catch (AppException | IllegalStateException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Appointment read for update failed: id={}", id, e);
+            throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e);
+        }
+    }
+
+    @Override
     public Appointment changeStatus(Appointment next, AppointmentStatus expected) {
         try {
             Appointment saved = mapper.toDomain(repository.changeStatus(next.getId(), next.getPatientId(),
@@ -145,6 +173,20 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         } catch (RuntimeException e) {
             log.error("Appointment status change failed: id={}", next.getId(), e);
             throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to change appointment", e);
+        }
+    }
+
+    @Override
+    public List<Appointment> findLivePageAfter(UUID afterId, int size) {
+        try {
+            List<Appointment> page = repository.selectLivePageAfter(afterId, size).stream().map(mapper::toDomain).toList();
+            log.debug("Appointment page read for republish: afterId={}", afterId);
+            return page;
+        } catch (AppException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Appointment page read failed: afterId={}", afterId, e);
+            throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e);
         }
     }
 

@@ -34,10 +34,23 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
     @Override
     public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
                                   NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
+        Caller caller = currentOrNull();
+        if (caller == null) {
+            throw new AppException(ErrorCode.AUTH_REQUIRED);
+        }
+        return caller;
+    }
+
+    /**
+     * The caller of the request on this thread, or {@code null} when there is none (no token, or
+     * Spring's anonymous caller). For kit code that runs before the handler, such as the route
+     * gate; a controller declares a {@code Caller} parameter instead.
+     */
+    public static Caller currentOrNull() {
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) {
-            throw new AppException(ErrorCode.AUTH_REQUIRED);
+            return null;
         }
         return toCaller(authentication);
     }

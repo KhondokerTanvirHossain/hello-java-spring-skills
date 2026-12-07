@@ -26,6 +26,9 @@ public enum ErrorCode {
     NOT_FOUND(404, "Resource not found"),
     // A write the database refused by a constraint (unique, foreign key, check)
     CONFLICT(409, "Conflicts with existing data"),
+    // The same Idempotency-Key still running, or sent with another request (P44)
+    IDEMPOTENCY_IN_PROGRESS(409, "A request with this Idempotency-Key is still running; retry later"),
+    IDEMPOTENCY_KEY_REUSED(422, "This Idempotency-Key was used for a different request"),
 
     // Domain codes go here, one block per slice
 

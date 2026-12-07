@@ -77,6 +77,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
     }
 
     @Override
+    public Mono<Appointment> findLiveByIdAndPatientForUpdate(UUID id, UUID patientId) {
+        return repository.findOwnedForUpdate(id, patientId)
+                .map(mapper::toDomain)
+                .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
+                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+    }
+
+    @Override
     public Flux<Appointment> findLiveByDoctor(UUID doctorId, AppointmentStatus status, int page, int size) {
         return repository.selectForDoctor(doctorId, byStatus(status), page(page, size))
                 .map(mapper::toDomain)
@@ -102,6 +111,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
     }
 
     @Override
+    public Mono<Appointment> findLiveByIdAndDoctorForUpdate(UUID id, UUID doctorId) {
+        return repository.findLiveByIdAndDoctorForUpdate(id, doctorId)
+                .map(mapper::toDomain)
+                .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
+                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+    }
+
+    @Override
     public Mono<Appointment> changeStatus(Appointment next, AppointmentStatus expected) {
         return repository.changeStatus(next.getId(), next.getPatientId(), next.getDoctorId(), expected.name(),
                         next.getStatus().name())
@@ -115,6 +133,15 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
                         e -> log.error("Appointment status change failed: id={}", next.getId(), e))
                 .onErrorMap(e -> !(e instanceof AppException),
                         e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to change appointment", e));
+    }
+
+    @Override
+    public Flux<Appointment> findLivePageAfter(UUID afterId, int size) {
+        return repository.selectLivePageAfter(afterId, size)
+                .map(mapper::toDomain)
+                .doOnComplete(() -> log.debug("Appointment page read for republish: afterId={}", afterId))
+                .doOnError(e -> log.error("Appointment page read failed: afterId={}", afterId, e))
+                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e));
     }
 
     private static Criteria byStatus(AppointmentStatus status) {

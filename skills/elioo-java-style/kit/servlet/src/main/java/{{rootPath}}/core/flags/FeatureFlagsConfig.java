@@ -3,6 +3,7 @@ package {{root}}.core.flags;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -28,8 +29,10 @@ import dev.openfeature.sdk.OpenFeatureAPI;
  *
  * <ul>
  *   <li>{@code elioo.flags.enabled=true}: {@link ServletFlagRefresher} fetches the service's flags
- *       in the background; until the first fetch arrives the code defaults apply.</li>
- *   <li>{@code false} (the default): no refresher and no call to any server; the
+ *       in the background; until the first fetch arrives the code defaults apply. After a fetch it
+ *       registers the service's routes and switches with the flags server when
+ *       {@link FlagRegistrar} says it is due (P47).</li>
+ *   <li>{@code false} (the default): no refresher, no registration and no call to any server; the
  *       {@code elioo.flags.local.*} flags are loaded once.</li>
  * </ul>
  *
@@ -123,11 +126,28 @@ public class FeatureFlagsConfig {
         };
     }
 
+    /**
+     * When and what the service registers with the flags server (P47). The document is read when it
+     * is sent, after the context is up: the controllers' routes from {@link FeatureGateMapping}
+     * (none in a context without Spring MVC) and the switches {@link FeatureSwitches} made.
+     */
+    @Bean
+    @ConditionalOnBooleanProperty("elioo.flags.enabled")
+    public FlagRegistrar flagRegistrar(FlagsProperties properties, ObjectProvider<FeatureGateMapping> mappings,
+                                       FeatureSwitches featureSwitches, Clock clock,
+                                       @Value("${spring.application.name}") String service) {
+        return new FlagRegistrar(() -> new FlagRegistration(service,
+                mappings.stream().flatMap(mapping -> mapping.registeredRoutes().stream()).toList(),
+                featureSwitches.registered()),
+                properties.server().registerToken(), properties.registrationInterval(), clock);
+    }
+
     @Bean
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public ServletFlagRefresher servletFlagRefresher(RestClient.Builder restClientBuilder, FlagsProperties properties,
                                                      FlagSnapshotUpdater flagSnapshotUpdater,
+                                                     FlagRegistrar flagRegistrar,
                                                      @Value("${spring.application.name}") String service) {
-        return new ServletFlagRefresher(restClientBuilder, properties, service, flagSnapshotUpdater);
+        return new ServletFlagRefresher(restClientBuilder, properties, service, flagSnapshotUpdater, flagRegistrar);
     }
 }

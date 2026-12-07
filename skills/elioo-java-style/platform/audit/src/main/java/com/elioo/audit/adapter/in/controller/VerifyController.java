@@ -1,0 +1,128 @@
+package com.elioo.audit.adapter.in.controller;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.ModelAndView;
+
+import com.elioo.audit.chain.ChainVerifier;
+import com.elioo.audit.chain.VerificationReport;
+import com.elioo.audit.console.ConsoleActors;
+import com.elioo.audit.console.ConsoleAuditor;
+
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * The console's verify page (GUIDE §17): every stream's hash chain against the database and the signed
+ * digests, or the streams that hold rows about one entity. Synchronous: the answer is the verifier's own
+ * result, and the request is held open for that work and nothing more. A verification of every stream reads
+ * every row and every digest ever written, so only one runs at a time; a second asks the auditor to wait,
+ * rather than take a second share of the connection pool. The attempt is recorded before the verifier runs.
+ */
+@Controller
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+@Slf4j
+public class VerifyController {
+
+    private static final Pattern TYPE_NAME = Pattern.compile("[A-Za-z0-9_.:-]{1,80}");
+
+    private final ConsoleAuditor auditor;
+    private final ChainVerifier verifier;
+    private final Semaphore everyStream = new Semaphore(1);
+
+    public VerifyController(ConsoleAuditor auditor, ChainVerifier verifier) {
+        this.auditor = Objects.requireNonNull(auditor, "auditor");
+        this.verifier = Objects.requireNonNull(verifier, "verifier");
+    }
+
+    /**
+     * What the page shows of one verification.
+     *
+     * @param found false when an entity's verification found no stream holding a row about it: nothing was
+     *              checked, so nothing is reported intact
+     */
+    public record Outcome(boolean intact, boolean found, Instant checkedAt, List<VerificationReport.StreamResult> streams,
+            long rowsChecked, long millis) {
+
+        /** The page's verdict: INTACT, BROKEN, or NO ROWS FOUND. */
+        public String result() {
+            return !found ? "NO ROWS FOUND" : intact ? "INTACT" : "BROKEN";
+        }
+    }
+
+    @GetMapping("/verify")
+    public String form() {
+        return "verify";
+    }
+
+    /**
+     * @param entityType with {@code entityId}: only the streams holding rows about that entity; neither: every stream
+     */
+    @PostMapping("/verify")
+    public ModelAndView verify(@RequestParam(required = false) String entityType,
+            @RequestParam(required = false) String entityId, Authentication authentication) {
+        ModelAndView page = new ModelAndView("verify");
+        boolean hasType = entityType != null && !entityType.isBlank();
+        boolean hasId = entityId != null && !entityId.isBlank();
+        if (hasType != hasId) {
+            return refused(page, HttpStatus.BAD_REQUEST, "Give both an entity type and an entity id, or neither.");
+        }
+        UUID id = null;
+        if (hasId) {
+            try {
+                id = UUID.fromString(entityId.strip());
+            } catch (IllegalArgumentException e) {
+                return refused(page, HttpStatus.BAD_REQUEST, "Invalid fields: entityId");
+            }
+            if (!TYPE_NAME.matcher(entityType.strip()).matches()) {
+                return refused(page, HttpStatus.BAD_REQUEST, "Invalid fields: entityType");
+            }
+        }
+        boolean all = !hasId;
+        if (all && !everyStream.tryAcquire()) {
+            return refused(page, HttpStatus.CONFLICT,
+                    "A verification of every stream is already running. Wait for it to finish, then try again.");
+        }
+        try {
+            Map<String, String> query = new LinkedHashMap<>();
+            query.put("scope", all ? "all" : "entity");
+            if (!all) {
+                query.put("entityType", entityType.strip());
+                query.put("entityId", id.toString());
+            }
+            auditor.record(ConsoleAuditor.Action.VERIFY, ConsoleActors.actor(authentication),
+                    ConsoleActors.roles(authentication), null, query);
+            long started = System.nanoTime();
+            VerificationReport report = all ? verifier.verifyAll() : verifier.verifyEntity(entityType.strip(), id);
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            long rows = report.streams().stream().mapToLong(VerificationReport.StreamResult::rowsChecked).sum();
+            log.info("Console verify of {}: {} streams, {} rows, intact {}, {} ms", query.get("scope"),
+                    report.streams().size(), rows, report.intact(), millis);
+            boolean found = all || !report.streams().isEmpty();
+            return page.addObject("outcome",
+                    new Outcome(report.intact(), found, report.checkedAt(), report.streams(), rows, millis));
+        } finally {
+            if (all) {
+                everyStream.release();
+            }
+        }
+    }
+
+    private static ModelAndView refused(ModelAndView page, HttpStatus status, String message) {
+        page.setStatus(status);
+        return page.addObject("error", message);
+    }
+}

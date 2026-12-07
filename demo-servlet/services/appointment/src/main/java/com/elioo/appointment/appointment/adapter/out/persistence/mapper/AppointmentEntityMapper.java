@@ -15,6 +15,7 @@ public interface AppointmentEntityMapper {
     default Appointment toDomain(AppointmentEntity entity) {
         return Appointment.restore(
                 entity.getId(),
+                entity.getVersion(),
                 entity.getPatientId(),
                 entity.getDoctorId(),
                 entity.getStartsAt(),

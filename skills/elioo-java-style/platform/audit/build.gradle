@@ -1,0 +1,169 @@
+// The audit service's build (GUIDE §17): the kit's root and service builds in one single-module
+// file. Every non-BOM version comes from gradle/libs.versions.toml.
+plugins {
+    id 'java'
+    alias(libs.plugins.spring.boot)
+    alias(libs.plugins.spring.dependency.management)
+    id 'checkstyle'
+    id 'jacoco'
+    alias(libs.plugins.spotless)
+}
+
+group = 'com.elioo'
+version = '0.0.1-SNAPSHOT'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+configurations {
+    compileOnly {
+        extendsFrom annotationProcessor
+    }
+}
+
+// The Boot BOM manages Testcontainers at 1.x; the catalog's version must win.
+ext['testcontainers.version'] = libs.versions.testcontainers.get()
+
+dependencyManagement {
+    imports {
+        mavenBom "org.springframework.boot:spring-boot-dependencies:${libs.versions.spring.boot.get()}"
+    }
+}
+
+bootJar {
+    archiveFileName = 'audit.jar'
+}
+
+dependencies {
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+    testCompileOnly 'org.projectlombok:lombok'
+    testAnnotationProcessor 'org.projectlombok:lombok'
+
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // Spring MVC on Tomcat; the console and the actuator
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // the kit's HTTP-client pool (core/config)
+    implementation 'io.projectreactor.netty:reactor-netty-http'               // the RestClient engine, never the JDK HttpClient (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-security'                // the console's chain (GUIDE §6)
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'  // oauth2Login: the auditors sign in at the identity provider
+    implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'               // the console's pages, rendered on the server
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // JdbcClient, HikariCP (§9)
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // the migrate and retention run modes' schema, on the owner's DataSource
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'       // the listeners (GUIDE §16); Versions are Boot's
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge (P43)
+    implementation 'com.github.ben-manes.caffeine:caffeine'
+    implementation libs.resilience4j.circuitbreaker
+    implementation libs.logstash.encoder
+    implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.awssdk.s3             // the digest destination s3://bucket/prefix, object-locked
+    runtimeOnly 'org.postgresql:postgresql'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.security:spring-security-test'
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation libs.archunit
+    testImplementation libs.wiremock   // the kit's HTTP-client pool tests
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Spring binds parameter names by reflection.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.add('-parameters')
+}
+
+checkstyle {
+    toolVersion = libs.versions.checkstyle.get()
+    configFile = file('config/checkstyle/checkstyle.xml')
+    maxWarnings = 0
+    ignoreFailures = false
+}
+// Checkstyle pulls in both guava and the legacy google-collections; prefer guava.
+configurations.checkstyle {
+    resolutionStrategy.capabilitiesResolution.withCapability('com.google.collections:google-collections') {
+        select('com.google.guava:guava:0')
+    }
+}
+// The rules describe production code; tests legitimately block and have long fixtures.
+tasks.matching { it.name in ['checkstyleTest', 'checkstyleIntegrationTest'] }.configureEach {
+    enabled = false
+}
+
+apply from: file('gradle/spotless.gradle')
+
+tasks.named('test') {
+    useJUnitPlatform()
+    finalizedBy jacocoTestReport
+}
+
+apply from: file('gradle/integration-test-suite.gradle')
+
+// Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
+tasks.register('checkstyleDomain', Checkstyle) {
+    description = 'Checks domain/ and dto/ sources against config/checkstyle/domain-checkstyle.xml.'
+    configFile = file('config/checkstyle/domain-checkstyle.xml')
+    source = sourceSets.main.allJava.matching { include '**/domain/**', '**/dto/**' }
+    classpath = files()
+    checkstyleClasspath = configurations.checkstyle
+    maxWarnings = 0
+    ignoreFailures = false
+    reports {
+        xml.required = false
+        html.required = false
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkstyleDomain'
+}
+
+// Excluded from coverage: wiring, data shapes and the kit's utilities, as in the kit.
+def jacocoExcludes = [
+    '**/config/**',
+    '**/dto/**',
+    '**/entity/**',
+    '**/*Application.class',
+    '**/exception/**',
+    '**/core/util/**'
+]
+
+// Coverage counts every suite the build runs: persistence is proved by the integrationTest suite.
+def jacocoExecutionData = fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec')
+
+jacocoTestReport {
+    dependsOn tasks.named('test')
+    mustRunAfter tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect { fileTree(dir: it, exclude: jacocoExcludes) }))
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport, tasks.named('integrationTest')
+    executionData.setFrom(jacocoExecutionData)
+    violationRules {
+        rule { limit { counter = 'LINE';   minimum = 0.70 } }   // floor; only goes up
+        rule { limit { counter = 'BRANCH'; minimum = 0.50 } }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(jacocoTestReport.classDirectories)
+    }
+}
+
+tasks.named('check') {
+    dependsOn jacocoTestCoverageVerification
+}

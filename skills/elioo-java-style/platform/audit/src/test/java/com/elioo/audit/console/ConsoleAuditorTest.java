@@ -1,0 +1,158 @@
+package com.elioo.audit.console;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.MDC;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import com.elioo.audit.core.filters.MDCKeys;
+import com.elioo.audit.ingest.IncomingAuditEvent;
+import com.elioo.audit.store.AuditEventStore;
+import com.elioo.audit.store.StreamForkedException;
+
+import tools.jackson.databind.json.JsonMapper;
+
+@DisplayName("ConsoleAuditor")
+class ConsoleAuditorTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-06T10:00:00Z");
+
+    private final AuditEventStore store = mock(AuditEventStore.class);
+    private final JsonMapper mapper = JsonMapper.builder().build();
+    private final ConsoleAuditor auditor =
+            new ConsoleAuditor(store, mapper, Clock.fixed(NOW, ZoneOffset.UTC), "1.2.3");
+
+    @BeforeEach
+    void traceOfTheRequest() {
+        MDC.put(MDCKeys.REQUEST_TRACE_ID, "0af7651916cd43dd8448eb211c80319c");
+    }
+
+    @AfterEach
+    void clearMdc() {
+        MDC.clear();
+    }
+
+    @Test
+    @DisplayName("the row is the console's own: service audit, entity console, actor type AUDITOR, the query as after")
+    void rowShape() {
+        UUID subject = UUID.randomUUID();
+        Map<String, String> query = new LinkedHashMap<>();
+        query.put("subjectId", subject.toString());
+        query.put("from", "2026-12-01");
+
+        auditor.record(ConsoleAuditor.Action.SEARCH, "auditor-1", List.of("auditor"), subject, query);
+
+        ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store).append(eq("console"), captured.capture());
+        IncomingAuditEvent event = captured.getValue();
+        assertThat(event.service()).isEqualTo("audit");
+        assertThat(event.serviceVersion()).isEqualTo("1.2.3");
+        assertThat(event.entityType()).isEqualTo("console");
+        assertThat(event.entityId()).isNull();
+        assertThat(event.subjectId()).isEqualTo(subject);
+        assertThat(event.action()).isEqualTo("SEARCH");
+        assertThat(event.actor()).isEqualTo("auditor-1");
+        assertThat(event.actorType()).isEqualTo("AUDITOR");
+        assertThat(event.actorRoles()).containsExactly("auditor");
+        assertThat(event.occurredAt()).isEqualTo(NOW);
+        assertThat(event.traceId()).isEqualTo("0af7651916cd43dd8448eb211c80319c");
+        assertThat(event.changes().get("query").get("before").isNull()).isTrue();
+        assertThat(event.changes().get("query").get("after").get("from").asString()).isEqualTo("2026-12-01");
+        assertThat(event.changes().get("query").get("after").get("subjectId").asString()).isEqualTo(subject.toString());
+    }
+
+    @Test
+    @DisplayName("an action with no query still says so: after is an empty object")
+    void emptyQuery() {
+        auditor.record(ConsoleAuditor.Action.SIGN_IN, "auditor-1", List.of("auditor"), null, null);
+
+        ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store).append(eq("console"), captured.capture());
+        assertThat(captured.getValue().subjectId()).isNull();
+        assertThat(captured.getValue().changes().get("query").get("after").isObject()).isTrue();
+        assertThat(captured.getValue().changes().get("query").get("after").size()).isZero();
+    }
+
+    @Test
+    @DisplayName("every record has its own UUIDv7 audit id, so dedupe never swallows a console row")
+    void freshAuditIdEachTime() {
+        auditor.record(ConsoleAuditor.Action.SIGN_IN, "a", List.of(), null, Map.of());
+        auditor.record(ConsoleAuditor.Action.SIGN_IN, "a", List.of(), null, Map.of());
+
+        ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store, times(2)).append(eq("console"), captured.capture());
+        List<IncomingAuditEvent> events = captured.getAllValues();
+        assertThat(events.get(0).auditId()).isNotEqualTo(events.get(1).auditId());
+        assertThat(events.get(0).auditId().version()).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("a forked stream is retried, up to three tries, with the same audit id")
+    void retriesAForkedStream() {
+        when(store.append(eq("console"), any()))
+                .thenThrow(new StreamForkedException("console"))
+                .thenThrow(new StreamForkedException("console"))
+                .thenReturn(AuditEventStore.Outcome.STORED);
+
+        auditor.record(ConsoleAuditor.Action.EXPORT, "a", List.of("auditor"), null, Map.of());
+
+        ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store, times(3)).append(eq("console"), captured.capture());
+        assertThat(captured.getAllValues().stream().map(IncomingAuditEvent::auditId).distinct())
+                .as("one id, one row: a rolled-back try left nothing behind")
+                .hasSize(1);
+    }
+
+    @Test
+    @DisplayName("after three forked tries the action fails")
+    void givesUpAfterThree() {
+        when(store.append(eq("console"), any())).thenThrow(new StreamForkedException("console"));
+
+        assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.VERIFY, "a", List.of(), null, Map.of()))
+                .isInstanceOf(StreamForkedException.class);
+        verify(store, times(3)).append(eq("console"), any());
+    }
+
+    @Test
+    @DisplayName("any other failed write fails the action at once, with no retry")
+    void failedWriteFailsTheAction() {
+        when(store.append(eq("console"), any())).thenThrow(new IllegalStateException("database down"));
+
+        assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "a", List.of(), null, Map.of()))
+                .isInstanceOf(IllegalStateException.class);
+        verify(store, times(1)).append(eq("console"), any());
+    }
+
+    @Test
+    @DisplayName("inside a transaction it refuses, so a retry can never share a failed try's transaction")
+    void refusesInsideATransaction() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "a", List.of(), null, Map.of()))
+                    .isInstanceOf(IllegalStateException.class);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+        verify(store, times(0)).append(any(), any());
+    }
+}

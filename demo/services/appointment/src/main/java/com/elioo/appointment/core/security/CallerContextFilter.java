@@ -1,27 +1,67 @@
 package com.elioo.appointment.core.security;
 
+import java.util.Map;
+import java.util.Optional;
+
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 
+import com.elioo.appointment.core.filters.HeaderNames;
 import com.elioo.appointment.core.filters.MDCKeys;
+import com.elioo.appointment.core.filters.UserIdBaggage;
 
+import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
 /**
  * Puts the authenticated caller's id into the Reactor context as {@code userId}, so every log
- * line after authentication carries it without anyone writing it (GUIDE §7, decided: D17). Runs in
- * the security chain, right after authentication. The id is the token's subject, logged as it
+ * line after authentication carries it without anyone writing it (GUIDE §7, decided: D17), and the
+ * {@link Caller} into the exchange attribute {@link #CALLER_ATTRIBUTE}, for kit code that must
+ * decide without subscribing, such as the route gate's mapping condition. Runs in the security
+ * chain, right after authentication. The id is the token's subject, logged as it
  * is: the issuer must use an opaque id there. A subject that is an email, a username or a phone
  * number (or a trust-gateway header holding one) puts personal data on every line; nothing here
  * can tell the difference.
+ *
+ * <p>The subject is also the request's {@code userId} W3C baggage (accepted: P42), written into the
+ * Reactor context with {@link ReactorBaggage}, so every outbound call carries
+ * {@code baggage: userId=<subject>}. Baggage is logging only: the token wins over a caller's
+ * baggage, and a caller's {@code userId} that differs is one WARN ({@link UserIdBaggage#WARNING})
+ * that logs neither value. The one exception is a trusted internal service's own token (a JWT
+ * holding {@code elioo.security.service-role}): it acts for a user, so the {@code userId} it was
+ * sent is kept, with no WARN; a service token sent none logs its own subject. Baggage never
+ * authenticates; this filter reads it only after a token has, and the caller's entry never enters
+ * the trace context ({@code core/config/BaggageConfig}), so a request with no token never carries one.
+ * Two writers put {@code userId} in the MDC, the kit's context accessor and Boot's baggage
+ * correlation, always with the same value, so neither can contradict the other.
+ *
+ * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
+ * thread-local, opened on the thread that subscribes and closed on the one that completes. When
+ * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
+ * thread keeps the request's baggage and span for whatever runs on it next. {@link ReactorBaggage}
+ * needs Micrometer's baggage accessor to reach the outbound call, registered by
+ * {@code core/logging/BaggagePropagationConfig}; with it, the baggage is opened and closed around
+ * every signal on the same thread.
  */
+@Slf4j
 public class CallerContextFilter implements WebFilter {
+
+    /** Exchange attribute holding the request's {@link Caller}; absent for an anonymous request. */
+    public static final String CALLER_ATTRIBUTE = Caller.class.getName();
+
+    private final String serviceAuthority;
+
+    public CallerContextFilter(SecurityProperties properties) {
+        this.serviceAuthority = properties.serviceAuthority();
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -29,9 +69,36 @@ public class CallerContextFilter implements WebFilter {
             .map(SecurityContext::getAuthentication)
             .filter(authentication -> authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken))
-            .map(Authentication::getName)
-            .flatMap(userId -> chain.filter(exchange).contextWrite(Context.of(MDCKeys.USER_ID, userId)).thenReturn(true))
+            .flatMap(authentication -> {
+                exchange.getAttributes().put(CALLER_ATTRIBUTE, CallerArgumentResolver.toCaller(authentication));
+                String subject = authentication.getName();
+                Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
+                boolean service = isServiceToken(authentication);
+                String userId = service ? claimed.orElse(subject) : subject;
+                return warnIfBaggageDiffers(claimed, subject, service)
+                    .then(chain.filter(exchange))
+                    .contextWrite(Context.of(MDCKeys.USER_ID, userId))
+                    .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, userId)))
+                    .thenReturn(true);
+            })
             .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
             .then();
+    }
+
+    /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */
+    private boolean isServiceToken(Authentication authentication) {
+        return authentication instanceof JwtAuthenticationToken
+            && authentication.getAuthorities().stream().anyMatch(role -> serviceAuthority.equals(role.getAuthority()));
+    }
+
+    /** One WARN, inside the request's context (so the line carries the subject as userId), when a user token's caller's baggage names another. */
+    private static Mono<Void> warnIfBaggageDiffers(Optional<String> claimed, String subject, boolean service) {
+        boolean differs = !service && claimed.filter(userId -> !userId.equals(subject)).isPresent();
+        return differs ? Mono.fromRunnable(() -> log.warn(UserIdBaggage.WARNING)) : Mono.empty();
+    }
+
+    /** The request's caller, as this filter recorded it; {@code null} for an anonymous request. */
+    public static Caller callerOf(ServerWebExchange exchange) {
+        return exchange.getAttribute(CALLER_ATTRIBUTE);
     }
 }

@@ -81,6 +81,7 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }
@@ -109,6 +110,7 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
         AtomicReference<String> id = new AtomicReference<>();
         webTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", ROLE)))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         { "type": "EXAMPLE", "value": 120 }

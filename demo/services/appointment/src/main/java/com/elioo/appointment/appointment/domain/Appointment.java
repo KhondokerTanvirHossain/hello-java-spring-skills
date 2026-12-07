@@ -20,6 +20,9 @@ import lombok.Getter;
  *       reason fits; {@link #restore} rebuilds a stored row, which passed them when written.</li>
  *   <li>{@link #accept}, {@link #decline} and {@link #cancel} return the appointment in its next
  *       status, or refuse with {@code APPOINTMENT_STATUS_CONFLICT}; nothing else changes it.</li>
+ *   <li>{@code version} is the publish counter (GUIDE §16, accepted: P50): 1 at {@link #request},
+ *       read back by {@link #restore}, and kept by the status steps; the persistence write that
+ *       stores a change moves it.</li>
  *   <li>{@code toString()} prints the id only: the reason is health data.</li>
  * </ul>
  */
@@ -30,6 +33,7 @@ public final class Appointment implements BaseDomain {
     public static final int REASON_MAX_LENGTH = 500;
 
     private final UUID id;
+    private final long version;              // the publish counter (P50): 1 at request, +1 per stored change
     private final UUID patientId;
     private final UUID doctorId;
     private final Instant startsAt;
@@ -41,10 +45,11 @@ public final class Appointment implements BaseDomain {
     private final Instant updatedAt;
     private final Instant deletedAt;
 
-    private Appointment(UUID id, UUID patientId, UUID doctorId, Instant startsAt, String reason,
+    private Appointment(UUID id, long version, UUID patientId, UUID doctorId, Instant startsAt, String reason,
                         AppointmentStatus status, String createdBy, Instant createdAt, String updatedBy,
                         Instant updatedAt, Instant deletedAt) {
         this.id = id;
+        this.version = version;
         this.patientId = patientId;
         this.doctorId = doctorId;
         this.startsAt = startsAt;
@@ -73,15 +78,15 @@ public final class Appointment implements BaseDomain {
         if (given != null && given.length() > REASON_MAX_LENGTH) {
             throw new AppException(ErrorCode.FIELD_INVALID, "reason");
         }
-        return new Appointment(Ids.newId(), patientId, doctorId, startsAt, given, AppointmentStatus.REQUESTED,
+        return new Appointment(Ids.newId(), 1L, patientId, doctorId, startsAt, given, AppointmentStatus.REQUESTED,
                 null, null, null, null, null);
     }
 
     /** A stored row, rebuilt by the persistence adapter. */
-    public static Appointment restore(UUID id, UUID patientId, UUID doctorId, Instant startsAt, String reason,
-                                      AppointmentStatus status, String createdBy, Instant createdAt,
+    public static Appointment restore(UUID id, long version, UUID patientId, UUID doctorId, Instant startsAt,
+                                      String reason, AppointmentStatus status, String createdBy, Instant createdAt,
                                       String updatedBy, Instant updatedAt, Instant deletedAt) {
-        return new Appointment(id, patientId, doctorId, startsAt, reason, status, createdBy, createdAt,
+        return new Appointment(id, version, patientId, doctorId, startsAt, reason, status, createdBy, createdAt,
                 updatedBy, updatedAt, deletedAt);
     }
 
@@ -104,8 +109,8 @@ public final class Appointment implements BaseDomain {
         if (!status.canBecome(next)) {
             throw new AppException(ErrorCode.APPOINTMENT_STATUS_CONFLICT);
         }
-        return new Appointment(id, patientId, doctorId, startsAt, reason, next, createdBy, createdAt, updatedBy,
-                updatedAt, deletedAt);
+        return new Appointment(id, version, patientId, doctorId, startsAt, reason, next, createdBy, createdAt,
+                updatedBy, updatedAt, deletedAt);
     }
 
     @Override

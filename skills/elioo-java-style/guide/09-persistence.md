@@ -11,7 +11,7 @@ end of the section.
 |---|---|---|
 | `OwnedRepository<E>` + `{Name}Impl extends OwnedRepositoryCustomImpl<E>` | Every entity whose rows belong to someone (`implements OwnedEntity`) | Every read and write names the owner; there is no `findLiveById(id)` or `update(id, …)` to reach another owner's row (accepted: P21) |
 | `GenericRepository<E>` + `{Name}Impl extends BaseRepositoryCustomImpl<E>` | Entities with no owner (reference data, the owner table itself) | Reads, counts and paging are scoped to live rows in one place |
-| `findLiveByIdAndOwner` / `selectOwnedByCriteria` / `countOwnedByCriteria` (owned); `selectByCriteria` / `countByCriteria` / `findLiveById` (not owned) | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
+| `findLiveByIdAndOwner` / `findOwnedForUpdate` / `selectOwnedByCriteria` / `countOwnedByCriteria` / `selectAcrossOwnersByCriteria` / `countAcrossOwnersByCriteria` (owned); `selectByCriteria` / `countByCriteria` / `findLiveById` / `findByIdForUpdate` (not owned) | Every read the repository's own `@Query` methods do not cover; never `findAll()` or `findById()` | The inherited Spring Data reads skip the `deleted_at` filter |
 | `updateOwned(id, ownerId, fields)` / `update(id, fields)` | Partial updates | Every key is resolved through the entity mapping; unknown keys, audit columns and the owner column are rejected; deleted rows are not touched |
 | `DynamicCriteriaBuilder` | Filters that come from a request | Takes the endpoint's allow-list of keys; rejects any other key, the owner column included (accepted: P21) |
 | A narrow, slice-specific port + hand-written adapter | Always | The port says what the slice does, nothing more |
@@ -22,6 +22,17 @@ end of the section.
 
 Until `SafeRepository<E>` exists, the kit's `core/base/` is the base layer: the same API on both
 stacks, in each stack's types (`### Reactive`, `### Servlet` below).
+
+Read with the lock, `findOwnedForUpdate(id, ownerId)` (or `findByIdForUpdate(id)`), before an update whose
+"before" values matter, such as the audit trail's old values (§17). It runs one
+`SELECT … FOR UPDATE` on the live row, then reads the row, so a second writer waits and reads the first
+writer's values; the lock holds until the transaction ends, and outside a transaction the call is refused.
+A writer waiting on a locking read waits without a bound unless its transaction sets `lock_timeout` or a
+statement timeout.
+
+The audit columns (`created_by`, `created_at`, `updated_by`, `updated_at`) stay: they show the last change
+only, are edited with the row, and record no read. The audit trail, which keeps every change and the reads
+a use case marks sensitive, outside the row and for years, is §17.
 
 Deleting is soft: `updateOwned(id, ownerId, Map.of("deletedAt", Instant.now(clock)))` (or `update(id, …)`
 for an entity with no owner); both stamp `updated_at` and `updated_by` themselves.
@@ -119,6 +130,8 @@ The repository, its `{Name}Impl` fragment and a filtered, paged read for each st
   every database error into
   `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
   once, here.
+- A page is at most 100 rows: a request for more is refused at the door (§6, `PageSizeRule`), and
+  the port never returns more than the `Pageable` it was given.
 - Logs: DEBUG for reads and writes with ids; ERROR with the exception where it fails; never
   the object.
 
@@ -175,6 +188,27 @@ public interface VitalSignResponseMapper {
 
 - On the service, never on a controller or an adapter: the use case decides what is one unit.
 
+### Published entities
+
+An entity whose changes other services copy is **published** (§16). It gets a `version bigint not
+null default 1` column and its entity implements the kit's `PublishedEntity`. `version` is a **publish
+counter, not optimistic locking** (accepted: P50): there is no expected version to compare, no 409 and
+no ETag, and nothing about it is exposed to clients.
+- The insert starts it at 1. Every `update(id, fields)` and `updateOwned(id, ownerId, fields)` sets
+  `version = version + 1` in the same statement, and `version` is refused as a field key
+  (`FIELD_INVALID`). The row lock the update takes serialises concurrent writers of one entity, so
+  each gets a distinct, increasing version in commit order.
+- The domain object carries `version` (read-only, restored from the row like the audit fields), and
+  the persistence port's write methods return the domain object as written, with its new version,
+  for the change port (§16).
+- A published entity changes only through `update` and `updateOwned`, never by `save` of a row that
+  was loaded first: that would write the old in-memory version back. The row read back carries the
+  new version only inside the transaction that wrote it, so the write and that read stay in the use
+  case's `@Transactional` method.
+
+`outbox_event` (the events a service sends) and `*_view` (a copy of another service's entity) are
+stated exceptions to the table rules (§10); both are described in §16.
+
 ### Constraint violations
 
 A write the database refuses by a constraint is a conflict, not a fault (accepted: P17): the
@@ -194,6 +228,62 @@ private AppException refused(VitalSign vitalSign, DataIntegrityViolationExceptio
 
 The driver's exception is dropped, not wrapped: PostgreSQL's message carries the row's values
 (`Key (mobile)=(01700000001)`). `ErrorCodes.constraintName` reads only the name.
+
+### Idempotency: the claim inside the transaction
+
+A marked endpoint's use case (§6) makes the key part of its own transaction, so either the write
+and the key both commit or neither does (accepted: P44):
+
+1. **Claim first.** `IdempotencyPort.claim(key)` is the first call inside the `@Transactional`
+   method, before the owner lookup and before any write. The kit inserts the key into
+   `idempotency_key` in that transaction with `INSERT … ON CONFLICT DO NOTHING`, which never
+   raises a unique violation, so the transaction stays usable and the constraint mapping above
+   never sees the claim. The answer is a `Claim`:
+   - `Claimed`: the key was free; the use case does its work.
+   - `Replay`: the same request already committed; the use case replays it (3.).
+   - The same key with another request (another fingerprint) is 422 `IDEMPOTENCY_KEY_REUSED`.
+2. **Complete last.** After the write, `complete(key, resultType, resultId, statusCode)` records
+   what the request produced (the template: `complete(key, RESULT_TYPE, saved.id(), 201)`, its
+   `RESULT_TYPE` the slice's name), and it commits with the write and with the outbox and audit
+   rows.
+3. **The replay.** On `Replay`, the use case reads the resource by its stored id through the same
+   owner-scoped read every other read uses (`findLiveByIdAnd{{Owner}}Id`), maps it and answers it
+   with the stored status. It writes nothing: no outbox event, no audit record, no `updated_at`.
+   The record is answered as it is now: its body may have changed since, its id has not. A record
+   deleted since answers 404, like any read of it. The service logs INFO
+   `… create replayed: id=…`.
+4. **The before-commit check.** Claim and complete are one unit: a transaction that claimed a key
+   and did not complete it fails before commit with an `IllegalStateException` (500
+   `INTERNAL_ERROR`, a bug) and rolls back. A marked use case completes or throws; a refusal is an
+   `AppException`, which rolls the claim back with everything else, so only committed results are
+   remembered and the retry of a refused request runs again. The kit also refuses a claim outside
+   an actual transaction, a `complete` for a key this transaction did not claim or with no result
+   type, no result id or a status outside 100–599, and a second claim of one key in one
+   transaction.
+5. **The 5 s wait.** A key another transaction still holds (the first attempt, still running) is
+   waited for: if that one commits, this one replays; if it rolls back, this one owns the claim.
+   The claim alone runs with `lock_timeout` `'5s'` (reset right after it, so later locks keep
+   their own timeout); past it, Postgres's `55P03` is 409 `IDEMPOTENCY_IN_PROGRESS`, never
+   `DATABASE_ERROR`. The wait holds one pooled connection for up to 5 s: the pool rule below sizes
+   pools with that in mind.
+6. **Expiry.** A key is kept for `elioo.idempotency.ttl` (`24h` by default). A kit job deletes
+   older keys every `elioo.idempotency.cleanup-interval`, in batches of 1 000 chosen with
+   `FOR UPDATE SKIP LOCKED`, so replicas running it at once never wait on each other.
+
+**The `idempotency_key` exception.** The table is the kit's: its changeset ships with the kit, in
+the service's schema, and only the kit's `core/idempotency/` touches it: ArchUnit proves no class
+outside it depends on `IdempotencyStore` (`ArchitectureTest.idempotency_store_is_the_kits`); a
+query on the table written elsewhere is not caught, so never write one. It is a stated exception to the table rules
+(§10): a composite primary key `(scope, idem_key)` instead of a UUIDv7 id, no audit columns and no
+`deleted_at`; rows are deleted on expiry.
+
+The templates pin the order (`claimsBeforeAnyWriteAndCompletesLast`), the replay
+(`replayReadsTheStoredIdAndWritesNothing`, `replayOfDeletedResourceIs404`), the refusal that is
+never remembered (`refusedCreateIsNeverCompleted`, `retryAfterRefusalRunsAgain`), the 422 and the
+scope per user. The kit's `IdempotencyIntegrationTest`, on each stack, proves the rest: the same
+body under another path variable, a concurrent retry that waits then replays, a retry after the
+first rolls back, the 409 after 5 s, a rollback that frees the key, and a claim without
+`complete` that fails its transaction.
 
 ### N+1
 
@@ -222,6 +312,64 @@ return client.readings(patientId, since)
 Templates: `templates/<stack>/main/adapter/out/persistence/…`, `templates/common/main/adapter/out/persistence/…`, `templates/<stack>/main/adapter/out/api/{{Remote}}ClientAdapter.java`.
 Kit: `kit/common/src/main/java/{{rootPath}}/core/base/`, `kit/reactive/src/main/java/{{rootPath}}/core/base/`, `kit/servlet/src/main/java/{{rootPath}}/core/base/`.
 
+### Caching and read models
+
+Data many services need (a user's profile, a catalogue entry) belongs to one service and is read by
+the others on most requests. Calling the owner every time ties each reader's latency and uptime to
+it. One rule picks what a reader does instead (accepted: P45):
+
+- **The service consumes events for that data: a read model.** It keeps its own table of only the
+  fields it uses, applied from the owner's change events (messaging, the other half of P45; its
+  own section comes with the messaging kit).
+- **It does not: a cached client.** A small in-process cache in front of the outbound call, below.
+- **It must never be stale** (a permission just revoked, a balance): neither; call every time.
+
+**Where the cache lives.** Inside the outbound adapter (`adapter/out/api/{{Remote}}ClientAdapter`),
+around its circuit-breaker call. The port and the application layer do not know a cache exists.
+The kit's `core/cache/` makes one per remote, a Caffeine cache: `CachedLookups.create("<remote>")`
+returns a `CachedLookup` on the servlet stack, `ReactiveCachedLookups.create("<remote>")` a
+`ReactiveCachedLookup` on the reactive one. The template's adapter shows, in a comment, how to add
+one; there is no cache until you do. The comment at a real cache says what it caches and why it may
+be that stale.
+
+**Three properties** per cache, `elioo.cache.<name>.*`, the name in kebab-case:
+
+| Property | Default | What it does |
+|---|---|---|
+| `max-size` | none: required | the most entries the cache holds |
+| `expire-after-write` | none: required (`5m` in the template) | how long a value is fresh |
+| `serve-stale-for` | `1h` | how long after that a value may still answer a transient failure |
+
+```properties
+elioo.cache.<remote>.max-size=10000
+elioo.cache.<remote>.expire-after-write=5m
+```
+
+A cache without `max-size` or `expire-after-write` (or with one blank) refuses the service's start:
+`Cache setting missing: elioo.cache.<name>.<property> (GUIDE §9: every cache declares its size and expiry)`.
+A value present but malformed (`10k`, `5 minutes`), a size below 1, an expiry of zero or a negative
+duration refuses it too, as `Cache setting invalid: elioo.cache.<name>.<property> (…)`.
+
+**Stale on error.** A value older than `expire-after-write` is loaded again. When that call fails
+transiently (the remote unreachable or too slow, a 5xx, its circuit open) and the old value is
+younger than `expire-after-write` plus `serve-stale-for`, the old value answers and
+`cache.stale.served` (tag `cache=<name>`) counts it. Any other failure, or a value past that
+window, goes on to the adapter's usual `DOWNSTREAM_UNAVAILABLE`.
+
+**Never cached:** errors, a 404 or any other not-found, empty results. Any failure that is not
+transient (a 4xx such as 400, 401, 403, 404 or 429, an answer that cannot be decoded) also forgets
+the value from before it, and so does an empty result, so a later outage never brings back what the
+remote said is gone or refused. Metrics per cache, tagged `cache=<name>`: Micrometer's Caffeine binder (`cache.gets` by
+`result`, a hit being a fresh value; `cache.size`; `cache.evictions`) and `cache.stale.served`.
+
+**Personal data** may be cached in memory only, with a short expiry; it is never written to a
+shared store. **No service reads another service's Redis or database**: a store two services read
+is a shared schema. A Redis cache, where one is ever needed, is private to the service that owns
+it.
+
+Kit: `kit/common/src/main/java/{{rootPath}}/core/cache/` (`CacheSettings`, `CacheEntry`),
+`kit/<stack>/src/main/java/{{rootPath}}/core/cache/`.
+
 ### Reactive
 
 #### The base layer
@@ -238,9 +386,12 @@ public interface OwnedRepository<T extends OwnedEntity>
 // core/base/OwnedRepositoryCustom.java
 public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     Mono<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
+    Mono<T> findOwnedForUpdate(UUID id, UUID ownerId);   // SELECT … FOR UPDATE, then the live read; needs a transaction
     Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
     Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
     Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    Flux<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable);   // accepted: P40
+    Mono<Long> countAcrossOwnersByCriteria(Criteria criteria);
     Mono<T> updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
 }
 
@@ -255,6 +406,7 @@ public interface GenericRepository<T extends BaseEntity>
 // core/base/GenericRepositoryCustom.java
 public interface GenericRepositoryCustom<T> {
     Mono<T> findLiveById(UUID id);
+    Mono<T> findByIdForUpdate(UUID id);   // SELECT … FOR UPDATE, then the live read; needs a transaction
     Flux<T> selectByCriteria(Criteria criteria, Pageable pageable);
     Flux<T> selectByCriteria(Criteria criteria);
     Mono<Long> countByCriteria(Criteria criteria);
@@ -265,6 +417,15 @@ public interface GenericRepositoryCustom<T> {
 `GenericRepository` extends the Spring Data marker `Repository`, not `R2dbcRepository`, so
 the unsafe inherited reads are not callable at all. In a repo whose `GenericRepository` still
 extends `R2dbcRepository`, `findById`/`findAll` are still banned by convention.
+
+**A database that stops answering.** r2dbc-pool's own check before it hands out a connection
+(`validation-depth=local`) only asks whether the socket is open, and a hung host or a network
+partition keeps it open: a statement would wait on that connection with no bound and no error. The
+kit sets `spring.r2dbc.pool.validation-depth=${DB_POOL_VALIDATION_DEPTH:remote}`: every connection
+handed out is checked with a round trip first, within `max-acquire-time`, so such an outage fails as
+`DATABASE_ERROR` within the acquire time (twice it, with Boot's one acquire retry), and a Kafka
+listener retries it in place. The cost is one round trip per connection handed out. A statement
+already running when the database stops answering is not covered (accepted: P50).
 
 #### Repository
 
@@ -306,6 +467,21 @@ return repository.selectOwnedByCriteria(patient.id(), criteria,
         PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
 
+A pharmacist's pending-refill queue spans every patient, so it reads across owners. The port
+method says so in its name, and only the pharmacist's use case calls it (accepted: P40):
+
+```java
+// PendingRefillPersistencePort
+Flux<Refill> findPendingRefillsAcrossPatients(Pageable pageable);
+
+// the adapter
+Criteria pending = Criteria.where("status").is(RefillStatus.PENDING.name());
+return repository.selectAcrossOwnersByCriteria(pending, pageable).map(mapper::toDomain);
+```
+
+The use case sits behind the `pharmacist` route; a test signs in as a patient and asserts that
+route answers 403.
+
 #### Transactions
 
 On a method returning `Mono`/`Flux`, Spring runs it as a reactive transaction
@@ -327,6 +503,82 @@ public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignReques
 - An outside side effect (an HTTP call, a message) is not undone by a rollback: use
   `Mono.usingWhen` compensation (§8).
 
+#### Idempotency
+
+The claim, the write and `complete` are one chain in the one reactive transaction:
+
+```java
+@Override
+@Transactional
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    return idempotencyPort.claim(key)                                                  // first
+            .flatMap(claim -> resolvePatient(caller).flatMap(patient -> claim instanceof Claim.Replay replay
+                    ? persistencePort.findLiveByIdAndPatientId(replay.resultId(), patient.id())   // writes nothing
+                            .switchIfEmpty(Mono.error(() -> new AppException(ErrorCode.VITAL_SIGN_NOT_FOUND)))
+                            .map(responseMapper::toDto)
+                    : persistencePort.create(VitalSign.create(patient.id(), …))
+                            .map(responseMapper::toDto)
+                            .flatMap(saved -> idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201)   // last
+                                    .thenReturn(saved))));
+}
+```
+
+- A client that disconnects mid-create cancels the chain, which rolls the transaction back and
+  frees the key; the retry runs once (`IdempotencyIntegrationTest.cancelledFirstRequestReleasesTheKey`).
+- The 5 s wait is a lock wait in the database, never a blocked thread.
+
+#### Outbound HTTP adapters
+
+Every adapter builds its `WebClient` from Boot's `WebClient.Builder`, which takes the kit's
+`ClientHttpConnector` (`core/config/HttpClientConfig`): Reactor Netty on the named pool
+`elioo-http-client`, so every call runs on a pool somebody sized. Never use `WebClient.create()`, a
+connector of your own, or `.clientConnector(…)` on the injected builder: each leaves the pool. The
+flag refresher keeps its own `elioo-flags` pool. The pool and its four properties
+(`elioo.http-client.*`, with the same defaults) are the servlet stack's, in the property table
+under `### Servlet` below: one pool per downstream host, a full pool refusing at once, a response
+timeout between reads. The adapter wraps the call in its own timeout and its Resilience4j circuit
+breaker, as in the example above.
+
+```java
+public DeviceHubClient(WebClient.Builder webClientBuilder, DeviceHubProperties properties) {
+    this.webClient = webClientBuilder.baseUrl(properties.baseUrl()).build();
+}
+```
+
+- **A full pool, a downstream silent too long** reach the adapter as Spring's
+  `WebClientRequestException`; the cause is Reactor Netty's `PoolAcquirePendingLimitException` or
+  Netty's `ReadTimeoutException`. The kit proves each against WireMock in `HttpClientConfigTest`.
+- **Startup.** `core/config/PoolSettingsCheck` refuses to start when one of its six settings is
+  not set: the four above, `spring.r2dbc.pool.max-size` and `spring.r2dbc.pool.max-acquire-time`
+  (r2dbc-pool waits for a connection forever without it):
+  `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.
+
+#### Cached client
+
+`ReactiveCachedLookup<K, V>.get(key, load)` returns a `Mono<V>`; an empty `Mono` from `load` is
+answered and not cached. It never blocks: Caffeine's `AsyncCache` holds completed futures, read
+with `Mono.fromFuture`. A `Flux` call is cached as one list:
+
+```java
+// Device readings per patient: the hub updates them hourly, so 5 minutes old is fine, and up to
+// an hour old while the hub is down is better than no readings.
+this.readings = cachedLookups.create("device-hub");   // ReactiveCachedLookup<String, List<DeviceReadingDto>>
+
+return readings.get(patientId, id -> client.readings(id)
+                .timeout(TIMEOUT)
+                .transformDeferred(CircuitBreakerOperator.of(deviceHubCircuitBreaker))
+                .collectList()
+                .filter(found -> !found.isEmpty()))
+        .flatMapMany(Flux::fromIterable)
+        .map(DeviceReadingDto::toDomain)
+        .doOnError(e -> log.error("Device hub call failed: patientId={}", patientId, e))
+        .onErrorMap(e -> new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e));
+```
+
+Transient, on this stack: `WebClientRequestException`, a `WebClientResponseException` with a 5xx
+status, `CallNotPermittedException` (an open circuit) or `TimeoutException` (the adapter's
+`timeout`), anywhere in the cause chain.
+
 ### Servlet
 
 #### The base layer
@@ -346,9 +598,12 @@ public interface OwnedRepository<T extends OwnedEntity>
 // core/base/OwnedRepositoryCustom.java
 public interface OwnedRepositoryCustom<T extends OwnedEntity> {
     Optional<T> findLiveByIdAndOwner(UUID id, UUID ownerId);
+    Optional<T> findOwnedForUpdate(UUID id, UUID ownerId);   // SELECT … FOR UPDATE, then the live read; needs a transaction
     List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable);
     List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria);
     long countOwnedByCriteria(UUID ownerId, Criteria criteria);
+    List<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable);   // accepted: P40
+    long countAcrossOwnersByCriteria(Criteria criteria);
     T updateOwned(UUID id, UUID ownerId, Map<String, Object> fields);
 }
 
@@ -363,6 +618,7 @@ public interface GenericRepository<T extends BaseEntity>
 // core/base/GenericRepositoryCustom.java
 public interface GenericRepositoryCustom<T> {
     Optional<T> findLiveById(UUID id);
+    Optional<T> findByIdForUpdate(UUID id);   // SELECT … FOR UPDATE, then the live read; needs a transaction
     List<T> selectByCriteria(Criteria criteria, Pageable pageable);
     List<T> selectByCriteria(Criteria criteria);
     long countByCriteria(Criteria criteria);
@@ -400,7 +656,7 @@ public interface GenericRepositoryCustom<T> {
 - **A pool with no free connection.** A call that waits longer than
   `spring.datasource.hikari.connection-timeout` fails with `CannotGetJdbcConnectionException`.
   The adapter maps it to `DATABASE_ERROR` like any database error; one that reaches
-  `GlobalExceptionHandler` unwrapped is 500 `INTERNAL_ERROR`, as on the reactive stack.
+  `GlobalExceptionHandler` unwrapped is 500 `DATABASE_ERROR` as well, on both stacks (accepted: P38).
 
 The kit proves all of this against Postgres in `BaseRepositoryIntegrationTest`, on a probe table
 the test creates and drops.
@@ -446,6 +702,22 @@ Criteria criteria = DynamicCriteriaBuilder.buildSingleValueCriteria(jdbcAggregat
 return repository.selectOwnedByCriteria(patient.id(), criteria,
         PageRequest.of(page, size, Sort.by("measuredAt").descending()));
 ```
+
+A pharmacist's pending-refill queue spans every patient, so it reads across owners. The port
+method says so in its name, and only the pharmacist's use case calls it (accepted: P40):
+
+```java
+// PendingRefillPersistencePort
+Page<Refill> findPendingRefillsAcrossPatients(Pageable pageable);
+
+// the adapter
+Criteria pending = Criteria.where("status").is(RefillStatus.PENDING.name());
+List<Refill> rows = repository.selectAcrossOwnersByCriteria(pending, pageable).stream().map(mapper::toDomain).toList();
+return PageableExecutionUtils.getPage(rows, pageable, () -> repository.countAcrossOwnersByCriteria(pending));
+```
+
+The use case sits behind the `pharmacist` route; a test signs in as a patient and asserts that
+route answers 403.
 
 #### Port and adapter
 
@@ -534,6 +806,30 @@ public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto r
 - An outside side effect (an HTTP call, a message) is not undone by a rollback: undo it with a
   compensating call (§8).
 
+#### Idempotency
+
+The claim runs on the transaction's own connection, so it commits or rolls back with the write:
+
+```java
+@Override
+@Transactional
+public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    Claim claim = idempotencyPort.claim(key);                                          // first
+    PatientRefDto patient = resolvePatient(caller);
+    if (claim instanceof Claim.Replay replay) {                                        // writes nothing
+        return persistencePort.findLiveByIdAndPatientId(replay.resultId(), patient.id())
+                .map(responseMapper::toDto)
+                .orElseThrow(() -> new AppException(ErrorCode.VITAL_SIGN_NOT_FOUND));
+    }
+    VitalSignResponseDto saved = responseMapper.toDto(persistencePort.create(VitalSign.create(patient.id(), …)));
+    idempotencyPort.complete(key, RESULT_TYPE, saved.id(), 201);                       // last
+    return saved;
+}
+```
+
+- A retry waiting on the key holds its request's virtual thread and one pooled connection for up
+  to 5 s, then answers 409 `IDEMPOTENCY_IN_PROGRESS`.
+
 #### Outbound HTTP adapters
 
 Every adapter builds its `RestClient` from the kit's `RestClient.Builder`
@@ -612,15 +908,48 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
   database pool's `spring.datasource.hikari.maximum-pool-size`, is not set:
   `Pool setting missing: <property> (GUIDE §9: every pool size is set on purpose)`.
 
+#### Cached client
+
+`CachedLookup<K, V>.get(key, load)` returns an `Optional<V>`; an empty `Optional` from `load` is
+answered and not cached (`Optional.ofNullable`, so a remote that answers no body is empty, not a
+`NullPointerException`). The cache wraps the breaker call inside the adapter's `try`, so a failure
+it does not cover is mapped as before. Key it by everything the call depends on, and only where that
+key repeats: a key that changes on every call (a `since` computed from now) never hits. An adapter
+with a package-private test constructor takes `CachedLookups` there too:
+
+```java
+// Device readings per patient: the hub updates them hourly, so 5 minutes old is fine, and up to
+// an hour old while the hub is down is better than no readings.
+this.readings = cachedLookups.create("device-hub");   // CachedLookup<String, List<DeviceReadingDto>>
+
+try {
+    List<DeviceReadingDto> found = readings.get(patientId, id -> Optional.ofNullable(deviceHubCircuitBreaker
+                    .executeSupplier(() -> withinTimeout(() -> client.readings(id))))
+                    .filter(dtos -> !dtos.isEmpty()))
+            .orElse(List.of());
+    return found.stream().map(DeviceReadingDto::toDomain).toList();
+} catch (RuntimeException e) {
+    log.error("Device hub call failed: patientId={}", patientId, e);
+    throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "Device hub unavailable", e);
+}
+```
+
+Transient, on this stack: `ResourceAccessException` (unreachable, a full pool, a silence, the
+adapter's own timeout), `HttpServerErrorException` (a 5xx), `CallNotPermittedException` (an open
+circuit) or `TimeoutException`, anywhere in the cause chain.
+
 ### Rules
 
 - **Convention** Every repository is `OwnedRepository<E>` (rows that belong to someone) or `GenericRepository<E>` (no owner), plus a fragment named exactly `{Name}Impl` extending `OwnedRepositoryCustomImpl<E>` or `BaseRepositoryCustomImpl<E>`.
 - **Enforced** An `OwnedEntity`'s repository is never a `GenericRepository`, so no owned row is read or updated by id alone (`ArchitectureTest.owned_entities_use_owned_repositories`). (accepted: P21)
 - **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
 - **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
-- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `selectByCriteria`, `countByCriteria` or a hand-written query.
+- **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `findByIdForUpdate`, `selectByCriteria`, `countByCriteria` or a hand-written query.
 - **Enforced (kit)** [servlet] `update`/`updateOwned` build their `UPDATE` with `JdbcClient` from the entity mapping only: columns quoted as Spring Data JDBC quotes them, values bound, `updated_at`/`updated_by` stamped, the owner and `deleted_at IS NULL` in the `WHERE`; the id, an audit column or an unmapped key is `FIELD_INVALID` and nothing is written (`BaseRepositoryIntegrationTest`).
 - **Enforced (kit)** [servlet] Every sort property is resolved through the entity mapping before any SQL is built; an unmapped one is `FIELD_INVALID` naming it, never written into `ORDER BY` (`BaseRepositoryIntegrationTest`).
+- **Enforced (kit)** `selectAcrossOwnersByCriteria`/`countAcrossOwnersByCriteria` read every owner's rows through the live filter and resolve every sort property through the entity mapping (`BaseRepositoryIntegrationTest`). (accepted: P40)
+- **Enforced (kit)** `findByIdForUpdate`/`findOwnedForUpdate` lock the live row (`SELECT … FOR UPDATE`) until the transaction ends, read it after the lock, and refuse to run outside a transaction (`BaseRepositoryIntegrationTest`).
+- **Convention** A read across owners is called only from a use case behind a non-owner role's route, through a port method whose name says so (`findPendingRefillsAcrossPatients`), with a test that the owner's route cannot reach it. (accepted: P40)
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
 - **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
 - **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
@@ -632,13 +961,23 @@ whole-call bound against a reply that trickles in, and the open circuit (§11).
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
 - **Enforced (kit)** Mapping is MapStruct with `-Amapstruct.unmappedTargetPolicy=ERROR`: an entity or DTO field nobody maps fails the compile (violation fixture `mapstruct_unmapped_target`). (decided: D9)
 - **Enforced** Into the domain only through `create(…)` or `restore(…)`; `restore(…)` only in the persistence adapter (`domain_restore_only_from_persistence`). (decided: D5, D9, accepted: P22)
+- **Enforced (kit)** A `PublishedEntity`'s `version` starts at 1 on insert and is incremented by every `update` and `updateOwned` in the same statement; it is never a field key and nothing exposes it to clients (`BaseRepositoryIntegrationTest`). A publish counter, not optimistic locking. (accepted: P50)
 - **Convention** Adapters map a constraint violation to `AppException(CONFLICT)` and log WARN with the constraint's name and ids, dropping the driver's exception (accepted: P17); every other database error becomes `AppException(DATABASE_ERROR, detail, cause)`, logged once at ERROR with the exception.
 - **Convention** Adapters log ids at DEBUG, never whole objects. (accepted: P11)
 - **Convention** `@Transactional` on the application service method that is one unit of work. (decided: D8)
+- **Convention** In a marked use case `IdempotencyPort.claim(key)` is the first call inside its `@Transactional` method and `complete(…)` the last; a replay re-reads the resource through the owner-scoped read and writes nothing. (accepted: P44)
+- **Enforced (kit)** A transaction that claimed a key and did not complete it fails before commit and rolls back; only committed results are remembered (`IdempotencyIntegrationTest`). (accepted: P44)
+- **Enforced** Only the kit's store is used for `idempotency_key`: no class outside `core.idempotency` depends on `IdempotencyStore` (`ArchitectureTest.idempotency_store_is_the_kits`; violation fixture `idempotency_store_is_the_kits`); raw SQL on the table elsewhere is not caught. The table is a stated exception to the table rules: no UUIDv7 id, no audit columns, no `deleted_at`. (accepted: P44)
 - **Convention** [reactive] `TransactionalOperator` only inside a larger chain. (decided: D8)
 - **Convention** No repository call per row of a list (a per-row `flatMap`, a loop); batch by ids.
 - **Convention** Every outbound HTTP call has a timeout and a Resilience4j circuit breaker, and maps failures to `DOWNSTREAM_UNAVAILABLE`. (accepted: P6)
+- **Enforced (kit)** Every cache declares its size and expiry: `elioo.cache.<name>.max-size` and `.expire-after-write` are set, or the service refuses to start naming them; a malformed or out-of-range value is refused the same way (`CachedLookupsTest`). (accepted: P45)
+- **Enforced (kit)** Errors, not-found and empty results are never cached; a stale value is served only for a transient failure, within `serve-stale-for` (default 1 h), and counted (`CachedLookupTest`). (accepted: P45)
+- **Convention** A cache lives inside the outbound adapter (`adapter/out/api/<Remote>ClientAdapter`), never in the port or the application layer; a comment at it says what it caches and why it may be that stale. (accepted: P45)
+- **Convention** Data many services need: a read model where the service consumes its events, a cached client where it does not, neither where it must never be stale. No service reads another service's Redis or database; personal data is cached in memory only. (accepted: P45)
 - **Enforced (kit)** [servlet] Every pool size is set on purpose, never left at a library default. The database pool (HikariCP `spring.datasource.hikari.maximum-pool-size`) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources, the same way standard mode refuses to start without a JWT audience (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`).
-- **Convention** [servlet] Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
-- **Convention** [servlet] HTTP-client pool size: no more connections than the downstream service can serve, plus a pending-acquire limit so queued calls fail fast instead of waiting forever.
+- **Enforced (kit)** [reactive] Every pool size is set on purpose, never left at a library default. The database pool (r2dbc-pool `spring.r2dbc.pool.max-size` and `max-acquire-time`, which is otherwise a wait forever) and the HTTP-client pool (`elioo.http-client.max-connections`, `pending-acquire-max-count`, `connect-timeout`, `response-timeout`) are each set in `application.properties` from an environment variable with a stated default. A kit startup check refuses to start when any of them is not set explicitly in the environment's property sources (`PoolSettingsCheck`; violation fixtures `db_pool_size_not_set`, `http_client_pool_not_set`). (accepted: P36)
+- **Convention** [reactive] The database pool checks each connection with a round trip before handing it out (`spring.r2dbc.pool.validation-depth=remote`), so a database that stops answering fails within `max-acquire-time` instead of hanging. (accepted: P50)
+- **Convention** Database pool size: start near the database server's CPU cores × 2. The pools of all replicas of all services on one database together stay below PostgreSQL's `max_connections`, with headroom for migrations and admin sessions. Measure, then adjust.
+- **Convention** HTTP-client pool size: no more connections than the downstream service can serve, plus a pending-acquire limit so queued calls fail fast instead of waiting forever.
 - **Convention** `SafeRepository<E>` is the target base layer; until it exists, the kit's `core/base/` is used.

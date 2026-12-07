@@ -1,0 +1,57 @@
+# P49. Two ConfigMaps: gateway-env (environment variables, read by envFrom) and gateway-config (the route table and the
+# trusted proxies, mounted as /config/application-k8s.yml). Nothing secret here: the client secret, the Redis password
+# and the Kafka user are Secrets (README: kubectl create secret generic gateway-secrets ...).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-env
+  labels:
+    app.kubernetes.io/name: gateway
+data:
+  GATEWAY_AUTH_PROVIDER: keycloak
+  # Keycloak systems: the realm as the browser sees it, Keycloak's own address for the gateway, the gateway's client and
+  # its public address. GATEWAY_CLIENT_ID must equal the Keycloak overlay's gateway client: it is in the token's aud, and
+  # introspection refuses a caller that is not.
+  KEYCLOAK_PUBLIC_ISSUER: https://auth.example/realms/elioo
+  KEYCLOAK_INTERNAL_URL: http://keycloak.keycloak:8080
+  GATEWAY_CLIENT_ID: elioo-gateway
+  GATEWAY_BASE_URL: https://app.example
+  # Firebase systems instead: GATEWAY_AUTH_PROVIDER: firebase and FIREBASE_PROJECT_ID: <project>; drop the five above.
+  REDIS_HOST: redis.gateway
+  REDIS_SSL: "true"
+  KAFKA_BOOTSTRAP_SERVERS: elioo-kafka-kafka-bootstrap.kafka:9093
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+  labels:
+    app.kubernetes.io/name: gateway
+data:
+  application-k8s.yml: |
+    elioo:
+      gateway:
+        # The ingress controller's pod ranges: the only addresses whose X-Forwarded-For is believed.
+        trusted-proxies: 10.42.0.0/16
+        # One entry per service. A request /api/v<n>/<service>/<role>/... goes to the service's version URI if one is
+        # set for v<n>, else to uri, with the path unchanged.
+        #
+        # Deviation from the design's first sketch (spec 5.2 shows slow-routes as a list): it is a MAP, route key to its
+        # timeout, because a timeout has to live beside its route. A key has spaces and slashes, so YAML and properties
+        # need bracket notation: "[GET /api/v2/appointment/admin/reports/**]": 30s. A wildcard over a versioned path
+        # (/api/*/...) would match the base deployment: write the version out.
+        services:
+          appointment:
+            uri: http://appointment:8080
+            versions:
+              v1: http://appointment-v1:8080          # only when a version runs as its own deployment
+            response-timeout: 10s                      # the service's default
+            slow-routes:                               # own timeout and own breaker
+              "[GET /api/v2/appointment/admin/reports/**]": 30s
+            rate-limit:                                # layer 4, per user (per IP on a public route)
+              "[POST /api/v2/appointment/patient/bookings]":
+                per-user-per-minute: 10
+            body-limits:                               # over the 1 MB default
+              "[POST /api/v2/appointment/patient/documents]": 10MB
+          health-record:
+            uri: http://health-record:8080

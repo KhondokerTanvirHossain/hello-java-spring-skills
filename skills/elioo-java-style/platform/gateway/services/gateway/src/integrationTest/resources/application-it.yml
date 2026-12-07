@@ -1,0 +1,26 @@
+# The integration tests' settings. The service URIs and the Redis address come from
+# AbstractGatewayIntegrationTest, which starts WireMock and Redis once.
+elioo:
+  gateway:
+    services:
+      appointment:
+        uri: ${it.appointment.url}
+        versions:
+          v1: ${it.health-record.url}
+        slow-routes:
+          "[GET /api/v1/appointment/admin/reports/**]": 30s
+    activity:
+      enabled: false
+    auth:
+      keycloak:
+        public-issuer: https://auth.it.example/realms/demo
+        internal-url: ${it.keycloak.url}
+        client-id: demo-gateway
+        client-secret: it-secret
+        public-base-url: https://app.it.example
+management:
+  server:
+    port: 0
+  tracing:
+    sampling:
+      probability: 1.0

@@ -20,6 +20,9 @@
 - The caller is a `Caller` parameter (`@Parameter(hidden = true) Caller caller`): the verified
   token's subject and roles, resolved by the kit (see "Security" below). It is passed to the
   use case. Identity never comes from a path, a body or a header the client sets.
+- A create endpoint also takes `@Parameter(hidden = true) IdempotencyKey key` and passes
+  `key.withCommand(request)` to the use case: a retry then answers the first record instead of
+  making a second ("Idempotent endpoints" below).
 - `@Valid @RequestBody` on every body; `@RequestParam`/`@PathVariable` typed (enums, not
   strings).
 - The result is wrapped in `ApiResponse` (`created`, `ok`, with `PaginationMeta` for
@@ -47,16 +50,19 @@ public class VitalSignController {
     @Operation(
         summary = "Record a vital sign",
         description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
-            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID."
+            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID.",
+        parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
+            description = "A UUID per user action; resend the same one on a retry")
     )
     @PostMapping
     public Mono<ResponseEntity<ApiResponse<VitalSignResponseDto>>> recordOwn(
             @Parameter(hidden = true) Caller caller,
+            @Parameter(hidden = true) IdempotencyKey key,
             @Valid @RequestBody RecordVitalSignRequestDto request) {
 
         log.debug("POST /patient/vitals");
 
-        return useCase.recordOwn(caller, request)
+        return useCase.recordOwn(caller, request, key.withCommand(request))
             .map(created -> ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.created(created, "Vital sign recorded successfully")))
@@ -106,7 +112,8 @@ Three questions, all answered in every service (decided: D4, accepted: P20):
 3. **May your role call this route?** The service checks it, in its own security chain, before
    any controller runs; a gateway may check as well, as a second layer. `elioo.security.roles`
    lists the role segments the service's routes use (`patient,doctor`). Each becomes a matcher:
-   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the token's `roles` claim holding `DOCTOR`.
+   `/api/*/*/doctor/**` needs `hasRole("DOCTOR")`, the roles from `elioo.security.roles-claim` (a claim name, or a
+   dotted path such as `realm_access.roles`) holding `DOCTOR`, matched regardless of case.
    `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
    role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
    service with such a route, naming it, so it never gets that far. A public route takes no
@@ -127,11 +134,16 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 - Health, info, the API docs and `public` routes are open; a role route needs its role; every
   other request is denied.
 - The issuer and the audience are Spring Boot's own properties, from the environment:
-  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). In
-  `standard` and `strict` the app **refuses to start without an audience**: without it, a token the
-  same issuer minted for any other service would pass. Locally the mock issuer puts `default` in
-  `aud`, and `application-local.properties` expects it. Roles come from the `roles` claim
-  (`elioo.security.roles-claim`).
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` and `.audiences` (`JWT_AUDIENCE`). The
+  `aud` names **the system** (for example `health-api`), not the service: one user token is
+  forwarded from service to service, so every service of the system accepts it, while the check
+  still refuses a token the same issuer made for another system. In `standard` and `strict` the
+  app **refuses to start without an audience**: without it, a token the same issuer minted for any
+  other system would pass. Locally the mock issuer puts `default` in `aud`, and
+  `application-local.properties` expects it. Roles come from `elioo.security.roles-claim`
+  (`roles` by default).
+- Roles the service does not know (`offline_access`, `default-roles-<realm>`) are harmless: they
+  match no route.
 - A token must name its caller: one without a `sub` is 401. The subject is the `userId` on every
   log line and the auditor of every write.
 - Refusals answer in the envelope: 401 `AUTH_REQUIRED` (no token, bad signature, expired, wrong
@@ -143,6 +155,15 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
   do not. mTLS proves the caller is one of our services, not who the user is; it is
   infrastructure (a service mesh), not application code.
 
+**Per system and environment.** Set on every service of the system:
+
+| Setting | Value |
+|---|---|
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | the identity provider's public issuer |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL |
+| `JWT_AUDIENCE` | the system's audience |
+| `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`); every dot separates names, so a claim whose own name holds a dot (a URL-style name) is read as a path and cannot be named |
+
 **Your day as a developer**
 
 | Activity | How | Needs a server? |
@@ -150,7 +171,7 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
 | Controller tests | a mock JWT on the request, no issuer; how, per stack: `### Reactive`, `### Servlet` below | no |
 | Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
-| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
+| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it. A system on the Keycloak overlay runs Keycloak locally instead, behind the gateway, as the demos do | the mock (or Keycloak), in Docker |
 | Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
 
 ```bash
@@ -161,11 +182,125 @@ curl -s -X POST localhost:8090/default/token \
 
 Kit, on both stacks: `core/security/` (`SecurityConfig`, `SecurityMode`, `SecurityProperties`, `Caller`,
 `CallerArgumentResolver`, `CallerWebConfig`, `SecurityErrorWriter`, `TokenRevocationCheck`,
-`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`); tests `SecurityIntegrationTest`,
+`TrustGatewayAuthenticationConverter`, `RouteRoleCheck`, `RolesClaim`); tests `RolesClaimTest`, `RolesClaimPathIntegrationTest`, `SecurityIntegrationTest`,
 `RouteRoleCheckIntegrationTest`, `RouteRoleCheckTest`,
 `StrictModeIntegrationTest`, `TrustGatewayModeIntegrationTest`, `IssuerDownIntegrationTest`,
 `JwtValidationIntegrationTest` (Boot's own decoder against a key set served by WireMock: wrong
 audience and wrong issuer are 401), `StrictModeStartupTest`.
+
+### Idempotent endpoints
+
+A phone that loses the network after the server saved a booking retries, and without protection
+the patient has two bookings. Only the service knows whether the first write committed, so the
+protection lives in the service, in the same transaction as the write (accepted: P44; design:
+`docs/superpowers/specs/2026-12-04-idempotency-design.md`).
+
+- **Marking.** A controller method marks its endpoint idempotent by taking `IdempotencyKey key`
+  (`@Parameter(hidden = true)`, like `Caller`) and passing `key.withCommand(request)` to the use
+  case: the kit adds the request's fingerprint (the method, the route pattern, the resolved path
+  variables and the body's canonical JSON, hashed). Marked means required. The kit's resolver
+  reads the `Idempotency-Key` header: missing is 400 `FIELD_REQUIRED`
+  (`Missing header: Idempotency-Key`); present but not 1–255 characters of `[A-Za-z0-9_-]` (an
+  empty value included) is 400 `FIELD_INVALID` (`Invalid header: Idempotency-Key`). The gateway
+  checks the same form. `@Operation(parameters = @Parameter(in = ParameterIn.HEADER, …))`
+  documents the header, as in the sample above. A functional handler takes the
+  key from `IdempotencyKeyArgumentResolver.from(request)`, zipped with the caller and the body.
+- **The header contract, for clients.** A UUID per user action (one tap on "Book"), made before
+  the first attempt; the same UUID, with the same body, on every retry of that action; retries
+  within minutes (a key is kept 24 hours, `elioo.idempotency.ttl`, then forgotten). A retry
+  answers what the first attempt answered: the same status and the same id, with the record as it
+  is now. The same key with another body, or under another path variable, is 422
+  `IDEMPOTENCY_KEY_REUSED`. A retry while the first attempt still runs waits for it up to 5 s,
+  then is 409 `IDEMPOTENCY_IN_PROGRESS`: retry later. Keys belong to the caller: two users never
+  share one. A first attempt that failed is not remembered, so its retry runs again.
+- **Which endpoints may be marked.** Only one whose result is one resource identified by an id: a
+  create, or an action that returns the resource it changed. Every create (`POST`) endpoint is
+  marked unless its slice states why not (the templates mark theirs). An endpoint that returns a
+  list, a batch or no body stays unmarked, its reason stated in the controller's Javadoc. `PUT`,
+  `DELETE` and reads are idempotent by nature and stay unmarked.
+- **Public routes are never marked.** A `public` route has no caller, so a key would be shared by
+  everyone and a replay would read a resource nobody owns: a `public` controller route whose method
+  takes `IdempotencyKey` refuses the service's start, naming it (`IdempotencyRouteCheck`). On the
+  reactive stack a functional route is not checked at start (its handler's parameters are not
+  visible): one that resolves the key with no caller answers 401 `AUTH_REQUIRED` at runtime instead.
+- What the use case does with the key (claim first, complete last, the replay) is §9,
+  "Idempotency: the claim inside the transaction"; the codes are in §8's catalogue.
+
+Kit, on both stacks: `core/idempotency/` (`IdempotencyKey`, `IdempotencyKeyArgumentResolver`,
+`IdempotencyWebConfig`, `RequestFingerprint`, `IdempotencyRouteCheck`); tests `IdempotencyKeyTest`,
+`RequestFingerprintTest`, `IdempotencyKeyArgumentResolverTest`, `IdempotencyRouteCheckTest`,
+`IdempotencyIntegrationTest`. A controller test that reaches a marked route imports
+`IdempotencyWebConfig` and sends the header.
+
+### Auth providers: Keycloak or Firebase
+
+One contract is what the gateway and every service rely on. The provider is chosen when a system starts: Keycloak for complicated systems, Firebase for simple ones and proofs of concept. No service code branches on it. A call made for a user forwards that user's token, with no client credentials. How the kit reads roles and what the `aud` names are is under Security above.
+
+What any provider must give, and what the kit and the gateway assume:
+
+| # | The contract | Keycloak | Firebase |
+|---|---|---|---|
+| C1 | OIDC discovery at `<issuer>/.well-known/openid-configuration` and a public key set | yes | yes (`https://securetoken.google.com/<project>`) |
+| C2 | Signed JWT access tokens (RS256) | yes | the ID token is the access token |
+| C3 | `sub` on every token: the user's stable id | yes | the Firebase uid |
+| C4 | `aud` contains the **system's** audience | audience mapper (overlay) | the project id: one project per system and environment |
+| C5 | Roles at a configured claim path | `realm_access.roles`, realm roles | top-level `roles`, a custom claim |
+| C6 | Access tokens live ≤ 5 minutes | 300 s | **1 hour (relaxed)** |
+| C7 | The gateway can ask, per request, whether a token is still good | RFC 7662 introspection with the gateway's client | **Admin SDK verify with revocation check (relaxed: not RFC 7662)** |
+| C8 | Web sign-in through the gateway (authorization code, confidential client, BFF) | gateway client (overlay) | **none: web uses bearer (relaxed)** |
+| C9 | Mobile sign-in: authorization code + PKCE (S256), public client, refresh tokens | mobile client (overlay) | Firebase SDK |
+| C10 | Refresh tokens used once (rotation) | realm setting (overlay) | Firebase's own |
+| C11 | Lockout after repeated failed sign-ins | brute-force detection (overlay) | **Firebase's own abuse limits (relaxed: not configurable)** |
+| C12 | Sign-out ends the session, and C7 then says "inactive" | RP-initiated logout; session end | **sign-out does not revoke; revoking a user does (relaxed)** |
+| C13 | Roles and accounts managed outside the services | Keycloak admin console | the role tool (§5.7) |
+
+**Firebase relaxations, in one place.** The guide lists C6, C7, C8, C11 and C12 as relaxed on
+Firebase, with what each costs: a stolen token works up to an hour unless the user is revoked;
+anything in the browser can read the token (XSS); lockout is Google's, not ours; a plain sign-out
+leaves the last token valid until it expires. The rule in the guide:
+**if a system cannot accept these, it uses Keycloak.**
+
+**What the engineer sets, per system and environment:**
+
+| Setting | Where | Keycloak | Firebase |
+|---|---|---|---|
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` | every service | `https://<kc-host>/realms/<realm>` | `https://securetoken.google.com/<project>` |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2) | not set |
+| `JWT_AUDIENCE` | every service | the system's audience | the project id |
+| `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
+| provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
+
+Setting up: Keycloak is set up with the overlay and proven with conformance, as `platform/keycloak/README.md` and `platform/keycloak/GO-LIVE.md` describe; Firebase is set up as `platform/firebase/README.md` describes, which also covers the role tool.
+
+### Behind the gateway
+
+Nothing reaches a service except through the gateway (`platform/gateway/`, accepted: P49). No ingress, NodePort or route sends outside traffic to a service; its Kubernetes Service is `ClusterIP`. The gateway checks the token on every request, so a service behind it sees a request that was good a moment ago, and still verifies it.
+
+What a service sees:
+
+- `Authorization: Bearer <token>`, unchanged. In `standard` the service verifies the JWT again; the gateway's check does not replace it. On the web path the gateway puts the session's token here, so a service cannot tell a browser from a mobile app.
+- Never `x-identity` or `x-roles`: the gateway sets neither and strips both from every request. They count only in `trust-gateway` mode.
+- Never `Cookie`: the gateway removes it, and a `Set-Cookie` coming back from a service.
+- `client-request-id`, the client's own `trace-id` when it is letters, digits and dashes (64 at most); `X-Forwarded-For`, rewritten from trusted values; and an `Idempotency-Key` the gateway has already checked (1 to 255 characters of `[A-Za-z0-9_-]`, else 400 `FIELD_INVALID` at the gateway). The service checks it again (§6 Idempotent endpoints).
+- `traceparent` and `baggage` from the gateway only. The gateway starts every trace, and sets `baggage: userId=<sub>` after an active verdict.
+
+A `public` route (`/api/v<n>/<service>/public/...`) arrives without `Authorization`, and the service treats it as anonymous as before.
+
+A client can get these refusals from the gateway, all in the envelope (§8):
+
+| Code | Status | Meaning |
+|---|---|---|
+| `RATE_LIMITED` | 429 | too many requests, with `Retry-After` |
+| `PAYLOAD_TOO_LARGE` | 413 | the body is over the route's limit |
+| `UPSTREAM_UNREACHABLE` | 502 | the service could not be reached |
+| `SERVICE_UNAVAILABLE` | 503 | the service's breaker is open, with `Retry-After: 10` |
+| `UPSTREAM_TIMEOUT` | 504 | the service did not answer in time |
+
+`AUTH_REQUIRED` (401) and `DOWNSTREAM_UNAVAILABLE` (503) also come from the gateway. The 503 means the auth server could not be asked, so the gateway cannot say whether the token is good: it never means "sign in again", and a client waits and retries after `Retry-After` (10 seconds). Only `AUTH_REQUIRED` means the token is no good. A header block over 16 KB and a request line over 8 KB are answered by the web server with a plain 431 and 414, outside the envelope.
+
+A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
+
+How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
 
 ### In a functional repo
 
@@ -200,6 +335,10 @@ returns `Mono<Boolean>`.
 |---|---|---|
 | Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
 
+A controller taking `Pageable` gets the kit's `CappedPageableArgumentResolver` (registered by
+`PageableConfig`): a `size` above 100 is 400 `FIELD_INVALID`, and the resolver's own cap of 100 stays
+as a second net. A functional handler that reads `size` itself calls `PageSizeRule.check`.
+
 Kit: `kit/reactive/src/main/java/{{rootPath}}/core/security/`.
 
 ### Servlet
@@ -230,7 +369,8 @@ as there. Where the servlet chain differs:
   authentication filter (`BearerTokenAuthenticationFilter`, or trust-gateway's
   `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and strict mode's revocation
   check right after it, so the refusals' log lines carry `userId` too. As beans, the servlet
-  container would run them a second time, outside the chain.
+  container would run them a second time, outside the chain. `CallerBaggageFilter` is the exception,
+  on purpose: registered right after the chain, it opens the caller's `userId` baggage there (§7).
 - **An anonymous caller is no caller.** The servlet chain marks a request without a token as
   anonymous, and Spring counts that as authenticated. `CallerArgumentResolver`, a
   `HandlerMethodArgumentResolver` that reads `SecurityContextHolder` (registered by
@@ -259,12 +399,14 @@ A controller, with plain return types: the request runs on its own virtual threa
 is thrown to `GlobalExceptionHandler`. A list takes Spring Data's `Pageable` (`page`, `size`,
 `sort` from the query; `@PageableDefault` for the defaults) and answers one page with
 `PaginationMeta.of(page, size, total)`; a sort property the record does not map is 400
-`FIELD_INVALID` (§9). The DEBUG lines are the same as on the reactive stack (§7).
+`FIELD_INVALID` (§9), and so is a `size` above 100: `PageSizeInterceptor` runs `PageSizeRule.check`
+before the controller, and `spring.data.web.pageable.max-page-size=100` stays as the second net. The DEBUG lines are the same as on the reactive stack (§7).
 
 ```java
 @PostMapping
 public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
         @Parameter(hidden = true) Caller caller,
+        @Parameter(hidden = true) IdempotencyKey key,
         @Valid @RequestBody RecordVitalSignRequestDto request) {
 
     log.debug("POST /patient/vitals");
@@ -272,7 +414,8 @@ public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
     try {
         ResponseEntity<ApiResponse<VitalSignResponseDto>> response = ResponseEntity
             .status(HttpStatus.CREATED)
-            .body(ApiResponse.created(useCase.recordOwn(caller, request), "Vital sign recorded successfully"));
+            .body(ApiResponse.created(useCase.recordOwn(caller, request, key.withCommand(request)),
+                "Vital sign recorded successfully"));
         log.debug("POST /patient/vitals done: status={}", response.getStatusCode());
         return response;
     } catch (RuntimeException e) {
@@ -319,13 +462,25 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
+- **Enforced (kit)** Roles come from `elioo.security.roles-claim`, a claim name or a dotted path (`realm_access.roles`); a missing path or a non-list value means no roles, never an error; role names match regardless of case, from a token or the trust-gateway roles header (`RolesClaimPathIntegrationTest`, `TrustGatewayModeIntegrationTest`). (decided: D4)
+- **Convention** A token's audience names the system, not the service (`JWT_AUDIENCE`); every service of the system checks it. (decided: D4)
 - **Enforced (kit)** The service does not start with a route under a role segment `elioo.security.roles` does not list (`RouteRoleCheck`; violation fixture `route_role_not_configured`). (accepted: P20)
 - **Convention** Someone else's record is 404, not 403: the owner is in the query, and each endpoint that takes an id has the "another user's id gives 404" test in both directions (the templates carry it). The owner in the query is enforced (§9, P21); answering 404 rather than 403 is not. (decided: D4)
 - **Convention** The caller is a `Caller` (controller parameter, or `CallerArgumentResolver.from(request)` in a functional handler), passed to the use case; identity never comes from a path, body or client-set header. (decided: D4)
 - **Convention** `elioo.security.mode` is `standard` in production, `strict` where revocation must be immediate, `trust-gateway` only for demos and PoCs. (decided: D4).
 - **Convention** Every request body is `@Valid`; every response is an `ApiResponse` inside `ResponseEntity`.
+- **Convention** A create endpoint takes `IdempotencyKey` unless its slice states why not; only an endpoint whose result is one resource identified by an id may (a list, a batch or no body is unmarked with its reason). (accepted: P44)
+- **Enforced (kit)** A marked endpoint without `Idempotency-Key` is 400 `FIELD_REQUIRED`; a key that is not 1–255 characters of `[A-Za-z0-9_-]` is 400 `FIELD_INVALID`; a `public` controller route that takes `IdempotencyKey` refuses the start, while a reactive functional route is not checked at start and answers 401 at runtime instead (`IdempotencyIntegrationTest`, `IdempotencyRouteCheckTest`). (accepted: P44)
 - **Convention** `@Tag`, `@Operation`, `@Parameter` and `@Schema` document every endpoint.
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
+- **Enforced (kit)** A page `size` above 100 answers 400 `FIELD_INVALID` naming `size`, never a silent clamp; the resolver's own cap of 100 stays as a second net (`PageSizeIntegrationTest`). (accepted: P39)
+- **Convention** [reactive] A functional handler that reads `size` itself calls `PageSizeRule.check` before building its `Pageable`. (accepted: P39)
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
+- **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
+- **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
+- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b); work with no user behind it goes through event messaging. (accepted: P48, P42)
+- **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
+- **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
+- **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)

@@ -80,6 +80,7 @@ class {{Feature}}AuditingIntegrationTest extends AbstractIntegrationTest {
         AtomicReference<String> id = new AtomicReference<>();
         restTestClient.post().uri(URI)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(identity, ROLE)))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("""
                         { "type": "EXAMPLE", "value": 120 }

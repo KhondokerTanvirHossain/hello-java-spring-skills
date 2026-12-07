@@ -1,6 +1,12 @@
 # GUIDE §6, §12. Local only.
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
+#   docker compose --profile telemetry up -d
+#                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
+#                                        and the development backend (traces, metrics); Grafana on
+#                                        localhost:3000; run the app from the IDE
+#   docker compose --profile app --profile telemetry up -d
+#                                        all of it: the service's image, with telemetry
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
@@ -40,18 +46,45 @@ services:
         condition: service_healthy
       mock-auth:
         condition: service_started
+      # Optional: without the telemetry profile the app still starts; its exports just find no one.
+      otel-collector:
+        condition: service_started
+        required: false
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/{{schema}}
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/{{schema}}
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
     ports:
       - "${APP_PORT:-8080}:8080"
-    volumes:
-      - {{service}}-logs:/var/log/elioo   # logs survive a restart (decided: D13)
 
-volumes:
-  {{service}}-logs:
+  # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
+  # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./config/otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "${OTLP_GRPC_PORT:-4317}:4317"
+      - "${OTLP_HTTP_PORT:-4318}:4318"
+    depends_on: [lgtm]
+
+  # The development backend: Grafana with Tempo (traces), Prometheus (metrics) and Loki in one
+  # container, OTLP in. Production backends are the observability skill's choice.
+  lgtm:
+    profiles: ["telemetry"]
+    image: grafana/otel-lgtm:0.41.0
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+      - "${TEMPO_PORT:-3200}:3200"
+      - "${PROMETHEUS_PORT:-9090}:9090"

@@ -1,0 +1,54 @@
+# GUIDE §17. Local only: the audit service on its own Postgres, as a demo's compose stack includes it.
+#   docker compose up -d   Postgres, the one-shot migration, then the service
+# The passwords are for a throw-away database on a developer's machine (compose/init-users.sql makes the
+# users); production secrets come from the platform's secret store. No Kafka here: MESSAGING_ENABLED
+# stays false until a stack that has a broker turns it on.
+services:
+  audit-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres         # local only
+    volumes:
+      - ./compose/init-users.sql:/docker-entrypoint-initdb.d/init-users.sql:ro
+    ports:
+      - "${AUDIT_POSTGRES_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d audit"]
+      interval: 2s
+      retries: 30
+
+  # The migrate run mode: Liquibase as the owner, once, then exit. Only this container holds the owner's
+  # credentials.
+  audit-migrate:
+    build: .
+    image: ${AUDIT_IMAGE:-audit:local}
+    command: ["--elioo.audit.migrate"]
+    restart: "no"
+    depends_on:
+      audit-postgres:
+        condition: service_healthy
+    environment:
+      AUDIT_DB_URL: jdbc:postgresql://audit-postgres:5432/audit
+      AUDIT_DB_USER: audit_app
+      AUDIT_DB_MIGRATION_USER: audit_owner
+      AUDIT_DB_MIGRATION_PASSWORD: audit_owner_local   # local only
+
+  audit:
+    image: ${AUDIT_IMAGE:-audit:local}
+    depends_on:
+      audit-migrate:
+        condition: service_completed_successfully
+    environment:
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+      AUDIT_DB_URL: jdbc:postgresql://audit-postgres:5432/audit
+      AUDIT_DB_USER: audit_app
+      AUDIT_DB_PASSWORD: audit_app_local   # local only
+      AUDIT_COOKIE_SECURE: "false"
+      # Digests to a directory in the container: a local run has no object-locked bucket.
+      AUDIT_DIGEST_DESTINATION: file:/tmp/audit-digests
+      AUDIT_DIGEST_KEY: local-only-digest-key-0123456789abcdef   # local only
+    ports:
+      - "${AUDIT_PORT:-8085}:8080"

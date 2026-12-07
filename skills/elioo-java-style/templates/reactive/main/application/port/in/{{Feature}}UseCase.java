@@ -2,6 +2,7 @@ package {{root}}.{{feature}}.application.port.in;
 
 import java.util.UUID;
 
+import {{root}}.core.idempotency.IdempotencyKey;
 import {{root}}.core.security.Caller;
 import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}RequestDto;
 import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}ResponseDto;
@@ -17,7 +18,11 @@ import reactor.core.publisher.Mono;
  */
 public interface {{Feature}}UseCase {
 
-    Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request);
+    /**
+     * Idempotent (GUIDE §9, accepted: P44): a retry with the same {@code key} and request answers the
+     * record the first one created, re-read as it is now, and writes nothing.
+     */
+    Mono<{{Feature}}ResponseDto> create(Caller caller, Create{{Feature}}RequestDto request, IdempotencyKey key);
 
     Flux<{{Feature}}ResponseDto> listOwn(Caller caller, {{Feature}}Type type);
 

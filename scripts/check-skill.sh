@@ -3,7 +3,7 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 #
@@ -24,7 +24,7 @@ check_names() {
   local before=$FAILS targets=() hits
   for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
   [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
+  hits=$(grep -rniE 'niramoy|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
   if [ -n "$hits" ]; then
     while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
   fi
@@ -83,25 +83,29 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 12. Build and ship
 ## 13. Adding a slice
 ## 14. Decisions
-## 15. Feature flags'
+## 15. Feature flags
+## 16. Messaging
+## 17. Audit and activity'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
   case $1 in
     1)  echo 'shared/|services/|single module' ;;
-    2)  echo 'libs.versions.toml|integrationTest|-parameters|LOG_DIR|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3' ;;
+    2)  echo 'libs.versions.toml|integrationTest|-parameters|JavaLanguageVersion.of(25)|testcontainers.version|checkstyleIntegrationTest|spring-boot-starter-test|extendsFrom implementation|spring-boot-starter-liquibase|gradle-9.9.2|4.1.3|spring-boot-starter-opentelemetry' ;;
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
-    4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest' ;;
+    4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest|adapter/in/messaging' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
-    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4' ;;
-    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|JsonFile|context-propagation|keep their exception messages|totalSizeCap|userId|decided: D17|decided: D18' ;;
-    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>' ;;
-    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8' ;;
+    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim|IdempotencyKey|Idempotency-Key|Behind the gateway|accepted: P49' ;;
+    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|context-propagation|keep their exception messages|userId|decided: D17|decided: D18|stdout|one JSON object per line|accepted: P43|traceparent|client-request-id|accepted: P42|baggage|At the gateway|gateway.activity.v1' ;;
+    8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException|IDEMPOTENCY_KEY_REUSED|IDEMPOTENCY_IN_PROGRESS' ;;
+    9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key|CachedLookup|serve-stale-for|read model|PublishedEntity' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
     11) echo '@Nested|@DisplayName|StepVerifier|information_schema|WireMock|@EnabledIfEnvironmentVariable|both directions' ;;
-    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14' ;;
+    12) echo 'Checkstyle|Spotless|JaCoCo|GitHub Actions|GHCR|Dockerfile|rest.http|USER 10001|jarmode=tools|MaxRAMPercentage|docker-compose.yml|decided: D14|otel-collector|grafana/otel-lgtm|OTEL_EXPORTER_OTLP_ENDPOINT' ;;
     13) echo 'TDD|Postgres Testcontainers' ;;
-    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig' ;;
+    15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
+    16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
+    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
   esac
 }
 
@@ -133,11 +137,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 16 (§0–§15), in order:"
+    fail guide "level-2 headings differ from the required 18 (§0–§17), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15; do
+  for n in $(seq 1 13) 15 16 17; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -185,7 +189,9 @@ Version catalog||common/gradle/libs.versions.toml'
       insec && $0 == h { on = 1; next }
       on && /^```/ { if (inb) exit; inb = 1; next }
       on && inb { print }' "$f")
-    [ -n "$block" ] && [ "$block" = "$(cat "$S/kit/$rel")" ] || fail guide "§2 '$heading' block differs from kit/$rel"
+    if [ -z "$block" ] || [ "$block" != "$(cat "$S/kit/$rel")" ]; then
+      fail guide "§2 '$heading' block differs from kit/$rel"
+    fi
   done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
   [ -z "$hits" ] || while IFS= read -r h; do fail guide "sample logs an identity-shaped patientId: $h"; done <<< "$hits"
@@ -241,6 +247,63 @@ integrationTest/{{Feature}}ApiIntegrationTest.java
 integrationTest/{{Feature}}AuditingIntegrationTest.java
 integrationTest/{{Feature}}PersistenceIntegrationTest.java'
 
+# The messaging set (GUIDE §16, accepted: P50), relative to templates/common/messaging,
+# templates/reactive/messaging and templates/servlet/messaging: copied only by a slice that
+# publishes its changes or keeps a copy of another's, to the same paths without messaging/.
+TEMPLATE_COMMON_MESSAGING_FILES='main/adapter/out/messaging/{{Feature}}ChangedV1.java
+main/adapter/in/messaging/dto/{{Source}}ChangedV1.java
+main/application/port/in/dto/request/Apply{{Source}}ChangeRequestDto.java
+main/domain/{{Source}}View.java
+main/adapter/out/persistence/entity/{{Source}}ViewEntity.java
+main/adapter/out/persistence/mapper/{{Source}}ViewEntityMapper.java
+resources/db/changelog/create-{{source-kebab}}-view-table.sql
+resources/db/changelog/messaging-include.yaml
+test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java
+test/domain/{{Source}}ViewTest.java
+test-resources/contracts/{{service}}.{{feature}}.v1.json'
+
+TEMPLATE_REACTIVE_MESSAGING_FILES='main/application/port/out/{{Feature}}ChangePort.java
+main/adapter/out/messaging/{{Feature}}ChangeAdapter.java
+main/application/port/in/Apply{{Source}}ChangeUseCase.java
+main/application/service/Apply{{Source}}ChangeService.java
+main/application/port/out/{{Source}}ViewPort.java
+main/adapter/in/messaging/{{Source}}ChangeListener.java
+main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepository.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepositoryCustom.java
+main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepositoryImpl.java
+test/application/service/Apply{{Source}}ChangeServiceTest.java
+integrationTest/{{Feature}}OutboxIntegrationTest.java
+integrationTest/{{Source}}ChangeListenerIntegrationTest.java'
+
+TEMPLATE_SERVLET_MESSAGING_FILES='main/application/port/out/{{Feature}}ChangePort.java
+main/adapter/out/messaging/{{Feature}}ChangeAdapter.java
+main/application/port/in/Apply{{Source}}ChangeUseCase.java
+main/application/service/Apply{{Source}}ChangeService.java
+main/application/port/out/{{Source}}ViewPort.java
+main/adapter/in/messaging/{{Source}}ChangeListener.java
+main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepository.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepositoryCustom.java
+main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepositoryImpl.java
+test/application/service/Apply{{Source}}ChangeServiceTest.java
+integrationTest/{{Feature}}OutboxIntegrationTest.java
+integrationTest/{{Source}}ChangeListenerIntegrationTest.java'
+
+# The audit set (GUIDE §17, accepted: P46), relative to templates/common/audit,
+# templates/reactive/audit and templates/servlet/audit: copied only by a slice that audits
+# (it needs the messaging set), to the same paths without audit/.
+TEMPLATE_COMMON_AUDIT_FILES='main/application/port/out/dto/{{Feature}}AuditView.java
+main/application/mapper/{{Feature}}AuditViewMapper.java'
+
+TEMPLATE_REACTIVE_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.java
+main/adapter/out/messaging/{{Feature}}AuditAdapter.java
+integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
+
+TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.java
+main/adapter/out/messaging/{{Feature}}AuditAdapter.java
+integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -254,7 +317,41 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/$rel" ] || fail templates "missing servlet/$rel"
   done <<< "$TEMPLATE_SERVLET_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/messaging/$rel" ] || fail templates "missing common/messaging/$rel"
+  done <<< "$TEMPLATE_COMMON_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/messaging/$rel" ] || fail templates "missing reactive/messaging/$rel"
+  done <<< "$TEMPLATE_REACTIVE_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/messaging/$rel" ] || fail templates "missing servlet/messaging/$rel"
+  done <<< "$TEMPLATE_SERVLET_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/audit/$rel" ] || fail templates "missing common/audit/$rel"
+  done <<< "$TEMPLATE_COMMON_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/audit/$rel" ] || fail templates "missing reactive/audit/$rel"
+  done <<< "$TEMPLATE_REACTIVE_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
+  done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
+  # Auditing integration test is the audit columns', not the trail's).
+  hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail templates "$h is an audit template outside audit/ (opt-in, GUIDE §17)"; done <<< "$hits"
   [ ! -d "$d/servlet/functional" ] || fail templates "servlet/functional exists: the servlet stack has no functional router (GUIDE §6)"
+  # The create endpoint is idempotent (GUIDE §6, accepted: P44): the controller takes the key.
+  for stack in reactive servlet; do
+    grep -qF 'IdempotencyKey key' "$d/$stack/main/adapter/in/controller/{{Feature}}Controller.java" 2>/dev/null \
+      || fail templates "$stack controller template takes no 'IdempotencyKey key' (GUIDE §6, accepted: P44)"
+  done
+  grep -qF 'IdempotencyKeyArgumentResolver.from' "$d/reactive/functional/adapter/in/handler/{{Feature}}Handler.java" 2>/dev/null \
+    || fail templates "reactive functional handler template does not resolve the key with IdempotencyKeyArgumentResolver.from (GUIDE §6, accepted: P44)"
+  # The outbound adapter shows how to add a cache, off by default (GUIDE §9, accepted: P45).
+  for stack in reactive servlet; do
+    grep -qF 'CachedLookups' "$d/$stack/main/adapter/out/api/{{Remote}}ClientAdapter.java" 2>/dev/null \
+      || fail templates "$stack {{Remote}}ClientAdapter.java does not show how to add a cache with CachedLookups (GUIDE §9, accepted: P45)"
+  done
   hits=$(grep -rlE 'VitalSign|vitalsign|healthrecord' "$d" 2>/dev/null)
   [ -z "$hits" ] || while IFS= read -r h; do fail templates "example name left in $h"; done <<< "$hits"
   while IFS= read -r j; do
@@ -267,7 +364,7 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" -name '*.sql')
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" -name '*.sql')
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -281,18 +378,33 @@ gradle/wrapper/gradle-wrapper.properties
 gradle/libs.versions.toml
 gradle/spotless.gradle
 config/checkstyle/domain-checkstyle.xml
+config/otel/collector.yaml
 src/main/java/{{rootPath}}/{{Application}}.java
 src/main/resources/logback-spring.xml
 src/main/resources/application-local.properties
 src/main/resources/db/changelog/db.changelog-master.yaml
 src/main/resources/db/changelog/create-schema.sql
+src/main/resources/db/changelog/create-idempotency-key-table.sql
 src/main/java/{{rootPath}}/core/response/ApiResponse.java
 src/main/java/{{rootPath}}/core/response/ApiMeta.java
 src/main/java/{{rootPath}}/core/response/ProblemDetail.java
 src/main/java/{{rootPath}}/core/response/PaginationMeta.java
 src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+src/main/java/{{rootPath}}/core/validation/PageSizeRule.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKey.java
+src/main/java/{{rootPath}}/core/idempotency/RequestFingerprint.java
+src/main/java/{{rootPath}}/core/idempotency/Claim.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyProperties.java
+src/main/java/{{rootPath}}/core/cache/CacheSettings.java
+src/main/java/{{rootPath}}/core/cache/CacheEntry.java
+src/test/java/{{rootPath}}/core/cache/MutableClock.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
+src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
+src/test/java/{{rootPath}}/core/validation/PageSizeRuleTest.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
+src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
@@ -304,6 +416,8 @@ src/main/java/{{rootPath}}/core/flags/RouteGateRule.java
 src/main/java/{{rootPath}}/core/flags/UnreleasedApiDocs.java
 src/main/java/{{rootPath}}/core/flags/FlagsProperties.java
 src/main/java/{{rootPath}}/core/flags/FlagSnapshotUpdater.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistration.java
+src/main/java/{{rootPath}}/core/flags/FlagRegistrar.java
 src/main/java/{{rootPath}}/core/util/exception/AppException.java
 src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 src/main/java/{{rootPath}}/core/util/PiiMasker.java
@@ -311,19 +425,28 @@ src/main/java/{{rootPath}}/core/util/Ids.java
 src/main/java/{{rootPath}}/core/filters/MDCKeys.java
 src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
+src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
+src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
+src/main/java/{{rootPath}}/core/base/PublishedEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/LogLines.java
+src/integrationTest/java/{{rootPath}}/integration/TestTraceparents.java
+src/test/java/{{rootPath}}/core/filters/UserIdBaggageTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
+src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
 src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
 src/test/resources/flags/features.json
 src/test/resources/flags/features-group.json
@@ -338,27 +461,58 @@ src/main/resources/application.properties
 src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
+src/main/java/{{rootPath}}/core/logging/BaggagePropagationConfig.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
+src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
+src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
+src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/PageableConfig.java
+src/main/java/{{rootPath}}/core/adapter/in/web/CappedPageableArgumentResolver.java
+src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
+src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
+src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
 src/main/java/{{rootPath}}/core/flags/ReactiveFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGate.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ReactiveFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ReactiveFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateApiOnlyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/PropagationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
 src/main/java/{{rootPath}}/core/base/GenericRepositoryCustom.java
 src/main/java/{{rootPath}}/core/base/BaseRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyPort.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyStore.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolver.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyWebConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyExpiry.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheck.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolverTest.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java
+src/main/java/{{rootPath}}/core/cache/ReactiveCachedLookup.java
+src/main/java/{{rootPath}}/core/cache/ReactiveCachedLookups.java
+src/main/java/{{rootPath}}/core/cache/TransientErrors.java
+src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupTest.java
+src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupsTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
@@ -369,15 +523,19 @@ src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
 src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
+src/main/java/{{rootPath}}/core/security/CallerBaggageFilter.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 src/main/java/{{rootPath}}/core/config/AuditingConfig.java
-src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
+src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/PageSizeConfig.java
+src/main/java/{{rootPath}}/core/adapter/in/web/PageSizeInterceptor.java
+src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
 src/test/java/{{rootPath}}/core/config/HttpClientConfigTest.java
 src/test/java/{{rootPath}}/core/config/PoolSettingsCheckTest.java
 src/main/java/{{rootPath}}/core/flags/FeatureFlagsConfig.java
@@ -385,6 +543,7 @@ src/main/java/{{rootPath}}/core/flags/ServletFlagRefresher.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateInterceptor.java
 src/main/java/{{rootPath}}/core/flags/FeatureGateMapping.java
 src/test/java/{{rootPath}}/core/flags/ServletFlagRefresherTest.java
+src/test/java/{{rootPath}}/core/flags/ServletFlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureGateWiringTest.java
 src/integrationTest/java/{{rootPath}}/integration/flags/FeatureGateIntegrationTest.java
 src/main/java/{{rootPath}}/core/base/GenericRepository.java
@@ -396,10 +555,133 @@ src/main/java/{{rootPath}}/core/base/OwnedRepositoryCustomImpl.java
 src/main/java/{{rootPath}}/core/base/DynamicCriteriaBuilder.java
 src/test/java/{{rootPath}}/core/base/DynamicCriteriaBuilderTest.java
 src/integrationTest/java/{{rootPath}}/integration/base/BaseRepositoryIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/TelemetryExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/PropagationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestSecurityConfig.java
+src/integrationTest/java/{{rootPath}}/integration/security/RolesClaimPathIntegrationTest.java
 src/test/java/{{rootPath}}/ArchitectureTest.java
 src/integrationTest/java/{{rootPath}}/integration/AbstractIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/DatabaseUnavailableIntegrationTest.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyPort.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyStore.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolver.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyWebConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyConfig.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyKeyExpiry.java
+src/main/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheck.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyArgumentResolverTest.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyRouteCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java
+src/main/java/{{rootPath}}/core/cache/CachedLookup.java
+src/main/java/{{rootPath}}/core/cache/CachedLookups.java
+src/main/java/{{rootPath}}/core/cache/TransientErrors.java
+src/test/java/{{rootPath}}/core/cache/CachedLookupTest.java
+src/test/java/{{rootPath}}/core/cache/CachedLookupsTest.java
 docker-compose.yml'
+
+# The messaging layer (GUIDE §16, accepted: P50), relative to kit/common/messaging,
+# kit/reactive/messaging and kit/servlet/messaging: copied only by a service that publishes or
+# consumes, to the same paths without messaging/.
+KIT_COMMON_MESSAGING_FILES='gradle/messaging.gradle
+src/main/resources/messaging.properties
+src/main/resources/db/changelog/create-outbox-event-table.sql
+src/main/java/{{rootPath}}/core/messaging/ChangeType.java
+src/main/java/{{rootPath}}/core/messaging/TopicName.java
+src/main/java/{{rootPath}}/core/messaging/EventEnvelope.java
+src/main/java/{{rootPath}}/core/messaging/InvalidEventException.java
+src/main/java/{{rootPath}}/core/messaging/CloudEventHeaders.java
+src/main/java/{{rootPath}}/core/messaging/OutboxEvent.java
+src/main/java/{{rootPath}}/core/messaging/OutboxEventFactory.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRow.java
+src/main/java/{{rootPath}}/core/messaging/Backlog.java
+src/main/java/{{rootPath}}/core/messaging/RoundResult.java
+src/main/java/{{rootPath}}/core/messaging/MessagingProperties.java
+src/main/java/{{rootPath}}/core/messaging/TransientFailures.java
+src/main/java/{{rootPath}}/core/messaging/ViewSql.java
+src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
+src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
+src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
+src/main/java/{{rootPath}}/core/messaging/DeadLetters.java
+src/main/java/{{rootPath}}/core/messaging/MessagingErrorConfig.java
+src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
+src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
+src/test/java/{{rootPath}}/core/messaging/TopicNameTest.java
+src/test/java/{{rootPath}}/core/messaging/EventEnvelopeTest.java
+src/test/java/{{rootPath}}/core/messaging/OutboxEventFactoryTest.java
+src/test/java/{{rootPath}}/core/messaging/MessagingPropertiesTest.java
+src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
+src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
+src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java
+src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java
+src/main/java/{{rootPath}}/core/audit/AuditSecret.java
+src/main/java/{{rootPath}}/core/audit/AuditSubject.java
+src/main/java/{{rootPath}}/core/audit/AuditAction.java
+src/main/java/{{rootPath}}/core/audit/AuditActorType.java
+src/main/java/{{rootPath}}/core/audit/AuditActor.java
+src/main/java/{{rootPath}}/core/audit/AuditTrace.java
+src/main/java/{{rootPath}}/core/audit/FieldChange.java
+src/main/java/{{rootPath}}/core/audit/AuditDiff.java
+src/main/java/{{rootPath}}/core/audit/AuditEvent.java
+src/main/java/{{rootPath}}/core/audit/AuditEventFactory.java
+src/main/java/{{rootPath}}/core/audit/AuditProperties.java
+src/test/java/{{rootPath}}/core/audit/AuditDiffTest.java
+src/test/java/{{rootPath}}/core/audit/AuditActionTest.java
+src/test/java/{{rootPath}}/core/audit/AuditEventFactoryTest.java
+src/test/java/{{rootPath}}/core/audit/AuditEventContractTest.java
+src/test/resources/audit/audit-event-v1.json'
+
+# The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
+KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
+src/main/java/{{rootPath}}/core/audit/AuditJob.java
+src/main/java/{{rootPath}}/core/audit/AuditConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditStartupCheck.java
+src/test/java/{{rootPath}}/core/audit/AuditStartupCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/audit/AuditOutboxIntegrationTest.java
+src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
+src/main/java/{{rootPath}}/core/messaging/RelayLock.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+src/main/java/{{rootPath}}/core/messaging/Republisher.java
+src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
+src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
+
+KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
+src/main/java/{{rootPath}}/core/audit/AuditJob.java
+src/main/java/{{rootPath}}/core/audit/AuditConfig.java
+src/main/java/{{rootPath}}/core/audit/AuditStartupCheck.java
+src/test/java/{{rootPath}}/core/audit/AuditStartupCheckTest.java
+src/integrationTest/java/{{rootPath}}/integration/audit/AuditOutboxIntegrationTest.java
+src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
+src/main/java/{{rootPath}}/core/messaging/RelayLock.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+src/main/java/{{rootPath}}/core/messaging/Republisher.java
+src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
+src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RelayLockIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxRelayIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/KafkaOutageIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
@@ -417,6 +699,15 @@ check_kit() {
   while IFS= read -r rel; do
     [ -f "$sv/$rel" ] || fail kit "missing servlet/$rel"
   done <<< "$KIT_SERVLET_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/messaging/$rel" ] || fail kit "missing common/messaging/$rel"
+  done <<< "$KIT_COMMON_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$r/messaging/$rel" ] || fail kit "missing reactive/messaging/$rel"
+  done <<< "$KIT_REACTIVE_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "missing servlet/messaging/$rel"
+  done <<< "$KIT_SERVLET_MESSAGING_FILES"
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
@@ -435,6 +726,8 @@ check_kit() {
     || fail kit "archunit.properties does not allow empty rules (day-one build would fail)"
   grep -q 'CREATE SCHEMA IF NOT EXISTS' "$c/src/main/resources/db/changelog/create-schema.sql" 2>/dev/null \
     || fail kit "create-schema.sql does not create the schema"
+  grep -q '^elioo.audit.enabled=false' "$c/messaging/src/main/resources/messaging.properties" 2>/dev/null \
+    || fail kit "messaging.properties does not set elioo.audit.enabled=false (audit is off until a service turns it on)"
   grep -q 'create-schema.sql' "$c/src/main/resources/db/changelog/db.changelog-master.yaml" 2>/dev/null \
     || fail kit "db.changelog-master.yaml does not include create-schema.sql"
   for stack in reactive servlet; do
@@ -462,15 +755,54 @@ check_kit() {
     || fail kit "servlet application.properties does not set spring.threads.virtual.enabled=true"
   grep -qE '^spring\.datasource\.hikari\.maximum-pool-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$sv/src/main/resources/application.properties" 2>/dev/null \
     || fail kit "servlet application.properties does not set spring.datasource.hikari.maximum-pool-size from DB_POOL_MAX_SIZE with a default"
+  # Reactive: the R2DBC pool is sized on purpose too, and r2dbc-pool waits forever without a wait limit.
+  grep -qE '^spring\.r2dbc\.pool\.max-size=\$\{DB_POOL_MAX_SIZE:[0-9]+\}$' "$r/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "reactive application.properties does not set spring.r2dbc.pool.max-size from DB_POOL_MAX_SIZE with a default"
+  grep -qE '^spring\.r2dbc\.pool\.max-acquire-time=\$\{[A-Z_]+:[0-9a-z]+\}$' "$r/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "reactive application.properties does not set spring.r2dbc.pool.max-acquire-time from an environment variable with a default"
   local prop
-  for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
-    grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$sv/src/main/resources/application.properties" 2>/dev/null \
-      || fail kit "servlet application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+  for stack in reactive servlet; do
+    for prop in max-connections pending-acquire-max-count connect-timeout response-timeout; do
+      grep -qE "^elioo\.http-client\.$prop=\\\$\{HTTP_CLIENT_[A-Z_]+:[0-9a-z]+\}\$" "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+        || fail kit "$stack application.properties does not set elioo.http-client.$prop from an environment variable with a default"
+    done
+  done
+  # Page size cap (P39): the resolver's own cap is the second net behind PageSizeRule.
+  grep -q '^spring.data.web.pageable.max-page-size=100$' "$sv/src/main/resources/application.properties" 2>/dev/null \
+    || fail kit "servlet application.properties does not set spring.data.web.pageable.max-page-size=100"
+  # Idempotency-Key (P44): keys expire after a stated TTL, deleted on a stated interval.
+  for stack in reactive servlet; do
+    grep -qx 'elioo.idempotency.ttl=${IDEMPOTENCY_TTL:24h}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties does not set elioo.idempotency.ttl from IDEMPOTENCY_TTL with default 24h"
+    grep -qx 'elioo.idempotency.cleanup-interval=${IDEMPOTENCY_CLEANUP_INTERVAL:10m}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties does not set elioo.idempotency.cleanup-interval from IDEMPOTENCY_CLEANUP_INTERVAL with default 10m"
   done
   # Feature flags (P41): a service runs without an ff4j server unless its environment says so.
   for stack in reactive servlet; do
+    # shellcheck disable=SC2016 # the property line holds a literal ${...}
     grep -qx 'elioo.flags.enabled=${FLAGS_ENABLED:false}' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
       || fail kit "$stack application.properties does not set elioo.flags.enabled from FLAGS_ENABLED with default false"
+  done
+  # userId as W3C baggage (P42): a remote field (every outbound call) and a correlation field (the
+  # MDC), never a tag field (userId is no span attribute).
+  for stack in reactive servlet; do
+    for prop in 'management.tracing.baggage.remote-fields=userId' 'management.tracing.baggage.correlation.fields=userId'; do
+      grep -qxF "$prop" "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+        || fail kit "$stack application.properties does not set $prop"
+    done
+    ! grep -qE '^management\.tracing\.baggage\.tag-fields' "$d/$stack/src/main/resources/application.properties" 2>/dev/null \
+      || fail kit "$stack application.properties sets management.tracing.baggage.tag-fields: userId is never a span attribute"
+  done
+  # Telemetry (P43): OpenTelemetry with OTLP export, never Zipkin or Brave, in the kit, the
+  # templates and the guide alike.
+  hits=$(grep -rniE 'zipkin|brave' "$d" "$S/templates" "$S/guide" --exclude-dir=build --exclude-dir=.gradle 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail kit "Zipkin/Brave is gone (P43, OTLP): $h"; done <<< "$hits"
+  # The local Collector and development backend (P43) run pinned images: a moving tag (:latest, or
+  # none) changes what --up proves without a change in the repository.
+  for stack in reactive servlet; do
+    hits=$(grep -nE '^[[:space:]]*image:[[:space:]]*"?(otel|grafana)/' "$d/$stack/docker-compose.yml" 2>/dev/null \
+             | grep -vE 'image:[[:space:]]*"?[^[:space:]":]+:[0-9][^[:space:]"]*"?[[:space:]]*(#.*)?$')
+    [ -z "$hits" ] || while IFS= read -r h; do fail kit "$stack docker-compose.yml: an otel/ or grafana/ image has no exact version tag (:latest or none): $h"; done <<< "$hits"
   done
   # Every kit file, in every folder (common/, reactive/, servlet/), is named by a row of
   # kit/README.md "What goes where": a file the table misses is never copied, and a new project is
@@ -532,10 +864,171 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md'; do
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' \
+                'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
   [ $FAILS -eq $before ] && ok skill
+}
+
+# --- platform ----------------------------------------------------------------
+# The flags server (P47): a complete service under platform/flags-server, built from the servlet
+# kit. Its core/ is a copy of the kit's, rendered with {{root}} = com.elioo.flags, so a fix in the
+# kit is never lost in the server; only ErrorCode.java may differ (a server's own codes). Its
+# catalog keeps the kit's Spring Boot and ff4j versions, and ff4j's REST module (JAX-RS, Jersey,
+# Swagger 1) never reaches its build (spec §4).
+PLATFORM_FLAGS_SERVER_FILES='settings.gradle
+build.gradle
+gradle/libs.versions.toml
+gradle/integration-test-suite.gradle
+gradle/spotless.gradle
+gradle/wrapper/gradle-wrapper.properties
+config/checkstyle/checkstyle.xml
+docker/init-db.sql
+src/main/java/com/elioo/flags/FlagsServerApplication.java
+src/main/java/com/elioo/flags/config/FlagsServerProperties.java
+src/main/java/com/elioo/flags/config/Ff4jConfig.java
+src/main/java/com/elioo/flags/console/ConsoleServletConfig.java
+src/main/resources/application.properties
+src/main/resources/logback-spring.xml
+src/main/resources/views/view-navbar.html
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
+src/main/resources/db/changelog/create-ff4j-features-table.sql
+src/main/resources/db/changelog/create-ff4j-roles-table.sql
+src/main/resources/db/changelog/create-ff4j-custom-properties-table.sql
+src/main/resources/db/changelog/create-ff4j-properties-table.sql
+src/main/resources/db/changelog/create-console-user-table.sql
+src/main/resources/db/changelog/create-audit-event-table.sql
+src/main/resources/db/changelog/create-flag-registration-table.sql
+src/main/resources/db/changelog/grant-runtime-user.sql
+src/integrationTest/java/com/elioo/flags/integration/AbstractFlagsServerTest.java
+src/integrationTest/java/com/elioo/flags/integration/SchemaIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/integration/SecurityChainsIntegrationTest.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java
+src/integrationTest/java/com/elioo/flags/kit/core/flags/ReadContractIntegrationTest.java
+src/main/java/com/elioo/flags/api/FlagReadController.java
+src/main/java/com/elioo/flags/api/StaticTokenFilter.java
+src/test/java/com/elioo/flags/api/StaticTokenFilterTest.java
+src/integrationTest/java/com/elioo/flags/integration/ConsoleTabsIntegrationTest.java
+src/test/java/com/elioo/flags/ClasspathTest.java
+src/test/java/com/elioo/flags/config/FlagsServerPropertiesTest.java
+src/main/java/com/elioo/flags/account/AccountService.java
+src/main/java/com/elioo/flags/account/AccountStateFilter.java
+src/main/java/com/elioo/flags/account/AdminUsersController.java
+src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsoleUser.java
+src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
+src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
+src/main/java/com/elioo/flags/account/ConsoleUsers.java
+src/main/java/com/elioo/flags/account/LoginController.java
+src/main/java/com/elioo/flags/account/PasswordController.java
+src/main/java/com/elioo/flags/account/PasswordPolicy.java
+src/main/java/com/elioo/flags/account/SignInEvents.java
+src/main/java/com/elioo/flags/api/BodyLimitFilter.java
+src/main/java/com/elioo/flags/api/FeatureJson.java
+src/main/java/com/elioo/flags/api/PropertyJson.java
+src/main/java/com/elioo/flags/api/Registrar.java
+src/main/java/com/elioo/flags/api/RegistrationController.java
+src/main/java/com/elioo/flags/api/RegistrationRequest.java
+src/main/java/com/elioo/flags/api/RegistrationResult.java
+src/main/java/com/elioo/flags/audit/Actor.java
+src/main/java/com/elioo/flags/audit/ActorType.java
+src/main/java/com/elioo/flags/audit/AuditController.java
+src/main/java/com/elioo/flags/audit/AuditEvent.java
+src/main/java/com/elioo/flags/audit/AuditQuery.java
+src/main/java/com/elioo/flags/audit/AuditTrail.java
+src/main/java/com/elioo/flags/audit/TargetType.java
+src/main/java/com/elioo/flags/config/SecurityConfig.java
+src/main/java/com/elioo/flags/console/OriginCheckFilter.java
+src/main/java/com/elioo/flags/console/StaleController.java
+src/main/java/com/elioo/flags/console/StaleFlags.java
+src/main/java/com/elioo/flags/console/StaleReport.java
+src/main/java/com/elioo/flags/store/AuditedFeatureStore.java
+src/main/java/com/elioo/flags/store/AuditedPropertyStore.java
+src/main/java/com/elioo/flags/store/FeatureState.java
+src/main/java/com/elioo/flags/store/PropertyState.java
+src/main/java/com/elioo/flags/store/RegisteredFlags.java
+src/main/resources/application-local.properties
+src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/static/img/db/db-audited.png
+src/main/resources/templates/audit.html
+src/main/resources/templates/layout.html
+src/main/resources/templates/login.html
+src/main/resources/templates/password.html
+src/main/resources/templates/stale.html
+src/main/resources/templates/users.html
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md'
+
+# The server's copied core: <kit layer>|<path under core/>. ErrorCode.java is copied too, but may
+# gain the server's own codes, so it is only required, never compared.
+PLATFORM_FLAGS_SERVER_CORE='common|config/ClockConfig.java
+common|config/LoggingConfig.java
+common|filters/HeaderNames.java
+common|filters/MDCKeys.java
+common|filters/RequestLogProperties.java
+common|filters/TraceIds.java
+common|response/ApiMeta.java
+common|response/ApiResponse.java
+common|response/PaginationMeta.java
+common|response/ProblemDetail.java
+common|util/Ids.java
+common|util/PiiMasker.java
+common|util/exception/AppException.java
+common|util/exception/ErrorCodes.java
+common|validation/ErrorCode.java
+servlet|adapter/in/web/GlobalExceptionHandler.java
+servlet|adapter/in/web/LastResortErrorHandler.java
+servlet|filters/IWebFilter.java
+servlet|security/SecurityErrorWriter.java'
+
+# Prints a version from a catalog's [versions] table.
+catalog_version() {
+  awk -v key="$2" -F'=' '
+    /^\[/ { inv = ($0 == "[versions]") ; next }
+    inv { k = $1; gsub(/[ \t]/, "", k); if (k == key) { v = $2; gsub(/[ \t"]/, "", v); print v; exit } }
+  ' "$1"
+}
+
+check_platform_flags_server() {
+  local before=$FAILS p=$S/platform/flags-server rel layer core kit_file copy v_kit v_server lib hits
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-flags-server.sh ] || fail platform "scripts/build-flags-server.sh missing"
+  while IFS= read -r rel; do
+    [ -f "$p/$rel" ] || fail platform "missing flags-server/$rel"
+  done <<< "$PLATFORM_FLAGS_SERVER_FILES"
+  [ -f tests/flags-server/up.sh ] || fail platform "tests/flags-server/up.sh missing"
+  for phrase in FLAGS_READ_TOKENS 'never routed by the gateway' 'CREATE ROLE'; do
+    grep -qF "$phrase" "$p/README.md" 2>/dev/null || fail platform "flags-server README lacks '$phrase'"
+  done
+  while IFS='|' read -r layer core; do
+    kit_file="$S/kit/$layer/src/main/java/{{rootPath}}/core/$core"
+    copy="$p/src/main/java/com/elioo/flags/core/$core"
+    [ -f "$copy" ] || { fail platform "missing flags-server core/$core (a copy of kit/$layer)"; continue; }
+    [ "$core" = validation/ErrorCode.java ] && continue
+    if ! sed 's/{{root}}/com.elioo.flags/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+      fail platform "flags-server core/$core differs from kit/$layer/.../core/$core (rendered with {{root}} = com.elioo.flags)"
+    fi
+  done <<< "$PLATFORM_FLAGS_SERVER_CORE"
+  # The contract test parses the server's answers with the clients' own parser: its copy of
+  # FlagDocument must be the kit's file, rendered with {{root}} = com.elioo.flags.kit.
+  copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java"
+  kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/FlagDocument.java"
+  if [ -f "$copy" ] && ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+    fail platform "flags-server FlagDocument copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
+  fi
+  for lib in spring-boot ff4j; do
+    v_kit=$(catalog_version "$S/kit/common/gradle/libs.versions.toml" "$lib")
+    v_server=$(catalog_version "$p/gradle/libs.versions.toml" "$lib" 2>/dev/null)
+    [ -n "$v_kit" ] && [ "$v_kit" = "$v_server" ] \
+      || fail platform "flags-server catalog: $lib is '${v_server:-none}', the kit's is '${v_kit:-none}'"
+  done
+  hits=$(grep -niE 'ff4j-webapi|jersey|swagger' "$p/build.gradle" 2>/dev/null)
+  [ -z "$hits" ] || while IFS= read -r h; do fail platform "flags-server build.gradle names ff4j's REST module: $h"; done <<< "$hits"
+  [ $FAILS -eq $before ] && ok platform_flags_server
 }
 
 # --- hygiene -----------------------------------------------------------------
@@ -545,7 +1038,7 @@ check_skill() {
 # allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
   local before=$FAILS dirs=() hits
-  for t in "$S/templates" "$S/kit"; do [ -d "$t" ] && dirs+=("$t"); done
+  for t in "$S/templates" "$S/kit" "$S/platform"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
   # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
   # driver message and never logs or returns the message (P17).
@@ -555,7 +1048,10 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "header values passed whole: $h"; done <<< "$hits"
   hits=$(grep -rnF --include='*.java' '.findAll()' "${dirs[@]}")
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findAll(): $h"; done <<< "$hits"
-  hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:')
+  # The gateway's SessionReads is the one other reader: it re-reads a web session from Spring Session's
+  # repository by id, after another request's refresh (P49, spec §5.4).
+  hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:' \
+    | grep -v '/platform/gateway/.*/auth/keycloak/SessionReads\.java:')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
   # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
   # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
@@ -564,7 +1060,7 @@ check_hygiene() {
       function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
         if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
       /^import static / { blank = 0; next }
-      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); g = grp(n)
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); g = grp(n)
         if (prev != "") {
           if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
           else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n
@@ -581,12 +1077,275 @@ check_hygiene() {
   [ $FAILS -eq $before ] && ok hygiene
 }
 
+# --- platform ----------------------------------------------------------------
+# platform/kafka/: Strimzi manifests, compose, replay script. Plain text checks (no yq, no kubectl).
+check_platform_kafka() {
+  local k=$S/platform/kafka f rel t name tn img tags tag n
+  for rel in strimzi/kafka.yaml strimzi/metrics/kafka-metrics.yaml \
+             strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
+             strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
+             strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
+    [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
+  done
+  [ -d "$k" ] || return
+  for f in "$k"/strimzi/topics/*.yaml; do
+    [ -f "$f" ] || continue
+    name=$(awk '/^  name:/ {print $2; exit}' "$f"); tn=$(awk '/^  topicName:/ {print $2; exit}' "$f")
+    [ -n "$tn" ] && [ "$tn" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
+    case $name in
+      *.dlt.*)
+        grep -q 'cleanup.policy: delete' "$f" && grep -q 'retention.ms: 1209600000' "$f" && grep -q 'partitions: 6' "$f" \
+          || fail platform "$f: dead-letter topic needs delete, retention.ms 1209600000, 6 partitions" ;;
+      *.audit.v1)
+        # An audit topic (GUIDE §17): delete, 7 days, 3 partitions (keyed entityType:entityId; one chain stream per partition).
+        for t in 'cleanup.policy: delete' 'retention.ms: 604800000' 'partitions: 3' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: audit topic lacks '$t'"
+        done ;;
+      gateway.activity.v1)
+        # The gateway's activity topic (GUIDE §17): delete, 3 days, 6 partitions.
+        for t in 'cleanup.policy: delete' 'retention.ms: 259200000' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: activity topic lacks '$t'"
+        done ;;
+      *)
+        if grep -q 'cleanup.policy: delete' "$f"; then
+          grep -q 'retention.ms: 604800000' "$f" && grep -q 'partitions: 6' "$f" || fail platform "$f: domain-event topic needs delete, retention.ms 604800000, 6 partitions"
+          continue
+        fi
+        # min.compaction.lag.ms = delete.retention.ms: a consumer away up to 7 days still reads DELETED, not only the tombstone.
+        for t in 'cleanup.policy: compact' 'partitions: 6' '  replicas: 3' 'min.insync.replicas: 2' 'delete.retention.ms: 604800000' \
+                 'min.compaction.lag.ms: 604800000'; do
+          grep -q "$t" "$f" || fail platform "$f: data topic lacks '$t'"
+        done ;;
+    esac
+  done
+  if [ -f "$k/strimzi/kafka.yaml" ]; then
+    for t in 'auto.create.topics.enable: false' 'default.replication.factor: 3' 'min.insync.replicas: 2'; do
+      grep -q "$t" "$k/strimzi/kafka.yaml" || fail platform "kafka.yaml lacks '$t'"
+    done
+  fi
+  # Images carry a tag and never :latest.
+  while IFS= read -r img; do
+    case $img in *:latest|*:) fail platform "image on :latest: $img" ;; esac
+    case ${img##*/} in *:*) ;; *) fail platform "image without a tag: $img" ;; esac
+  done < <(grep -rhE '^\s*-?\s*image:' "$k" --include='*.yml' --include='*.yaml' | sed -E 's/^[^:]*image:[[:space:]]*//; s/["'\'']//g')
+  # One apache/kafka tag across platform compose, the kits' integration tests, both demos' compose files
+  # and the demos' copies of the integration test (M15).
+  tags=$(grep -rhoE 'apache/kafka:[A-Za-z0-9._-]+' "$k/compose.yml" "$S"/kit/*/messaging/src/integrationTest \
+    demo/docker-compose.yml demo-servlet/docker-compose.yml demo/services demo-servlet/services \
+    --include='*.yml' --include='AbstractMessagingIntegrationTest.java' 2>/dev/null | sort -u)
+  n=$(printf '%s\n' "$tags" | grep -c .)
+  for t in reactive servlet; do
+    [ -f "$S/kit/$t/messaging/src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
+      || fail platform "kit/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
+  done
+  for d in demo demo-servlet; do
+    grep -q 'image: apache/kafka:' "$d/docker-compose.yml" 2>/dev/null \
+      || fail platform "$d/docker-compose.yml has no apache/kafka image for the tag check"
+    for t in appointment reporting; do
+      [ -f "$d/services/$t/src/integrationTest/java/com/elioo/$t/integration/messaging/AbstractMessagingIntegrationTest.java" ] \
+        || fail platform "$d/services/$t AbstractMessagingIntegrationTest.java not found for the apache/kafka tag check"
+    done
+    # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
+    for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
+               topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
+               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml; do
+      case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
+      cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
+    done
+  done
+  [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
+  for f in "$k"/*.sh "$k"/compose/*.sh; do
+    [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
+  done
+  # dlt_replay_refuses_compacted_without_key
+  if [ -f "$k/dlt-replay.sh" ]; then
+    awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
+      || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
+  fi
+}
+
+# platform/keycloak/ and platform/firebase/: the Keycloak overlay scripts and the Firebase role tool. Later tasks append
+# their paths (relative to $S/platform) to PLATFORM_FILES. Their shell scripts (and scripts/build-keycloak-overlay.sh) must be executable,
+# start with the env-bash shebang, set -u -o pipefail, pass bash -n and (when installed) the
+# linter run as "shellcheck -x". A file named *-lib.sh is a sourced library: it starts with
+# "# shellcheck shell=bash" and is exempt from the executable, shebang and set checks.
+# No private key material, and no secret-named key in an env file.
+PLATFORM_FILES=(keycloak/compose.yml keycloak/realms/demo-realm.json keycloak/demo.env
+  keycloak/overlay-lib.sh keycloak/apply-overlay.sh keycloak/conformance.sh
+  keycloak/overlay.env.example keycloak/README.md keycloak/GO-LIVE.md
+  firebase/README.md firebase/roles-tool/build.gradle firebase/roles-tool/gradlew
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesCommand.java
+  firebase/roles-tool/src/main/java/com/elioo/platform/firebase/roles/RolesTool.java)
+
+check_platform_auth() {
+  local d=$S/platform f rel hits lint=0 scripts=()
+  if [ ${#PLATFORM_FILES[@]} -gt 0 ]; then
+    for rel in "${PLATFORM_FILES[@]}"; do
+      [ -f "$d/$rel" ] || fail platform "$rel missing"
+    done
+  fi
+  # The kafka/ scripts keep their own checks (bash -n; two are POSIX sh run inside a container).
+  [ -d "$d" ] && while IFS= read -r f; do scripts+=("$f"); done < <(find "$d/keycloak" "$d/firebase" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' | sort)
+  [ -f scripts/build-keycloak-overlay.sh ] && scripts+=(scripts/build-keycloak-overlay.sh)
+  command -v shellcheck >/dev/null 2>&1 && lint=1
+  if [ ${#scripts[@]} -gt 0 ]; then
+    for f in "${scripts[@]}"; do
+      case $f in
+        *-lib.sh)
+          [ "$(head -n 1 "$f")" = "# shellcheck shell=bash" ] || fail platform "$f: first line is not '# shellcheck shell=bash'" ;;
+        *)
+          [ -x "$f" ] || fail platform "$f: not executable"
+          [ "$(head -n 1 "$f")" = "#!/usr/bin/env bash" ] || fail platform "$f: first line is not '#!/usr/bin/env bash'"
+          grep -qF 'set -u -o pipefail' "$f" || fail platform "$f: no 'set -u -o pipefail'" ;;
+      esac
+      bash -n "$f" 2>/dev/null || fail platform "$f: bash -n fails"
+      if [ $lint -eq 1 ]; then shellcheck -x "$f" >/dev/null 2>&1 || fail platform "$f: shellcheck -x fails"; fi
+    done
+  fi
+  [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  local g=$S/guide/06-inbound.md t
+  grep -qxF '### Auth providers: Keycloak or Firebase' "$g" || fail platform "guide/06-inbound.md: no '### Auth providers: Keycloak or Firebase'"
+  for t in 'C13' 'platform/keycloak/README.md' 'platform/firebase/README.md' 'if a system cannot accept these, it uses Keycloak'; do
+    grep -qF -- "$t" "$g" || fail platform "guide/06-inbound.md: missing '$t'"
+  done
+  grep -qF 'platform/keycloak/' "$S/SKILL.md" || fail platform "SKILL.md: no mention of platform/keycloak/"
+  awk '/^## P48 /{f=1;next} /^## /{f=0} f&&/^Status: accepted$/{ok=1} END{exit !ok}' "$S/decisions.md" || fail platform "decisions.md: no '## P48 ' with 'Status: accepted'"
+  if [ -d "$d" ]; then
+    hits=$(grep -rnE -e 'BEGIN PRIVATE KEY' -e 'BEGIN RSA PRIVATE KEY' -e '"private_key"' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=bin "$d" 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "private key material: ${f%%:*}"; done <<< "$hits"
+    hits=$(find "$d" \( -name '*.env' -o -name '*.env.example' \) -not -path '*/build/*' -not -path '*/.gradle/*' -not -path '*/bin/*' -exec grep -HnE '^[[:space:]]*[A-Za-z0-9_]*(PASSWORD|SECRET|KC_ADMIN_USER)[A-Za-z0-9_]*[[:space:]]*=' {} + 2>/dev/null)
+    [ -z "$hits" ] || while IFS= read -r f; do fail platform "secret key in env file: ${f%%:*}"; done <<< "$hits"
+  fi
+}
+
+# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17). Plain text checks.
+check_platform_audit() {
+  local a=$S/platform/audit rel f
+  for rel in README.md GO-LIVE.md k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml \
+             k8s/migrate-job.yaml k8s/retention-cronjob.yaml; do
+    [ -f "$a/$rel" ] || fail platform "missing platform/audit/$rel"
+  done
+  if [ -f "$a/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 1$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'replicas: 1' (one writer per chain)"
+    grep -qE '^    type: Recreate$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'type: Recreate'"
+    grep -q 'AUDIT_DB_MIGRATION' "$a/k8s/deployment.yaml" && fail platform "audit deployment.yaml: the service never holds the owner's credentials"
+  fi
+  # A22: every run mode but migrate needs a digest destination and key: the service and the retention run.
+  for f in deployment.yaml retention-cronjob.yaml; do
+    [ -f "$a/k8s/$f" ] || continue
+    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
+      || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+  done
+  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  for f in "$a"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+  done
+}
+
+# Prints a file with every {{key}} of the gateway's kit-values.env filled in.
+gateway_render() {
+  perl -pe 'BEGIN { open(my $f, "<", $ENV{GW_VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
+    s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge' "$@"
+}
+
+# Prints a catalog's entries as comparable lines: comments and blank lines gone, spaces squeezed.
+catalog_lines() {
+  sed -E 's/#.*$//; s/[[:space:]]+/ /g; s/^ //; s/ $//' "$1" | grep -v '^$'
+}
+
+# platform/gateway/ (P49): the kit files it copies must equal the kit's, rendered with its
+# kit-values.env (kit-files.txt lists them and says where each copy lives). ErrorCode.java is the
+# kit file plus error-codes.txt at the kit's anchor; the catalog is a superset of the kit's.
+# scripts/build-gateway.sh runs this part first and prints its first failure.
+check_platform_gateway() {
+  local before=$FAILS g=$S/platform/gateway rel in dest shown kit_ec anchor='// Domain codes go here, one block per slice' line
+  [ -d "$g" ] || { fail platform "$g missing"; return; }
+  [ -f scripts/build-gateway.sh ] || fail platform "scripts/build-gateway.sh missing"
+  for rel in kit-values.env kit-files.txt error-codes.txt settings.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle; do
+    [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
+  done
+  [ -f "$g/kit-values.env" ] && [ -f "$g/kit-files.txt" ] || return
+  export GW_VALUES=$g/kit-values.env
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=${rel#*/}
+    case $in in
+      Dockerfile)                         dest=Dockerfile ;;
+      gradle/build.gradle)                dest=build.gradle ;;
+      gradle/spotless.gradle)             dest=gradle/spotless.gradle ;;
+      config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
+      src/main/java/*)                    dest=services/gateway/src/main/java/${in#src/main/java/} ;;
+      src/main/resources/*)               dest=services/gateway/src/main/resources/${in#src/main/resources/} ;;
+      *) fail platform "kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | gateway_render)
+    shown=${dest#services/gateway/src/main/java/com/elioo/gateway/}
+    if [ ! -f "$g/$dest" ]; then
+      fail platform "kit drift in $shown (missing)"
+    elif ! gateway_render "$S/kit/$rel" | diff -q - "$g/$dest" >/dev/null 2>&1; then
+      fail platform "kit drift in $shown"
+    fi
+  done < "$g/kit-files.txt"
+  # ErrorCode.java: the kit file with error-codes.txt inserted after the anchor line.
+  dest=$g/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java
+  kit_ec=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+  if [ ! -f "$dest" ]; then
+    fail platform "kit drift in core/validation/ErrorCode.java (missing)"
+  else
+    grep -qF "$anchor" "$kit_ec" || fail platform "the kit's ErrorCode.java has no anchor line '$anchor'"
+    if ! gateway_render "$kit_ec" | CODES=$g/error-codes.txt ANCHOR=$anchor perl -0pe \
+         'BEGIN { local $/; open(my $f, "<", $ENV{CODES}) or die; $c = <$f>; } s/(\Q$ENV{ANCHOR}\E\n)/$1$c/' \
+         | diff -q - "$dest" >/dev/null 2>&1; then
+      fail platform "kit drift in core/validation/ErrorCode.java"
+    fi
+  fi
+  # The catalog: every line of the kit's, unchanged, and the gateway's own on top.
+  if [ -f "$g/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$g/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "gateway catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  # The activity record's contract: a byte copy of the audit service's, so producer and consumer never drift.
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
+    || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  # The image, the manifests and the README (the rest of the gateway's delivery).
+  for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
+    [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
+  done
+  if [ -f "$g/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  for f in "$g"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+  done
+  [ $FAILS -eq $before ] && ok platform_gateway
+}
+
+check_platform() {
+  local before=$FAILS
+  check_platform_kafka
+  check_platform_auth
+  check_platform_audit
+  check_platform_flags_server
+  check_platform_gateway
+  [ $FAILS -eq $before ] && ok platform
+}
+
 # --- dispatch ----------------------------------------------------------------
-[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|all ..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene) "check_$part" ;;
-    all) for p in names decisions guide templates kit skill hygiene; do "check_$p"; done ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway) "check_$part" ;;
+    all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done

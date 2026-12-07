@@ -1,0 +1,4 @@
+rootProject.name = 'elioo-gateway'
+
+// services: deployables (GUIDE §1)
+include 'services:gateway'

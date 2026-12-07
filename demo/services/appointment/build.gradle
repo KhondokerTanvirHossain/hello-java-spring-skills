@@ -20,7 +20,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
-    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
@@ -30,14 +30,21 @@ dependencies {
     implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    // Messaging (GUIDE §16, accepted: P50). The Boot starter, not bare spring-kafka: Boot 4 keeps the Kafka
+    // auto-configuration (KafkaTemplate, the listener container factory, spring.kafka.*) in the starter.
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'io.projectreactor:reactor-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
+    testImplementation libs.wiremock   // the flag refresher's tests: ff4j's REST API as it answers (P41)
 }
 
 // MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
@@ -49,6 +56,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 apply from: rootProject.file('gradle/integration-test-suite.gradle')
+
+dependencies {
+    integrationTestImplementation libs.testcontainers.kafka   // the broker in the messaging integration tests (P50)
+}
 
 // Domain and DTO files carry no @Data, @Setter or @NoArgsConstructor (GUIDE §5, decided: D5).
 tasks.register('checkstyleDomain', Checkstyle) {

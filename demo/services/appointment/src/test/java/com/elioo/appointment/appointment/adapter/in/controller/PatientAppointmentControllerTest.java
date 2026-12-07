@@ -30,6 +30,8 @@ import com.elioo.appointment.appointment.domain.AppointmentStatus;
 import com.elioo.appointment.core.adapter.in.web.GlobalExceptionHandler;
 import com.elioo.appointment.core.config.ClockConfig;
 import com.elioo.appointment.core.config.LoggingConfig;
+import com.elioo.appointment.core.idempotency.IdempotencyKey;
+import com.elioo.appointment.core.idempotency.IdempotencyWebConfig;
 import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.security.CallerWebConfig;
 import com.elioo.appointment.core.security.SecurityConfig;
@@ -43,13 +45,14 @@ import reactor.core.publisher.Mono;
 @WebFluxTest(controllers = PatientAppointmentController.class,
         properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class, LoggingConfig.class})
+        ClockConfig.class, LoggingConfig.class, IdempotencyWebConfig.class})
 @DisplayName("PatientAppointmentController")
 class PatientAppointmentControllerTest {
 
     private static final String URI = "/api/v1/appointment/patient/appointments";
     private static final UUID ID = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
     private static final UUID DOCTOR_ID = UUID.fromString("00000000-0000-7000-8000-000000000002");
+    private static final String KEY = "0b7c6f1e-8d2a-4c11-9f3e-5a6b7c8d9e0f";
 
     @Autowired
     private WebTestClient webTestClient;
@@ -76,9 +79,11 @@ class PatientAppointmentControllerTest {
         @Test
         @DisplayName("answers 201 with the REQUESTED appointment in the envelope")
         void created() {
-            when(useCase.request(any(Caller.class), any())).thenReturn(Mono.just(response(AppointmentStatus.REQUESTED)));
+            when(useCase.request(any(Caller.class), any(), any(IdempotencyKey.class)))
+                    .thenReturn(Mono.just(response(AppointmentStatus.REQUESTED)));
 
             as("PATIENT").post().uri(URI)
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("""
                             { "doctorId": "00000000-0000-7000-8000-000000000002", "startsAt": "2026-12-03T09:30:00Z" }
@@ -94,6 +99,7 @@ class PatientAppointmentControllerTest {
         @DisplayName("a body without a doctor is 400 FIELD_INVALID and never reaches the use case")
         void missingDoctorIs400() {
             as("PATIENT").post().uri(URI)
+                    .header(IdempotencyKey.HEADER, KEY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("""
                             { "startsAt": "2026-12-03T09:30:00Z" }
@@ -103,7 +109,23 @@ class PatientAppointmentControllerTest {
                     .expectBody()
                     .jsonPath("$.error.code").isEqualTo("FIELD_INVALID");
 
-            verify(useCase, never()).request(any(), any());
+            verify(useCase, never()).request(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("without an Idempotency-Key it is 400 FIELD_REQUIRED and never reaches the use case (accepted: P44)")
+        void missingKeyIs400() {
+            as("PATIENT").post().uri(URI)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            { "doctorId": "00000000-0000-7000-8000-000000000002", "startsAt": "2026-12-03T09:30:00Z" }
+                            """)
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("FIELD_REQUIRED");
+
+            verify(useCase, never()).request(any(), any(), any());
         }
 
         @Test
@@ -117,7 +139,7 @@ class PatientAppointmentControllerTest {
                     .expectBody()
                     .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
 
-            verify(useCase, never()).request(any(), any());
+            verify(useCase, never()).request(any(), any(), any());
         }
     }
 

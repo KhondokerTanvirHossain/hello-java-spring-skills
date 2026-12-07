@@ -1,0 +1,13 @@
+# The gateway's route table for this demo (P49), mounted into the gateway container as config/application-demo.yml
+# and read with SPRING_PROFILES_ACTIVE=demo (docker-compose.yml). /api/v<n>/<service>/<role>/... goes to the
+# service's uri with the path unchanged; the gateway checks the token, the service checks the role.
+elioo:
+  gateway:
+    # Empty: nothing stands in front of the gateway locally, so the remote address is the client.
+    trusted-proxies: ""
+    services:
+      appointment:
+        uri: http://appointment:8080
+      # Keeps its copy of appointment.appointment.v1 and serves the admin reports (GUIDE §16).
+      reporting:
+        uri: http://reporting:8080

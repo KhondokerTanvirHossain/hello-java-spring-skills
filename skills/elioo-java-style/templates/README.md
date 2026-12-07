@@ -9,8 +9,9 @@ resources/test folders named below), then replace every placeholder. A slice tak
 **Status: proven by `scripts/build-sample.sh`**, which fills them with the values in
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
-(`--stack servlet`) in controller style. Where a repo's own code differs (package root, routing style,
-migration tool), the repo wins.
+(`--stack servlet`) in controller style, (`--messaging`) the messaging set on both stacks, and
+(`--audit`, which implies `--messaging`) the audited slice.
+Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders
 
@@ -32,6 +33,9 @@ migration tool), the repo wins.
 | `{{table}}` | Table name, snake_case, singular | `medication_dose` |
 | `{{table-kebab}}` | Table name for file names | `medication-dose` |
 | `{{date}}` | The day the changeset is written, in its id | `2026-11-21` |
+| `{{Source}}` / `{{source}}` / `{{sourceCamel}}` | Messaging only: the entity whose topic the slice copies (class, package segment, variable) | `Appointment` / `appointment` / `appointment` |
+| `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
+| `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -47,7 +51,10 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   `Caller` and the security chain, `AppException`, `ErrorCodes`, `BaseDomain`, `OwnedEntity`,
   `OwnedRepository`, `OwnedRepositoryCustomImpl` (its fragment takes the owner property and the
   auditing beans; accepted: P21),
-  `Ids`, `ClockConfig`, `AuditingConfig`.
+  `Ids`, `ClockConfig`, `AuditingConfig`, and from `core/idempotency/` `IdempotencyKey` (with its
+  resolver, registered by `IdempotencyWebConfig`, which the controller test imports) and
+  `IdempotencyPort`, with the kit's `idempotency_key` changeset in the master changelog (GUIDE §6,
+  §9, accepted: P44).
 - Three codes added to `ErrorCode`: `{{OWNER}}_NOT_FOUND(404, "{{Owner}} not found")`,
   `{{FEATURE}}_NOT_FOUND(404, "{{Feature}} not found")` and
   `{{FEATURE}}_VALUE_INVALID(400, "FILL: the rule in words")`.
@@ -63,6 +70,11 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   |---|---|---|
   | reactive | `Mono<{{Owner}}RefDto> findByIdentity(String identity)` | empty; the slice's service logs WARN and answers `{{OWNER}}_NOT_FOUND` |
   | servlet | `{{Owner}}RefDto findByIdentity(String identity)` | the owner's service logs WARN and throws `AppException({{OWNER}}_NOT_FOUND)` |
+
+- The audit set (see "Audit" below) additionally expects `core/audit` and `core/messaging` from the
+  kit's messaging layer, `elioo.audit.enabled=true` in the service's own `messaging.properties` (its copy
+  of the kit file; a line in `application.properties` would lose to it), and `elioo.messaging.enabled=true`
+  in force.
 
 - Functional repos only: the repo's `RouteNames` holds the slice's path constant. There is no
   handler unit-test template yet; the integration test covers a functional slice.
@@ -104,10 +116,99 @@ Per stack, what the same file holds:
 
 | | `reactive/` | `servlet/` |
 |---|---|---|
-| Use case, port, service | `Mono`/`Flux` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>` |
-| The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property is 400 `FIELD_INVALID` |
+| Use case, port, service | `Mono`/`Flux`; `create(caller, request, key)` is idempotent, one chain from `claim` to `complete` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>`; `create(caller, request, key)` is idempotent, `claim` first and `complete` last |
+| The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property, or a `size` above 100, is 400 `FIELD_INVALID` |
 | Repository | `{{Feature}}R2dbcRepository`, a hand-written `@Query` for the list | `{{Feature}}JdbcRepository`; the list through `selectOwnedByCriteria` with the `Pageable` |
 | Persistence adapter | maps every error | maps every error but an `AppException`, which passes through; a constraint is the cause of Spring Data JDBC's `DbActionExecutionException` |
 | Client adapter | `.timeout(…)` and `CircuitBreakerOperator` | the call on its own virtual thread for at most the timeout, inside `CircuitBreaker.executeSupplier` |
 | Controller test | `@WebFluxTest`, `WebTestClient`, `mockJwt()` | `@WebMvcTest`, `MockMvcTester`, `jwt()`; both `@Import` the kit's security chain |
 | Integration tests | `WebTestClient`, `DatabaseClient`, `StepVerifier` | `RestTestClient`, `JdbcClient`, AssertJ |
+
+## Messaging
+
+A slice that publishes its changes, or keeps a copy of another service's entity, adds the files
+under `templates/{common,<stack>}/messaging/` (GUIDE §16, accepted: P50), copied to the same
+destinations as the files above without `messaging/`; `test-resources/…` goes to
+`src/test/resources/`. They expect the kit's messaging layer (`kit/{common,<stack>}/messaging/`,
+with the outbox changeset in the master changelog) and, to publish, an entity that is a
+`PublishedEntity`. Publishing and consuming are independent: a slice takes either half.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `<stack>` | `main/application/port/out/{{Feature}}ChangePort.java`, `main/adapter/out/messaging/{{Feature}}ChangeAdapter.java` | Publish: the use case calls `changed(…)` after the persistence write; the adapter writes the event to the outbox in that transaction, on the port's `TOPIC` (`{{service}}.{{feature}}.v1`), which a republisher names too |
+| `common` | `main/adapter/out/messaging/{{Feature}}ChangedV1.java` | Publish: the topic's public view, the event's `data` (`// FILL:` only what consumers need) |
+| `common` | `test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java`, `test-resources/contracts/{{service}}.{{feature}}.v1.json` | Publish: the producer writes the checked-in example; a consumer reads it, and an added optional field breaks nothing |
+| `<stack>` | `integrationTest/{{Feature}}OutboxIntegrationTest.java` | Publish: a create writes one `CREATED` row; a use case that fails after the write leaves neither row |
+| `<stack>` | `main/adapter/in/messaging/{{Source}}ChangeListener.java` | Consume: one record at a time, a plain `void` method (reactive: `.block()`, the one place it is allowed); logs ids at DEBUG, never the value |
+| `common` | `main/adapter/in/messaging/dto/{{Source}}ChangedV1.java` | Consume: this service's copy of the owner's public view |
+| `<stack>`, `common` | `main/application/port/in/Apply{{Source}}ChangeUseCase.java`, `main/application/service/Apply{{Source}}ChangeService.java` (`<stack>`), `main/application/port/in/dto/request/Apply{{Source}}ChangeRequestDto.java` (`common`) | Consume: `DELETED` marks the copy, anything else upserts it, a tombstone removes a marked copy |
+| `common` | `main/domain/{{Source}}View.java`, `test/domain/{{Source}}ViewTest.java` | Consume: the copy; `create` refuses a missing id or field and a version below 1 (`FIELD_INVALID`) |
+| `<stack>` | `main/application/port/out/{{Source}}ViewPort.java`, `main/adapter/out/persistence/{{Source}}ViewPersistenceAdapter.java` | Consume: version-conditional writes answering whether they changed the copy; a constraint is `CONFLICT` (dead-lettered), any other failure `DATABASE_ERROR` (retried in place) |
+| `reactive` | `main/adapter/out/persistence/repository/{{Source}}ViewR2dbcRepository.java`, `…RepositoryCustom.java`, `…RepositoryImpl.java` | Consume: the reads, and the kit's `ViewSql` statements in the `Impl` |
+| `servlet` | `main/adapter/out/persistence/repository/{{Source}}ViewJdbcRepository.java`, `…RepositoryCustom.java`, `…RepositoryImpl.java` | The same on JDBC |
+| `common` | `main/adapter/out/persistence/entity/{{Source}}ViewEntity.java`, `main/adapter/out/persistence/mapper/{{Source}}ViewEntityMapper.java` | Consume: the `{{source_table}}_view` row, not a `BaseEntity` |
+| `common` | `resources/db/changelog/create-{{source-kebab}}-view-table.sql`, `messaging-include.yaml` | Consume: the view table, a stated exception to the table rules (GUIDE §10); its include goes after the slice's own |
+| `<stack>` | `test/application/service/Apply{{Source}}ChangeServiceTest.java`, `integrationTest/{{Source}}ChangeListenerIntegrationTest.java` | Consume: newer applied, older ignored, `DELETED` then the tombstone, an unreadable event dead-lettered |
+
+To publish, the slice also edits its own files (`tests/sample/messaging/apply.sh` makes exactly these
+edits in the sample):
+
+- the domain gets a `version` field: `create` sets `1L`, `restore` takes it;
+- the entity implements `PublishedEntity` too, with `@Column("version") Long version`; the entity
+  mapper passes `entity.getVersion()` to `restore`;
+- the table gets `version bigint NOT NULL DEFAULT 1` (and its `COMMENT ON COLUMN`);
+- the use case injects `{{Feature}}ChangePort` and calls `changed(…, ChangeType.CREATED)` after the
+  persistence write and before `complete(…)`: claim, write, publish, complete (accepted: P44), all in
+  one transaction; an update or delete through `update`/`updateOwned` publishes `UPDATED` or
+  `DELETED` the same way;
+- the service test mocks the port and verifies that order; tests that `restore` pass a version.
+
+Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that publishes writes its
+own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC` and paging its live
+rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
+(GUIDE §16).
+
+## Audit
+
+A slice that audits adds the files under `templates/{common,<stack>}/audit/` (GUIDE §17, accepted:
+P46), copied to the same destinations as the files above without `audit/`. The template slice is
+**not** audited by default: messaging and audit are off by default, so a new service builds without
+Kafka, and `scripts/build-sample.sh --audit` (which implies `--messaging`) is the one render that
+holds these files. Audit rides the outbox: the slice also takes the messaging layer
+(`kit/{common,<stack>}/messaging/`, with the `core/audit` classes in it).
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `main/application/port/out/dto/{{Feature}}AuditView.java` | The view the trail records: a record, one component per field it may show, the one `@AuditSubject UUID` naming the data subject; annotate every password, token or key component `@AuditSecret` (`// FILL:`) |
+| `common` | `main/application/mapper/{{Feature}}AuditViewMapper.java` | Domain → view (MapStruct); an unmapped component fails the compile |
+| `<stack>` | `main/application/port/out/{{Feature}}AuditPort.java` | `changed(before, after, action)` and `viewed(view, purpose)`; reactive returns `Mono<Void>` |
+| `<stack>` | `main/adapter/out/messaging/{{Feature}}AuditAdapter.java` | Writes the events to the outbox through the kit's `AuditOutbox` (entity type `{{table-kebab}}`, entity id the view's id); the only place that touches `AuditOutbox` (ArchUnit) |
+| `<stack>` | `integrationTest/{{Feature}}AuditTrailIntegrationTest.java` | A create writes one `CREATED` row in its transaction and a refused create none; a read by id writes one `VIEWED` row with its purpose and the caller; another owner's id is 404 and writes none |
+
+To audit, the slice also edits its own files (`tests/sample/audit/apply.sh` makes exactly these edits
+in the sample, after messaging's):
+
+- the use case injects `{{Feature}}AuditPort` and the view mapper; `create` calls
+  `auditPort.changed(null, view(saved), AuditAction.CREATED)` after the persistence write (and after
+  the change port's call, when the slice publishes): the write, its event and the trail commit together;
+- an update reads the row with the base layer's locking read (`findByIdForUpdate`, `findOwnedForUpdate`)
+  first and calls `changed(view(before), view(after), AuditAction.UPDATED)` after its write; a delete
+  calls it with `after` null;
+- `getOwn` becomes `@Transactional` and calls `viewed(view(found), "VIEW_RECORD")` only after the record
+  was found (a sensitive read; drop this call and `@Transactional` when the read is not sensitive);
+  a list marked sensitive records one view per distinct subject on the page through `viewedPage`;
+- the service test mocks the port, spies the view mapper (`@Spy`, the real MapStruct mapper) and holds
+  `createAuditsCreatedAfterSave`,
+  `refusedCreateAuditsNothing`, `getOwnAuditsView` and `getOwnOfAnotherOwnerAuditsNothing`;
+- `elioo.audit.enabled=true` is set in the service's own `messaging.properties`, the copy of the kit
+  file: it is imported by `application.properties`, and an imported file outranks the one that
+  imports it, so a line in `application.properties` would be ignored. It is a code decision, never an
+  environment switch; `true` without `elioo.messaging.enabled=true` refuses start-up;
+- every integration context runs with `elioo.messaging.enabled=true` and the relay off (the base's
+  `@TestPropertySource`), because the service refuses to start without messaging; the kit's one test of
+  a service with messaging off (`RepublishIntegrationTest.MessagingOff`) cannot run in such a service
+  and is disabled; an outbox test that reads `outbox_event` filters on its own topic, as the audit
+  events share the table.
+
+Delete the audit port, adapter, view, mapper and `*AuditTrailIntegrationTest`, and the calls above,
+when the slice is not audited (§17).

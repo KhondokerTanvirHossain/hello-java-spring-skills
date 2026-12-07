@@ -1,0 +1,9 @@
+{
+  "clientId": "demo-gateway",
+  "protocol": "openid-connect",
+  "enabled": true,
+  "publicClient": false,
+  "directAccessGrantsEnabled": true,
+  "redirectUris": ["https://team.example/callback"],
+  "attributes": {"team.marker": "kept"}
+}

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Stale flags')}"></head>
+<body>
+<header th:replace="~{layout :: header}"></header>
+<main>
+ <h1>Stale flags</h1>
+ <section th:replace="~{:: group('Not registered recently', 'A service has not registered these for longer than the stale limit.', ${report.notRegisteredRecently})}"></section>
+ <section th:replace="~{:: group('Never registered', 'In the store, but no service has ever registered them.', ${report.neverRegistered})}"></section>
+ <section th:replace="~{:: group('Released, switched off', 'Route flags released in code that are still off here.', ${report.releasedRouteOff})}"></section>
+</main>
+<section th:fragment="group(title, meaning, entries)">
+ <h2 th:text="${title}">Group</h2>
+ <p th:text="${meaning}">What it means</p>
+ <p th:if="${#lists.isEmpty(entries)}">None.</p>
+ <table th:unless="${#lists.isEmpty(entries)}">
+  <thead>
+   <tr><th>Flag</th><th>Kind</th><th>Service</th><th>Last registered</th></tr>
+  </thead>
+  <tbody>
+   <tr th:each="entry : ${entries}">
+    <td><a th:href="@{${entry.consoleLink}}" th:text="${entry.uid}">uid</a></td>
+    <td th:text="${entry.kind}">FEATURE</td>
+    <td th:text="${entry.service} ?: '-'">service</td>
+    <td th:text="${entry.lastRegisteredAt} ?: 'never'">time</td>
+   </tr>
+  </tbody>
+ </table>
+</section>
+</body>
+</html>

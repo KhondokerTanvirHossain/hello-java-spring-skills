@@ -11,6 +11,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -22,6 +24,8 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -30,7 +34,6 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
@@ -46,6 +49,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import com.elioo.appointment.core.validation.ErrorCode;
 
 import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -67,7 +71,8 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Stateless: no session, no saved request; every request authenticates itself. The filters this
  * chain adds ({@link CallerContextFilter}, strict mode's revocation check) are not beans, or the
- * servlet container would run them a second time, outside the chain.
+ * servlet container would run them a second time, outside the chain. {@link CallerBaggageFilter}
+ * is the one filter registered outside it, on purpose: right after the chain.
  */
 @Configuration
 @EnableWebSecurity
@@ -128,7 +133,7 @@ public class SecurityConfig {
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(), authentication);
+        http.addFilterAfter(new CallerContextFilter(properties), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {
@@ -139,6 +144,21 @@ public class SecurityConfig {
         }
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
+    }
+
+    /**
+     * The caller's {@code userId} baggage for the rest of the request, opened right after the security
+     * chain (Boot runs it at {@link SecurityFilterProperties#DEFAULT_FILTER_ORDER}) has passed the
+     * request on: inside the chain its scope would close out of order with Spring Security's span
+     * ({@link CallerBaggageFilter}).
+     */
+    @Bean
+    public FilterRegistrationBean<CallerBaggageFilter> callerBaggageFilter(ObjectProvider<Tracer> tracer,
+                                                                          SecurityProperties properties) {
+        FilterRegistrationBean<CallerBaggageFilter> registration =
+            new FilterRegistrationBean<>(new CallerBaggageFilter(tracer, properties));
+        registration.setOrder(SecurityFilterProperties.DEFAULT_FILTER_ORDER + 1);
+        return registration;
     }
 
     /**
@@ -163,11 +183,10 @@ public class SecurityConfig {
     private static void verifyJwt(HttpSecurity http, SecurityProperties properties, JwtDecoder decoder,
                                   AuthenticationEntryPoint entryPoint, AccessDeniedHandler accessDenied,
                                   SecurityErrorWriter errorWriter) {
-        JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
-        authorities.setAuthoritiesClaimName(properties.rolesClaim());
-        authorities.setAuthorityPrefix("ROLE_");
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(authorities);
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> RolesClaim.read(jwt.getClaims(), properties.rolesClaim()).stream()
+                .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role))
+                .toList());
         // A token that fails verification is the caller's problem: 401. The issuer being
         // unreachable is ours: 503, so a client does not loop through re-login. Spring's default
         // handler rethrows that case, and it would leave the chain as a 500.

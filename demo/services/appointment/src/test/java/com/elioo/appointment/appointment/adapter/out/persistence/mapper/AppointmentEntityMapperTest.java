@@ -29,7 +29,7 @@ class AppointmentEntityMapperTest {
         Instant created = Instant.parse("2026-11-30T08:00:00Z");
         Instant updated = Instant.parse("2026-11-30T09:00:00Z");
         Instant deleted = Instant.parse("2026-11-30T10:00:00Z");
-        Appointment original = Appointment.restore(id, patientId, doctorId, starts, "checkup", AppointmentStatus.CONFIRMED,
+        Appointment original = Appointment.restore(id, 3L, patientId, doctorId, starts, "checkup", AppointmentStatus.CONFIRMED,
                 "user-p", created, "user-d", updated, deleted);
 
         AppointmentEntity entity = mapper.toEntity(original);
@@ -37,6 +37,8 @@ class AppointmentEntityMapperTest {
 
         assertThat(entity.getStatus()).isEqualTo("CONFIRMED");
         assertThat(back.getId()).isEqualTo(id);
+        assertThat(entity.getVersion()).isEqualTo(3L);
+        assertThat(back.getVersion()).isEqualTo(3L);
         assertThat(back.getPatientId()).isEqualTo(patientId);
         assertThat(back.getDoctorId()).isEqualTo(doctorId);
         assertThat(back.getStartsAt()).isEqualTo(starts);

@@ -45,6 +45,8 @@ public enum ErrorCode {
     PATIENT_NOT_FOUND(404, "Patient not found"),
     VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
     AUTH_FORBIDDEN(403, "Access denied"),
+    IDEMPOTENCY_IN_PROGRESS(409, "A request with this Idempotency-Key is still running; retry later"),
+    IDEMPOTENCY_KEY_REUSED(422, "This Idempotency-Key was used for a different request"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
     FEATURE_DISABLED(503, "Temporarily unavailable"),
     DATABASE_ERROR(500, "Database operation failed"),
@@ -63,6 +65,12 @@ own enum (§3).
 `FEATURE_DISABLED` is the kit's: the route gate answers it for a released route whose flag is
 off (§15). A route that is not released yet answers the no-route `HTTP_404` instead, never a code
 of its own.
+
+`IDEMPOTENCY_IN_PROGRESS` and `IDEMPOTENCY_KEY_REUSED` are the kit's too, answered for a marked
+endpoint (§6, §9; accepted: P44): the first when a retry waited 5 s for the same key's first
+request and it still runs (the client retries later), the second when the key arrives with
+another request. Neither is a `DATABASE_ERROR` or a `CONFLICT`: the claim's lock timeout
+(`55P03`) is mapped to the first where the kit claims, before any other handler sees it.
 
 ### Handle
 
@@ -97,7 +105,8 @@ public class ApiResponse<T> {
 }
 ```
 
-- `ApiMeta`: `timestamp`, `requestId` (the trace id), `version`, and `pagination` for lists.
+- `ApiMeta`: `timestamp`, `requestId` (the request's `Trace-Id`: the W3C trace id, the same value as
+  the `Trace-Id` response header, accepted: P42), `version`, and `pagination` for lists.
 - `PaginationMeta`: `offset`, `limit`, `totalElements`, `totalPages`; `PaginationMeta.single(n)`
   for an unpaged list.
 - `ProblemDetail` (RFC 9457, which replaced RFC 7807 with the same members): `type` (problem
@@ -124,7 +133,7 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
   "message": "Vital sign recorded successfully",
   "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "BLOOD_PRESSURE", "unit": "mmHg",
             "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
-  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
 }
 ```
 
@@ -141,7 +150,7 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
     "code": "PATIENT_NOT_FOUND",
     "timestamp": "2026-11-18T10:42:07.156Z"
   },
-  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "9b2e41c07d3a", "version": "v1" }
+  "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
 }
 ```
 
@@ -150,8 +159,11 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
 #### Handler types
 
 `GlobalExceptionHandler` maps `AppException`, `WebExchangeBindException` (Bean
-Validation), `ConstraintViolationException`, `ServerWebInputException`, Spring's own
-`ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
+Validation), `ConstraintViolationException`, `HandlerMethodValidationException` (a constrained
+handler parameter, named as the client sent it), `ServerWebInputException`,
+`DataAccessResourceFailureException`, `CannotCreateTransactionException` and `R2dbcTimeoutException`
+(no connection, or no transaction start: 500 `DATABASE_ERROR`, logged once with the exception),
+Spring's own `ResponseStatusException` (no route 404, wrong method 405: the status is kept, never turned into
 a 500, and so are Spring's own headers for it, `Allow` on a 405 and `Accept` on a 415, as on the
 servlet stack), and a last-resort `Exception` → `INTERNAL_ERROR`.
 
@@ -202,9 +214,10 @@ the query. It maps:
 | Exception | Answer |
 |---|---|
 | `AppException` | its code's status and name |
-| `MethodArgumentNotValidException` (a `@Valid` body), `ConstraintViolationException` | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
+| `MethodArgumentNotValidException` (a `@Valid` body), `ConstraintViolationException`, `HandlerMethodValidationException` (a constrained handler parameter) | 400 `FIELD_INVALID`, `Invalid fields: <names>`, never the values |
 | `HttpMessageNotReadableException` (malformed JSON), `MethodArgumentTypeMismatchException`, `ServletRequestBindingException` (missing header or parameter), `MissingServletRequestPartException` | 400 `REQUEST_INVALID`; a 5xx binding error (a path variable missing from its route) keeps its status, `HTTP_500`, as on the reactive stack |
-| `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included, and `HandlerMethodValidationException`, a constrained handler parameter: 400 `HTTP_400` as on the reactive stack; P37 proposes `FIELD_INVALID` on both) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
+| `DataAccessResourceFailureException` (`CannotGetJdbcConnectionException` included), `CannotCreateTransactionException` | 500 `DATABASE_ERROR`, no detail beyond the code's text, logged once here with the exception |
+| `NoResourceFoundException` (no route), `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `ErrorResponseException` (`ResponseStatusException` included) | their own status, code `HTTP_<status>`, their headers (`Allow`, `Accept`) |
 | any other `Exception` | a Spring `ErrorResponse` with a 4xx status keeps it, as above; everything else is 500 `INTERNAL_ERROR`, logged here with its stack trace |
 
 ```java
@@ -271,6 +284,9 @@ its stack trace shows both.
 - **Convention** Exception details carry ids, never personal data; a handler test asserts it. (accepted: P2)
 - **Enforced** One `ApiResponse` envelope in `core.response` (ArchitectureTest); errors are an RFC 9457 `ProblemDetail` inside it, with `Content-Type: application/json`. (decided: D1)
 - **Enforced (kit)** Spring's own errors keep their status and arrive in the envelope with code `HTTP_<status>`; no error body echoes a submitted value (`ErrorResponseIntegrationTest`). (decided: D1)
+- **Enforced (kit)** A constrained handler parameter (`@RequestParam @Min(1) int count`) answers 400 `FIELD_INVALID` naming the parameter as the client sent it, never its value (`ErrorResponseIntegrationTest`). (accepted: P37)
+- **Enforced (kit)** The same key with another request is 422 `IDEMPOTENCY_KEY_REUSED`; a key whose first request still runs after 5 s is 409 `IDEMPOTENCY_IN_PROGRESS` (`IdempotencyIntegrationTest`). (accepted: P44)
+- **Enforced (kit)** A failure to get a database connection or to start a transaction answers 500 `DATABASE_ERROR`, logged once at ERROR with the exception, whichever layer met it first (`GlobalExceptionHandlerTest`, `DatabaseUnavailableIntegrationTest`). (accepted: P38)
 - **Convention** [reactive] Compensation for outside side effects uses `Mono.usingWhen`, never `onErrorResume`.
 - **Convention** [servlet] Compensation for an outside side effect is an explicit compensating call in `catch` (the exception rethrown) or `finally`; the failure is never swallowed.
 - **Enforced (kit)** [servlet] An error raised in a filter answers in the envelope through `LastResortErrorHandler`, a filter around every other filter, never Boot's error page; a stack trace never reaches a body (`ErrorResponseIntegrationTest`). (decided: D1)

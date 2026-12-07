@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Digests - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>Head digests</h1>
+    <p>The signed heads of every chain, kept outside the database. The latest 30.</p>
+    <p th:if="${message}" th:text="${message}">message</p>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+    <form method="post" th:action="@{/digests}">
+        <button type="submit">Write a digest now</button>
+    </form>
+    <p th:if="${names.isEmpty()}">No digest has been written yet.</p>
+    <ul th:unless="${names.isEmpty()}">
+        <li th:each="name : ${names}"><a th:href="@{/digests/{name}(name=${name})}" th:text="${name}">name</a></li>
+    </ul>
+</main>
+</body>
+</html>

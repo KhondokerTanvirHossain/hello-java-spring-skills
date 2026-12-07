@@ -1,0 +1,33 @@
+package com.elioo.audit.core.cache;
+
+import java.util.concurrent.TimeoutException;
+
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
+
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+
+/**
+ * The failures a cached value may answer for (GUIDE §9, accepted: P45): the remote could not be
+ * reached or did not answer in time ({@link ResourceAccessException}, {@link TimeoutException}), it
+ * failed ({@link HttpServerErrorException}, a 5xx), or its circuit is open
+ * ({@link CallNotPermittedException}), anywhere in the cause chain. A 4xx, a 404 included, is an
+ * answer, not an outage: it is never covered by a stale value.
+ */
+final class TransientErrors {
+
+    private TransientErrors() {
+    }
+
+    static boolean isTransient(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ResourceAccessException
+                    || cause instanceof HttpServerErrorException
+                    || cause instanceof CallNotPermittedException
+                    || cause instanceof TimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

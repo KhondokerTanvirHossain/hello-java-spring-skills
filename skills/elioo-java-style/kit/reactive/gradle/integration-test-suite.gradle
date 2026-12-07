@@ -15,6 +15,7 @@ testing {
                 implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
                 implementation 'io.projectreactor:reactor-test'
                 implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.springframework.boot:spring-boot-starter-opentelemetry-test'   // @AutoConfigureTracing, @AutoConfigureMetrics
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
                 implementation catalog.findLibrary('testcontainers-postgres').get()
@@ -28,7 +29,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }

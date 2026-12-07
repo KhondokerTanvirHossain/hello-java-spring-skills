@@ -86,8 +86,6 @@ subprojects {
 
     tasks.named('test') {
         useJUnitPlatform()
-        // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
-        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
         finalizedBy jacocoTestReport
     }
 }
@@ -107,8 +105,6 @@ What each block is for:
   `checkstyleTest` and `checkstyleIntegrationTest`: tests may `.block()` and have long fixtures.
 - **`ext['testcontainers.version']`**: the Boot BOM pins Testcontainers at 1.x; this makes the
   catalog's version win.
-- **`LOG_DIR` system property in tests**: `logback-spring.xml` (§7) writes files under
-  `LOG_DIR`; tests point it into `build/` so they never need the production path.
 
 Kit: `kit/common/gradle/build.gradle`, `kit/common/gradle/spotless.gradle`.
 
@@ -149,6 +145,7 @@ resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-ci
 logstash-encoder            = { module = "net.logstash.logback:logstash-logback-encoder",      version.ref = "logstash" }
 testcontainers-postgres     = { module = "org.testcontainers:testcontainers-postgresql",        version.ref = "testcontainers" }
 testcontainers-junit        = { module = "org.testcontainers:testcontainers-junit-jupiter",     version.ref = "testcontainers" }
+testcontainers-kafka       = { module = "org.testcontainers:testcontainers-kafka",             version.ref = "testcontainers" }
 archunit                    = { module = "com.tngtech.archunit:archunit-junit5",                version.ref = "archunit" }
 wiremock                    = { module = "org.wiremock:wiremock-standalone",                    version.ref = "wiremock" }
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
@@ -202,7 +199,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
-    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43)
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
@@ -304,9 +302,11 @@ New services start on Spring Boot 4.1.3, Gradle 9.9.2 and Java 25 (decided: D15,
 services stay on the version they run until they are migrated on purpose. Boot 4 splits its
 auto-configuration into modules, so each technology has its own starter:
 `spring-boot-starter-liquibase` (Liquibase runs over its own JDBC connection beside R2DBC),
-`spring-boot-starter-webclient` (outbound HTTP, §9), `spring-boot-starter-zipkin` (Micrometer
-Tracing with Brave), and `spring-boot-starter-webflux-test` for `@WebFluxTest` and
-`@AutoConfigureWebTestClient`.
+`spring-boot-starter-webclient` (outbound HTTP, §9), `spring-boot-starter-opentelemetry`
+(Micrometer Tracing on the OpenTelemetry bridge, with OTLP export of traces and metrics; P43), and
+`spring-boot-starter-webflux-test` for `@WebFluxTest` and `@AutoConfigureWebTestClient`. The
+integration suite adds `spring-boot-starter-opentelemetry-test` for `@AutoConfigureTracing` and
+`@AutoConfigureMetrics`.
 
 JaCoCo excludes wiring, data shapes and the shared base layer, as the source repos do, and
 counts **both** suites: persistence adapters are proved by the integration suite, so a
@@ -341,6 +341,7 @@ testing {
                 implementation 'org.springframework.boot:spring-boot-starter-webflux-test'
                 implementation 'io.projectreactor:reactor-test'
                 implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.springframework.boot:spring-boot-starter-opentelemetry-test'   // @AutoConfigureTracing, @AutoConfigureMetrics
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
                 implementation catalog.findLibrary('testcontainers-postgres').get()
@@ -354,7 +355,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }
@@ -413,7 +413,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs on the app's DataSource
-    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43)
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
@@ -536,6 +537,7 @@ testing {
                 implementation 'org.springframework.boot:spring-boot-starter-test'
                 implementation 'org.springframework.boot:spring-boot-starter-webmvc-test'   // RestTestClient, @AutoConfigureRestTestClient
                 implementation 'org.springframework.boot:spring-boot-starter-security-test'
+                implementation 'org.springframework.boot:spring-boot-starter-opentelemetry-test'   // @AutoConfigureTracing, @AutoConfigureMetrics
                 implementation 'org.liquibase:liquibase-core'
                 implementation 'org.postgresql:postgresql'
                 implementation catalog.findLibrary('testcontainers-postgres').get()
@@ -548,7 +550,6 @@ testing {
                 all {
                     testTask.configure {
                         shouldRunAfter(test)
-                        systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
                     }
                 }
             }
@@ -582,7 +583,6 @@ Kit: `kit/servlet/gradle/service.build.gradle`, `kit/servlet/gradle/integration-
 - **Convention** The root build applies `java`, dependency management, Checkstyle, JaCoCo and Spotless to every module and sets toolchain `JavaLanguageVersion.of(25)`.
 - **Convention** Spring Boot's BOM manages library versions; Lombok is declared in `compileOnly`, `annotationProcessor`, `testCompileOnly` and `testAnnotationProcessor`.
 - **Convention** Every `JavaCompile` task passes `-parameters`.
-- **Convention** Test tasks set the `LOG_DIR` system property to a directory under `build/`.
 - **Convention** Every version the BOM does not manage is in `gradle/libs.versions.toml`; build files reference `libs.*`, never a typed version. (accepted: P4)
 - **Convention** Integration tests are a `jvm-test-suite` named `integrationTest` under `src/integrationTest/java`, and `check` depends on it. (accepted: P3)
 - **Enforced** JaCoCo verification (line 70%, branch 50%, unit and integration suites together) is part of `check` (§12).

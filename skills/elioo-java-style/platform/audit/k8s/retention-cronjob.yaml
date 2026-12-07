@@ -1,0 +1,67 @@
+# GUIDE §17. The retention run mode: creates the coming months' partitions, drops those past
+# elioo.audit.retention and elioo.activity.retention, prunes audit_dedupe. Runs as the OWNER.
+# 03:30 daily, 30 minutes after the verify run (03:00): the two must not overlap. Retention takes locks with a
+# 10 s lock_timeout, so a run that meets a long verify fails (exit 1) and is retried the next day. If your
+# verify takes longer than 30 minutes, move this schedule (or AUDIT_VERIFY_CRON), never let them share a time.
+# concurrencyPolicy Forbid: a run still going at the next tick is not joined by a second one.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: audit-retention
+  labels:
+    app.kubernetes.io/name: audit
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Etc/UTC   # the verify cron (AUDIT_VERIFY_CRON) is always UTC (zone set in code), so both run on one clock
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: audit-retention
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+          containers:
+            - name: retention
+              image: registry.example.org/audit:1.0.0   # the same image as the Deployment
+              args: ["--elioo.audit.retention-run"]
+              env:
+                - name: AUDIT_DB_URL
+                  valueFrom:
+                    secretKeyRef: {name: audit-db-runtime, key: url}
+                - name: AUDIT_DB_USER
+                  valueFrom:
+                    secretKeyRef: {name: audit-db-runtime, key: username}
+                - name: AUDIT_DB_MIGRATION_USER
+                  valueFrom:
+                    secretKeyRef: {name: audit-db-owner, key: username}
+                - name: AUDIT_DB_MIGRATION_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: audit-db-owner, key: password}
+                # Every run mode but migrate needs the digest destination and key (a run records itself).
+                - name: AUDIT_DIGEST_DESTINATION
+                  valueFrom:
+                    secretKeyRef: {name: audit-digest, key: destination}
+                - name: AUDIT_DIGEST_KEY
+                  valueFrom:
+                    secretKeyRef: {name: audit-digest, key: key}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp   # the root filesystem is read-only
+              resources:
+                requests: {cpu: 250m, memory: 512Mi}
+                limits: {memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+          volumes:
+            - name: tmp
+              emptyDir: {}

@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -15,8 +15,27 @@
 #                    succeeds only when the build FAILS and its output contains the text in
 #                    the fixture's EXPECT
 #   --up             builds the image and runs the compose smoke test (Task 10)
+#   --demo-messaging renders nothing: runs tests/messaging/demo-smoke.sh on the stack's demo (demo/,
+#                    or demo-servlet/ with --stack servlet), the messaging smoke of GUIDE §16 (spec
+#                    §5.8) against its compose stack: Kafka, appointment and reporting
+#   --messaging      a modifier, with the default mode, --kit-only or --violation: the service also
+#                    publishes or consumes (GUIDE §16). Lays down kit/common/messaging/ then
+#                    kit/<stack>/messaging/ (the messaging/ prefix stripped), applies
+#                    gradle/messaging.gradle, imports messaging.properties and includes the outbox
+#                    changeset. With the slice (not --kit-only) it also lays down
+#                    templates/{common,<stack>}/messaging/ like the plain templates, appends their
+#                    messaging-include.yaml after the slice's include, and runs
+#                    tests/sample/messaging/apply.sh, which turns the plain slice into a published one.
+#                    Without it every messaging/ path is skipped. A violation fixture holding a file
+#                    named MESSAGING turns it on by itself.
+#   --audit          a modifier, with the default mode only; implies --messaging (audit rides the outbox).
+#                    The slice also records an audit trail (GUIDE §17, accepted: P46): lays down
+#                    templates/{common,<stack>}/audit/ like the messaging templates (the audit/ prefix
+#                    stripped), then runs tests/sample/audit/apply.sh after messaging's, which wires the
+#                    audit port into the service and its test and sets elioo.audit.enabled=true. Without
+#                    it every audit/ path is skipped, and no plain or --messaging render holds an Audit class.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
-# Logs: build/sample-logs/<stack>-<mode>[-<rule>].log.
+# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -35,7 +54,9 @@ GRADLE_VERSION=9.9.2
 STACK=reactive
 MODE=full
 RULE=""
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up]" >&2; exit 2; }
+MESSAGING=0
+AUDIT=0
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -45,6 +66,9 @@ while [ $# -gt 0 ]; do
     --functional) set_mode functional; shift ;;
     --violation) set_mode violation; [ $# -ge 2 ] && [ -n "$2" ] || usage; RULE=$2; shift 2 ;;
     --up) set_mode up; shift ;;
+    --demo-messaging) set_mode demo-messaging; shift ;;
+    --messaging) MESSAGING=1; shift ;;
+    --audit) AUDIT=1; MESSAGING=1; shift ;;
     *) usage ;;
   esac
 done
@@ -52,10 +76,39 @@ if [ "$MODE" = functional ] && [ "$STACK" != reactive ]; then
   echo "$0: --functional is reactive only (the servlet stack has no functional router)" >&2; exit 2
 fi
 
+# The violation fixture is found before the layout: one holding MESSAGING needs the messaging layer.
+V=""
+if [ "$MODE" = violation ]; then
+  # The stack's own fixture first; a rule both stacks share has one under common/.
+  V=$SAMPLE_SRC/violations/$STACK/$RULE
+  [ -d "$V" ] || V=$SAMPLE_SRC/violations/common/$RULE
+  [ -f "$V/MESSAGING" ] && MESSAGING=1
+fi
+case $MODE in
+  full|kit-only|violation) ;;
+  *) [ "$MESSAGING" = 0 ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
+esac
+[ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
+MSG_SUFFIX=""
+[ "$MESSAGING" = 1 ] && MSG_SUFFIX=messaging
+[ "$AUDIT" = 1 ] && MSG_SUFFIX=messaging-audit
+
 mkdir -p "$LOGS"
-LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}.log
+LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}.log
 : > "$LOG"
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
+
+# The demos carry their own build and compose stack: nothing is rendered.
+if [ "$MODE" = demo-messaging ]; then
+  DEMO=demo
+  [ "$STACK" = servlet ] && DEMO=demo-servlet
+  bash "$REPO/tests/messaging/demo-smoke.sh" "$REPO/$DEMO" >>"$LOG" 2>&1 || {
+    grep -E '^(==|FAIL)' "$LOG" | tail -3
+    fail "messaging smoke failed ($DEMO)"
+  }
+  echo "ok   demo-messaging ($STACK)"
+  exit 0
+fi
 
 KIT=$SKILL/kit
 TPL=$SKILL/templates
@@ -107,23 +160,79 @@ no_overlap() {
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# Kit, per kit/README.md "What goes where": common/ first, then the stack's folder.
+# One kit file to its destination; $1 is the folder it is read from, $2 its path there.
+place_kit_file() {
+  local src=$1/$2 rel=$2
+  case $rel in
+    gradle/settings.gradle)      put "$src" "$OUT/settings.gradle" ;;
+    gradle/build.gradle)         put "$src" "$OUT/build.gradle" ;;
+    gradle/service.build.gradle) put "$src" "$SVC/build.gradle" ;;
+    gradle/*|config/*|.github/*|Dockerfile|docker-compose.yml) put "$src" "$OUT/$rel" ;;
+    src/*)                       put "$src" "$SVC/$(render_str "$rel")" ;;
+    *) fail "kit file with no destination: ${src#"$KIT"/}" ;;
+  esac
+}
+
+# Kit, per kit/README.md "What goes where": common/ first, then the stack's folder. messaging/ is
+# the opt-in layer (GUIDE §16), laid down below only with --messaging.
 no_overlap "$KIT"
 for layer in common "$STACK"; do
   while IFS= read -r rel; do
     case $rel in
-      gradle/settings.gradle)      put "$KIT/$layer/$rel" "$OUT/settings.gradle" ;;
-      gradle/build.gradle)         put "$KIT/$layer/$rel" "$OUT/build.gradle" ;;
-      gradle/service.build.gradle) put "$KIT/$layer/$rel" "$SVC/build.gradle" ;;
-      gradle/*|config/*|.github/*|Dockerfile|docker-compose.yml) put "$KIT/$layer/$rel" "$OUT/$rel" ;;
-      src/*)                       put "$KIT/$layer/$rel" "$SVC/$(render_str "$rel")" ;;
-      *) fail "kit file with no destination: $layer/$rel" ;;
+      messaging/*) continue ;;
+      *) place_kit_file "$KIT/$layer" "$rel" ;;
     esac
   done < <(files_in "$KIT/$layer")
 done
 
 MASTER=$SVC/src/main/resources/db/changelog/db.changelog-master.yaml
+
+# Messaging (kit/README.md "What goes where", GUIDE §16): the same paths without messaging/, then
+# the service build applies messaging.gradle, application.properties imports messaging.properties
+# and the master changelog includes the outbox table. A messaging file never replaces a kit file.
+if [ "$MESSAGING" = 1 ]; then
+  for layer in common "$STACK"; do
+    [ -d "$KIT/$layer/messaging" ] || continue
+    while IFS= read -r rel; do
+      case $rel in
+        src/*) dest=$SVC/$(render_str "$rel") ;;
+        *) dest=$OUT/$rel ;;
+      esac
+      [ ! -e "$dest" ] || fail "kit $layer/messaging/$rel would replace a kit file"
+      place_kit_file "$KIT/$layer/messaging" "$rel"
+    done < <(files_in "$KIT/$layer/messaging")
+  done
+  printf '\napply from: rootProject.file('"'"'gradle/messaging.gradle'"'"')\n' >> "$SVC/build.gradle"
+  printf '\nspring.config.import=classpath:messaging.properties\n' >> "$SVC/src/main/resources/application.properties"
+  printf '  - include:\n      file: db/changelog/create-outbox-event-table.sql\n' >> "$MASTER"
+fi
+
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
+
+# One template file to its destination (templates/README.md "Files"); $2 is its path under its
+# layer folder (and under messaging/ for a messaging template), $3 names it in an error.
+TPL_NO_REPLACE=0
+put_template() {
+  [ "$TPL_NO_REPLACE" = 0 ] || [ ! -e "$2" ] || fail "template $3 would replace ${2#"$OUT"/}"
+  put "$1" "$2"
+}
+place_template() {
+  local src=$1 rel=$2 name=$3 out_rel
+  out_rel=$(render_str "$rel")
+  case $rel in
+    main/adapter/in/controller/*) [ "$MODE" = functional ] && return; put_template "$src" "$JAVA_SLICE/${out_rel#main/}" "$name" ;;
+    main/*)       put_template "$src" "$JAVA_SLICE/${out_rel#main/}" "$name" ;;
+    functional/*) [ "$MODE" = functional ] || return; put_template "$src" "$JAVA_SLICE/${out_rel#functional/}" "$name" ;;
+    test/adapter/in/controller/*) [ "$MODE" = functional ] && return; put_template "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" "$name" ;;
+    test/*)       put_template "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" "$name" ;;
+    test-resources/*) put_template "$src" "$SVC/src/test/resources/${out_rel#test-resources/}" "$name" ;;
+    integrationTest/*) put_template "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" "$name" ;;
+    # Appended below, after the fixtures' tables.
+    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml) : ;;
+    resources/*)  put_template "$src" "$SVC/src/main/${out_rel}" "$name" ;;
+    *) fail "template with no destination: $name" ;;
+  esac
+}
 
 # Templates, per templates/README.md "Files": common/ first, then the stack's folder.
 if [ "$MODE" != kit-only ]; then
@@ -131,21 +240,37 @@ if [ "$MODE" != kit-only ]; then
   # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail
   # prints but does not stop the script.
   while IFS= read -r lrel; do
-    src=$TPL/$lrel
-    rel=${lrel#*/}
-    out_rel=$(render_str "$rel")
-    case $rel in
-      main/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
-      main/*)       put "$src" "$JAVA_SLICE/${out_rel#main/}" ;;
-      functional/*) [ "$MODE" = functional ] || continue; put "$src" "$JAVA_SLICE/${out_rel#functional/}" ;;
-      test/adapter/in/controller/*) [ "$MODE" = functional ] && continue; put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
-      test/*)       put "$src" "$SVC/src/test/java/$ROOT_PATH/$FEATURE/${out_rel#test/}" ;;
-      integrationTest/*) put "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" ;;
-      resources/db/changelog/master-include.yaml) : ;;   # appended below, after the fixtures' tables
-      resources/*)  put "$src" "$SVC/src/main/${out_rel}" ;;
-      *) fail "template with no destination: $lrel" ;;
+    case ${lrel#*/} in
+      messaging/*|audit/*) continue ;;   # laid down below, with --messaging and --audit
+      *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
+
+  # Messaging templates (templates/README.md "Messaging", GUIDE §16): the same destinations without
+  # messaging/. A messaging template never replaces a plain one.
+  if [ "$MESSAGING" = 1 ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/messaging/${lrel#*/}" "${lrel#*/}" "$layer/messaging/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/messaging" ] && files_in "$TPL/$layer/messaging" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
+
+  # Audit templates (templates/README.md "Audit", GUIDE §17): the same destinations without audit/.
+  # An audit template never replaces a plain or a messaging one.
+  if [ "$AUDIT" = 1 ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/audit/${lrel#*/}" "${lrel#*/}" "$layer/audit/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/audit" ] && files_in "$TPL/$layer/audit" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
 
   # Fixtures: the owner slice and the remote client the templates expect to exist, and the slice's
   # feature-flag proof (a switch and an @Unreleased endpoint, GUIDE §15). One inbound style per
@@ -160,12 +285,20 @@ if [ "$MODE" != kit-only ]; then
     esac
   done < <(cd "$FIX" && find . -type f | sed 's|^\./||')
 
-  # Changelog: the owner's table first (the slice's FK points at it), then the slice's.
+  # Changelog: the kit's tables (the outbox among them, with --messaging) are already in the master;
+  # then the owner's table (the slice's FK points at it), the slice's, and last the messaging
+  # templates' (the view of the source the slice consumes).
   INCLUDE=resources/db/changelog/master-include.yaml
   grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
   for layer in common "$STACK"; do
     [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
   done
+  if [ "$MESSAGING" = 1 ]; then
+    for layer in common "$STACK"; do
+      [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
+        && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+    done
+  fi
 
   # The error codes templates/README.md says to add to ErrorCode.
   EC=$SVC/src/main/java/$ROOT_PATH/core/validation/ErrorCode.java
@@ -177,9 +310,6 @@ if [ "$MODE" != kit-only ]; then
 fi
 
 if [ "$MODE" = violation ]; then
-  # The stack's own fixture first; a rule both stacks share has one under common/.
-  V=$SAMPLE_SRC/violations/$STACK/$RULE
-  [ -d "$V" ] || V=$SAMPLE_SRC/violations/common/$RULE
   [ -f "$V/EXPECT" ] || fail "no violation fixture tests/sample/violations/{$STACK,common}/$RULE/EXPECT"
   [ -d "$V/files" ] && cp -R "$V/files/." "$OUT/"
   [ -f "$V/apply.sh" ] && { (cd "$OUT" && bash "$V/apply.sh") >>"$LOG" 2>&1 || fail "violation $RULE: apply.sh failed"; }
@@ -188,7 +318,7 @@ fi
 # --- placeholders in contents --------------------------------------------------------
 VALUES="$SAMPLE_SRC/values.env" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
   -o -name '*.xml' -o -name '*.properties' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sql' -o -name 'Dockerfile' \
-  -o -name '*.http' -o -name '*.md' -o -name '*.sh' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
+  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
     BEGIN { open(my $f, "<", $ENV{VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
     s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge'
 
@@ -197,6 +327,23 @@ LEFT=$(grep -rlE "$PH" "$OUT" 2>/dev/null)
 if [ -n "$LEFT" ]; then
   first=$(grep -rnE "$PH" "$OUT" | head -1)
   fail "unrendered placeholder in $first"
+fi
+
+# The published slice (templates/README.md "Messaging"): edits the rendered plain slice, so it runs
+# after the placeholders are filled.
+if [ "$MODE" != kit-only ] && [ "$MESSAGING" = 1 ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/messaging/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/messaging/apply.sh failed"
+  }
+fi
+
+# The audited slice (templates/README.md "Audit"): edits the published slice, so it runs after it.
+if [ "$MODE" != kit-only ] && [ "$AUDIT" = 1 ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/audit/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/audit/apply.sh failed"
+  }
 fi
 
 # --- wrapper -----------------------------------------------------------------------------
@@ -259,7 +406,7 @@ if not ok:
 print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
 sys.exit(0 if ok else 1)
 PYEOF
-    echo "ok   sample --violation $RULE (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
+    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
     ;;
   up)
     [ -f "$SAMPLE_SRC/up.sh" ] || fail "--up not implemented"
@@ -269,13 +416,13 @@ PYEOF
   *)
     ./gradlew build --console=plain >>"$LOG" 2>&1 || {
       grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
-      fail "build failed ($MODE)"
+      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
     }
     # A green build whose Checkstyle checked nothing is green for the wrong reason (it happened:
     # an exclusion matched the build/ directory the sample lives in).
     checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
-    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE)"
+    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE (Checkstyle checked $checked files)"
+    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX} (Checkstyle checked $checked files)"
     ;;
 esac

@@ -1,0 +1,25 @@
+# Hand-run requests, one per endpoint (GUIDE §12), through the gateway (P49): `docker compose up -d` in demo/
+# starts the whole platform (README.md). The counts come from reporting's copy of appointment.appointment.v1:
+# book and accept appointments through appointment's rest.http first. Run the token request first: Keycloak's
+# direct grant for admin1, through the conformance test client on the gateway's auth host (its secret: README.md,
+# "The mobile path").
+
+@host = http://app.localhost:8080
+@token = http://auth.localhost:8080/realms/demo/protocol/openid-connect/token
+@conformanceSecret = paste-the-secret-here
+# The demo users' password (docker-compose.yml, DEMO_USER_PASSWORD; local only).
+@password = Demo-Local-Pass-1
+@base = {{host}}/api/v1/reporting
+
+### Token: admin1 (role admin)
+# @name adminToken
+POST {{token}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&scope=openid&client_id=demo-api-conformance&client_secret={{conformanceSecret}}&username=admin1&password={{password}}
+
+@admin = {{adminToken.response.body.access_token}}
+
+### Admin: live appointments (REQUESTED, CONFIRMED) per doctor per UTC day, at most 31 days
+GET {{base}}/admin/appointments/daily-counts?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{admin}}

@@ -1,0 +1,17 @@
+# The gateway's activity records (GUIDE §17): one record per request that passed the gateway, read by
+# the audit service. High volume and low value per record, so 3 days: long enough to ride out a weekend
+# without the audit service; the audit service's database keeps the rows for elioo.activity.retention.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: gateway.activity.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: gateway.activity.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 259200000
+    min.insync.replicas: 2

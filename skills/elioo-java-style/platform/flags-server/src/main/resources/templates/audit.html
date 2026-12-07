@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Audit')}"></head>
+<body>
+<header th:replace="~{layout :: header}"></header>
+<main>
+ <h1>Audit</h1>
+ <form th:action="@{/audit}" method="get">
+  <label>Target contains <input type="text" name="target" th:value="${target}"/></label>
+  <label>Actor <input type="text" name="actor" th:value="${actor}"/></label>
+  <label>From (UTC) <input type="date" name="from" th:value="${from}"/></label>
+  <label>To (UTC) <input type="date" name="to" th:value="${to}"/></label>
+  <button type="submit">Filter</button>
+ </form>
+ <p th:if="${#lists.isEmpty(events)}">No audit rows match.</p>
+ <table th:unless="${#lists.isEmpty(events)}">
+  <thead>
+   <tr><th>When (UTC)</th><th>Actor</th><th>Action</th><th>Target</th><th>Before</th><th>After</th><th>Trace</th></tr>
+  </thead>
+  <tbody>
+   <tr th:each="event : ${events}">
+    <td th:text="${event.at}">time</td>
+    <td><span th:text="${event.actor}">actor</span> (<span th:text="${event.actorType}">USER</span>)</td>
+    <td th:text="${event.action}">UPDATE</td>
+    <td><span th:text="${event.targetType}">FEATURE</span> <span th:text="${event.target}">target</span></td>
+    <td><code th:text="${event.before}">before</code></td>
+    <td><code th:text="${event.after}">after</code></td>
+    <td th:text="${event.traceId}">trace</td>
+   </tr>
+  </tbody>
+ </table>
+ <p>
+  <a th:if="${page > 0}" th:href="@{/audit(target=${target},actor=${actor},from=${from},to=${to},page=${page - 1})}">Newer</a>
+  <a th:if="${hasNext}" th:href="@{/audit(target=${target},actor=${actor},from=${from},to=${to},page=${page + 1})}">Older</a>
+ </p>
+</main>
+</body>
+</html>

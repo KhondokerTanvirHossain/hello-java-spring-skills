@@ -8,7 +8,7 @@
 |---|---|---|
 | Tests | Unit tests (`test`) and Testcontainers tests (`integrationTest`, needs Docker) | `tasks.named('test')`, `testing.suites` (§2) |
 | Spotless | Import order (`java`, `javax`, `jakarta`, `org`, `com`, others), unused imports, trailing whitespace, final newline, 4-space indent | `spotless { java { … } }` (kit `gradle/spotless.gradle`) |
-| Checkstyle | No `.block()` in main code, no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, file ≤ 900 lines, method ≤ 120, parameters ≤ 13 (limits only go down); off for test sources | `config/checkstyle/checkstyle.xml` |
+| Checkstyle | No `.block()` in main code (reactive; except in an `adapter/in/messaging/*Listener`, §16), no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, file ≤ 900 lines, method ≤ 120, parameters ≤ 13 (limits only go down); off for test sources | `config/checkstyle/checkstyle.xml` |
 | ArchUnit | Layers and which suffix lives in which package | `ArchitectureTest` |
 | JaCoCo | Floor of 70% line / 50% branch, raised over time | `jacocoTestCoverageVerification` |
 | SonarQube | Quality gate; CI waits for it | `sonar.qualitygate.wait=true` |
@@ -27,7 +27,7 @@ Fixed shape (decided: D14):
   not download the world again.
 - Spring Boot's own layers (`java -Djarmode=tools -jar app.jar extract --layers`):
   dependencies, loader, snapshot dependencies, application, in that order.
-- A non-root user, `USER 10001`, who owns `/var/log/elioo` so a mounted volume is writable.
+- A non-root user, `USER 10001`. It writes no file: logs go to stdout (§7, accepted: P43).
 - `-XX:MaxRAMPercentage=75`: the heap follows the container's memory limit.
 - No secrets or env files in the image; no `HEALTHCHECK` (the JRE image has no curl): the
   orchestrator probes `/actuator/health` over HTTP.
@@ -63,11 +63,9 @@ RUN java -Djarmode=tools -jar services/health-record/build/libs/health-record.ja
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-# A non-root user. The log directory belongs to it, so a volume mounted there is writable.
+# A non-root user.
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home app \
-    && mkdir -p /var/log/elioo \
-    && chown 10001:10001 /var/log/elioo
+    && useradd --system --uid 10001 --gid app --no-create-home app
 
 COPY --from=builder /workspace/extracted/dependencies/ ./
 COPY --from=builder /workspace/extracted/spring-boot-loader/ ./
@@ -85,13 +83,42 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "health-record.jar"]
 ### docker-compose.yml (local)
 
 `docker compose up -d` starts Postgres and the mock OAuth2 issuer (§6) and the service runs from
-the IDE; `--profile app` also runs the service's image, with its logs on a named volume so they
-survive a restart (decided: D13).
+the IDE; `--profile app` also runs the service's image. The image runs as production does: no
+`local` profile, so it logs JSON on stdout (`docker compose logs <service>`), with
+`SERVICE_VERSION` and `DEPLOYMENT_ENVIRONMENT` set to `local` and the mock issuer's audience in
+`JWT_AUDIENCE`. There is no log volume: the service writes no file (§7, accepted: P43).
+
+`--profile telemetry` adds the local OpenTelemetry Collector and a development backend
+(accepted: P43); Grafana answers on `localhost:3000`. With both profiles,
+`docker compose --profile app --profile telemetry up -d`, the image runs with telemetry. An IDE
+run (the `local` profile) exports to `localhost:4318` too: without the `telemetry` profile it logs
+exporter errors, and its requests still answer.
+
+- `otel-collector` (`otel/opentelemetry-collector-contrib:0.165.0`) is configured by
+  `config/otel/collector.yaml`: OTLP in on 4317 (gRPC) and 4318 (HTTP), then `memory_limiter`,
+  then `batch`, then OTLP out to `lgtm:4317`. Traces and metrics only; logs stay on stdout.
+- `lgtm` (`grafana/otel-lgtm:0.41.0`) is the one development backend. It is a single, widely used
+  image from Grafana Labs, made for local OpenTelemetry work, with Grafana plus Tempo (traces),
+  Prometheus (metrics) and Loki in one container, and OTLP in. Jaeger all-in-one shows traces
+  only; SigNoz and ClickStack need several containers. The production backends stay the
+  observability skill's choice.
+- The app sends to the Collector: `OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318`, with
+  spans every second and metrics every 10 s for fast feedback
+  (`MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s`, `MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s`).
+  It depends on the Collector with `required: false`, so `--profile app` alone still starts; its
+  exports then find no one, which never slows or fails a request (§7).
+- Both images are pinned to an exact version; `scripts/check-skill.sh` refuses `:latest` or no tag.
 
 ```yaml
 # GUIDE §6, §12. Local only.
 #   docker compose up -d                 Postgres and the mock OAuth2 issuer; run the app from the IDE
 #   docker compose --profile app up -d   the same, plus the service's image
+#   docker compose --profile telemetry up -d
+#                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
+#                                        and the development backend (traces, metrics); Grafana on
+#                                        localhost:3000; run the app from the IDE
+#   docker compose --profile app --profile telemetry up -d
+#                                        all of it: the service's image, with telemetry
 # A token for any caller (the subject is the client_id):
 #   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
 # The mock names itself after the host the token request used, so a token for the app running
@@ -124,21 +151,70 @@ services:
         condition: service_healthy
       mock-auth:
         condition: service_started
+      # Optional: without the telemetry profile the app still starts; its exports just find no one.
+      otel-collector:
+        condition: service_started
+        required: false
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/health_record
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
     ports:
       - "${APP_PORT:-8080}:8080"
-    volumes:
-      - health-record-logs:/var/log/elioo   # logs survive a restart (decided: D13)
 
-volumes:
-  health-record-logs:
+  # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
+  # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./config/otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "${OTLP_GRPC_PORT:-4317}:4317"
+      - "${OTLP_HTTP_PORT:-4318}:4318"
+    depends_on: [lgtm]
+
+  # The development backend: Grafana with Tempo (traces), Prometheus (metrics) and Loki in one
+  # container, OTLP in. Production backends are the observability skill's choice.
+  lgtm:
+    profiles: ["telemetry"]
+    image: grafana/otel-lgtm:0.41.0
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+      - "${TEMPO_PORT:-3200}:3200"
+      - "${PROMETHEUS_PORT:-9090}:9090"
+```
+
+```yaml
+# config/otel/collector.yaml
+# Local only (GUIDE §12, P43). The Collector per environment belongs to the observability skill.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+  batch: {}
+exporters:
+  # otlp_grpc: OTLP over gRPC (0.165.0 warns that the older name, otlp, is deprecated).
+  otlp_grpc/backend:
+    endpoint: lgtm:4317
+    tls: { insecure: true }
+service:
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/backend] }
 ```
 
 On the servlet stack the file is the same without `DB_R2DBC_URL`: the app and Liquibase share one
@@ -147,19 +223,30 @@ The service's environment is then:
 
 ```yaml
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      JWT_AUDIENCE: default
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
       DB_JDBC_URL: jdbc:postgresql://postgres:5432/health_record
       DB_USERNAME: elioo
       DB_PASSWORD: elioo
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
 ```
 
-Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`.
+Kit: `kit/reactive/docker-compose.yml`, `kit/servlet/docker-compose.yml`,
+`kit/common/config/otel/collector.yaml`.
 
 Kit check: `scripts/build-sample.sh --up` builds the image, checks it runs as uid 10001, starts
-this stack, fetches a token from the mock issuer, creates and lists a record through the API, and
-finds the request lines, with the caller's `userId`, in the log file on the volume.
+this stack with the `app` and `telemetry` profiles, fetches a token from the mock issuer, creates
+and lists a record through the API, and sends one request with a `traceparent` whose trace id comes
+back as `Trace-Id`. It then finds that trace in the backend (Tempo) and the service's
+`http_server_requests` metrics in Prometheus, both through the Collector, and finds the request
+lines, with the caller's `userId` and that `Trace-Id`, in the JSON logs on the container's stdout,
+every line carrying `service.name`, `service.version` and `deployment.environment`. Every
+non-blank line on that stdout must be a JSON object: a banner or a Logback status line fails the
+smoke test. The container's stderr (the JVM's own warnings) is not read.
 
 ### GitHub Actions
 
@@ -201,10 +288,11 @@ Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
   by `SPRING_PROFILES_ACTIVE` and nothing else: **no default profile**. A production start that
   forgot the variable would otherwise load `application-local.properties`, whose mock issuer and
   audience satisfy the security startup check (§6). Local runs set `SPRING_PROFILES_ACTIVE=local`
-  in the IDE run configuration; `docker-compose.yml` sets it for the app.
-- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment. Servlet: one
-  JDBC `DataSource` (HikariCP) for the app and Liquibase, from the environment, with every pool
-  size set on purpose (§9), and requests on virtual threads.
+  in the IDE run configuration; the image in `docker-compose.yml` runs without a profile, set
+  by its environment alone, as production is.
+- Reactive: R2DBC for the app and JDBC for Liquibase, both from the environment, with every pool
+  size set on purpose (§9). Servlet: one JDBC `DataSource` (HikariCP) for the app and Liquibase,
+  from the environment, with every pool size set on purpose (§9), and requests on virtual threads.
 - Log levels per package from the environment (§7).
 
 ```properties
@@ -212,6 +300,9 @@ spring.application.name=health-record
 spring.r2dbc.url=${DB_R2DBC_URL}
 spring.r2dbc.username=${DB_USERNAME}
 spring.r2dbc.password=${DB_PASSWORD}
+spring.r2dbc.pool.max-size=${DB_POOL_MAX_SIZE:20}
+spring.r2dbc.pool.max-acquire-time=${DB_POOL_CONNECTION_TIMEOUT:3000}
+spring.r2dbc.pool.validation-depth=${DB_POOL_VALIDATION_DEPTH:remote}
 spring.liquibase.url=${DB_JDBC_URL}
 spring.liquibase.user=${DB_USERNAME}
 spring.liquibase.password=${DB_PASSWORD}
@@ -255,7 +346,7 @@ grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
 Authorization: Bearer {{token.response.body.access_token}}
-Trace-Id: local-{{$uuid}}
+client-request-id: local-{{$uuid}}
 
 { "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }
 ```
@@ -264,12 +355,12 @@ Trace-Id: local-{{$uuid}}
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
 - **Enforced** Checkstyle: no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
-- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`).
+- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), except `.block()` in an `adapter/in/messaging/*Listener` (§16).
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
-- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, logs on a named volume. (decided: D13, D4)
+- **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume; and the OpenTelemetry Collector (`otel-collector`, configured by `config/otel/collector.yaml`) and the development backend (`grafana/otel-lgtm`) under the `telemetry` profile, both images pinned to an exact version, the app sending to `OTEL_EXPORTER_OTLP_ENDPOINT` and depending on the Collector with `required: false`. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.

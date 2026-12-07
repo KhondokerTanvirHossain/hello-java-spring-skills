@@ -2,9 +2,13 @@ package com.elioo.appointment.core.response;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+
+import com.elioo.appointment.core.filters.MDCKeys;
 
 /** The envelope (GUIDE §8). Ships with the kit so a new project's coverage is real on day one. */
 @DisplayName("ApiResponse")
@@ -57,6 +61,31 @@ class ApiResponseTest {
             assertThat(response.getStatus()).isEqualTo(404);
             assertThat(response.getError().getCode()).isEqualTo("NOT_FOUND");
             assertThat(response.getData()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("meta")
+    class Meta {
+
+        @AfterEach
+        void clearMdc() {
+            MDC.clear();
+        }
+
+        @Test
+        @DisplayName("requestId is the request's Trace-Id, the value of the Trace-Id response header, even with no span (P42)")
+        void requestIdIsTheTraceId() {
+            String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+            MDC.put(MDCKeys.REQUEST_TRACE_ID, traceId);
+
+            assertThat(ApiMeta.now().getRequestId()).isEqualTo(traceId);
+        }
+
+        @Test
+        @DisplayName("outside a request, requestId is a new id of the same form: 32 lowercase hex")
+        void requestIdOutsideARequest() {
+            assertThat(ApiMeta.now().getRequestId()).matches("[0-9a-f]{32}");
         }
     }
 }

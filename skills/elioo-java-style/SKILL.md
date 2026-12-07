@@ -1,6 +1,6 @@
 ---
 name: elioo-java-style
-description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, or reviewing Java for style, layering, logging or persistence. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Not for other languages or front-end code.
+description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, publishing events to Kafka or keeping a copy of another service's data, an audit trail ("who changed" a record), or reviewing Java for style, layering, logging or persistence, or setting up the flags server (ff4j console) or the API gateway for a platform. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Also for setting up auth: a Keycloak realm (overlay, conformance) or Firebase auth. Not for other languages or front-end code.
 ---
 
 # elioo Java style
@@ -11,17 +11,18 @@ silently. Two stacks, **reactive** and **servlet**, and one stack per repository
 
 Files next to this one:
 - `RULES.md`: every rule, one line each, under its section; read it first
-- `guide/`: the guide, one file per section, `00-how-to-use.md` to `15-feature-flags.md` (`§7` is `guide/07-logging.md`)
+- `guide/`: the guide, one file per section, `00-how-to-use.md` to `15-feature-flags.md`, `16-messaging.md` and `17-audit-and-activity.md` (`§7` is `guide/07-logging.md`)
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
+- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), the gateway (`platform/gateway/`: the one door: routes, token check, BFF sign-in, limits, breakers, trace start; guide §6 "Behind the gateway"; when asked to set up the gateway, API gateway or BFF sign-in), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
 
 ## First, read the repo
 
 1. Read the target repo's root `CLAUDE.md`, `.claude/rules/` (if any) and build files
    (`settings.gradle`, `build.gradle`, `gradle/libs.versions.toml`).
-2. **Settle the stack** (next section). For a new service with no `elioo stack:` line, that means
-   asking the user and waiting for the answer: no file is written, copied or generated before it.
+2. **Settle the stack** (next section). For a new service with no `elioo stack:` line, that means asking the user and
+   waiting for the answer: no file is written, copied or generated before it.
 3. Note the package root (keep it: `com.acme.clinic` stays `com.acme.clinic`; `com.elioo.*` is only
    for new elioo code), single module or `shared/` + `services/`, the inbound style
    (`@RestController`, or on reactive a router + handler in `adapter/in/router`, `adapter/in/handler`),
@@ -102,12 +103,11 @@ taking anything from `kit/` or a template that needs `Caller`:
 
 ## Reading the guide
 
-Read `RULES.md` first: every rule of every section, one line each, badged **Enforced**,
-**Enforced (kit)** or **Convention**; a rule for one stack only is tagged after its badge, `[reactive]`
-or `[servlet]`, and an untagged rule applies to both. Follow the untagged rules and your stack's,
+Read `RULES.md` first: every rule of every section, one line each, badged **Enforced**, **Enforced (kit)** or
+**Convention**; a rule for one stack only is tagged after its badge, `[reactive]` or `[servlet]`, and an untagged rule applies to both. Follow the untagged rules and your stack's,
 never the other's. Then Read only the section files the job needs (table below), for the how and
 the examples: `guide/06-inbound.md` for §6. Never load every section for a small task. Each section
-file is complete on its own and ends with `### Rules`. §2, §5, §6, §7, §8, §9, §11, §13 and §15 have a
+file is complete on its own and ends with `### Rules`. §2, §5, §6, §7, §8, §9, §11, §13, §15, §16 and §17 have a
 shared part, then `### Reactive` and `### Servlet`: read the shared part and your stack's one only.
 
 ## The four jobs
@@ -115,7 +115,7 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 | Job | Read these sections | Also |
 |---|---|---|
 | 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` (only for a new project) |
-| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint | `templates/common/` + `templates/<stack>/` |
+| 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint; §16 when the slice publishes or keeps a copy; §17 when the slice's entity is audited | `templates/common/` + `templates/<stack>/`; the create endpoint takes `IdempotencyKey` |
 | 3. Change existing code | §0 and only the sections the change touches | |
 | 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`), the file and line, and the fix; change nothing unless asked |
 
@@ -190,11 +190,11 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 ## Never (untagged lines hold on both stacks)
 
 - Never write the name of an employer platform into new code; new code is elioo (`com.elioo.*`, `elioo.*` properties), unless the repo already has its own root.
-- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a domain class, or a second exception handler.
+- Never `findById`/`findAll` on a repository, `BaseService` / `BaseController` / `updateByFilter`, a hand-written mapper MapStruct could write, setters on a domain class, a second exception handler, or a pool or cache left at a library default.
 - Never two stacks in one repository, and never a new service's stack picked silently.
 - Never claim a build passed without running it.
 - Never a flag read in `domain` or `application`, and never a flag as authorization, a contract change or a permanent business rule (§15).
-- `[reactive]` Never a blocking call outside tests (`.block()` and its kin), and never blocking JDBC or `RestClient` calls in a reactive repo.
-- `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional
-  router, the JDK `HttpClient` as the HTTP engine, or a pool left at a library default; never an
-  outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).
+- Never a data change sent to Kafka outside the outbox, a topic created by a service, or request/reply over Kafka (§16).
+- `[reactive]` Never a blocking call outside tests (`.block()` and its kin, except `.block()` in an `adapter/in/messaging/*Listener`, §16), and never blocking JDBC or `RestClient` calls in a reactive repo.
+- `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional router, or the JDK `HttpClient` as the
+  HTTP engine; never an outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).

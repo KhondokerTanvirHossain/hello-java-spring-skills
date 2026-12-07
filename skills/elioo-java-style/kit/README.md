@@ -25,17 +25,20 @@ file is in one folder only.
 | `common/gradle/spotless.gradle` | `gradle/spotless.gradle` (applied by the root build) | §12 |
 | `common/gradle/wrapper/gradle-wrapper.properties` | `gradle/wrapper/` (then `gradle wrapper` once, for the jar and scripts) | §2 |
 | `reactive/config/checkstyle/checkstyle.xml`, `servlet/config/checkstyle/checkstyle.xml`, `common/config/checkstyle/domain-checkstyle.xml` | `config/checkstyle/` (`domain-checkstyle.xml` is the `checkstyleDomain` task's) | §5, §12 |
+| `common/config/otel/collector.yaml` | `config/otel/collector.yaml` (mounted by compose's `otel-collector`) | §7, §12 |
 | `common/src/main/resources/*`, `reactive/src/main/resources/*`, `servlet/src/main/resources/*` | the service's `src/main/resources/` | §6, §7, §12 |
-| `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the schema changeset and the master changelog) | §10 |
+| `common/src/main/resources/db/changelog/*` | the service's `src/main/resources/db/changelog/` (the master changelog and the two kit changesets: the schema and `idempotency_key`) | §10 |
 | `common/src/main/java/{{rootPath}}/{{Application}}.java` | the service's root package | §4 |
 | `common/src/main/java/{{rootPath}}/core/**`, `reactive/src/main/java/{{rootPath}}/core/**`, `servlet/src/main/java/{{rootPath}}/core/**` | the service's `src/main/java/<root path>/core/` | §4, §6, §7, §8, §9, §15 |
-| `common/src/main/java/{{rootPath}}/core/flags/*`, `reactive/src/main/java/{{rootPath}}/core/flags/*`, `servlet/src/main/java/{{rootPath}}/core/flags/*` | the service's `core/flags/` (part of `core/**` above): the local ff4j snapshot (`FlagEngine`) and its refresher, the OpenFeature provider, the route gate (`FeatureGateMapping`, plus `FeatureGate` on reactive or `FeatureGateInterceptor` on servlet), `@Unreleased`, `FeatureSwitches`, `FlagsProperties` (`elioo.flags.*`) | §15 |
+| `common/src/main/java/{{rootPath}}/core/flags/*`, `reactive/src/main/java/{{rootPath}}/core/flags/*`, `servlet/src/main/java/{{rootPath}}/core/flags/*` | the service's `core/flags/` (part of `core/**` above): the local ff4j snapshot (`FlagEngine`) and its refresher, the OpenFeature provider, the route gate (`FeatureGateMapping`, plus `FeatureGate` on reactive or `FeatureGateInterceptor` on servlet), `@Unreleased`, `FeatureSwitches`, `FlagsProperties` (`elioo.flags.*`), `FlagRegistration` and `FlagRegistrar` (registration with the flags server, `platform/flags-server/`: the document and its schedule, P47) | §15 |
 | `reactive/src/test/java/{{rootPath}}/ArchitectureTest.java`, `servlet/src/test/java/{{rootPath}}/ArchitectureTest.java` | `src/test/java/<root path>/` | §5 |
 | `common/src/test/java/{{rootPath}}/core/**`, `reactive/src/test/java/{{rootPath}}/core/**`, `servlet/src/test/java/{{rootPath}}/core/**` | `src/test/java/<root path>/core/`: the unit tests of `core/`; without them a new project misses the coverage floor | §11 |
 | `common/src/test/resources/archunit.properties` | `src/test/resources/`: lets the placement rules match nothing on day one | §5 |
 | `common/src/test/resources/flags/*` | `src/test/resources/flags/`: ff4j-webapi 3.0.0 JSON, as its features, group and properties endpoints answer, read by `FlagEngineTest` and the stack's flag refresher test (WireMock) | §11, §15 |
-| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15) and, on the servlet stack, `base/` (the base layer's own test, on a probe table it creates and drops) | §6, §9, §10, §11 |
+| `common/src/integrationTest/java/{{rootPath}}/integration/**`, `reactive/src/integrationTest/java/{{rootPath}}/integration/**`, `servlet/src/integrationTest/java/{{rootPath}}/integration/**` | `src/integrationTest/java/<root path>/integration/`, with its `security/` folder (signed test tokens, the test decoder, the security tests), its `flags/` folder (the route gate's test, the same questions on both stacks, §15), its `idempotency/` folder (the Idempotency-Key's test on a probe route and table it creates and drops, the same questions on both stacks), its `base/` folder on both stacks (the base layer's own test, locking reads included, on a probe table it creates and drops), its `telemetry/` folder on both stacks (the export and propagation tests: OTLP to a stand-in Collector, and `traceparent` and `userId` baggage to a stand-in downstream), and the database-unavailable and page-size tests | §6, §9, §10, §11 |
 | `common/.github/workflows/ci-cd.yml`, `common/Dockerfile`, `reactive/docker-compose.yml`, `servlet/docker-compose.yml` | repo root (the image builds from the repository root) | §6, §12 |
+| `common/messaging/**`, `reactive/messaging/**`, `servlet/messaging/**` | copied only by a service that publishes or consumes, to the same paths without `messaging/` (`gradle/messaging.gradle`, `core/messaging/`, `messaging.properties`, the `outbox_event` changeset), plus three appends: `apply from: rootProject.file('gradle/messaging.gradle')` to the service's `build.gradle`, `spring.config.import=classpath:messaging.properties` to its `application.properties`, and an include of `db/changelog/create-outbox-event-table.sql` at the end of the master changelog. A service without messaging carries none of it | §16 |
+| `core/audit/*` in `common/messaging/`, `reactive/messaging/`, `servlet/messaging/`, and `core/audit/*` test files and `audit/audit-event-v1.json` under `common/messaging/src/test/` | part of the messaging layer above, so copied with it and never to a plain service: the audit event model (`AuditEvent`, `AuditEventFactory`, `AuditDiff`, `@AuditSecret`, `@AuditSubject`), per stack `AuditOutbox` (records one outbox row per event in the caller's transaction), `AuditJob`, `AuditConfig` and `AuditStartupCheck`; `elioo.audit.*` lives in `messaging.properties`, off by default. Only the outbound messaging adapters may use `AuditOutbox` (ArchUnit `audit_outbox_only_in_messaging_adapters`) | §17 |
 
 The interim `core/` is the base layer until the shared starters exist (GUIDE §3). When a
 second service needs it, the package moves into `shared/` as it is.
@@ -66,10 +69,11 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `UPDATE` built with `JdbcClient` from the entity mapping, and every sort property checked
   against the mapping (Spring Data JDBC writes an unmapped one into `ORDER BY` unquoted,
   behind a character check only).
-- On the servlet stack, `core/config/HttpClientConfig` gives every outbound adapter one
-  `RestClient.Builder` on Reactor Netty with a named pool sized by `elioo.http-client.*`, and
-  `PoolSettingsCheck` refuses to start when that pool or the database pool is not set on purpose
-  (§9 pool rule).
+- `core/config/HttpClientConfig` gives every outbound adapter one pool on Reactor Netty, named
+  `elioo-http-client` and sized by `elioo.http-client.*` (`HttpClientPool`, shared): the servlet
+  stack as a `RestClient.Builder`, the reactive stack as the connector behind Boot's
+  `WebClient.Builder`. `PoolSettingsCheck` refuses to start when that pool or the database pool is
+  not set on purpose (§9 pool rule).
 - `IWebFilter` logs header names, never values (P1). `GlobalExceptionHandler` logs status,
   code and path, never the message or stack (P2, P9); only the last-resort handler for an
   exception nothing caught logs the stack trace.
@@ -81,3 +85,24 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
 - New since the team review: `core/security` (D4), `core/logging` (D17, D18), `Ids` (D10),
   `AuditingConfig` (D11), `ClockConfig` (D2), `docker-compose.yml` (D4, D13); `HooksConfig` is
   gone (D18). Since P41: `core/flags` (feature flags, §15).
+- Reactive pool rule (P36): the reactive stack sets the database pool and the outbound client pool
+  on purpose, from environment variables with stated defaults in `application.properties`, and
+  `PoolSettingsCheck` refuses to start without them, as on the servlet stack.
+- Page cap (P39): a `size` above 100 answers 400 `FIELD_INVALID` naming `size`; the servlet
+  `max-page-size` and the reactive resolver's `setMaxPageSize(100)` stay as a second net.
+- Reads across owners (P40): the base layer has `selectAcrossOwnersByCriteria` and
+  `countAcrossOwnersByCriteria` (live rows only, sort allow-list applied), and the locking reads
+  `findByIdForUpdate` and `findOwnedForUpdate` refuse to run outside a transaction.
+- Roles come from `elioo.security.roles-claim`, a claim name or a dotted path
+  (`realm_access.roles`); each role is stripped and upper-cased with `Locale.ROOT`.
+- `core/idempotency` (P44): the `Idempotency-Key` header on a create, kept in `idempotency_key`
+  with a `lock_timeout` of `'5s'`, expired after `elioo.idempotency.ttl` (24h).
+- `core/cache` (P45): the cached outbound client; every cache sets `max-size` and
+  `expire-after-write` or the service refuses to start; errors and empty results are never cached.
+- Since P50: `core/messaging` (event messaging on Kafka, §16), opt-in under `messaging/`: the event
+  envelope and headers, the `outbox_event` changeset, `elioo.messaging.*` (off by default:
+  `MESSAGING_ENABLED`, with one WARN at start-up while off) and the Kafka producer and consumer
+  settings.
+- Since P46: `core/audit` (the audit trail, §17), inside the messaging layer: audit events as outbox rows in
+  the caller's transaction (`AuditOutbox`), `elioo.audit.*` (off by default; on with messaging off
+  refuses start-up).

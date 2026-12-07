@@ -7,21 +7,31 @@ import java.util.stream.Collectors;
 import jakarta.validation.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.DefaultParameterNameDiscoverer;
+import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebInputException;
 
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.ProblemDetail;
 import {{root}}.core.util.exception.AppException;
+import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
 
+import io.r2dbc.spi.R2dbcTimeoutException;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
@@ -64,6 +74,20 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
     }
 
+    /**
+     * Bean Validation on a handler parameter ({@code @RequestParam @Min(1) int count}): the detail lists
+     * the parameters as the client sent them, never their values.
+     */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public Mono<ResponseEntity<ApiResponse<Void>>> handleMethodValidation(HandlerMethodValidationException ex,
+                                                                          ServerHttpRequest request) {
+        String names = ex.getParameterValidationResults().stream()
+            .map(result -> requestName(result.getMethodParameter()))
+            .distinct()
+            .collect(Collectors.joining(", "));
+        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + names, request);
+    }
+
     @ExceptionHandler(ConstraintViolationException.class)
     public Mono<ResponseEntity<ApiResponse<Void>>> handleConstraintViolation(ConstraintViolationException ex,
                                                                             ServerHttpRequest request) {
@@ -72,6 +96,23 @@ public class GlobalExceptionHandler {
             .distinct()
             .collect(Collectors.joining(", "));
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
+    }
+
+    /**
+     * No database connection (a pool with none free, a database that is down) or no transaction
+     * start: 500 {@code DATABASE_ERROR}, whichever layer met it first (accepted: P38). A pool's
+     * acquire timeout may arrive unwrapped, as {@link R2dbcTimeoutException}. Nothing else logged
+     * it, so this logs it once, with the exception; the body carries the code's own text and never
+     * the driver's or the pool's.
+     */
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class,
+        R2dbcTimeoutException.class})
+    public Mono<ResponseEntity<ApiResponse<Void>>> handleDatabaseUnavailable(Exception ex, ServerHttpRequest request) {
+        String path = request.getPath().value();
+        log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
+            Instant.now(clock));
+        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
     }
 
     /** Unreadable body, wrong parameter type, missing header. */
@@ -114,6 +155,26 @@ public class GlobalExceptionHandler {
         ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri,
             Instant.now(clock));
         return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+    }
+
+    /** The name the client sent: the annotation's, or the Java parameter's when it gives none. */
+    private static String requestName(MethodParameter parameter) {
+        String name = "";
+        RequestParam param = parameter.getParameterAnnotation(RequestParam.class);
+        PathVariable path = parameter.getParameterAnnotation(PathVariable.class);
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        if (param != null) {
+            name = param.name().isEmpty() ? param.value() : param.name();
+        } else if (path != null) {
+            name = path.name().isEmpty() ? path.value() : path.name();
+        } else if (header != null) {
+            name = header.name().isEmpty() ? header.value() : header.name();
+        }
+        if (name.isEmpty()) {
+            parameter.initParameterNameDiscovery(new DefaultParameterNameDiscoverer());
+            name = String.valueOf(parameter.getParameterName());
+        }
+        return name;
     }
 
     private Mono<ResponseEntity<ApiResponse<Void>>> respond(ErrorCode errorCode, String detail,

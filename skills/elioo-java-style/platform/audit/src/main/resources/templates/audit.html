@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Audit - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>Audit trail</h1>
+    <form method="get" th:action="@{/audit}">
+        <p>
+            <label>Subject id <input type="text" name="subjectId" th:value="${form['subjectId']}"></label>
+            <label>Entity type <input type="text" name="entityType" th:value="${form['entityType']}"></label>
+            <label>Entity id <input type="text" name="entityId" th:value="${form['entityId']}"></label>
+        </p>
+        <p>
+            <label>Actor <input type="text" name="actor" th:value="${form['actor']}"></label>
+            <label>Trace id <input type="text" name="traceId" th:value="${form['traceId']}"></label>
+        </p>
+        <p>
+            <label>From (date or time, UTC; default the last 30 days)
+                <input type="text" name="from" th:value="${form['from']}"></label>
+            <label>To <input type="text" name="to" th:value="${form['to']}"></label>
+        </p>
+        <button type="submit">Search</button>
+    </form>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+    <th:block th:if="${rows != null}">
+        <p>
+            <span th:text="${rows.size() + ' rows on this page.'}">0 rows on this page.</span>
+            <a th:href="${exportUrl}">Download all rows of this search as CSV</a>
+        </p>
+        <p th:if="${rows.isEmpty()}">Nothing matches.</p>
+        <table th:unless="${rows.isEmpty()}">
+            <thead>
+            <tr>
+                <th>When (UTC)</th>
+                <th>Who</th>
+                <th>Type</th>
+                <th>Roles</th>
+                <th>Action</th>
+                <th>Purpose</th>
+                <th>Entity</th>
+                <th>Subject</th>
+                <th>Service</th>
+                <th>Trace</th>
+            </tr>
+            </thead>
+            <tbody th:each="row : ${rows}" th:with="traceUrl=${@traceLinks.url(row.traceId())}">
+            <tr>
+                <td th:text="${row.occurredAt()}">2026-12-06T10:00:00Z</td>
+                <td th:text="${row.actor()}">user</td>
+                <td th:text="${row.actorType()}">USER</td>
+                <td th:text="${#strings.listJoin(row.actorRoles(), ', ')}">role</td>
+                <td th:text="${row.action()}">UPDATED</td>
+                <td th:text="${row.purpose()}">PURPOSE</td>
+                <td th:text="${row.entityType() + (row.entityId() == null ? '' : ' ' + row.entityId())}">Booking</td>
+                <td th:text="${row.subjectId()}">subject</td>
+                <td th:text="${row.service() + ' ' + row.serviceVersion()}">service</td>
+                <td>
+                    <a th:if="${traceUrl != null}" th:href="${traceUrl}" rel="noopener noreferrer"
+                       th:text="${row.traceId()}">trace</a>
+                    <span th:if="${traceUrl == null}" th:text="${row.traceId()}">trace</span>
+                </td>
+            </tr>
+            <tr th:unless="${row.changeLines().isEmpty()}">
+                <td colspan="10">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Field</th>
+                            <th>Before</th>
+                            <th>After</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="line : ${row.changeLines()}">
+                            <td th:text="${line.field()}">field</td>
+                            <td th:text="${line.before()}">before</td>
+                            <td th:text="${line.after()}">after</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <p>
+            <a th:if="${previousUrl != null}" th:href="${previousUrl}">Previous page</a>
+            <a th:if="${nextUrl != null}" th:href="${nextUrl}">Next page</a>
+        </p>
+    </th:block>
+</main>
+</body>
+</html>

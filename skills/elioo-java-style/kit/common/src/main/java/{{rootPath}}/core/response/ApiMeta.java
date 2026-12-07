@@ -1,11 +1,11 @@
 package {{root}}.core.response;
 
 import java.time.Instant;
-import java.util.UUID;
 
 import org.slf4j.MDC;
 
 import {{root}}.core.filters.MDCKeys;
+import {{root}}.core.filters.TraceIds;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.AllArgsConstructor;
@@ -14,8 +14,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Metadata on every response: when, which request (the trace id the filter put in the MDC),
- * which API version, and pagination for lists.
+ * Metadata on every response: when, which request (its {@code Trace-Id}, the value of the
+ * {@code Trace-Id} response header), which API version, and pagination for lists.
  */
 @Data
 @Builder
@@ -46,11 +46,13 @@ public class ApiMeta {
         return meta;
     }
 
+    /**
+     * The request's {@code Trace-Id} from the MDC (accepted: P42): IWebFilter's value, also the
+     * response header, with or without a span. Outside a request, the current span's trace id; with
+     * neither, a new id of the same form (32 lowercase hex), never a different kind of id.
+     */
     private static String requestId() {
-        String traceId = MDC.get(MDCKeys.TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            return traceId;
-        }
-        return "req_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String traceId = MDC.get(MDCKeys.REQUEST_TRACE_ID);
+        return TraceIds.w3cOrNew(traceId != null ? traceId : MDC.get(MDCKeys.TRACE_ID));
     }
 }

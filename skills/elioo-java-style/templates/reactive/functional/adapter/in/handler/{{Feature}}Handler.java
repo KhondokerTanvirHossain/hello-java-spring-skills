@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
+import {{root}}.core.idempotency.IdempotencyKeyArgumentResolver;
 import {{root}}.core.response.ApiResponse;
 import {{root}}.core.response.PaginationMeta;
 import {{root}}.core.security.CallerArgumentResolver;
@@ -29,6 +30,10 @@ import reactor.core.publisher.Mono;
  * Binds {{Feature}} requests, validates them through the injected {@link Validator}, calls the
  * use case and wraps the result in {@link ApiResponse}. No business rule and no
  * {@code onErrorResume}: errors reach GlobalExceptionHandler, signalled in the Mono, never thrown.
+ *
+ * <p>The create is idempotent (GUIDE §6, accepted: P44): its key comes from
+ * {@link IdempotencyKeyArgumentResolver#from}, so a request without {@code Idempotency-Key} is 400
+ * {@code FIELD_REQUIRED}, and the use case gets the key completed with the validated body.
  */
 @Component
 @RequiredArgsConstructor
@@ -41,10 +46,11 @@ public class {{Feature}}Handler {
     public Mono<ServerResponse> create(ServerRequest request) {
         log.debug("POST {{resource}}");
 
-        return request.bodyToMono(Create{{Feature}}RequestDto.class)
+        Mono<Create{{Feature}}RequestDto> body = request.bodyToMono(Create{{Feature}}RequestDto.class)
                 .switchIfEmpty(Mono.error(new AppException(ErrorCode.FIELD_REQUIRED, "request body")))
-                .flatMap(this::validate)
-                .flatMap(body -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.create(caller, body)))
+                .flatMap(this::validate);
+        return Mono.zip(IdempotencyKeyArgumentResolver.from(request), CallerArgumentResolver.from(request), body)
+                .flatMap(args -> useCase.create(args.getT2(), args.getT3(), args.getT1().withCommand(args.getT3())))
                 .flatMap(created -> ServerResponse.status(HttpStatus.CREATED)
                         .bodyValue(ApiResponse.created(created, "{{Feature}} created successfully")))
                 .doOnSuccess(response -> log.debug("POST {{resource}} done: status={}", response.statusCode()))

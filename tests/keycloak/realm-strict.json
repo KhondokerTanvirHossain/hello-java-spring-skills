@@ -1,0 +1,12 @@
+{
+  "realm": "demo-strict",
+  "enabled": true,
+  "accessTokenLifespan": 120,
+  "revokeRefreshToken": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 3,
+  "waitIncrementSeconds": 120,
+  "maxFailureWaitSeconds": 1800,
+  "passwordPolicy": "length(16)"
+}
