@@ -67,6 +67,7 @@ variable with the default shown; the Kubernetes example keeps the plain ones in 
 | `SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT` | `unknown` | resource attributes |
 | `APP_LOG_LEVEL` | `INFO` | the gateway's log level |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | `8080`, `8081` | traffic and management |
+| `SHUTDOWN_PHASE_TIMEOUT` | `30s` | how long a stopping pod lets requests in flight finish (graceful shutdown); keep it, plus 12 s, under the pod's termination grace (60 s) |
 
 The route table, the rate limits and the breaker shape are structured (`elioo.gateway.*`), so they live in
 `application-<env>.yml` (`k8s/configmap.yaml`), not in single variables.

@@ -89,6 +89,12 @@ spec:
             # The JVM's perf data and the web server's work directory live under /tmp; the root filesystem is read-only.
             - name: tmp
               mountPath: /tmp
+          # The pod leaves the Service's endpoints before the JVM is told to stop: a request routed a moment ago still arrives.
+          # Then graceful shutdown (30 s) and the activity drain (7 s) run inside the 60 s grace.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
           # Liveness is the process alone. Readiness never asks Redis or the auth server: an outage of either
           # must not empty the load balancer (mobile traffic needs neither Redis nor, on a public route, Keycloak).
           startupProbe:
