@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
@@ -22,7 +23,7 @@ import org.springframework.validation.annotation.Validated;
  */
 @ConfigurationProperties("elioo.gateway")
 @Validated
-public record GatewayProperties(Map<String, ServiceRoute> services,
+public record GatewayProperties(Map<String, @Valid ServiceRoute> services,
         @DefaultValue("1s") Duration connectTimeout,
         @DefaultValue("10s") Duration defaultResponseTimeout,
         @DefaultValue("1MB") DataSize maxBodySize) {

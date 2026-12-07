@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +50,12 @@ class OperationsIntegrationTest extends AbstractGatewayIntegrationTest {
         flushRedis();
         resetServers();
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
+    }
+
+    /** The small buckets must not outlive the test: another suite's requests share this address and this Redis. */
+    @AfterEach
+    void cleanRedis() {
+        flushRedis();
     }
 
     private WebTestClient management() {
