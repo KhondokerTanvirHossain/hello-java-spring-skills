@@ -31,6 +31,7 @@ hello-java-spring-skills/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
 │   ├── build-flags-server.sh          builds and tests the flags server; --up runs its image and smoke test
+│   ├── build-gateway.sh               builds and tests the gateway; --up runs the demo platform behind it and the smoke test
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
 ├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
@@ -43,11 +44,12 @@ hello-java-spring-skills/
 │       ├── decisions.md               every proposal and verdict (P1–P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built)
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built), gateway/ (the gateway, §6 and §7, P49)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
 │   ├── flags-server/                  the flags server's compose smoke test (up.sh)
+│   ├── gateway/                       the gateway's compose smoke test (up.sh)
 │   └── sample/                        inputs of the proof harness, per stack
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
@@ -154,4 +156,8 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   per request; the audit service in `platform/audit/` keeps both, with a console, export, verification and
   retention. Guide §17. The design is
   [docs/superpowers/specs/2026-12-04-audit-activity-design.md](docs/superpowers/specs/2026-12-04-audit-activity-design.md).
+- The gateway (P49) was accepted on 2026-12-04: `platform/gateway/` is the one door into a system. It checks
+  the token on every request, signs web users in (BFF), limits rate and size, applies timeouts and breakers, cleans
+  headers, starts the trace and records activity. Both demos run behind it. Guide §6 "Behind the gateway" and §7
+  "At the gateway". `bash scripts/build-gateway.sh` builds and tests it; `--up` runs the demo platform behind it.
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.

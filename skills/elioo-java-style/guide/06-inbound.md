@@ -272,6 +272,36 @@ leaves the last token valid until it expires. The rule in the guide:
 
 Setting up: Keycloak is set up with the overlay and proven with conformance, as `platform/keycloak/README.md` and `platform/keycloak/GO-LIVE.md` describe; Firebase is set up as `platform/firebase/README.md` describes, which also covers the role tool.
 
+### Behind the gateway
+
+Nothing reaches a service except through the gateway (`platform/gateway/`, accepted: P49). No ingress, NodePort or route sends outside traffic to a service; its Kubernetes Service is `ClusterIP`. The gateway checks the token on every request, so a service behind it sees a request that was good a moment ago, and still verifies it.
+
+What a service sees:
+
+- `Authorization: Bearer <token>`, unchanged. In `standard` the service verifies the JWT again; the gateway's check does not replace it. On the web path the gateway puts the session's token here, so a service cannot tell a browser from a mobile app.
+- Never `x-identity` or `x-roles`: the gateway sets neither and strips both from every request. They count only in `trust-gateway` mode.
+- Never `Cookie`: the gateway removes it, and a `Set-Cookie` coming back from a service.
+- `client-request-id`, the client's own `trace-id` when it is letters, digits and dashes (64 at most); `X-Forwarded-For`, rewritten from trusted values; and an `Idempotency-Key` the gateway has already checked (1 to 255 characters of `[A-Za-z0-9_-]`, else 400 `FIELD_INVALID` at the gateway). The service checks it again (§6 Idempotent endpoints).
+- `traceparent` and `baggage` from the gateway only. The gateway starts every trace, and sets `baggage: userId=<sub>` after an active verdict.
+
+A `public` route (`/api/v<n>/<service>/public/...`) arrives without `Authorization`, and the service treats it as anonymous as before.
+
+A client can get these refusals from the gateway, all in the envelope (§8):
+
+| Code | Status | Meaning |
+|---|---|---|
+| `RATE_LIMITED` | 429 | too many requests, with `Retry-After` |
+| `PAYLOAD_TOO_LARGE` | 413 | the body is over the route's limit |
+| `UPSTREAM_UNREACHABLE` | 502 | the service could not be reached |
+| `SERVICE_UNAVAILABLE` | 503 | the service's breaker is open, with `Retry-After: 10` |
+| `UPSTREAM_TIMEOUT` | 504 | the service did not answer in time |
+
+`AUTH_REQUIRED` (401) and `DOWNSTREAM_UNAVAILABLE` (503) also come from the gateway. The 503 means the auth server could not be asked, so the gateway cannot say whether the token is good: it never means "sign in again", and a client waits and retries after `Retry-After` (10 seconds). Only `AUTH_REQUIRED` means the token is no good. A header block over 16 KB and a request line over 8 KB are answered by the web server with a plain 431 and 414, outside the envelope.
+
+A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
+
+How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
+
 ### In a functional repo
 
 When the repo already routes functionally, a slice gets a router and a handler instead of a
@@ -452,3 +482,5 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
 - **Convention** A call made for a user forwards that user's token; no client credentials or other machine identity between services, and work with no user behind it goes through event messaging. (accepted: P48)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
+- **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
+- **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)

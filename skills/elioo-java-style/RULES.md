@@ -103,6 +103,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
 - **Convention** A call made for a user forwards that user's token; no client credentials or other machine identity between services, and work with no user behind it goes through event messaging. (accepted: P48)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
+- **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
+- **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)
 
 ## §7 Logging (`guide/07-logging.md`)
 
@@ -127,6 +129,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.
 - **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
+- **Convention** The gateway logs and records ids and masked paths only: no header values, query strings or bodies; the client IP never in a metric tag or span attribute. (accepted: P49)
 
 ## §8 Errors and responses (`guide/08-errors-and-responses.md`)
 

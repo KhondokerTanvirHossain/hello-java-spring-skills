@@ -1,6 +1,6 @@
 ---
 name: elioo-java-style
-description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, publishing events to Kafka or keeping a copy of another service's data, an audit trail ("who changed" a record), or reviewing Java for style, layering, logging or persistence, or setting up the flags server (ff4j console) for a platform. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Also for setting up auth: a Keycloak realm (overlay, conformance) or Firebase auth. Not for other languages or front-end code.
+description: Use when writing, changing, scaffolding or reviewing Java / Spring Boot code - adding a service, slice, endpoint, entity, repository, migration or test, setting up a Gradle multi-module project or shared starter, publishing events to Kafka or keeping a copy of another service's data, an audit trail ("who changed" a record), or reviewing Java for style, layering, logging or persistence, or setting up the flags server (ff4j console) or the API gateway for a platform. Writes the way Tanvir writes Java on one of two stacks, reactive (WebFlux, R2DBC) or servlet (Spring MVC on virtual threads, Spring Data JDBC), with hexagonal slices and heavy leveled logging, from RULES.md and guide/; a new service asks which stack first; anything beyond the guide is proposed, never applied. Also for setting up auth: a Keycloak realm (overlay, conformance) or Firebase auth. Not for other languages or front-end code.
 ---
 
 # elioo Java style
@@ -15,7 +15,7 @@ Files next to this one:
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
-- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), the gateway (`platform/gateway/`, P49), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
+- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), the gateway (`platform/gateway/`: the one door: routes, token check, BFF sign-in, limits, breakers, trace start; guide §6 "Behind the gateway"; when asked to set up the gateway, API gateway or BFF sign-in), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
 
 ## First, read the repo
 

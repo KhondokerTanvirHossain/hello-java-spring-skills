@@ -217,6 +217,18 @@ request (`LogContextIntegrationTest` proves a request leaves nothing on its thre
 `PropagationIntegrationTest` proves both against a stand-in downstream, with forged `baggage` and
 a plain `userId` header, with a token and on a public route without one.
 
+### At the gateway
+
+The gateway (`platform/gateway/`, accepted: P49) is where a trace starts and where the request is first seen. It is the trust boundary:
+
+- `traceparent`, `tracestate` and `baggage` from outside are never extracted, and are stripped from the request. Every request starts a new, sampled trace (`sampling.probability=1.0`), so a caller cannot choose the trace or force a sampling decision.
+- `userId` baggage is set only there, after an active token check: `baggage: userId=<sub>` goes downstream. Services take it as §7 describes; nobody else sets it.
+- `Trace-Id`, on every response, is the W3C trace id, and so is `meta.requestId` in a refusal. A client's own `trace-id` travels downstream as `client-request-id`, checked as above.
+- One access line per request, JSON on stdout: method, route id, masked path, status, duration, `userId`, `traceId`, `client-request-id` and client IP. A client that left before any status was sent is logged with status 0.
+- One activity record per request, refused ones included, after the response completes, sent to the topic `gateway.activity.v1`: `time`, `userId` (null when none), `method`, `route`, `status`, `durationMs`, `traceId`, `clientIp`, `appVersion`, `platform`, `gatewayInstance`. `route` is the path with every UUID or all-digit segment as `{id}`, capped at 512 characters, never with a query. No bodies, no query strings, no headers.
+- Activity is lossy on purpose. A bounded queue of 10 000 and one sender thread hold the records; a full queue or a failed send drops the record and counts it (`activity.dropped`). No Kafka call runs on a request thread, so a slow broker never slows a request.
+- The client IP appears only in the access line and in activity records. It is never a metric tag or a span attribute (P32, P33).
+
 ### Reactive
 
 `IWebFilter` is a `WebFilter`, first in the chain. It reads the trace id from the request's
@@ -387,3 +399,4 @@ Tempo and Prometheus) beside the service (§12).
 - **Convention** No log files: no `LOG_DIR`, no file appender, no log volume; the coloured text form only under the `local` profile; package levels come from the environment. (accepted: P43)
 - **Convention** No logging in validators or repository interfaces.
 - **Convention** A masking annotation on fields (`@Sensitive`) is not used; whole objects are never logged instead. (rejected: P8)
+- **Convention** The gateway logs and records ids and masked paths only: no header values, query strings or bodies; the client IP never in a metric tag or span attribute. (accepted: P49)
