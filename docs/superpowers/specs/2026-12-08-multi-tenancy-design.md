@@ -1,6 +1,6 @@
 # Multi-tenancy (P51) — design
 
-Status: draft for Tanvir's approval, 2026-12-08
+Status: approved by Tanvir, 2026-12-08
 Part of: the second platform round. This design comes first. Topic 1, several databases per bounded
 context and a service with more than one connection, and topic 3, analytics through Debezium and
 Kafka, build on it and come next.
