@@ -5,7 +5,8 @@
 # with the before and after of a change, the CSV export streamed through Tomcat, the chain verification, a
 # signed digest, an activity record from gateway.activity.v1, the console's own rows, the refusal of a user
 # without the role auditor, the health probes and the one-shot retention run.
-# Usage: bash tests/audit/up.sh      (the images must exist: build-audit.sh --up builds them)
+# Usage: bash tests/audit/up.sh      (the audit and appointment images must exist: build-audit.sh --up builds them;
+#   the flags server's is built here, under a smoke tag)
 # The stack is the demo's own docker-compose.yml (which runs the audit service with the demo's settings: its
 # topic, Kafka, Keycloak's realm demo and console client demo-audit, digests to a directory) with
 # docker-compose.ports.yml over it (appointment on a host port: the smoke calls it without the gateway). It
@@ -15,11 +16,13 @@
 # curl reaches on Keycloak's own host port (--connect-to). Tokens for the API: Keycloak's direct grant for the
 # seeded users (tests/lib/demo-auth.sh).
 # Environment: AUDIT_SMOKE_DEMO (demo-servlet, the default, or demo); AUDIT_IMAGE and IMAGE (the audit and
-#   appointment images; the flags server's is elioo-flags-server:local, or FLAGS_SERVER_IMAGE); host ports
+#   appointment images; FLAGS_SERVER_IMAGE the flags server's, built here as
+#   elioo-audit-smoke-flags-server:smoke when the caller sets none); host ports
 #   POSTGRES_PORT, KEYCLOAK_PORT, APP_PORT, KAFKA_PORT, AUDIT_POSTGRES_PORT, AUDIT_PORT (the console; the seed
 #   registers its redirect URI), FLAGS_PORT, FLAGS_DB_PORT, and GATEWAY_PORT (the issuer's port).
 # On exit the stack and its volumes are removed (compose project elioo-audit-smoke), and the Keycloak
-# one-shots' image it built; the other images stay unless SMOKE_RM_IMAGES=1.
+# one-shots' image it built and the flags server's, unless the caller set FLAGS_SERVER_IMAGE or
+# SMOKE_KEEP_IMAGES=1; the other images stay unless SMOKE_RM_IMAGES=1.
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO=$(cd ../.. && pwd)
@@ -33,6 +36,12 @@ export POSTGRES_PORT=${POSTGRES_PORT:-56453} KEYCLOAK_PORT=${KEYCLOAK_PORT:-5819
   AUDIT_PORT=${AUDIT_PORT:-58190} FLAGS_PORT=${FLAGS_PORT:-58192} FLAGS_DB_PORT=${FLAGS_DB_PORT:-56455} \
   GATEWAY_PORT=${GATEWAY_PORT:-58189}
 PROJECT=elioo-audit-smoke
+# The flags server's image, which appointment needs: built here under a smoke tag unless the caller names one.
+FLAGS_BUILT=0
+if [ -z "${FLAGS_SERVER_IMAGE:-}" ]; then
+  export FLAGS_SERVER_IMAGE=elioo-audit-smoke-flags-server:smoke
+  FLAGS_BUILT=1
+fi
 DEMO_DIR=$REPO/$AUDIT_SMOKE_DEMO
 CONSOLE=http://localhost:$AUDIT_PORT
 # Keycloak's public address (the issuer the ID token names, the login form's action), reached on its host port.
@@ -46,6 +55,9 @@ compose() { docker compose -p "$PROJECT" --project-directory "$DEMO_DIR" -f "$DE
 cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm -f "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
+  if [ "$FLAGS_BUILT" = 1 ] && [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
+    docker image rm -f "$FLAGS_SERVER_IMAGE" >/dev/null 2>&1 || true
+  fi
   if [ "${SMOKE_RM_IMAGES:-0}" = 1 ]; then
     docker image rm -f "$AUDIT_IMAGE" "$IMAGE" >/dev/null 2>&1 || true
   fi
@@ -152,6 +164,10 @@ search_until() {
 }
 
 step "1. stack up; appointment and audit healthy; the retention run exits 0"
+if [ "$FLAGS_BUILT" = 1 ]; then
+  bash "$REPO/scripts/build-flags-server.sh" --image "$FLAGS_SERVER_IMAGE" >/dev/null \
+    || fail "scripts/build-flags-server.sh --image failed (build/flags-server-logs/image.log)"
+fi
 compose build -q overlay >/dev/null || fail "the Keycloak one-shots' image did not build"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 # The overlay one-shot gives the demo realm the audit console's client demo-audit and the role auditor
@@ -166,7 +182,9 @@ for one_shot in overlay seed; do
   [ "$(compose ps -a --format '{{.State}} {{.ExitCode}}' "$one_shot")" = "exited 0" ] \
     || { compose logs --tail 40 "$one_shot" >&2; fail "the Keycloak $one_shot one-shot did not exit 0"; }
 done
-compose logs --no-color overlay | grep -q 'created client demo-audit$' || fail "the overlay did not create client demo-audit"
+# Captured first: a grep -q that exits early would SIGPIPE compose logs, which pipefail reports as a failure.
+overlay_log=$(compose logs --no-color overlay)
+grep -q 'created client demo-audit$' <<<"$overlay_log" || fail "the overlay did not create client demo-audit"
 kcadm config credentials --server http://localhost:8080 --realm master --user admin --password admin >/dev/null
 demo_token_init || fail "could not read the conformance client's secret from Keycloak"
 wait_up "localhost:$APP_PORT/actuator/health" "appointment health"

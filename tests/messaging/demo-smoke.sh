@@ -9,13 +9,14 @@
 # The demo's docker-compose.yml with docker-compose.ports.yml over it (the two services on host ports: the smoke
 # calls them without the gateway), starting appointment, reporting and the Keycloak seed with what they need
 # (their databases, Kafka, the flags server, Keycloak). Tokens: Keycloak's direct grant for the seeded users
-# (tests/lib/demo-auth.sh). Needs the flags server's image (elioo-flags-server:local, or FLAGS_SERVER_IMAGE).
+# (tests/lib/demo-auth.sh). The flags server's image is built here
+# as elioo-messaging-smoke-flags-server:smoke, unless the caller sets FLAGS_SERVER_IMAGE.
 # Host ports, the compose project and the image tags can be set from the environment; the defaults stay
 # clear of tests/sample/up.sh and its --up runs:
 #   SMOKE_PROJECT, SMOKE_APPOINTMENT_IMAGE, SMOKE_REPORTING_IMAGE, POSTGRES_PORT, REPORTING_POSTGRES_PORT,
 #   KEYCLOAK_PORT, APP_PORT, REPORTING_PORT, KAFKA_PORT, KAFKA_UI_PORT, FLAGS_PORT, FLAGS_DB_PORT.
-# On exit the stack and its volumes are removed, then the three images it built (the two services' and the
-# Keycloak one-shots'; SMOKE_KEEP_IMAGES=1 keeps them, to iterate). Docker's build cache is shared with every
+# On exit the stack and its volumes are removed, then the images it built (the two services', the flags server's
+# and the Keycloak one-shots'; SMOKE_KEEP_IMAGES=1 keeps them, to iterate; a FLAGS_SERVER_IMAGE the caller set is never removed). Docker's build cache is shared with every
 # other build on the machine and is left alone; SMOKE_PRUNE_BUILD_CACHE=1 prunes it too, when the disk is short.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -29,6 +30,11 @@ export POSTGRES_PORT=${POSTGRES_PORT:-55443} REPORTING_POSTGRES_PORT=${REPORTING
   KAFKA_PORT=${KAFKA_PORT:-59094} KAFKA_UI_PORT=${KAFKA_UI_PORT:-58085} FLAGS_PORT=${FLAGS_PORT:-58092} \
   FLAGS_DB_PORT=${FLAGS_DB_PORT:-55445}
 PROJECT=${SMOKE_PROJECT:-elioo-messaging-smoke}
+FLAGS_BUILT=0
+if [ -z "${FLAGS_SERVER_IMAGE:-}" ]; then
+  export FLAGS_SERVER_IMAGE=elioo-messaging-smoke-flags-server:smoke
+  FLAGS_BUILT=1
+fi
 TOPIC=appointment.appointment.v1
 DLT=reporting.dlt.$TOPIC
 KBIN=/opt/kafka/bin
@@ -38,6 +44,7 @@ cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   if [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
     docker image rm -f "$IMAGE" "$REPORTING_IMAGE" "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
+    if [ "$FLAGS_BUILT" = 1 ]; then docker image rm -f "$FLAGS_SERVER_IMAGE" >/dev/null 2>&1 || true; fi
   fi
   if [ "${SMOKE_PRUNE_BUILD_CACHE:-0}" = 1 ]; then
     docker builder prune -f >/dev/null 2>&1 || true
@@ -120,6 +127,10 @@ expect_count() {  # $1 the count, $2 within seconds, measured from $3 (ms; defau
 }
 
 step "1. images, stack, health"
+if [ "$FLAGS_BUILT" = 1 ]; then
+  bash "$REPO/scripts/build-flags-server.sh" --image "$FLAGS_SERVER_IMAGE" >/dev/null \
+    || fail "scripts/build-flags-server.sh --image failed (build/flags-server-logs/image.log)"
+fi
 compose build -q appointment reporting overlay
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 compose up -d --no-build appointment reporting seed

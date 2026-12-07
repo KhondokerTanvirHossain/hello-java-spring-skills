@@ -245,7 +245,10 @@ echo "SESSION and XSRF-TOKEN set; GET 200; PUT 403 without the token, 200 with i
 step "6. trace: the web update's Trace-Id is in appointment's log, on a line with userId $PATIENT_SUB"
 found=""
 for _ in $(seq 1 15); do
-  if compose logs --no-color appointment 2>/dev/null | grep "$WEB_TRACE" | grep -q "\"userId\":\"$PATIENT_SUB\""; then
+  # Captured first, and awk reads it all: a grep -q that exits early would SIGPIPE the writer, which pipefail reports.
+  logs=$(compose logs --no-color appointment 2>/dev/null || true)
+  if awk -v trace="$WEB_TRACE" -v user="\"userId\":\"$PATIENT_SUB\"" \
+      'index($0, trace) && index($0, user) { hit = 1 } END { exit !hit }' <<<"$logs"; then
     found=yes; break
   fi
   sleep 1

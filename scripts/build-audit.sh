@@ -13,8 +13,8 @@
 #   --up        builds the audit image from the copy and the demo's appointment image (--demo: servlet,
 #               the default, is demo-servlet/; reactive is demo/), then runs tests/audit/up.sh: the demo's own
 #               docker-compose.yml (appointment, Keycloak and the audit service, with what they need; the
-#               flags server's image elioo-flags-server:local must exist) in compose project elioo-audit-smoke,
-#               removed again at the end (the images stay; SMOKE_RM_IMAGES=1 removes them). Log in
+#               flags server's image is built under a smoke tag) in compose project elioo-audit-smoke,
+#               removed again at the end (the flags server's image with it; the other images stay; SMOKE_RM_IMAGES=1 removes them). Log in
 #               build/audit-logs/up-<demo>.log. Prints "ok   audit --up (<demo>)".
 # Exit 0 on success; otherwise "FAIL audit: <reason>" and the log path, exit 1; usage errors exit 2.
 #

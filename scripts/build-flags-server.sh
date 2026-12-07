@@ -10,7 +10,7 @@
 #   --up         builds, then the image, and runs the compose smoke test (tests/flags-server/up.sh)
 #   --demo DIR   builds, then the image, and runs the demo in DIR against the server in compose
 #                (tests/flags-server/demo-up.sh): it registers, and a route goes off and on
-# Logs: build/flags-server-logs/<mode>.log.
+# Logs: build/flags-server-logs/<mode>.log (--demo: <demo directory name>.log, so demo and demo-servlet keep their own).
 # Exit 0 on success ("ok   flags-server <mode> ..."); otherwise "FAIL flags-server: <reason>" and
 # the log path, exit 1; usage errors exit 2.
 #
@@ -44,6 +44,7 @@ done
 
 mkdir -p "$LOGS"
 LOG=$LOGS/$MODE.log
+[ "$MODE" = demo ] && LOG=$LOGS/$(basename "$DEMO").log
 : > "$LOG"
 fail() { echo "FAIL flags-server: $1"; echo "      log: $LOG"; exit 1; }
 
