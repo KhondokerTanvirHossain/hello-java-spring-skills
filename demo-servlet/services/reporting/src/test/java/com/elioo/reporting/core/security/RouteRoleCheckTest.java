@@ -98,7 +98,7 @@ class RouteRoleCheckTest {
         try (GenericApplicationContext context = new GenericApplicationContext()) {
             context.registerBean(RouterFunctionMapping.class, () -> new RouterFunctionMapping(nurseRoute()));
             context.refresh();
-            RouteRoleCheck check = new RouteRoleCheck(new SecurityProperties(null, null, null, List.of("patient"), null, null));
+            RouteRoleCheck check = new RouteRoleCheck(new SecurityProperties(null, null, "roles", List.of("patient"), null, null));
 
             assertThatThrownBy(() -> check.onApplicationEvent(new ContextRefreshedEvent(context)))
                     .isInstanceOf(IllegalStateException.class)
