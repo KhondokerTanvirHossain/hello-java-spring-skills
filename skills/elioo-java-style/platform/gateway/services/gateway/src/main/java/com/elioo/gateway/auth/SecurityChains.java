@@ -22,6 +22,7 @@ import org.springframework.security.web.server.authentication.logout.ServerLogou
 import org.springframework.security.web.server.authentication.logout.WebSessionServerLogoutHandler;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
+import org.springframework.security.web.server.csrf.CsrfToken;
 import org.springframework.security.web.server.csrf.CsrfWebFilter;
 import org.springframework.security.web.server.csrf.ServerCsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
@@ -114,7 +115,7 @@ public class SecurityChains {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfTokens)
                         // Plain, not XOR-masked: the web app echoes the cookie's value as it is.
-                        .csrfTokenRequestHandler(new ServerCsrfTokenRequestAttributeHandler())
+                        .csrfTokenRequestHandler(new HeaderOnlyCsrfHandler())
                         .requireCsrfProtectionMatcher(new AndServerWebExchangeMatcher(
                                 CsrfWebFilter.DEFAULT_CSRF_MATCHER, matcher(SecurityChains::hasSessionCookie)))
                         .accessDeniedHandler((exchange, denied) -> refusals.refuse(exchange, ErrorCode.AUTH_FORBIDDEN)))
@@ -167,6 +168,29 @@ public class SecurityChains {
                         .authenticationEntryPoint((exchange, failure) -> refusals.refuse(exchange, ErrorCode.AUTH_REQUIRED))
                         .accessDeniedHandler((exchange, denied) -> refusals.refuse(exchange, ErrorCode.AUTH_FORBIDDEN)))
                 .authorizeExchange(exchanges -> exchanges.anyExchange().permitAll());
+    }
+
+    /**
+     * The token comes from the {@code X-XSRF-TOKEN} header only. Spring's default reads the form's
+     * {@code _csrf} first, which consumes the body of a proxied form post (a 500, and past the body
+     * limit). The gateway's own {@code POST /logout} is not proxied, so there the form is read too.
+     */
+    static final class HeaderOnlyCsrfHandler extends ServerCsrfTokenRequestAttributeHandler {
+
+        private static final String HEADER = "X-XSRF-TOKEN";
+
+        @Override
+        public Mono<String> resolveCsrfTokenValue(ServerWebExchange exchange, CsrfToken csrfToken) {
+            if (isLogout(exchange)) {
+                return super.resolveCsrfTokenValue(exchange, csrfToken);
+            }
+            return Mono.justOrEmpty(exchange.getRequest().getHeaders().getFirst(HEADER));
+        }
+
+        private static boolean isLogout(ServerWebExchange exchange) {
+            return HttpMethod.POST.equals(exchange.getRequest().getMethod())
+                    && "/logout".equals(exchange.getRequest().getPath().value());
+        }
     }
 
     static boolean hasSessionCookie(ServerWebExchange exchange) {

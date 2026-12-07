@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -400,6 +401,49 @@ class WebSignInIntegrationTest extends AbstractGatewayIntegrationTest {
         assertThat(sessionExists(signIn.session())).isFalse();
         client.get().uri(uri(PATH)).cookie("SESSION", signIn.session()).exchange()
                 .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void formBodyWithCsrfHeaderReachesTheServiceIntact() {
+        SignIn signIn = signIn();
+        String xsrf = cookie(getOnSession(signIn.session()), "XSRF-TOKEN").getValue();
+
+        client.post().uri(uri(PATH)).cookie("SESSION", signIn.session()).cookie("XSRF-TOKEN", xsrf)
+                .header("X-XSRF-TOKEN", xsrf).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .bodyValue("a=1&b=two").exchange()
+                .expectStatus().isOk();
+
+        assertThat(serviceCalls()).hasSize(2);
+        assertThat(serviceCalls().get(1).getBodyAsString()).isEqualTo("a=1&b=two");
+    }
+
+    @Test
+    void formBodyWithoutCsrfHeaderIs403() {
+        SignIn signIn = signIn();
+        String xsrf = cookie(getOnSession(signIn.session()), "XSRF-TOKEN").getValue();
+
+        // The token in the form body does not count outside the gateway's own logout.
+        client.post().uri(uri(PATH)).cookie("SESSION", signIn.session()).cookie("XSRF-TOKEN", xsrf)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).bodyValue("_csrf=" + xsrf + "&a=1").exchange()
+                .expectStatus().isForbidden()
+                .expectBody().jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
+
+        assertThat(serviceCalls()).as("only the GET that fetched the CSRF cookie").hasSize(1);
+    }
+
+    @Test
+    void logoutFormPostWithCsrfFieldLogsOut() throws Exception {
+        SignIn signIn = signIn();
+        String xsrf = cookie(getOnSession(signIn.session()), "XSRF-TOKEN").getValue();
+
+        EntityExchangeResult<byte[]> logout = client.post().uri(uri("/logout")).cookie("SESSION", signIn.session())
+                .cookie("XSRF-TOKEN", xsrf).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .bodyValue("_csrf=" + xsrf).exchange()
+                .expectStatus().isFound().expectBody().returnResult();
+
+        assertThat(logout.getResponseHeaders().getLocation().toString())
+                .startsWith(ISSUER + "/protocol/openid-connect/logout?");
+        assertThat(sessionExists(signIn.session())).isFalse();
     }
 
     @Test
