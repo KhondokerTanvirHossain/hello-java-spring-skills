@@ -54,7 +54,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs as the schema owner (spring.liquibase.user)
-    implementation 'org.springframework.boot:spring-boot-starter-zipkin'      // Micrometer Tracing (Brave) + Zipkin
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43), as the kit
     implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'   // the server's own pages (login, accounts, audit)
     implementation 'org.springframework.boot:spring-boot-starter-security'    // chain 3: form sign-in over local accounts (§6)
     implementation libs.logstash.encoder
