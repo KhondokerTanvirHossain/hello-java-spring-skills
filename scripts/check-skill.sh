@@ -1048,7 +1048,10 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "header values passed whole: $h"; done <<< "$hits"
   hits=$(grep -rnF --include='*.java' '.findAll()' "${dirs[@]}")
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findAll(): $h"; done <<< "$hits"
-  hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:')
+  # The gateway's SessionReads is the one other reader: it re-reads a web session from Spring Session's
+  # repository by id, after another request's refresh (P49, spec §5.4).
+  hits=$(grep -rnF --include='*.java' '.findById(' "${dirs[@]}" | grep -v '/BaseRepositoryCustomImpl\.java:' \
+    | grep -v '/platform/gateway/.*/auth/keycloak/SessionReads\.java:')
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
   # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
   # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.

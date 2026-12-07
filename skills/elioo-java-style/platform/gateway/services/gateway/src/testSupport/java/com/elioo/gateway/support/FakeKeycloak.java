@@ -107,15 +107,48 @@ public final class FakeKeycloak {
      * userinfo answers {@code sub}. Publishes the key set, so the ID token can be verified.
      */
     public void stubSignIn(String accessToken, String refreshToken, String idToken, String sub) {
+        stubSignIn(accessToken, refreshToken, idToken, sub, 300);
+    }
+
+    /**
+     * As {@link #stubSignIn(String, String, String, String)}, with the token response's {@code expires_in}:
+     * the gateway reads the access token's lifetime from it, not from the token's {@code exp}. Under 60 s,
+     * the session's first request on a token route refreshes it.
+     */
+    public void stubSignIn(String accessToken, String refreshToken, String idToken, String sub, long expiresIn) {
         publishKeys();
         server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=authorization_code"))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json")
                         .withBody("{\"access_token\":\"" + accessToken + "\",\"token_type\":\"Bearer\","
-                                + "\"expires_in\":300,\"refresh_token\":\"" + refreshToken + "\","
+                                + "\"expires_in\":" + expiresIn + ",\"refresh_token\":\"" + refreshToken + "\","
                                 + "\"id_token\":\"" + idToken + "\",\"scope\":\"openid\"}")));
         server.stubFor(get(urlEqualTo(USERINFO_PATH)).willReturn(aResponse()
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"sub\":\"" + sub + "\"}")));
+    }
+
+    /**
+     * The refresh grant for {@code refreshToken} answers a new 5-minute access token and a new refresh
+     * token (refresh tokens are single-use), after {@code delay}. No ID token, as for a refresh that keeps
+     * the signed-in user as it is.
+     */
+    public void stubRefresh(String refreshToken, String newAccessToken, String newRefreshToken, Duration delay) {
+        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=refresh_token"))
+                .withRequestBody(containing("refresh_token=" + refreshToken))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withFixedDelay((int) delay.toMillis())
+                        .withBody("{\"access_token\":\"" + newAccessToken + "\",\"token_type\":\"Bearer\","
+                                + "\"expires_in\":300,\"refresh_token\":\"" + newRefreshToken + "\","
+                                + "\"scope\":\"openid\"}")));
+    }
+
+    /** The refresh grant for {@code refreshToken} is refused as Keycloak refuses a spent or ended one, after {@code delay}. */
+    public void stubRefreshRejected(String refreshToken, Duration delay) {
+        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=refresh_token"))
+                .withRequestBody(containing("refresh_token=" + refreshToken))
+                .willReturn(aResponse().withStatus(400).withHeader("Content-Type", "application/json")
+                        .withFixedDelay((int) delay.toMillis())
+                        .withBody("{\"error\":\"invalid_grant\",\"error_description\":\"Token is not active\"}")));
     }
 
     /** A token signed by a key that is not and never will be in the key set. */

@@ -41,7 +41,12 @@ public class KeycloakAuthConfig {
 
     /** Connect and response timeouts and the pool come from the introspection budget. */
     public static WebClient introspectionClient(AuthProperties.Introspection budget) {
-        ConnectionProvider pool = ConnectionProvider.builder("elioo-auth-server")
+        return WebClient.builder().clientConnector(connector("elioo-auth-server", budget)).build();
+    }
+
+    /** A connector on a pool of its own, {@code poolName}, with the budget's timeouts and limits. */
+    public static ReactorClientHttpConnector connector(String poolName, AuthProperties.Budget budget) {
+        ConnectionProvider pool = ConnectionProvider.builder(poolName)
                 .maxConnections(budget.maxConnections())
                 .pendingAcquireTimeout(budget.pendingAcquireTimeout())
                 .pendingAcquireMaxCount(budget.pendingAcquireMaxCount())
@@ -50,7 +55,7 @@ public class KeycloakAuthConfig {
         HttpClient http = HttpClient.create(pool)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) budget.connectTimeout().toMillis())
                 .responseTimeout(budget.responseTimeout());
-        return WebClient.builder().clientConnector(new ReactorClientHttpConnector(http)).build();
+        return new ReactorClientHttpConnector(http);
     }
 
     @Bean

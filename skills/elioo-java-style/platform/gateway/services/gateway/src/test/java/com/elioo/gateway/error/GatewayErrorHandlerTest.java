@@ -20,6 +20,7 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.elioo.gateway.auth.AuthServerUnavailableException;
 import com.elioo.gateway.core.filters.HeaderNames;
 import com.elioo.gateway.core.security.SecurityErrorWriter;
 
@@ -122,6 +123,13 @@ class GatewayErrorHandlerTest {
         }
 
         /** Spring Session's reactive repository passes Lettuce's own errors on untranslated. */
+        /** The token endpoint gave no answer at the sign-in callback; its connect error inside never makes it 502. */
+        @Test
+        void authServerUnavailable() throws Exception {
+            answer(new AuthServerUnavailableException("token endpoint not reachable", new ConnectException("refused")),
+                    HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM_UNAVAILABLE", "10");
+        }
+
         @Test
         void lettuceCommandTimeout() throws Exception {
             answer(new RedisCommandTimeoutException("HGETALL"), HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM_UNAVAILABLE", "10");

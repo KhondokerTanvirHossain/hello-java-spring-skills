@@ -29,7 +29,10 @@ public final class SessionTokenSource implements TokenSource {
 
     private final ReactiveOAuth2AuthorizedClientManager manager;
 
-    /** {@code manager}: the refreshing manager; single-flight refresh swaps in its own. */
+    /**
+     * {@code manager}: the refreshing manager, {@link SingleFlightAuthorizedClientManager} (which ends a session
+     * whose refresh Keycloak refused, after one re-read); an {@code invalid_grant} reaching here is 401 too.
+     */
     public SessionTokenSource(ReactiveOAuth2AuthorizedClientManager manager) {
         this.manager = manager;
     }

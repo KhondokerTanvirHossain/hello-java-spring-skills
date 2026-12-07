@@ -1,12 +1,19 @@
 package com.elioo.gateway.auth.keycloak;
 
+import java.time.Duration;
 import java.util.Map;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.security.oauth2.client.ReactiveOAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.client.ReactiveOAuth2AuthorizedClientProviderBuilder;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
+import org.springframework.security.oauth2.client.endpoint.OAuth2RefreshTokenGrantRequest;
+import org.springframework.security.oauth2.client.endpoint.ReactiveOAuth2AccessTokenResponseClient;
+import org.springframework.security.oauth2.client.endpoint.WebClientReactiveAuthorizationCodeTokenResponseClient;
+import org.springframework.security.oauth2.client.endpoint.WebClientReactiveRefreshTokenTokenResponseClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.InMemoryReactiveClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
@@ -23,7 +30,10 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
+import org.springframework.session.ReactiveSessionRepository;
 import org.springframework.web.server.ServerWebExchange;
+
+import com.elioo.gateway.auth.AuthProperties;
 
 import reactor.core.publisher.Mono;
 
@@ -39,6 +49,9 @@ public class KeycloakClientRegistrationConfig {
 
     /** The registration id, and so the paths {@code /oauth2/authorization/keycloak} and {@code /login/oauth2/code/keycloak}. */
     public static final String REGISTRATION_ID = "keycloak";
+
+    /** A session's refresh lock expires by itself after this, so a replica that dies holding it stops no one longer. */
+    static final Duration REFRESH_LOCK_EXPIRY = Duration.ofSeconds(5);
 
     @Bean
     public ReactiveClientRegistrationRepository clientRegistrations(KeycloakProperties properties,
@@ -107,18 +120,50 @@ public class KeycloakClientRegistrationConfig {
         };
     }
 
+    /** The token endpoint's calls (code exchange, refresh) on their own pool and budget; failures are 503. */
+    @Bean
+    public TokenEndpointClient tokenEndpointClient(AuthProperties properties) {
+        return TokenEndpointClient.create(properties.tokenEndpoint());
+    }
+
+    /** The sign-in's code exchange (oauth2Login takes this bean), within the token endpoint's budget. */
+    @Bean
+    public ReactiveOAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> authorizationCodeTokenResponseClient(
+            TokenEndpointClient tokenEndpoint) {
+        WebClientReactiveAuthorizationCodeTokenResponseClient client = new WebClientReactiveAuthorizationCodeTokenResponseClient();
+        client.setWebClient(tokenEndpoint.webClient());
+        return client;
+    }
+
+    /** A session's refresh, within the token endpoint's budget. */
+    @Bean
+    public ReactiveOAuth2AccessTokenResponseClient<OAuth2RefreshTokenGrantRequest> refreshTokenResponseClient(
+            TokenEndpointClient tokenEndpoint) {
+        WebClientReactiveRefreshTokenTokenResponseClient client = new WebClientReactiveRefreshTokenTokenResponseClient();
+        client.setWebClient(tokenEndpoint.webClient());
+        return client;
+    }
+
     /**
-     * The session's token, refreshed when it is expired or about to be (60 s skew). The one seam for
-     * refresh: single-flight across replicas replaces this bean.
+     * The session's token, refreshed when it expires in 60 s or less, single-flight per session across every
+     * replica (a Redis lock of 5 s beside the sessions). The one seam for refresh, used by SessionTokenSource.
      */
     @Bean
     public ReactiveOAuth2AuthorizedClientManager sessionAuthorizedClientManager(
-            ReactiveClientRegistrationRepository clientRegistrations, ServerOAuth2AuthorizedClientRepository authorizedClients) {
-        DefaultReactiveOAuth2AuthorizedClientManager manager =
+            ReactiveClientRegistrationRepository clientRegistrations, ServerOAuth2AuthorizedClientRepository authorizedClients,
+            ReactiveOAuth2AccessTokenResponseClient<OAuth2RefreshTokenGrantRequest> refreshTokenResponseClient,
+            ReactiveSessionRepository<?> sessions, ReactiveStringRedisTemplate redis) {
+        DefaultReactiveOAuth2AuthorizedClientManager refreshing =
                 new DefaultReactiveOAuth2AuthorizedClientManager(clientRegistrations, authorizedClients);
         // Refresh only: a session without an authorized client has no token (401), it never starts a sign-in.
-        manager.setAuthorizedClientProvider(ReactiveOAuth2AuthorizedClientProviderBuilder.builder().refreshToken().build());
-        return manager;
+        refreshing.setAuthorizedClientProvider(ReactiveOAuth2AuthorizedClientProviderBuilder.builder()
+                .refreshToken(refresh -> refresh.accessTokenResponseClient(refreshTokenResponseClient)
+                        .clockSkew(SingleFlightAuthorizedClientManager.CLOCK_SKEW))
+                .build());
+        // A failed refresh leaves the session as it is: the single-flight manager decides (re-read, end, or 503).
+        refreshing.setAuthorizationFailureHandler((failure, principal, attributes) -> Mono.empty());
+        return new SingleFlightAuthorizedClientManager(refreshing, authorizedClients, sessions,
+                new RefreshLock(redis, REFRESH_LOCK_EXPIRY));
     }
 
     @Bean
