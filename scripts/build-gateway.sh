@@ -4,14 +4,18 @@
 # Checks the gateway's kit copies for drift, copies the gateway to build/gateway/ (fresh) and
 # builds it, as a platform repository would.
 #
-# Usage: bash scripts/build-gateway.sh [--tests <pattern>]... [--up [--demo reactive|servlet]]
+# Usage: bash scripts/build-gateway.sh [--tests <pattern>]... | --image [TAG] | --up [--demo reactive|servlet]
 #   (no flag)        ./gradlew build: unit and integration tests, Checkstyle, Spotless, JaCoCo
 #   --tests PATTERN  only the tests matching PATTERN, in both suites (repeat the flag for more);
 #                    the pattern is given to each suite's task, as Gradle binds --tests per task
-#   --up             builds, then the image and the full demo topology with its smoke test
-#                    (added with the demo task; until then it is refused)
-#   --demo reactive|servlet  which demo stack --up runs (default reactive)
-# Logs: build/gateway-logs/<mode>.log.
+#   --image [TAG]    only the image, from the laid-out copy (no tests), tagged TAG (default
+#                    elioo-gateway:local, the tag the demos' docker-compose.yml runs); for
+#                    scripts/build-demo-images.sh
+#   --up             builds (as with no flag), then runs tests/gateway/up.sh: the demo's whole platform
+#                    behind the gateway in compose project elioo-gw-smoke-<demo>, with its smoke test;
+#                    the stack, its volumes and the images it built are removed at the end
+#   --demo reactive|servlet  which demo --up runs: demo/ (reactive, the default) or demo-servlet/
+# Logs: build/gateway-logs/<mode>.log (--up: up-<demo>.log).
 # Exit 0 on success ("ok   gateway <mode> ..."); otherwise "FAIL gateway: <reason>" and the log
 # path, exit 1; usage errors exit 2.
 #
@@ -29,32 +33,42 @@ GRADLE_VERSION=9.9.2
 
 MODE=build
 UP=0
+IMAGE_ONLY=0
+IMAGE_TAG=elioo-gateway:local
 DEMO=reactive
+DEMO_SET=0
 PATTERNS=()
-usage() { echo "usage: $0 [--tests <pattern>]... [--up [--demo reactive|servlet]]" >&2; exit 2; }
+usage() { echo "usage: $0 [--tests <pattern>]... | --image [TAG] | --up [--demo reactive|servlet]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --tests) [ $# -ge 2 ] && [ -n "$2" ] || usage; PATTERNS+=("$2"); shift 2 ;;
+    --image)
+      IMAGE_ONLY=1; shift
+      if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then IMAGE_TAG=$1; shift; fi ;;
     --up) UP=1; shift ;;
-    --demo) [ $# -ge 2 ] || usage; case $2 in reactive|servlet) DEMO=$2 ;; *) usage ;; esac; shift 2 ;;
+    --demo) [ $# -ge 2 ] || usage; case $2 in reactive|servlet) DEMO=$2 ;; *) usage ;; esac; DEMO_SET=1; shift 2 ;;
     *) usage ;;
   esac
 done
-[ "$UP" = 1 ] || [ "$DEMO" = reactive ] || usage
+[ "$UP" = 1 ] || [ "$DEMO_SET" = 0 ] || usage
+[ $((UP + IMAGE_ONLY + (${#PATTERNS[@]} > 0 ? 1 : 0))) -le 1 ] || usage
 if [ "$UP" = 1 ]; then
-  [ ${#PATTERNS[@]} -eq 0 ] || usage
   MODE=up
+elif [ "$IMAGE_ONLY" = 1 ]; then
+  MODE=image
 elif [ ${#PATTERNS[@]} -gt 0 ]; then
   MODE=tests
 fi
+DEMO_DIR=demo
+[ "$DEMO" = servlet ] && DEMO_DIR=demo-servlet
 
 mkdir -p "$LOGS"
 LOG=$LOGS/$MODE.log
+[ "$MODE" = up ] && LOG=$LOGS/up-$DEMO_DIR.log
 : > "$LOG"
 fail() { echo "FAIL gateway: $1"; echo "      log: $LOG"; exit 1; }
 
 [ -d "$SRC" ] || fail "no $SRC"
-[ "$UP" = 0 ] || fail "--up is not built yet"
 
 # --- drift: the gateway's kit copies equal the kit's (one engine: check-skill.sh) --------
 if ! bash scripts/check-skill.sh platform_gateway >>"$LOG" 2>&1; then
@@ -104,6 +118,15 @@ mkdir -p "$OUT/gradle/wrapper"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 [ -f "$OUT/gradle/wrapper/gradle-wrapper.properties" ] || cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.properties" "$OUT/gradle/wrapper/"
 
+# --- --image: the image alone, from the laid-out copy ------------------------------------------------
+if [ "$MODE" = image ]; then
+  free=$(df -Pk "$REPO" | awk 'NR == 2 { print int($4 / 1048576) }')
+  [ "${free:-0}" -ge 5 ] || fail "under 5 GB free: not building the image"
+  docker build -t "$IMAGE_TAG" "$OUT" >>"$LOG" 2>&1 || fail "image build failed"
+  echo "ok   gateway image $IMAGE_TAG"
+  exit 0
+fi
+
 # --- build ---------------------------------------------------------------------------------
 cd "$OUT" || exit 2
 if [ "$MODE" = tests ]; then
@@ -149,4 +172,14 @@ if [ "$MODE" = tests ]; then
   echo "ok   gateway --tests ${PATTERNS[*]} ($total tests)"
 else
   echo "ok   gateway build ($total tests)"
+fi
+
+# --- --up: the demo's whole platform behind the gateway, and the smoke ----------------------------
+if [ "$MODE" = up ]; then
+  cd "$REPO" || exit 2
+  bash tests/gateway/up.sh "$REPO/$DEMO_DIR" >>"$LOG" 2>&1 || {
+    grep -E '^(== |FAIL)' "$LOG" | tail -5
+    fail "smoke test failed ($DEMO_DIR)"
+  }
+  echo "ok   gateway --up ($DEMO_DIR)"
 fi

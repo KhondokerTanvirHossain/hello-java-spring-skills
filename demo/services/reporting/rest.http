@@ -1,18 +1,22 @@
-# Hand-run requests, one per endpoint (GUIDE §12). Local: `docker compose up -d` in the repo root
-# starts Postgres and the mock OAuth2 issuer; run the app with SPRING_PROFILES_ACTIVE=local (port 8081).
-# The counts come from reporting's copy of appointment.appointment.v1: with MESSAGING_ENABLED=true and
-# Kafka running, book and accept appointments through appointment's rest.http first.
-# Run the token request first; the mock signs a token for any subject and role.
+# Hand-run requests, one per endpoint (GUIDE §12), through the gateway (P49): `docker compose up -d` in demo/
+# starts the whole platform (README.md). The counts come from reporting's copy of appointment.appointment.v1:
+# book and accept appointments through appointment's rest.http first. Run the token request first: Keycloak's
+# direct grant for admin1, through the conformance test client on the gateway's auth host (its secret: README.md,
+# "The mobile path").
 
-@host = http://localhost:8081
+@host = http://app.localhost:8080
+@token = http://auth.localhost:8080/realms/demo/protocol/openid-connect/token
+@conformanceSecret = paste-the-secret-here
+# The demo users' password (docker-compose.yml, DEMO_USER_PASSWORD; local only).
+@password = Demo-Local-Pass-1
 @base = {{host}}/api/v1/reporting
 
-### Token: an admin (subject admin-a)
+### Token: admin1 (role admin)
 # @name adminToken
-POST http://localhost:8090/default/token
+POST {{token}}
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=client_credentials&client_id=admin-a&client_secret=any&role=ADMIN
+grant_type=password&scope=openid&client_id=demo-api-conformance&client_secret={{conformanceSecret}}&username=admin1&password={{password}}
 
 @admin = {{adminToken.response.body.access_token}}
 

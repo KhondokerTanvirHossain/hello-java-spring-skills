@@ -1,23 +1,29 @@
-# Hand-run requests, one per endpoint (GUIDE §12). Local: `docker compose up -d` in the repo root
-# starts Postgres and the mock OAuth2 issuer; run the app with SPRING_PROFILES_ACTIVE=local.
-# Run the two token requests first; the mock signs a token for any subject and role.
+# Hand-run requests, one per endpoint (GUIDE §12), through the gateway (P49): `docker compose up -d` in demo/
+# starts the whole platform (README.md). Run the two token requests first: Keycloak's direct grant for the demo
+# users, through the conformance test client on the gateway's auth host. Its secret is Keycloak's own: read it as
+# README.md shows ("The mobile path") and paste it into @conformanceSecret. Tokens live 5 minutes.
+# Every request after them goes to the gateway, which checks the token, then to the service, which checks the role.
 
-@host = http://localhost:8080
+@host = http://app.localhost:8080
+@token = http://auth.localhost:8080/realms/demo/protocol/openid-connect/token
+@conformanceSecret = paste-the-secret-here
+# The demo users' password (docker-compose.yml, DEMO_USER_PASSWORD; local only).
+@password = Demo-Local-Pass-1
 @base = {{host}}/api/v1/appointment
 
-### Token: a patient (subject patient-a)
+### Token: patient1 (role patient)
 # @name patientToken
-POST http://localhost:8090/default/token
+POST {{token}}
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=client_credentials&client_id=patient-a&client_secret=any&role=PATIENT
+grant_type=password&scope=openid&client_id=demo-api-conformance&client_secret={{conformanceSecret}}&username=patient1&password={{password}}
 
-### Token: a doctor (subject doctor-a)
+### Token: doctor1 (role doctor)
 # @name doctorToken
-POST http://localhost:8090/default/token
+POST {{token}}
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=client_credentials&client_id=doctor-a&client_secret=any&role=DOCTOR
+grant_type=password&scope=openid&client_id=demo-api-conformance&client_secret={{conformanceSecret}}&username=doctor1&password={{password}}
 
 @patient = {{patientToken.response.body.access_token}}
 @doctor = {{doctorToken.response.body.access_token}}

@@ -5,18 +5,21 @@
 # build/.wrapper-cache, as build-sample.sh does) and runs ./gradlew build there, so the source tree
 # never holds build output or the wrapper.
 #
-# Usage: bash scripts/build-audit.sh [--up [--demo servlet|reactive]]
+# Usage: bash scripts/build-audit.sh [--up [--demo servlet|reactive] | --image [TAG]]
+#   --image [TAG]  only the image, from the copy (no tests), tagged TAG (default elioo-audit:local, the tag
+#               the demos run); for scripts/build-demo-images.sh. Log in build/audit-logs/image.log.
 #   (no flag)   ./gradlew build in the copy; log in build/audit-logs/build.log. Prints "ok   audit build"
 #               with the unit and integration test counts and the files Checkstyle checked.
 #   --up        builds the audit image from the copy and the demo's appointment image (--demo: servlet,
-#               the default, is demo-servlet/; reactive is demo/), then runs tests/audit/up.sh: the demo,
-#               Keycloak and the audit service in compose project elioo-audit-smoke, removed again at
-#               the end (the images stay; SMOKE_RM_IMAGES=1 removes them). Log in build/audit-logs/up-<demo>.log. Prints
-#               "ok   audit --up (<demo>)".
+#               the default, is demo-servlet/; reactive is demo/), then runs tests/audit/up.sh: the demo's own
+#               docker-compose.yml (appointment, Keycloak and the audit service, with what they need; the
+#               flags server's image elioo-flags-server:local must exist) in compose project elioo-audit-smoke,
+#               removed again at the end (the images stay; SMOKE_RM_IMAGES=1 removes them). Log in
+#               build/audit-logs/up-<demo>.log. Prints "ok   audit --up (<demo>)".
 # Exit 0 on success; otherwise "FAIL audit: <reason>" and the log path, exit 1; usage errors exit 2.
 #
-# BSD/macOS compatible; needs Java 25, Docker (Testcontainers; Compose 2.24 or later for --up, for
-# tests/audit/compose.yml's !override and include overrides), rsync, curl, jq, python3, openssl and a
+# BSD/macOS compatible; needs Java 25, Docker (Testcontainers; Compose 2.24 or later for --up, for the
+# demo compose file's extends with !override and !reset), rsync, curl, jq, python3, openssl and a
 # Gradle 9 distribution under ~/.gradle/wrapper/dists (used once, to generate the wrapper).
 
 set -u -o pipefail
@@ -28,23 +31,29 @@ LOGS=$REPO/build/audit-logs
 WRAPPER_CACHE=$REPO/build/.wrapper-cache
 GRADLE_VERSION=9.9.2
 
-usage() { echo "usage: $0 [--up [--demo servlet|reactive]]" >&2; exit 2; }
+usage() { echo "usage: $0 [--up [--demo servlet|reactive] | --image [TAG]]" >&2; exit 2; }
 UP=0
+IMAGE_ONLY=0
+IMAGE_TAG=elioo-audit:local
 DEMO=servlet
 while [ $# -gt 0 ]; do
   case $1 in
     --up) UP=1; shift ;;
     --demo) [ $# -ge 2 ] || usage; DEMO=$2; DEMO_SET=1; shift 2 ;;
+    --image)
+      IMAGE_ONLY=1; shift
+      if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then IMAGE_TAG=$1; shift; fi ;;
     *) usage ;;
   esac
 done
 [ "${DEMO_SET:-0}" = 0 ] || [ "$UP" = 1 ] || usage
+[ "$UP" = 0 ] || [ "$IMAGE_ONLY" = 0 ] || usage
 case $DEMO in
   servlet) DEMO_DIR=demo-servlet ;;
   reactive) DEMO_DIR=demo ;;
   *) usage ;;
 esac
-if [ "$UP" = 1 ]; then LOG=$LOGS/up-$DEMO.log; else LOG=$LOGS/build.log; fi
+if [ "$UP" = 1 ]; then LOG=$LOGS/up-$DEMO.log; elif [ "$IMAGE_ONLY" = 1 ]; then LOG=$LOGS/image.log; else LOG=$LOGS/build.log; fi
 
 mkdir -p "$LOGS"
 : > "$LOG"
@@ -70,6 +79,15 @@ cp "$WRAPPER_CACHE/gradlew" "$WRAPPER_CACHE/gradlew.bat" "$OUT/"
 mkdir -p "$OUT/gradle/wrapper"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.properties" "$OUT/gradle/wrapper/"
+
+# --- --image: the image alone -------------------------------------------------------------------
+if [ "$IMAGE_ONLY" = 1 ]; then
+  free=$(df -Pk "$REPO" | awk 'NR == 2 { print int($4 / 1048576) }')
+  [ "${free:-0}" -ge 5 ] || fail "under 5 GB free: not building the image"
+  docker build -t "$IMAGE_TAG" "$OUT" >>"$LOG" 2>&1 || fail "the audit image did not build"
+  echo "ok   audit image $IMAGE_TAG"
+  exit 0
+fi
 
 # --- --up: the images, then the smoke ------------------------------------------------------------
 if [ "$UP" = 1 ]; then

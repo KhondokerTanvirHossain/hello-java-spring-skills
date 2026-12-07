@@ -3,8 +3,10 @@
 #
 # Copies the server to build/flags-server/ (fresh) and builds it, as a platform repository would.
 #
-# Usage: bash scripts/build-flags-server.sh [--up | --demo <dir>]
+# Usage: bash scripts/build-flags-server.sh [--up | --demo <dir> | --image [TAG]]
 #   (no flag)    ./gradlew build: unit and integration tests, Checkstyle, Spotless, JaCoCo
+#   --image [TAG]  only the image, from the laid-out copy (no tests), tagged TAG (default
+#                elioo-flags-server:local, the tag the demos run); for scripts/build-demo-images.sh
 #   --up         builds, then the image, and runs the compose smoke test (tests/flags-server/up.sh)
 #   --demo DIR   builds, then the image, and runs the demo in DIR against the server in compose
 #                (tests/flags-server/demo-up.sh): it registers, and a route goes off and on
@@ -26,12 +28,16 @@ GRADLE_VERSION=9.9.2
 
 MODE=build
 DEMO=""
-usage() { echo "usage: $0 [--up | --demo <dir>]" >&2; exit 2; }
+IMAGE_TAG=elioo-flags-server:local
+usage() { echo "usage: $0 [--up | --demo <dir> | --image [TAG]]" >&2; exit 2; }
 set_mode() { [ "$MODE" = build ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
     --up) set_mode up; shift ;;
     --demo) set_mode demo; [ $# -ge 2 ] && [ -n "$2" ] || usage; DEMO=$2; shift 2 ;;
+    --image)
+      set_mode image; shift
+      if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then IMAGE_TAG=$1; shift; fi ;;
     *) usage ;;
   esac
 done
@@ -67,6 +73,15 @@ cp "$WRAPPER_CACHE/gradlew" "$WRAPPER_CACHE/gradlew.bat" "$OUT/"
 mkdir -p "$OUT/gradle/wrapper"
 cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$OUT/gradle/wrapper/"
 [ -f "$OUT/gradle/wrapper/gradle-wrapper.properties" ] || cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.properties" "$OUT/gradle/wrapper/"
+
+# --- --image: the image alone, from the laid-out copy ------------------------------------------------
+if [ "$MODE" = image ]; then
+  free=$(df -Pk "$REPO" | awk 'NR == 2 { print int($4 / 1048576) }')
+  [ "${free:-0}" -ge 5 ] || fail "under 5 GB free: not building the image"
+  docker build -t "$IMAGE_TAG" "$OUT" >>"$LOG" 2>&1 || fail "docker build failed"
+  echo "ok   flags-server image $IMAGE_TAG"
+  exit 0
+fi
 
 # --- build ---------------------------------------------------------------------------------
 cd "$OUT" || exit 2

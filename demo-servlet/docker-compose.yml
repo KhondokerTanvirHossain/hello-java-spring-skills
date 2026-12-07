@@ -1,26 +1,31 @@
-# GUIDE §6, §12, §15, §16. Local only.
-#   docker compose up -d                 Postgres (one per service), the mock OAuth2 issuer and Kafka with
-#                                        its topics and a read-only UI (localhost:8085); run the apps
-#                                        from the IDE
-#   docker compose --profile app up -d   the same, plus both services' images, messaging on:
-#                                        appointment (localhost:8080) and reporting (localhost:8081),
-#                                        and the flags server (its image first, from the repository root:
-#                                        bash scripts/build-flags-server.sh --up)
-#   docker compose --profile telemetry up -d
-#                                        Postgres and the mock issuer, plus the OpenTelemetry Collector
-#                                        and the development backend (traces, metrics); Grafana on
-#                                        localhost:3000; run the app from the IDE
-#   docker compose --profile app --profile telemetry up -d
-#                                        all of it: the service's image, with telemetry
-# A token for any caller (the subject is the client_id) and any role (PATIENT, DOCTOR, ADMIN):
-#   curl -s -X POST localhost:8090/default/token -d grant_type=client_credentials -d client_id=user-a -d client_secret=any -d role=PATIENT
-# The mock names itself after the host the token request used, so a token for the app running
-# in compose is fetched with -H "Host: mock-auth:8080".
-# With the app profile the service reads its flags from the flags server (GUIDE §15, P47), built
-# from ../skills/elioo-java-style/platform/flags-server as elioo-flags-server:local; its console is
-# localhost:8091/ff4j-console (admin, temporary password Temporary-Pass-1, changed at first sign-in).
-# An IDE run has flags off (application-local.properties), so the flags server and its database
-# start only with the app profile.
+# GUIDE §6, §12, §15, §16, §17 (P49). Local only: the whole platform behind the gateway, from one command.
+#   bash scripts/build-demo-images.sh demo-servlet  once, from the repository root: the images compose cannot build
+#                                            (gateway, flags server, audit) and the two services' images
+#   docker compose up -d                     in this directory: everything below, no profiles
+#   docker compose down -v                   stops it and removes its volumes
+# Then open http://app.localhost:8080/oauth2/authorization/keycloak in a browser and sign in as patient1 (README.md:
+# the users, the password and the full cycle). The gateway is the one door: the services publish no port.
+#
+# What runs, and where (host ports on 127.0.0.1, each movable from the environment):
+#   gateway         app.localhost:8080 (API, sign-in) and auth.localhost:8080 (Keycloak's sign-in pages, through the
+#                   gateway's allowlist); management 8081, never routed                 GATEWAY_PORT, GATEWAY_MANAGEMENT_PORT
+#   keycloak        realm demo, made ready by two one-shots: overlay (platform/keycloak/apply-overlay.sh with
+#                   demo.env) and seed (keycloak/seed.sh: the users and the two client secrets); admin
+#                   through kcadm.sh (docker compose exec keycloak ...); port 18080      KEYCLOAK_PORT
+#   appointment, reporting   the demo's services, unpublished; their databases 5433, 5434   POSTGRES_PORT, REPORTING_POSTGRES_PORT
+#   kafka           with its topics and a read-only UI (8085); host listener 9094        KAFKA_PORT, KAFKA_UI_PORT
+#   flags-server    the console on localhost:8091/ff4j-console (admin, temporary password Temporary-Pass-1,
+#                   changed at first sign-in); its database 5435                         FLAGS_PORT, FLAGS_DB_PORT
+#   audit           the audit service and its console, localhost:18090 (auditor1); its database 5436
+#                                                                                        AUDIT_PORT, AUDIT_POSTGRES_PORT
+#   telemetry       the OpenTelemetry Collector (4317, 4318) and the development backend: Grafana on 3000
+#                                                                                        OTLP_*_PORT, GRAFANA_PORT, ...
+#   redis           the gateway's sessions, refresh locks and rate-limit counters, unpublished
+#
+# GATEWAY_PORT moves the public addresses too: Keycloak's issuer (KC_HOSTNAME), the gateway's redirect URI and the
+# services' issuer all read it. The audit console's redirect URI reads AUDIT_PORT the same way.
+# IDE runs: application-local.properties points a service at this Keycloak (issuer as above, keys on
+# localhost:18080); stop the container first (docker compose stop appointment).
 services:
   postgres:
     image: postgres:17-alpine
@@ -29,23 +34,11 @@ services:
       POSTGRES_USER: elioo
       POSTGRES_PASSWORD: elioo            # local only
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U elioo -d appointment"]
       interval: 2s
       retries: 30
-
-  mock-auth:
-    image: ghcr.io/navikt/mock-oauth2-server:7.0.1
-    ports:
-      - "${AUTH_PORT:-8090}:8080"
-    environment:
-      # A token request with role=DOCTOR (or any role) gets "roles": ["DOCTOR"]; the service checks
-      # it against the route's role segment (GUIDE §6, accepted: P20). $$ keeps compose's hands off.
-      JSON_CONFIG: >-
-        {"interactiveLogin": false, "tokenCallbacks": [{"issuerId": "default", "tokenExpiry": 300,
-        "requestMappings": [{"requestParam": "role", "match": "*",
-        "claims": {"sub": "$${clientId}", "aud": ["default"], "roles": ["$${role}"]}}]}]}
 
   # reporting's own database: each service owns its schema and its Liquibase history (GUIDE §10).
   reporting-postgres:
@@ -55,7 +48,7 @@ services:
       POSTGRES_USER: elioo
       POSTGRES_PASSWORD: elioo            # local only
     ports:
-      - "${REPORTING_POSTGRES_PORT:-5434}:5432"
+      - "127.0.0.1:${REPORTING_POSTGRES_PORT:-5434}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U elioo -d reporting"]
       interval: 2s
@@ -64,7 +57,7 @@ services:
   # GUIDE §16 (accepted: P50), as platform/kafka/compose.yml: one KRaft node (plain text, no
   # authentication), the topics from kafka/topics/ (copies of platform/kafka/strimzi/topics/, one
   # replica) and a read-only UI. Services reach it at kafka:9092, the host at localhost:${KAFKA_PORT:-9094}.
-  # No profile: the apps depend on it. kafka/dlt-replay.sh runs where the Kafka tools are:
+  # kafka/dlt-replay.sh runs where the Kafka tools are:
   #   docker compose exec -T kafka bash -s -- <dead-letter-topic> --bootstrap kafka:9092 < kafka/dlt-replay.sh
   kafka:
     image: apache/kafka:4.2.2
@@ -127,10 +120,200 @@ services:
       kafka:
         condition: service_healthy
 
-  # The flags server's database: the server's own docker-compose.yml settings, under the app
-  # profile here, and on its own host port (5435: 5433 and 5434 are the two services' databases).
+  # --- Keycloak (P49, F11) ------------------------------------------------------------------------------------
+  # Extended from platform/keycloak/compose.yml, not included: this file and that one both name a database
+  # "postgres", and compose refuses an include that repeats a name. Keycloak's own database is keycloak-postgres.
+  keycloak-postgres:
+    extends:
+      file: ../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: postgres
+
+  # The browser reaches Keycloak only through the gateway's auth host, so that is its public address (KC_HOSTNAME:
+  # the issuer in every token, the login form's action); the gateway, the services and the audit service call it
+  # on http://keycloak:8080 (back channel: token, introspection, keys).
+  keycloak:
+    extends:
+      file: ../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: keycloak
+    environment:
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
+      KC_HOSTNAME: http://auth.localhost:${GATEWAY_PORT:-8080}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    depends_on: !override
+      keycloak-postgres:
+        condition: service_healthy
+
+  # The overlay one-shot: platform/keycloak/apply-overlay.sh --env demo.env --test-client, with the demo's public
+  # addresses laid over demo.env (redirect URIs on the gateway's and the console's real ports). Makes the audience
+  # scope, the roles (patient, doctor, admin, auditor), the gateway, mobile and audit console clients and the
+  # conformance test client demo-api-conformance with its user conformance-user (role doctor).
+  overlay:
+    extends:
+      file: ../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: overlay
+    profiles: !reset []
+    # The image the extended service builds (Keycloak's kcadm.sh with jq), from Keycloak's directory.
+    build:
+      context: ../skills/elioo-java-style/platform/keycloak
+    image: ${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:local}
+    restart: "no"
+    environment:
+      GATEWAY_BASE_URL: http://app.localhost:${GATEWAY_PORT:-8080}
+      AUDIT_CONSOLE_BASE_URL: http://localhost:${AUDIT_PORT:-18090}
+      TEST_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Demo-Local-Pass-1}   # local only
+
+  # The seed one-shot (keycloak/seed.sh), on the overlay's image: the demo users (patient1, doctor1, admin1,
+  # auditor1; password DEMO_USER_PASSWORD) and the gateway's and the audit console's client secrets, written to
+  # the volume demo-secrets that those two read (SPRING_CONFIG_IMPORT=optional:configtree:...).
+  seed:
+    extends:
+      file: ../skills/elioo-java-style/platform/keycloak/compose.yml
+      service: overlay
+    profiles: !reset []
+    build:
+      context: ../skills/elioo-java-style/platform/keycloak
+    image: ${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:local}
+    restart: "no"
+    # root: it hands the secrets' directories to uid 10001, the gateway's and the audit service's user.
+    user: "0:0"
+    entrypoint: ["/bin/bash", "/seed/seed.sh"]
+    environment:
+      KC_REALM: demo
+      GATEWAY_CLIENT_ID: demo-gateway
+      AUDIT_CONSOLE_CLIENT_ID: demo-audit
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Demo-Local-Pass-1}   # local only
+    volumes: !override
+      - ./keycloak:/seed:ro
+      - demo-secrets:/secrets
+    depends_on: !override
+      overlay:
+        condition: service_completed_successfully
+
+  # --- the gateway (P49) ----------------------------------------------------------------------------------------
+  # The gateway's sessions, refresh locks and rate-limit counters; nobody else reads it, and it is not published.
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--requirepass", "local-only-redis-password", "--save", "", "--appendonly", "no"]
+    environment:
+      REDISCLI_AUTH: local-only-redis-password   # local only
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  # The one door: app.localhost (the API and the web sign-in) and auth.localhost (Keycloak's sign-in pages, through
+  # the gateway's allowlist) on the same port. Built from ../skills/elioo-java-style/platform/gateway by
+  # scripts/build-demo-images.sh. The route table is gateway/application-demo.yml.
+  gateway:
+    image: ${GATEWAY_IMAGE:-elioo-gateway:local}
+    stop_grace_period: 45s
+    depends_on:
+      redis:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      # GATEWAY_CLIENT_SECRET: the file the seed wrote (configtree: the file name is the property).
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/gateway/
+      KEYCLOAK_PUBLIC_ISSUER: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      # Must equal the overlay's gateway client (platform/keycloak/demo.env): introspection refuses a caller that is
+      # not in the token's aud, so another id answers 401 to everyone.
+      GATEWAY_CLIENT_ID: demo-gateway
+      GATEWAY_BASE_URL: http://app.localhost:${GATEWAY_PORT:-8080}
+      # Plain HTTP locally; every other environment keeps the default, true.
+      SESSION_COOKIE_SECURE: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: local-only-redis-password   # local only
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+    volumes:
+      - ./gateway/application-demo.yml:/app/config/application-demo.yml:ro
+      - type: volume
+        source: demo-secrets
+        target: /run/secrets/gateway
+        read_only: true
+        volume:
+          subpath: gateway
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${GATEWAY_MANAGEMENT_PORT:-8081}:8081"
+
+  # --- the demo's services (unpublished: the gateway is the way in) ---------------------------------------------
+  appointment:
+    build:
+      context: .
+      args:
+        SERVICE: appointment
+    image: ${IMAGE:-appointment:local}
+    # Two shutdown phases of up to 50 s each, one after the other (messaging.properties): the relay's, then
+    # the web server's graceful shutdown. A stop must not kill it sooner.
+    stop_grace_period: 110s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      flags-server:
+        condition: service_started
+    environment: &service-environment
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
+      DB_USERNAME: elioo
+      DB_PASSWORD: elioo
+      # Every token is checked here too (standard mode): the issuer as the browser sees it (the iss of every token),
+      # its keys from Keycloak's internal address, the system's audience, Keycloak's realm roles.
+      SECURITY_MODE: standard
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
+      JWT_AUDIENCE: demo-api
+      ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+      MESSAGING_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
+      # its local tokens; a 2 s refresh so a console change shows within seconds.
+      FLAGS_ENABLED: "true"
+      FLAGS_SERVER_BASE_URL: http://flags-server:8080
+      FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
+      FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
+      FLAGS_REFRESH_INTERVAL: 2s
+
+  # Keeps its copy of appointment.appointment.v1 (appointment_view) and serves the admin reports.
+  # The same Dockerfile, its own database; flags off (it registers no route flags).
+  reporting:
+    build:
+      context: .
+      args:
+        SERVICE: reporting
+    image: ${REPORTING_IMAGE:-reporting:local}
+    # Two shutdown phases of up to 50 s each (messaging.properties): the listeners', then the web server's.
+    stop_grace_period: 110s
+    depends_on:
+      reporting-postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      <<: *service-environment
+      DB_JDBC_URL: jdbc:postgresql://reporting-postgres:5432/reporting
+      FLAGS_ENABLED: "false"
+
+  # --- the flags server (P47) -------------------------------------------------------------------------------------
+  # The server's own docker-compose.yml settings, on its own host ports (5435: 5433 and 5434 are the services').
   flags-db:
-    profiles: ["app"]
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: flags
@@ -147,8 +330,9 @@ services:
       timeout: 3s
       retries: 20
 
+  # Built from ../skills/elioo-java-style/platform/flags-server by scripts/build-demo-images.sh. Its console signs in
+  # with its own local accounts, never through the gateway (never routed).
   flags-server:
-    profiles: ["app"]
     image: ${FLAGS_SERVER_IMAGE:-elioo-flags-server:local}
     depends_on:
       flags-db:
@@ -167,116 +351,95 @@ services:
       FLAGS_SESSION_IDLE: 30m
       # Plain HTTP locally; every other environment keeps the default, true.
       FLAGS_COOKIE_SECURE: "false"
-      TRACING_SAMPLING: "0.0"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
     ports:
       - "127.0.0.1:${FLAGS_PORT:-8091}:8080"
 
-  appointment:
-    profiles: ["app"]
-    build:
-      context: .
-      args:
-        SERVICE: appointment
-    image: ${IMAGE:-appointment:local}
-    # Two shutdown phases of up to 50 s each, one after the other (messaging.properties): the relay's, then
-    # the web server's graceful shutdown. A stop must not kill it sooner.
-    stop_grace_period: 110s
+  # --- the audit service (GUIDE §17, P46) ------------------------------------------------------------------------
+  # Extended from platform/audit/compose.yml (its database, the one-shot migration as the owner, the service), with
+  # this demo's settings over it: the demo's audit topic and Kafka, Keycloak's realm demo and its console client
+  # demo-audit, digests to a directory. Built from ../skills/elioo-java-style/platform/audit by
+  # scripts/build-demo-images.sh. Its console signs in through Keycloak's sign-in pages on the gateway's auth host;
+  # the role auditor lets a user in.
+  audit-postgres:
+    extends:
+      file: ../skills/elioo-java-style/platform/audit/compose.yml
+      service: audit-postgres
+    ports: !override
+      - "127.0.0.1:${AUDIT_POSTGRES_PORT:-5436}:5432"
+
+  audit-migrate:
+    extends:
+      file: ../skills/elioo-java-style/platform/audit/compose.yml
+      service: audit-migrate
+    build: !reset null
+    image: ${AUDIT_IMAGE:-elioo-audit:local}
+
+  audit:
+    extends:
+      file: ../skills/elioo-java-style/platform/audit/compose.yml
+      service: audit
+    image: ${AUDIT_IMAGE:-elioo-audit:local}
     depends_on:
-      postgres:
-        condition: service_healthy
-      mock-auth:
-        condition: service_started
       kafka-topics:
         condition: service_completed_successfully
-      # Optional: without the telemetry profile the app still starts; its exports just find no one.
-      otel-collector:
-        condition: service_started
-        required: false
-      flags-server:
-        condition: service_started
-    environment:
-      JWT_AUDIENCE: default
-      SERVICE_VERSION: local
-      DEPLOYMENT_ENVIRONMENT: local
-      DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
-      DB_USERNAME: elioo
-      DB_PASSWORD: elioo
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
-      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
-      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
-      MESSAGING_ENABLED: "true"
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
-      # its local tokens; a 2 s refresh so a console change shows within seconds.
-      FLAGS_ENABLED: "true"
-      FLAGS_SERVER_BASE_URL: http://flags-server:8080
-      FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
-      FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
-      FLAGS_REFRESH_INTERVAL: 2s
-    ports:
-      - "${APP_PORT:-8080}:8080"
-
-  # Keeps its copy of appointment.appointment.v1 (appointment_view) and serves the admin reports.
-  # The same Dockerfile, its own database.
-  reporting:
-    profiles: ["app"]
-    build:
-      context: .
-      args:
-        SERVICE: reporting
-    image: ${REPORTING_IMAGE:-reporting:local}
-    # Two shutdown phases of up to 50 s each (messaging.properties): the listeners', then the web server's.
-    stop_grace_period: 110s
-    depends_on:
-      reporting-postgres:
-        condition: service_healthy
-      mock-auth:
-        condition: service_started
-      kafka-topics:
+      seed:
         condition: service_completed_successfully
-      otel-collector:
-        condition: service_started
-        required: false
     environment:
-      JWT_AUDIENCE: default
-      SERVICE_VERSION: local
-      DEPLOYMENT_ENVIRONMENT: local
-      DB_JDBC_URL: jdbc:postgresql://reporting-postgres:5432/reporting
-      DB_USERNAME: elioo
-      DB_PASSWORD: elioo
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://mock-auth:8080/default
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
-      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
       MESSAGING_ENABLED: "true"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-    ports:
-      - "${REPORTING_PORT:-8081}:8080"
+      AUDIT_TOPICS: appointment.audit.v1
+      AUDIT_DIGEST_DESTINATION: file:/var/lib/audit/digests
+      # The issuer as the ID token names it (the browser's address), the sign-in page on the gateway's auth host,
+      # and the token and keys on Keycloak's internal address: the issuer is not reachable from in here.
+      AUDIT_OIDC_ISSUER_URI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_AUTHORIZATION_URI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo/protocol/openid-connect/auth
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/demo/protocol/openid-connect/token
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
+      AUDIT_CONSOLE_CLIENT_ID: demo-audit
+      # AUDIT_CONSOLE_CLIENT_SECRET: the file the seed wrote.
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/audit/
+      # The liveness and readiness groups the Kubernetes probes call; Boot turns them on by itself only there.
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    volumes:
+      - type: volume
+        source: demo-secrets
+        target: /run/secrets/audit
+        read_only: true
+        volume:
+          subpath: audit
+    # The digests' directory, writable by the image's user (uid 10001); gone with the container.
+    tmpfs:
+      - /var/lib/audit/digests:uid=10001,gid=10001,mode=0700
+    ports: !override
+      - "127.0.0.1:${AUDIT_PORT:-18090}:8080"
 
-  # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
-  # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
+  # --- telemetry (GUIDE §7, §12, accepted: P43) --------------------------------------------------------------------
+  # Local only: the Collector per environment belongs to the observability skill. OTLP in on 4317 (gRPC) and 4318
+  # (HTTP); out to the backend.
   otel-collector:
-    profiles: ["telemetry"]
     image: otel/opentelemetry-collector-contrib:0.165.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./config/otel/collector.yaml:/etc/otelcol/config.yaml:ro
     ports:
-      - "${OTLP_GRPC_PORT:-4317}:4317"
-      - "${OTLP_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
     depends_on: [lgtm]
 
   # The development backend: Grafana with Tempo (traces), Prometheus (metrics) and Loki in one
   # container, OTLP in. Production backends are the observability skill's choice.
   lgtm:
-    profiles: ["telemetry"]
     image: grafana/otel-lgtm:0.41.0
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
-      - "${TEMPO_PORT:-3200}:3200"
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${TEMPO_PORT:-3200}:3200"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
 
 volumes:
   topic-list:
+  # The client secrets the seed writes: gateway/ and audit/, each mounted by its one reader only.
+  demo-secrets:
