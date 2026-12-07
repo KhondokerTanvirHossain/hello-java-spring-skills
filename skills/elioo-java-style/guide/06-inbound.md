@@ -171,7 +171,7 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Unit tests | Use cases take a `Caller`; the test builds one: `new Caller("user-a", Set.of("PATIENT"))` | no |
 | Controller tests | a mock JWT on the request, no issuer; how, per stack: `### Reactive`, `### Servlet` below | no |
 | Integration tests | Real signed tokens: `headers.setBearerAuth(TestJwts.token("user-a", "DOCTOR"))`; `TestSecurityConfig` verifies them with the test key | the Postgres container only |
-| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it | the mock, in Docker |
+| Running locally | `docker compose up` starts Postgres and **mock-oauth2-server**, a real OIDC issuer that signs a token for any subject; `application-local.properties` points the issuer at it. A system on the Keycloak overlay runs Keycloak locally instead, behind the gateway, as the demos do | the mock (or Keycloak), in Docker |
 | Postman, curl, debugging | fetch a token from the mock (below), send it as `Authorization: Bearer …`; breakpoints work as before | the mock |
 
 ```bash
@@ -480,7 +480,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 - **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
-- **Convention** A call made for a user forwards that user's token; no client credentials or other machine identity between services, and work with no user behind it goes through event messaging. (accepted: P48)
+- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b); work with no user behind it goes through event messaging. (accepted: P48, P42)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)

@@ -31,6 +31,8 @@ hello-java-spring-skills/
 │   ├── check-skill.sh                 content check: the test suite for the skill's files
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
 │   ├── build-flags-server.sh          builds and tests the flags server; --up runs its image and smoke test
+│   ├── build-audit.sh                 builds and tests the audit service; --up runs it beside a demo and the smoke test
+│   ├── build-demo-images.sh           builds every image a demo's one `docker compose up` needs
 │   ├── build-gateway.sh               builds and tests the gateway; --up runs the demo platform behind it and the smoke test
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
@@ -44,10 +46,14 @@ hello-java-spring-skills/
 │       ├── decisions.md               every proposal and verdict (P1–P50), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17; being built), gateway/ (the gateway, §6 and §7, P49)
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
+│   ├── audit/                         the audit service's compose smoke test (up.sh)
+│   ├── keycloak/                      realms and clients the Keycloak overlay tests use
+│   ├── lib/                           shell helpers the smoke tests share (demo sign-in)
+│   ├── messaging/                     the demos' messaging smoke test
 │   ├── flags-server/                  the flags server's compose smoke test (up.sh)
 │   ├── gateway/                       the gateway's compose smoke test (up.sh)
 │   └── sample/                        inputs of the proof harness, per stack
@@ -106,6 +112,13 @@ bash scripts/build-sample.sh --audit          # a modifier (default mode; implie
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
+Run a demo's whole platform (gateway, Keycloak, services, Kafka and reporting, flags server,
+audit service and console, telemetry) with one compose; the demo's README walks the full cycle:
+
+```bash
+bash scripts/build-demo-images.sh demo-servlet && cd demo-servlet && docker compose up -d
+```
+
 Inputs live in [tests/sample/](tests/sample/) (fixtures and violations per stack); the rendered
 project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distribution in
 `~/.gradle/wrapper/dists` (used once, to make the wrapper).
@@ -144,7 +157,7 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
 - `demo/` and `demo-servlet/` build green with `./gradlew build` in each, and booking an
   appointment is idempotent in both.
 - Telemetry (P42, P43) is built in the kit and both demos: traces and metrics over OTLP to a
-  Collector, JSON logs on stdout, `userId` as baggage; the gateway's half follows with the gateway.
+  Collector, JSON logs on stdout, `userId` as baggage; the gateway starts every trace and sets the `userId` baggage (P49).
 - Event messaging on Kafka (P50) was accepted on 2026-12-04: a service publishes a data change
   through an outbox table written in the same transaction and relayed by one instance at a time, and
   a consumer keeps its own `*_view` copy with one version-conditional write; guide §16, the opt-in

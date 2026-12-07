@@ -820,7 +820,7 @@ and `userId`.
 Cost: one baggage field per service and a kit test; traces never join a client's own trace.
 Lean: accept.
 Guide section: 7
-Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway. The service-token rule (2026-12-05) is built in the kit and the demos' copies with the gateway build (Task 5A); the Keycloak team creates the realm role and gives it to the service accounts that call other services (platform/keycloak/GO-LIVE.md).
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half is built with the gateway (P49). The service-token rule (2026-12-05) is built in the kit and the demos' copies with the gateway build (Task 5A); the Keycloak team creates the realm role and gives it to the service accounts that call other services (platform/keycloak/GO-LIVE.md).
 
 ## P43 OpenTelemetry (OTLP) to a Collector instead of Zipkin
 
@@ -850,7 +850,7 @@ and Boot integration are newer than Brave and Zipkin, so versions are pinned and
 behaviour, not config.
 Lean: accept.
 Guide section: 2, 7, 12
-Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half comes with the gateway.
+Note: the services' half is built (kit and demos, 2026-12-04, plan docs/superpowers/plans/2026-12-04-telemetry-kit.md); the gateway's half is built with the gateway (P49).
 The Collector per environment and the backends stay with the observability skill.
 
 ## P44 Idempotency-Key for endpoints a client may send twice
