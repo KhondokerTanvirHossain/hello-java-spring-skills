@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +49,12 @@ class ActivityKafkaDownIntegrationTest extends AbstractGatewayIntegrationTest {
     void reset() {
         resetServers();
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
+    }
+
+    /** The 200-request bursts leave this client's buckets behind; no later test inherits them. */
+    @AfterEach
+    void clean() {
+        flushRedis();
     }
 
     private double dropped(String reason) {
