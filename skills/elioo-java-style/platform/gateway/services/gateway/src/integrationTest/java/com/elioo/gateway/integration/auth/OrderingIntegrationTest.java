@@ -107,6 +107,25 @@ class OrderingIntegrationTest extends AbstractGatewayIntegrationTest {
         assertThat(appointment.findAll(anyRequestedFor(anyUrl()))).hasSize(10);
     }
 
+    /**
+     * The body limit is ahead of the token check: an oversize body is 413 without the auth server being asked
+     * (not 401 for a missing token, nor 403 for a missing CSRF token), and no service is called.
+     */
+    @Test
+    void oversizeBodyIs413BeforeTokenCheck() {
+        String token = activeToken("u4");
+        byte[] oversize = new byte[1024 * 1024 + 1];
+
+        client.post().uri(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + token).bodyValue(oversize).exchange()
+                .expectStatus().isEqualTo(413)
+                .expectBody().jsonPath("$.error.code").isEqualTo("PAYLOAD_TOO_LARGE");
+        client.post().uri(PATH).bodyValue(oversize).exchange()
+                .expectStatus().isEqualTo(413);
+
+        keycloak.verify(0, postRequestedFor(urlEqualTo(FakeKeycloak.INTROSPECT_PATH)));
+        assertThat(appointment.findAll(anyRequestedFor(anyUrl()))).isEmpty();
+    }
+
     private static int indexOf(List<WebFilter> filters, Class<?> type) {
         for (int i = 0; i < filters.size(); i++) {
             if (type.isInstance(filters.get(i))) {
