@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.kafka.clients.producer.Callback;
 import org.apache.kafka.clients.producer.MockProducer;
@@ -16,6 +17,7 @@ import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
@@ -56,16 +58,45 @@ class ActivitySenderTest {
                 .anyMatch(t -> ActivitySender.THREAD_NAME.equals(t.getName()) && t.isAlive());
     }
 
+    /** A producer whose first send waits on {@code release}, so what is queued meanwhile can only go out by draining. */
+    private static MockProducer<String, String> holdingFirstSend(CountDownLatch entered, CountDownLatch release) {
+        return new MockProducer<>(true, null, new StringSerializer(), new StringSerializer()) {
+            private boolean first = true;
+
+            @Override
+            public synchronized Future<RecordMetadata> send(ProducerRecord<String, String> record, Callback callback) {
+                if (first) {
+                    first = false;
+                    entered.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return super.send(record, callback);
+            }
+        };
+    }
+
     @Test
-    void queuedRecordsAreSentOnStopWithTheirHeaders() {
-        MockProducer<String, String> producer = mock(true);
+    @Timeout(20)
+    void queuedRecordsAreDrainedOnStopWithTheirHeaders() throws InterruptedException {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        MockProducer<String, String> producer = holdingFirstSend(entered, release);
         ActivitySender started = sender(producer);
         started.start();
         queue.offer(record("u1"));
+        assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
         queue.offer(record("u2"));
         queue.offer(record(null));
 
-        started.stop();
+        Thread stopper = new Thread(started::stop);
+        stopper.start();
+        await().atMost(Duration.ofSeconds(2)).until(() -> !started.isRunning());
+        release.countDown();
+        stopper.join(10_000);
 
         assertThat(producer.history()).extracting(ProducerRecord::key).containsExactlyInAnyOrder("u1", "u2", "10.0.0.1");
         ProducerRecord<String, String> first = producer.history().get(0);
@@ -74,7 +105,6 @@ class ActivitySenderTest {
                 .isEqualTo("gateway.activity.recorded");
         assertThat(count("activity.sent")).isEqualTo(3);
         assertThat(producer.closed()).isTrue();
-        assertThat(started.isRunning()).isFalse();
     }
 
     @Test
@@ -121,6 +151,7 @@ class ActivitySenderTest {
     }
 
     @Test
+    @Timeout(20)
     void stopReturnsWithinItsBoundWhenSendBlocks() throws InterruptedException {
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch entered = new CountDownLatch(1);
@@ -140,14 +171,14 @@ class ActivitySenderTest {
         ActivitySender started = sender(producer);
         started.start();
         queue.offer(record("u1"));
-        assertThat(entered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
 
         long begin = System.nanoTime();
         started.stop();
         Duration took = Duration.ofNanos(System.nanoTime() - begin);
         release.countDown();
 
-        assertThat(took).isLessThan(Duration.ofSeconds(9));
+        assertThat(took).isLessThan(Duration.ofMillis(7500));
         await().atMost(Duration.ofSeconds(2)).until(() -> !senderThreadAlive());
     }
 }
