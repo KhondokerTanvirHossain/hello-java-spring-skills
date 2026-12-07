@@ -31,7 +31,7 @@ public class TrustGatewayAuthenticationConverter implements AuthenticationConver
         }
         String roles = request.getHeader(rolesHeader);
         List<GrantedAuthority> authorities = roles == null ? List.of() : Arrays.stream(roles.split(","))
-                .map(String::strip)
+                .map(RolesClaim::normalise)
                 .filter(role -> !role.isEmpty())
                 .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                 .toList();

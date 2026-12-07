@@ -13,7 +13,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param mode           trust-gateway, standard (default) or strict
  * @param identityHeader the header trust-gateway mode reads
- * @param rolesClaim     the JWT claim holding the caller's roles
+ * @param rolesClaim     where the JWT holds the caller's roles: a claim name ({@code roles}, the default) or a
+ *                       dotted path ({@code realm_access.roles}); matched regardless of case. Every dot
+ *                       separates two names, so a claim whose own name holds a dot (a URL-style name
+ *                       such as {@code https://example.org/roles}) is read as a path and cannot be named
  * @param roles          every role segment this service's routes use ({@code /api/v<n>/<service>/<role>/…}),
  *                       lower case; each needs the matching role ({@code patient} needs {@code PATIENT}).
  *                       {@code public} is reserved: its routes need no token (accepted: P20)
@@ -39,8 +42,13 @@ public record SecurityProperties(
     public static final String PUBLIC_SEGMENT = "public";
 
     private static final Pattern ROLE = Pattern.compile("[a-z0-9-]+");
+    private static final Pattern CLAIM_PATH = Pattern.compile("[^.\\s]+(\\.[^.\\s]+)*");
 
     public SecurityProperties {
+        if (rolesClaim == null || !CLAIM_PATH.matcher(rolesClaim).matches()) {
+            throw new IllegalArgumentException("elioo.security.roles-claim: '" + rolesClaim
+                    + "' is not a claim path (names separated by dots)");
+        }
         serviceRole = serviceRole == null || serviceRole.isBlank() ? DEFAULT_SERVICE_ROLE : serviceRole.strip();
         if (!ROLE.matcher(serviceRole).matches() || PUBLIC_SEGMENT.equals(serviceRole)) {
             throw new IllegalArgumentException("elioo.security.service-role: '" + serviceRole
