@@ -19,6 +19,8 @@ elioo:
         client-secret: it-secret
         public-base-url: https://app.it.example
 management:
+  server:
+    port: 0
   tracing:
     sampling:
       probability: 1.0
