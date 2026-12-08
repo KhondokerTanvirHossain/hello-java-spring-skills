@@ -20,6 +20,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.ProducerListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import {{root}}.core.migrate.NotMigrating;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
@@ -82,6 +84,7 @@ public class MessagingConfig {
      * runs: a republisher reaches its repository, which cannot be made while the runner is.
      */
     @Bean
+    @NotMigrating
     public RepublishRunner republishRunner(MessagingProperties messagingProperties,
             ObjectProvider<Republisher> republishers, ConfigurableApplicationContext context) {
         return new RepublishRunner(messagingProperties, republishers, context, System::exit);
@@ -103,6 +106,7 @@ public class MessagingConfig {
      * {@code <service>-outbox-relay-lock}.
      */
     @Configuration(proxyBeanMethods = false)
+    @NotMigrating
     @ConditionalOnProperty(name = {"elioo.messaging.enabled", "elioo.messaging.relay.enabled"}, havingValue = "true")
     static class Relay {
 

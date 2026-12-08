@@ -364,7 +364,7 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' 2>/dev/null)
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' ! -path '*/db/tenancy/*' 2>/dev/null)   # db/tenancy/ holds the DBA's scripts, not changesets
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -397,6 +397,21 @@ src/main/java/{{rootPath}}/core/idempotency/Claim.java
 src/main/java/{{rootPath}}/core/idempotency/IdempotencyProperties.java
 src/main/java/{{rootPath}}/core/cache/CacheSettings.java
 src/main/java/{{rootPath}}/core/cache/CacheEntry.java
+src/main/java/{{rootPath}}/core/migrate/MigrateMode.java
+src/main/java/{{rootPath}}/core/migrate/MigrateProperties.java
+src/main/java/{{rootPath}}/core/migrate/MigrateModeEnvironment.java
+src/main/java/{{rootPath}}/core/migrate/ChangelogRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/SingleSchemaMigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/MigrateRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationStep.java
+src/main/java/{{rootPath}}/core/migrate/MigrationSteps.java
+src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
+src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/resources/META-INF/spring.factories
+src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -430,6 +445,8 @@ src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
+src/main/java/{{rootPath}}/core/security/KitJwtConverter.java
+src/main/java/{{rootPath}}/core/security/CodedAuthenticationException.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/security/RouteTenancy.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
@@ -462,6 +479,7 @@ src/test/resources/flags/properties.json
 Dockerfile'
 
 KIT_REACTIVE_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
@@ -528,6 +546,7 @@ src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupsTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
@@ -734,34 +753,57 @@ src/main/java/{{rootPath}}/core/tenancy/FileTenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectoryHealth.java
 src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmission.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
 src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSql.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/integrationTest/resources/tenancy/test-tenants.json
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/main/resources/db/tenancy/bootstrap.sql
+src/test/resources/tenancy/provision-tenant.sql
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantSqlTest.java
 src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
-src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
-KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutingDataSource.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/AbstractTenancyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantTransactionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantPoolsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
-src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
@@ -809,7 +851,7 @@ check_kit() {
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
-           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null)
+           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null | grep -v 'TenantDatabase.java.*r2dbcUrl')   # the alias record names both stacks' URLs (P51)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
   for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
     [ -d "$base" ] || continue

@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -54,7 +55,7 @@ public class TenantAdmissionFilter extends OncePerRequestFilter {
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
         Caller caller = request.getAttribute(CallerContextFilter.CALLER_ATTRIBUTE) instanceof Caller recorded ? recorded : null;
         String mode = authentication instanceof TenantJwtAuthenticationToken tenant ? tenant.tenantMode() : null;
-        String issuer = authentication instanceof JwtAuthenticationToken jwt ? String.valueOf(jwt.getToken().getIssuer()) : null;
+        String issuer = authentication instanceof JwtAuthenticationToken jwt ? jwt.getToken().getClaimAsString(JwtClaimNames.ISS) : null;
         boolean service = authentication instanceof JwtAuthenticationToken
                 && authentication.getAuthorities().stream().anyMatch(role -> serviceAuthority.equals(role.getAuthority()));
         Optional<ErrorCode> refusal = admission.check(caller, mode, issuer, service);

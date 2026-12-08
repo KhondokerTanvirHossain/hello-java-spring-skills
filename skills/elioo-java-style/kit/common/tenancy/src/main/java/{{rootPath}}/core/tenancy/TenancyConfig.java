@@ -1,11 +1,13 @@
 package {{root}}.core.tenancy;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.util.Assert;
 
@@ -29,6 +31,17 @@ public class TenancyConfig {
     @Bean
     TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties) {
         return new TenantAdmission(directory, properties);
+    }
+
+    /**
+     * The issuers the service believes: the shared realm's ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and
+     * the realm of every directory tenant that uses realm mode. Present only when {@code elioo.tenancy.issuer-base} is set.
+     */
+    @Bean
+    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    TenantIssuers tenantIssuers(TenantDirectory directory, TenancyProperties properties, Environment environment) {
+        return new TenantIssuers(directory, properties,
+                environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"));
     }
 
     /** The {@code tenant} tag on the meters {@code elioo.tenancy.tenant-tagged-metrics} lists; Boot registers every {@code ObservationFilter} bean. */
