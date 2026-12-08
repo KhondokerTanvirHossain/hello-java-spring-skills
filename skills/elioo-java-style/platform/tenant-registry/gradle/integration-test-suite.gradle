@@ -19,6 +19,7 @@ testing {
                 implementation catalog.findLibrary('testcontainers-postgres').get()
                 implementation catalog.findLibrary('testcontainers-junit').get()
                 implementation catalog.findLibrary('testcontainers-kafka').get()   // apache/kafka, the one Kafka image (A11)
+                implementation catalog.findLibrary('wiremock').get()   // the flags server's stand-in (FlagsStepsIntegrationTest)
                 compileOnly 'org.projectlombok:lombok'
                 annotationProcessor 'org.projectlombok:lombok'
             }
