@@ -152,4 +152,38 @@ class KafkaTenantSourceIntegrationTest extends AbstractMessagingIntegrationTest 
         assertThat(first.all()).extracting(TenantRecord::id).containsExactlyInAnyOrderElementsOf(expected);
         assertThat(second.all()).extracting(TenantRecord::id).containsExactlyInAnyOrderElementsOf(expected);
     }
+
+    @Test
+    @DisplayName("a topic that exists but holds no record is caught up at once, and the health is up with no tenants")
+    void emptyTopicIsCaughtUpImmediately() throws Exception {
+        String topic = topic();
+        ensureTopic(topic, true);
+        TenantDirectory directory = new TenantDirectory();
+        TenantDirectoryHealth health = new TenantDirectoryHealth(directory);
+
+        source(topic, directory).start();
+
+        await().atMost(WAIT).until(directory::caughtUp);
+        assertThat(health.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(health.health().getDetails()).containsEntry("tenants", 0);
+    }
+
+    @Test
+    @DisplayName("stop ends the reading thread even while the topic is still missing")
+    void stopEndsTheThread() {
+        TenantDirectory directory = new TenantDirectory();
+        KafkaTenantSource source = source(topic(), directory);
+        source.start();
+        await().atMost(Duration.ofSeconds(5)).until(() -> threadAlive());
+
+        source.stop();
+
+        assertThat(source.isRunning()).isFalse();
+        await().atMost(Duration.ofSeconds(3)).until(() -> !threadAlive());
+    }
+
+    private static boolean threadAlive() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .anyMatch(thread -> thread.isAlive() && KafkaTenantSource.THREAD_NAME.equals(thread.getName()));
+    }
 }
