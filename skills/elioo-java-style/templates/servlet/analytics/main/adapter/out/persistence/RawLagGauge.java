@@ -20,14 +20,22 @@ import lombok.extern.slf4j.Slf4j;
  * {@code raw.{{source_context}}_cdc_heartbeat}: the connector updates the row every 30 seconds, so a lag that grows
  * means changes stopped arriving, whether or not any row changed at the source.
  *
- * <p>The database is read every 30 seconds, never when a scrape asks; a scrape reads the last value. A read that
- * fails sets every gauge to NaN (unknown) and logs one WARN line with the error code. The poll has its own
- * scheduled method, so on the virtual-thread scheduler a long refresh never delays it.
+ * <p>The database is read every {@code elioo.analytics.raw-lag-interval} (default 30 seconds), never when a scrape
+ * asks; a scrape reads the last value. A read that fails sets every gauge to NaN (unknown) and logs one WARN line with
+ * the error code.
+ *
+ * <p>The poll is {@code fixedRate}, not {@code fixedDelay}. Spring's {@code SimpleAsyncTaskScheduler} (the virtual-thread
+ * scheduler Boot configures) runs every {@code fixedDelay} task on its one scheduler thread, "in order to provide
+ * traditional fixed-delay semantics", but starts every {@code fixedRate} run on a new thread of its own. A
+ * {@code fixedDelay} poll would queue behind {@code ReportRefreshJob}, which is one, and a long refresh would leave the
+ * gauge stale. Runs of the poll may overlap only if one hangs, and the read is bounded by a query timeout
+ * ({@value #QUERY_TIMEOUT_SECONDS} seconds), so a hung connection cannot pile up threads.
  */
 @Component
 @Slf4j
 public class RawLagGauge {
 
+    private static final int QUERY_TIMEOUT_SECONDS = 10;
     private static final String SOURCE = "{{source_service}}";
     private static final String SQL = """
             SELECT id, CAST(extract(epoch FROM (clock_timestamp() - beat_at)) AS double precision) AS lag
@@ -43,7 +51,7 @@ public class RawLagGauge {
         this.meters = meters;
     }
 
-    @Scheduled(fixedDelay = 30_000)
+    @Scheduled(fixedRateString = "${elioo.analytics.raw-lag-interval:PT30S}")
     void scheduledPoll() {
         poll();
     }
@@ -52,6 +60,7 @@ public class RawLagGauge {
     public void poll() {
         try {
             jdbcClient.sql(SQL)
+                    .withQueryTimeout(QUERY_TIMEOUT_SECONDS)
                     .query((rs, rowNum) -> Map.entry(rs.getString("id"), rs.getDouble("lag")))
                     .list()
                     .forEach(lag -> holder(lag.getKey()).set(lag.getValue()));
