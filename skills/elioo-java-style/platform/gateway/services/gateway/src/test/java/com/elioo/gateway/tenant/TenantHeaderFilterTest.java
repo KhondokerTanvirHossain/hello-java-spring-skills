@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpHeaders;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
@@ -18,9 +18,9 @@ import reactor.core.publisher.Mono;
 class TenantHeaderFilterTest {
 
     private final TenantHeaderFilter filter = new TenantHeaderFilter();
-    private final AtomicReference<HttpHeaders> reached = new AtomicReference<>();
+    private final AtomicReference<ServerHttpRequest> reached = new AtomicReference<>();
     private final WebFilterChain chain = exchange -> {
-        reached.set(exchange.getRequest().getHeaders());
+        reached.set(exchange.getRequest());
         return Mono.empty();
     };
 
@@ -39,8 +39,8 @@ class TenantHeaderFilterTest {
                 run(MockServerHttpRequest.get("/api/v1/a/b/c").header(spelled, "x").header("Accept", "text/plain"));
 
                 assertThat(reached.get()).as(spelled).isNotNull();
-                assertThat(reached.get().containsHeader(spelled)).as(spelled).isFalse();
-                assertThat(reached.get().getFirst("Accept")).isEqualTo("text/plain");
+                assertThat(reached.get().getHeaders().containsHeader(spelled)).as(spelled).isFalse();
+                assertThat(reached.get().getHeaders().getFirst("Accept")).isEqualTo("text/plain");
             }
         }
     }
@@ -51,7 +51,7 @@ class TenantHeaderFilterTest {
                 .header("X-Subject-Ref", "one").header("x-subject-ref", "two"));
 
         assertThat(exchange.<List<String>>getAttribute(GatewayAttributes.SUBJECT_REFS)).containsExactly("one", "two");
-        assertThat(reached.get().containsHeader("X-Subject-Ref")).isFalse();
+        assertThat(reached.get().getHeaders().containsHeader("X-Subject-Ref")).isFalse();
     }
 
     @Test

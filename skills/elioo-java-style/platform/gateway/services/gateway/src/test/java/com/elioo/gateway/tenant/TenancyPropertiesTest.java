@@ -30,8 +30,9 @@ class TenancyPropertiesTest {
         runner.withPropertyValues(GROUP + "name=staff", GROUP + "mode=realm", GROUP + "paths[0]=/api/**")
                 .run(context -> {
                     assertThat(context).hasFailed();
-                    assertThat(rootMessage(context.getStartupFailure()))
-                            .contains("elioo.gateway.tenancy.groups configured but elioo.tenancy.enabled is false");
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .hasMessageContaining(
+                                    "elioo.gateway.tenancy.groups configured but elioo.tenancy.enabled is false");
                 });
     }
 
@@ -40,8 +41,8 @@ class TenancyPropertiesTest {
         runner.withPropertyValues("elioo.tenancy.enabled=true", "elioo.gateway.tenancy.bootstrap-servers=kafka:9092")
                 .run(context -> {
                     assertThat(context).hasFailed();
-                    assertThat(rootMessage(context.getStartupFailure()))
-                            .contains("elioo.gateway.tenancy.groups is empty");
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .hasMessageContaining("elioo.gateway.tenancy.groups is empty");
                 });
     }
 
@@ -49,7 +50,8 @@ class TenancyPropertiesTest {
     void firebaseWithTenancyRefusesToStart() {
         runner.withPropertyValues(on("elioo.gateway.auth.provider=firebase")).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(rootMessage(context.getStartupFailure())).contains("tenancy needs the keycloak provider");
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("tenancy needs the keycloak provider");
         });
     }
 
@@ -59,7 +61,8 @@ class TenancyPropertiesTest {
             GROUP + "paths[0]=/api/**"};
         runner.withPropertyValues(noBootstrap).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(rootMessage(context.getStartupFailure())).contains("elioo.gateway.tenancy.bootstrap-servers");
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("elioo.gateway.tenancy.bootstrap-servers");
         });
         runner.withPropertyValues(noBootstrap).withPropertyValues("elioo.gateway.tenancy.feed-enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
@@ -123,14 +126,6 @@ class TenancyPropertiesTest {
                 .containsEntry("client.id", "gateway-tenant-feed").containsEntry("enable.auto.commit", "false")
                 .containsEntry("auto.offset.reset", "earliest").containsEntry("isolation.level", "read_committed")
                 .containsEntry("security.protocol", "SASL_SSL").doesNotContainKey("group.id");
-    }
-
-    private static String rootMessage(Throwable failure) {
-        Throwable t = failure;
-        while (t.getCause() != null) {
-            t = t.getCause();
-        }
-        return t.getMessage();
     }
 
     @Configuration
