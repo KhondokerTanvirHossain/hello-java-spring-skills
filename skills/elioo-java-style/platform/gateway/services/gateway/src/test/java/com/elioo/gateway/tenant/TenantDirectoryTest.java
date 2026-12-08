@@ -149,6 +149,41 @@ class TenantDirectoryTest {
     }
 
     @Test
+    void nullLookupsAreEmptyNotAnError() {
+        assertThat(directory.bySlug(null)).isEmpty();
+        assertThat(directory.byHost(null)).isEmpty();
+        put("acme", "active", "t-acme");
+
+        assertThat(directory.bySlug(null)).isEmpty();
+        assertThat(directory.byRealm(null)).isEmpty();
+        assertThat(directory.byOrganization(null)).isEmpty();
+        assertThat(directory.byClient(null)).isEmpty();
+        assertThat(directory.byHost(null)).isEmpty();
+        assertThat(directory.knownRealm(null)).isFalse();
+    }
+
+    @Test
+    void twoSharedHostsBetweenTheSamePairAreTwoConflicts() {
+        directory.apply("acme", json("acme", "active", null, null, List.of(), List.of("a.test", "b.test")));
+        directory.apply("beta", json("beta", "active", null, null, List.of(), List.of("a.test", "b.test")));
+
+        assertThat(meters.counter("gateway.tenant.conflicts", "kind", "host").count()).isEqualTo(2.0);
+    }
+
+    @Test
+    void aSecondSharedHostLaterIsCountedToo() {
+        directory.apply("acme", json("acme", "active", null, null, List.of(), List.of("a.test", "b.test")));
+        directory.apply("beta", json("beta", "active", null, null, List.of(), List.of("a.test")));
+        assertThat(meters.counter("gateway.tenant.conflicts", "kind", "host").count()).isEqualTo(1.0);
+
+        directory.apply("beta", json("beta", "active", null, null, List.of(), List.of("a.test", "b.test")));
+
+        assertThat(meters.counter("gateway.tenant.conflicts", "kind", "host").count()).isEqualTo(2.0);
+        assertThat(directory.byHost("a.test")).isEmpty();
+        assertThat(directory.byHost("b.test")).isEmpty();
+    }
+
+    @Test
     void caughtUpOnlyAfterMarked() {
         assertThat(directory.caughtUp()).isFalse();
         directory.markCaughtUp();

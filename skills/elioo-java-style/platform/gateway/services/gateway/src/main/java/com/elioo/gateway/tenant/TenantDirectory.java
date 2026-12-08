@@ -31,6 +31,8 @@ public final class TenantDirectory {
     private static final String ORGANIZATION = "organization";
     private static final String CLIENT = "client";
     private static final String HOST = "host";
+    /** Separates the parts of a conflict key: kind, identity value (never logged), slugs. */
+    private static final String SEP = "\u0000";
 
     private final MeterRegistry meters;
     private final AtomicReference<Snapshot> snapshot = new AtomicReference<>(Snapshot.EMPTY);
@@ -61,8 +63,9 @@ public final class TenantDirectory {
         Snapshot next = Snapshot.of(records);
         for (String conflict : next.conflicts()) {
             if (!current.conflicts().contains(conflict)) {
-                String kind = conflict.substring(0, conflict.indexOf(' '));
-                LOG.error("tenant identity claimed twice: {}", conflict);
+                String[] parts = conflict.split(SEP, 3);
+                String kind = parts[0];
+                LOG.error("tenant identity claimed twice: {} claimed by {}", kind, parts[2]);
                 meters.counter("gateway.tenant.conflicts", "kind", kind).increment();
             }
         }
@@ -80,7 +83,7 @@ public final class TenantDirectory {
 
     /** The record under this slug, whatever its status (a removed tenant is told from an unknown one). */
     public Optional<TenantRecord> bySlug(String slug) {
-        return Optional.ofNullable(snapshot.get().records().get(slug));
+        return lookup(snapshot.get().records(), slug);
     }
 
     public Optional<TenantRecord> byRealm(String realm) {
@@ -147,7 +150,7 @@ public final class TenantDirectory {
             }
         }
 
-        /** The names the conflict entries carry are slugs only, never the identity value itself. */
+        /** The conflict key holds the identity value so two conflicts stay two; only kind and slugs are ever logged. */
         private static Map<String, TenantRecord> index(Map<String, TenantRecord> records,
                 Map<String, Set<String>> claims, String kind, Set<String> conflicts) {
             Map<String, TenantRecord> index = new HashMap<>();
@@ -156,7 +159,7 @@ public final class TenantDirectory {
                     index.put(identity, records.get(slugs.iterator().next()));
                 } else {
                     List<String> sorted = new ArrayList<>(slugs);
-                    conflicts.add(kind + " claimed by " + String.join(", ", sorted));
+                    conflicts.add(kind + SEP + identity + SEP + String.join(", ", sorted));
                 }
             });
             return Map.copyOf(index);
