@@ -1,0 +1,71 @@
+package {{root}}.core.tenancy;
+
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/**
+ * Which token issuers a service believes (P51, R3): the shared realm's, and the realm of every tenant in the
+ * {@link TenantDirectory} that uses realm mode. The realm is the record's {@code identity.realm}, never derived from the
+ * tenant id; the issuer is {@code elioo.tenancy.issuer-base} plus that realm. The directory is read on every question, so
+ * a realm that arrives (or is removed) counts from the next request.
+ */
+public final class TenantIssuers {
+
+    /** The condition of every bean that serves realm issuers: {@code elioo.tenancy.issuer-base} is set. */
+    static final String ISSUER_BASE_SET = "!'${elioo.tenancy.issuer-base:}'.isBlank()";
+
+    private static final Pattern REALM = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*$");
+
+    private final TenantDirectory directory;
+    private final String base;
+    private final String shared;
+
+    /**
+     * @param sharedIssuer {@code spring.security.oauth2.resourceserver.jwt.issuer-uri}; none when blank
+     */
+    public TenantIssuers(TenantDirectory directory, TenancyProperties properties, String sharedIssuer) {
+        this.directory = directory;
+        String issuerBase = properties.issuerBase();
+        this.base = issuerBase == null || issuerBase.isBlank() ? null : issuerBase.endsWith("/") ? issuerBase : issuerBase + "/";
+        this.shared = sharedIssuer == null || sharedIssuer.isBlank() ? null : sharedIssuer;
+    }
+
+    /**
+     * True for the shared realm's issuer ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and for
+     * {@code issuerBase + realm} of every directory tenant with mode REALM and status other than REMOVED.
+     */
+    public boolean trusted(String issuer) {
+        if (issuer == null) {
+            return false;
+        }
+        if (issuer.equals(shared)) {
+            return true;
+        }
+        return realmOf(issuer).filter(realm -> directory.all().stream()
+                .anyMatch(tenant -> tenant.status() != TenantStatus.REMOVED
+                        && tenant.modes().contains(TenantMode.REALM)
+                        && realm.equals(tenant.identity().realm()))).isPresent();
+    }
+
+    /**
+     * An issuer under the issuer base whose realm no directory record names yet (R3): the service cannot tell a realm
+     * that is new from one that does not exist, and the gateway has already refused the second, so it is answered
+     * {@code TENANT_NOT_READY}. A realm a record names, whatever its status or modes, is never pending.
+     */
+    public boolean pending(String issuer) {
+        if (issuer == null || issuer.equals(shared)) {
+            return false;
+        }
+        return realmOf(issuer).filter(realm -> directory.all().stream()
+                .noneMatch(tenant -> realm.equals(tenant.identity().realm()))).isPresent();
+    }
+
+    /** The realm of an issuer that is exactly the issuer base and one realm segment; empty for any other issuer. */
+    private Optional<String> realmOf(String issuer) {
+        if (base == null || !issuer.startsWith(base)) {
+            return Optional.empty();
+        }
+        String realm = issuer.substring(base.length());
+        return REALM.matcher(realm).matches() ? Optional.of(realm) : Optional.empty();
+    }
+}

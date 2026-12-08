@@ -24,6 +24,11 @@ import org.springframework.web.util.pattern.PathPatternParser;
  * @param directory      where the tenant directory is read from (R2)
  * @param tenantTaggedMetrics the observations (meters) that carry the low-cardinality {@code tenant} tag, by name;
  *                       default {@code http.server.requests}. No other meter carries it.
+ * @param issuerBase     where tenant realms issue tokens, ending in {@code /realms/} (for example
+ *                       {@code https://id.example.org/realms/}): a realm tenant's issuer is this plus its
+ *                       {@code identity.realm}. Required when any tenant uses {@code realm} mode: with it unset the
+ *                       service verifies one issuer only and a realm token is refused. Set, the service resolves the
+ *                       issuer of each token from the tenant directory.
  */
 @ConfigurationProperties("elioo.tenancy")
 @Validated
@@ -33,7 +38,8 @@ public record TenancyProperties(
         @DefaultValue("/api/**") List<String> tenantRoutes,
         @DefaultValue List<String> platformRoutes,
         @DefaultValue @Valid Directory directory,
-        @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics) {
+        @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics,
+        String issuerBase) {
 
     public TenancyProperties {
         tenantRoutes = tenantRoutes == null ? List.of("/api/**") : List.copyOf(tenantRoutes);

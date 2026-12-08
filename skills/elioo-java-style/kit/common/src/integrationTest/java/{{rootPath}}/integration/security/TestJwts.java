@@ -63,6 +63,15 @@ public final class TestJwts {
                 Map.of("roles", List.of(roles), "tenant_id", tenantId, "tenant_mode", mode));
     }
 
+    /**
+     * A valid five-minute realm-mode token minted by the named realm ({@code ISSUER/realms/<realm>}) for a tenant that
+     * need not be the realm's own: the token a tenant's realm must never be able to use for another tenant (P51).
+     */
+    public static String realmToken(String subject, String realm, String tenantId, String... roles) {
+        return sign(KEY, ISSUER + "/realms/" + realm, AUDIENCE, subject, Instant.now().plusSeconds(300),
+                Map.of("roles", List.of(roles), "tenant_id", tenantId, "tenant_mode", "realm"));
+    }
+
     /** A trusted internal service's token (P42): it holds the service role and names no tenant (R5). */
     public static String serviceToken(String subject) {
         return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of("roles", List.of(SERVICE_ROLE)));

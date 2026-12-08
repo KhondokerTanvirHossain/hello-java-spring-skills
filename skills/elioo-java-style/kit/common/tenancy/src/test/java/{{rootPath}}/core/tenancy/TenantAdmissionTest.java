@@ -23,7 +23,7 @@ class TenantAdmissionTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantAdmission admission = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null));
+            new TenancyProperties(true, "meds", null, null, null, null, null));
 
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
         directory.apply(id, """
@@ -129,6 +129,16 @@ class TenantAdmissionTest {
         assertThat(admission.check(caller("alpha"), "organization", ISSUER, false)).isEmpty();
         assertThat(admission.check(caller("alpha"), "api-client", ISSUER, false)).isEmpty();
         assertThat(admission.check(caller("alpha"), "realm", ALPHA_REALM_ISSUER, false)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a realm-mode tenant with no realm of its own admits no token, whatever its issuer names")
+    void realmModeWithoutRealmIs401() {
+        tenant("norealm", "active", "\"realm\"", null, "meds");
+
+        assertThat(admission.check(caller("norealm"), "realm", ISSUER, false)).contains(ErrorCode.AUTH_REQUIRED);
+        assertThat(admission.check(caller("norealm"), "realm", ALPHA_REALM_ISSUER, false)).contains(ErrorCode.AUTH_REQUIRED);
+        assertThat(admission.check(caller("norealm"), "realm", null, false)).contains(ErrorCode.AUTH_REQUIRED);
     }
 
     @Test

@@ -10,6 +10,7 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
@@ -33,5 +34,23 @@ public class TestSecurityConfig {
                 new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
                         audiences -> audiences != null && audiences.contains(TestJwts.AUDIENCE))));
         return decoder;
+    }
+
+    /**
+     * The decoder of each issuer a tenancy service resolves (P51): the test key, the same validators, and an {@code iss} that
+     * equals the issuer the token was resolved for. Unused without tenancy (and without {@code elioo.tenancy.issuer-base}).
+     */
+    @Bean
+    @Primary
+    public JwtDecoderFactory<String> testIssuerDecoders() {
+        return issuer -> {
+            NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(TestJwts.publicKey()).build();
+            decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                    JwtValidators.createDefault(),
+                    new JwtClaimValidator<Object>(JwtClaimNames.ISS, claim -> issuer.equals(String.valueOf(claim))),
+                    new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
+                            audiences -> audiences != null && audiences.contains(TestJwts.AUDIENCE))));
+            return decoder;
+        };
     }
 }

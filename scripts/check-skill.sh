@@ -430,6 +430,8 @@ src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
+src/main/java/{{rootPath}}/core/security/KitJwtConverter.java
+src/main/java/{{rootPath}}/core/security/CodedAuthenticationException.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/security/RouteTenancy.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
@@ -734,6 +736,7 @@ src/main/java/{{rootPath}}/core/tenancy/FileTenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectoryHealth.java
 src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmission.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
 src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/integrationTest/resources/tenancy/test-tenants.json
@@ -743,7 +746,8 @@ src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
 src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
@@ -751,8 +755,11 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadines
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
-src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
@@ -760,8 +767,11 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadines
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
-src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
