@@ -90,7 +90,10 @@ class AnalyticsSchemaIntegrationTest {
                 assertThat(columns(c, "raw", "{{source_context}}_" + table.getKey()))
                         .as("raw.{{source_context}}_" + table.getKey()).containsAll(expected);
             }
-            assertThat(columns(c, "raw", "{{source_context}}_cdc_heartbeat")).contains("id", "beat_at");
+            assertThat(columns(c, "raw", "{{source_context}}_cdc_heartbeat"))
+                    .contains("id", "beat_at", "__op", "__source_ts_ms", "__deleted", "__ingested_at");
+            assertThat(columnType(c, "raw", "{{source_context}}_appointment", "patient_id"))
+                    .as("patient_id holds a keyed hash: 64 hex characters").isEqualTo("character(64)");
         }
     }
 
@@ -109,6 +112,44 @@ class AnalyticsSchemaIntegrationTest {
             assertThat(owned).noneMatch(entry -> entry.endsWith(":app_analytics"));
             assertThat(owned).filteredOn(entry -> entry.startsWith("raw.")).allMatch(entry -> entry.endsWith(":raw_owner"));
             assertThat(owned).filteredOn(entry -> entry.startsWith("report.")).allMatch(entry -> entry.endsWith(":migrator_analytics"));
+        }
+    }
+
+    @Test
+    @DisplayName("the app login can read and delete raw rows, but never insert or update them")
+    void appCannotWriteRaw() throws Exception {
+        try (Connection c = connect(SINGLE, "app_analytics"); Statement s = c.createStatement()) {
+            s.execute("SELECT count(*) FROM " + RAW_APPOINTMENT);
+            s.execute("DELETE FROM " + RAW_APPOINTMENT + " WHERE false");
+            assertThatThrownBy(() -> s.execute("INSERT INTO " + RAW_APPOINTMENT + " (id) VALUES ('00000000-0000-7000-8000-0000000000c1')"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"))
+                    .hasMessageContaining("permission denied for table");
+            assertThatThrownBy(() -> s.execute("UPDATE " + RAW_APPOINTMENT + " SET status = 'X' WHERE false"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"))
+                    .hasMessageContaining("permission denied for table");
+        }
+    }
+
+    @Test
+    @DisplayName("the app login cannot create a table in raw or in report")
+    void appCannotCreateInRawOrReport() throws Exception {
+        try (Connection c = connect(SINGLE, "app_analytics"); Statement s = c.createStatement()) {
+            for (String schema : List.of("raw", "report")) {
+                assertThatThrownBy(() -> s.execute("CREATE TABLE " + schema + ".x (id int)"))
+                        .as("CREATE in " + schema)
+                        .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"))
+                        .hasMessageContaining("permission denied for schema " + schema);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("the app login reaches the kit's own schema through the grants, and creates nothing there")
+    void appUsesTheKitsTables() throws Exception {
+        try (Connection c = connect(SINGLE, "app_analytics"); Statement s = c.createStatement()) {
+            s.execute("DELETE FROM {{schema}}.idempotency_key WHERE false");
+            assertThatThrownBy(() -> s.execute("CREATE TABLE {{schema}}.x (id int)"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
         }
     }
 
@@ -267,6 +308,20 @@ class AnalyticsSchemaIntegrationTest {
             }
         }
         return names;
+    }
+
+    /** A column's type as Postgres writes it, such as {@code character(64)}. */
+    private static String columnType(Connection c, String schema, String table, String column) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a"
+                + " WHERE a.attrelid = (quote_ident(?) || '.' || quote_ident(?))::regclass AND a.attname = ?")) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            ps.setString(3, column);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).as(table + "." + column + " exists").isTrue();
+                return rs.getString(1);
+            }
+        }
     }
 
     /** Runs the real changelog as the migrator on its own connection: closing Liquibase closes it. */

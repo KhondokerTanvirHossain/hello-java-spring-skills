@@ -1,6 +1,9 @@
 # Append these entries at the END of src/main/resources/db/changelog/db.changelog-master.yaml, after the
 # kit's own (GUIDE §10, P52). Existing entries stay exactly as they are; never edit an applied file.
+# The first grants the service's login what it needs in the kit's own schema.
 # The last one runs only in the Liquibase context tenancy (spring.liquibase.contexts=${ANALYTICS_MODE:single}).
+  - include:
+      file: db/changelog/analytics/grant-app-on-kit-tables.sql
   - include:
       file: db/changelog/analytics/create-raw-and-report-schemas.sql
   - include:

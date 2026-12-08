@@ -225,10 +225,14 @@ or analytics layer of the kit. `scripts/build-sample.sh --analytics-service` ren
 `root=com.elioo.analytics`, `feature=appointmentsperdoctorday`, `source_service=appointment` and
 `source_context=appointment`.
 
-Its database is `analytics`, with the roles `platform/analytics/compose/init-analytics.sql` creates. The
-migrator `migrator_analytics` runs the changelog; the service connects as `app_analytics`, which owns nothing. The
-integration tests start Postgres, run that script (kept as `test-resources/analytics/init-analytics.sql`, equal to
-the original) and run the changelog as the migrator.
+Its database is `analytics`, with the roles `platform/analytics/compose/init-analytics.sql` creates. Two logins
+serve one service: the migrator `migrator_analytics` runs the changelog (it owns the schemas `raw` and `report`, the
+report tables and the kit's own schema), and the service connects as `app_analytics`, which owns nothing. Spring Boot
+already separates the two: `spring.liquibase.user` and `.password` name the migrator, `spring.r2dbc.username` and
+`.password` the app (a deploy sets them from `DB_USERNAME`/`DB_PASSWORD` and the migrator's own secret). The changelog
+grants the app login what it may touch: `grant-app-on-kit-tables.sql` gives it the kit's idempotency table, and each
+raw and report changeset gives it its own tables. The integration tests start Postgres, run that script (kept as
+`test-resources/analytics/init-analytics.sql`, equal to the original) and run the changelog as the migrator.
 
 | Folder | Template | What it is |
 |---|---|---|
@@ -239,14 +243,26 @@ the original) and run the changelog as the migrator.
 | `common` | `main/domain/AppointmentsPerDoctorDay.java`, `ReportRange.java` | A report row, and the range a request may ask for (366 days at most, both ends included) |
 | `common` | `main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java` | The response row; `tenantId` is in the JSON on the admin route of a tenancy service only |
 | `common` | `test/analytics/SourcesTest.java`, `test/domain/ReportRangeTest.java` | `sources.yaml` against its copies, and the range rule at its boundaries |
-| `common` | `integrationTest/AnalyticsSchemaIntegrationTest.java` | The roles' limits, the raw columns, `__ingested_at`, and with the `tenancy` context the forced row-level security |
+| `common` | `integrationTest/AnalyticsSchemaIntegrationTest.java` | The roles' limits (the app login cannot write raw or create in raw, report or the kit's schema), the raw columns and their types, `__ingested_at`, and with the `tenancy` context the forced row-level security |
+| `common` | `resources/db/changelog/analytics/grant-app-on-kit-tables.sql` | What the app login may touch in the kit's own schema (`USAGE`, and the idempotency table); first in the include |
+| `reactive` | `main/application/port/in/AppointmentsPerDoctorDayUseCase.java`, `RefreshReportUseCase.java` | The report's two reads (viewer, admin) and the refresh |
+| `reactive` | `main/application/port/out/AppointmentsPerDoctorDayPersistencePort.java` | `find(tenantScope, range, doctorId)` and `refreshIncrementally(now)`; the scope is a slug, `"*"`, or null without tenancy |
+| `reactive` | `main/application/service/AppointmentsPerDoctorDayService.java`, `RefreshReportService.java` | The scope rules, decided by `elioo.tenancy.enabled` (default false): a viewer reads `caller.tenantId()` (none: `AUTH_FORBIDDEN`, WARN); an admin reads the named tenant or `"*"`; null without tenancy. The refresh is timed and counted (`elioo.analytics.report.refresh.duration`, `.failures`, tag `report`) |
+| `reactive` | `main/adapter/in/controller/AppointmentsPerDoctorDayController.java` | `GET /api/v1/<service>/analytics-viewer/appointments-per-doctor-day` and `…/analytics-admin/…`: `from`, `to`, optional `doctorId`, admin only `tenantId` |
+| `reactive` | `main/adapter/in/schedule/ReportRefreshJob.java` | `@Scheduled` by `elioo.analytics.refresh-interval` (first run one interval after the start); waits for the refresh on a bounded-elastic thread. The one `block()` outside a messaging listener; the kit's Checkstyle suppresses `blockCall` for `adapter/in/schedule/*Job.java`. It carries `@EnableScheduling` |
+| `reactive` | `main/adapter/out/persistence/AppointmentsPerDoctorDayPersistenceAdapter.java`, `repository/AppointmentsPerDoctorDayR2dbcRepository.java` and `Impl` | A transaction round every read (and, with a scope, `set_config('app.tenant', $1, true)` as its first statement) and the refresh (repeatable read); no connection is `DOWNSTREAM_UNAVAILABLE`, any other failure `DATABASE_ERROR`. The refresh is R12's steps in one transaction, over temporary tables. Its tenancy form (tenant keys, scope `*`) comes with the tenancy half |
+| `reactive` | `main/adapter/out/persistence/RawLagGauge.java` | `elioo.analytics.raw.lag` (seconds; tags `source`, `database`), read every 30 s from the heartbeat copy |
+| `reactive` | `test/application/service/*ServiceTest.java`, `test/adapter/in/controller/AppointmentsPerDoctorDayControllerTest.java` | The scope rules both ways, the order, the metrics, and the routes' binding and roles |
+| `reactive` | `integrationTest/AppointmentsPerDoctorDayRefreshIntegrationTest.java`, `…ApiIntegrationTest.java`, `RawLagGaugeIntegrationTest.java`, `AbstractAnalyticsIntegrationTest.java`, `RawRows.java` | The refresh and the routes on a real Postgres, the app as `app_analytics`, raw rows written as `sink_analytics` writes them (`RawRows`) |
 
 A raw table is written by the sink through `raw_owner`, so the migrator hands each table over inside its changeset:
 Postgres lets a role take a table only when it has `CREATE` on the schema, so the changeset grants that, changes the
 owner and takes it back.
 
-The kit's tests need two changes in a rendered analytics service, because they would run the changelog as a
-superuser on a database without the roles:
+The kit's tests need these changes in a rendered analytics service (`scripts/build-sample.sh --analytics-service` makes
+them), because they would run the changelog as a superuser and the service as the same one, on a database without the roles:
 
-1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset.
+1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset. Delete `integration/base/` and `integration/idempotency/` too: their tests create and drop probe tables in the service's schema, which the app login may not do.
 2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
+3. In the same base, register `app_analytics` for `spring.r2dbc.username` and `.password` and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
+4. Make the `elioo.security.roles` line of `application.properties` list both roles, `analytics-viewer,analytics-admin`: the base reads the service's roles from that file, not from `analytics.properties`.

@@ -55,8 +55,11 @@
 #                    imports analytics.properties. The kit's own LiquibaseMigrationTest is removed: it runs the
 #                    changelog as the container's superuser, where the roles init-analytics.sql creates do not
 #                    exist; AnalyticsSchemaIntegrationTest runs it as migrator_analytics instead. The kit's other
-#                    integration tests get the init script on their Postgres container. --tenancy is
-#                    refused until the tenancy layer's rls mode (lay_tenancy_layer <svc> <stack> rls) is here.
+#                    integration tests get the init script on their Postgres container, run Liquibase as
+#                    migrator_analytics and the service as app_analytics, and never start the refresh job (a day's
+#                    interval); the two that create probe tables (integration/base, integration/idempotency) are
+#                    removed. --tenancy is refused until the tenancy layer's rls mode
+#                    (lay_tenancy_layer <svc> <stack> rls) is here.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy][-analytics].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -374,13 +377,30 @@ if [ "$MODE" = analytics-service ]; then
   TPL_NO_REPLACE=0
   # The kit's changelog test runs the changelog as the container's superuser, where the roles do not exist.
   rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/LiquibaseMigrationTest.java"
-  # The kit's other integration tests boot the service on a throwaway Postgres, and the changelog grants to roles
-  # that database does not have: its container runs the init script (the superuser creates the roles, then
-  # Liquibase runs as that superuser). Task-level stopgap: a stack's own integration base may replace it.
+  # The kit's integration tests boot the service on a throwaway Postgres whose container runs the init script, which
+  # creates the logins before the changelog runs. On the reactive stack the base then wires the two logins a deploy
+  # has: Liquibase runs as migrator_analytics and the service connects as app_analytics, which owns nothing (the
+  # changelog grants it what it may touch). The refresh job's first run is a day away, so no cached context refreshes
+  # behind a test's back.
   put "$SKILL/platform/analytics/compose/init-analytics.sql" "$SVC/src/integrationTest/resources/analytics/init-analytics.sql"
   IBASE=$SVC/src/integrationTest/java/$ROOT_PATH/integration/AbstractIntegrationTest.java
-  perl -0pi -e 's|(\.withPassword\("test"\))|$1\n            .withInitScript("analytics/init-analytics.sql")|' "$IBASE"
-  grep -q 'withInitScript("analytics/init-analytics.sql")' "$IBASE" || fail "AbstractIntegrationTest has no container line to give the init script"
+  perl -0pi -e 's|(\.withPassword\("test"\))|$1\n            .withInitScript("analytics/init-analytics.sql")|;
+                s|("management\.otlp\.metrics\.export\.enabled=false")|$1,\n    "elioo.analytics.refresh-interval=PT24H"|' "$IBASE"
+  for needle in 'withInitScript("analytics/init-analytics.sql")' '"elioo.analytics.refresh-interval=PT24H"'; do
+    grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+  done
+  if [ "$STACK" = reactive ]; then
+    perl -0pi -e 's|("spring\.r2dbc\.username", )POSTGRES::getUsername|$1() -> "app_analytics"|;
+                  s|("spring\.r2dbc\.password", )POSTGRES::getPassword|$1() -> "app_analytics"|;
+                  s|("spring\.liquibase\.user", )POSTGRES::getUsername|$1() -> "migrator_analytics"|;
+                  s|("spring\.liquibase\.password", )POSTGRES::getPassword|$1() -> "migrator_analytics"|' "$IBASE"
+    for needle in '"spring.r2dbc.username", () -> "app_analytics"' '"spring.r2dbc.password", () -> "app_analytics"' \
+                  '"spring.liquibase.user", () -> "migrator_analytics"' '"spring.liquibase.password", () -> "migrator_analytics"'; do
+      grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+    done
+    # Two kit tests create and drop probe tables in the service's schema, which the app login may not do.
+    rm -rf "$SVC/src/integrationTest/java/$ROOT_PATH/integration/base" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/idempotency"
+  fi   # servlet: its one datasource stays the superuser until the stack's own classes come (Task 10)
   # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
   for layer in common "$STACK"; do
     INC=$TPL/$layer/analytics/resources/db/changelog/analytics-include.yaml
@@ -388,6 +408,10 @@ if [ "$MODE" = analytics-service ]; then
   done
   APP_PROPS=$SVC/src/main/resources/application.properties
   printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
+  # The kit's integration base reads the service's roles from application.properties itself, not from an imported
+  # file: both of the service's role segments are listed there too (analytics.properties says the same).
+  perl -pi -e 's|^(elioo\.security\.roles=).*$|${1}analytics-viewer,analytics-admin|' "$APP_PROPS"
+  grep -qx 'elioo.security.roles=analytics-viewer,analytics-admin' "$APP_PROPS" || fail "application.properties has no roles line to extend"
 elif [ "$MODE" != kit-only ]; then
   no_overlap "$TPL"
   # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail

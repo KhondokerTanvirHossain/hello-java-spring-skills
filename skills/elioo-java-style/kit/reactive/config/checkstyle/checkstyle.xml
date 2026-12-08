@@ -27,6 +27,12 @@
         <property name="files" value="[\\/]adapter[\\/]in[\\/]messaging[\\/][A-Za-z0-9]+Listener\.java$"/>
     </module>
 
+    <!-- The analytics report refresh (P52): a scheduled job of adapter/in/schedule waits for its run on its own thread. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="blockCall"/>
+        <property name="files" value="adapter[\\/]in[\\/]schedule[\\/][A-Za-z0-9]+Job\.java$"/>
+    </module>
+
     <module name="TreeWalker">
 
         <!-- Package naming: all-lowercase, no separators (no change_password, no changePassword). -->
