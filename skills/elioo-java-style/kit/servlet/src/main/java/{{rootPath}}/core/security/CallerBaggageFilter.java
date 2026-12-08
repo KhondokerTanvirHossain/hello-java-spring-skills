@@ -18,7 +18,8 @@ import io.micrometer.tracing.Tracer;
 /**
  * Makes the authenticated caller's id the request's {@code userId} W3C baggage for the rest of the
  * request (GUIDE §7, accepted: P42), so it reaches the MDC (a correlation field) and every outbound
- * call carries {@code baggage: userId=<subject>} (a remote field). The subject is the one
+ * call carries {@code baggage: userId=<subject>} (a remote field), with {@code tenantId=<slug>} beside
+ * it when the token names a tenant (P51; a remote field only where the tenancy layer lists it). The subject is the one
  * {@link CallerContextFilter} logs ({@link CallerContextFilter#userIdOf}: a trusted service token
  * keeps the {@code userId} it was sent); it is read from the security context, so a request the chain
  * refused never gets here, and an anonymous caller puts no baggage. With no {@link Tracer} (a slice
@@ -50,7 +51,9 @@ public class CallerBaggageFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, userId)) {
+        String tenantId = CallerContextFilter.tenantIdOf();
+        try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, userId);
+             BaggageInScope tenant = tenantId == null ? null : current.createBaggageInScope(MDCKeys.TENANT_ID, tenantId)) {
             chain.doFilter(request, response);
         }
     }

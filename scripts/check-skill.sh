@@ -428,6 +428,8 @@ src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/security/Caller.java
+src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
+src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
@@ -435,10 +437,13 @@ src/main/java/{{rootPath}}/core/base/PublishedEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LogLines.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/RecordingSpans.java
 src/integrationTest/java/{{rootPath}}/integration/TestTraceparents.java
 src/test/java/{{rootPath}}/core/filters/UserIdBaggageTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
+src/test/java/{{rootPath}}/core/security/CallerTest.java
+src/test/java/{{rootPath}}/core/security/TenantClaimsConverterTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
 src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
@@ -467,6 +472,10 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TenantContext.java
+src/test/java/{{rootPath}}/core/security/TenantContextTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegrationTest.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
@@ -526,6 +535,10 @@ src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/security/CallerBaggageFilter.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/TenantContext.java
+src/test/java/{{rootPath}}/core/security/TenantContextTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegrationTest.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java

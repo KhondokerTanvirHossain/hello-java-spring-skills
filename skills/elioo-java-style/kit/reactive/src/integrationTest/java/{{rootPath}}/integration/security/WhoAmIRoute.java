@@ -2,6 +2,7 @@ package {{root}}.integration.security;
 
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.boot.test.context.TestConfiguration;
@@ -35,7 +36,14 @@ public class WhoAmIRoute {
 
     private static Mono<ServerResponse> whoAmI(ServerRequest request) {
         return CallerArgumentResolver.from(request)
-                .flatMap(caller -> ServerResponse.ok().bodyValue(
-                        Map.of("userId", caller.userId(), "roles", caller.roles())));
+                .flatMap(caller -> {
+                    Map<String, Object> answer = new LinkedHashMap<>();
+                    answer.put("userId", caller.userId());
+                    answer.put("roles", caller.roles());
+                    if (caller.hasTenant()) {
+                        answer.put("tenantId", caller.tenantId());
+                    }
+                    return ServerResponse.ok().bodyValue(answer);
+                });
     }
 }

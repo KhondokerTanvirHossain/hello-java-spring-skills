@@ -31,3 +31,4 @@ common/src/main/resources/logback-spring.xml
 reactive/src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
 reactive/src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 reactive/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
+reactive/src/main/java/{{rootPath}}/core/security/TenantContext.java

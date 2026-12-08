@@ -15,7 +15,9 @@ import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilte
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.config.ObjectPostProcessor;
@@ -85,6 +87,9 @@ public class SecurityConfig {
         "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**"
     };
 
+    /** Off unless the tenancy layer's {@code tenancy.properties} (or a test) turns it on (P51). */
+    static final String TENANCY_ENABLED = "elioo.tenancy.enabled";
+
     static final String AUDIENCES = "spring.security.oauth2.resourceserver.jwt.audiences";
 
     @Bean
@@ -129,7 +134,8 @@ public class SecurityConfig {
                 throw new IllegalStateException("elioo.security.mode=" + mode.name().toLowerCase(Locale.ROOT)
                     + " needs " + AUDIENCES + " (JWT_AUDIENCE): the audience this service's tokens carry");
             }
-            verifyJwt(http, properties, jwtDecoder.getObject(), entryPoint, accessDenied, errorWriter);
+            boolean tenancy = environment.getProperty(TENANCY_ENABLED, Boolean.class, false);
+            verifyJwt(http, properties, jwtDecoder.getObject(), entryPoint, accessDenied, errorWriter, tenancy);
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
@@ -182,11 +188,14 @@ public class SecurityConfig {
 
     private static void verifyJwt(HttpSecurity http, SecurityProperties properties, JwtDecoder decoder,
                                   AuthenticationEntryPoint entryPoint, AccessDeniedHandler accessDenied,
-                                  SecurityErrorWriter errorWriter) {
+                                  SecurityErrorWriter errorWriter, boolean tenancy) {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> RolesClaim.read(jwt.getClaims(), properties.rolesClaim()).stream()
                 .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                 .toList());
+        // With tenancy on, a token that names a tenant carries it (P51); off, the claims are ignored.
+        Converter<Jwt, ? extends AbstractAuthenticationToken> toAuthentication =
+            tenancy ? new TenantClaimsConverter(converter) : converter;
         // A token that fails verification is the caller's problem: 401. The issuer being
         // unreachable is ours: 503, so a client does not loop through re-login. Spring's default
         // handler rethrows that case, and it would leave the chain as a 500.
@@ -213,7 +222,7 @@ public class SecurityConfig {
                     if (!hasSubject(token)) {
                         throw new InvalidBearerTokenException("The token names no subject");
                     }
-                    return converter.convert(token);
+                    return toAuthentication.convert(token);
                 })));
     }
 

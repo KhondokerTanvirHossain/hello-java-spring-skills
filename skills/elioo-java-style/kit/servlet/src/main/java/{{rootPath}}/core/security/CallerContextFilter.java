@@ -13,11 +13,13 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.filters.UserIdBaggage;
 
+import io.micrometer.common.KeyValue;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -43,6 +45,9 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
 
+    /** The span attribute holding the caller's tenant (P51). */
+    static final String SPAN_TENANT_ID = "tenant.id";
+
     private final String serviceAuthority;
 
     public CallerContextFilter(SecurityProperties properties) {
@@ -57,6 +62,18 @@ public class CallerContextFilter extends OncePerRequestFilter {
             return null;
         }
         return authentication.getName();
+    }
+
+    /**
+     * The tenant the verified token names, or null: none, an anonymous caller, or tenancy off (the
+     * converter that reads the claims is only registered with tenancy on). Never read from a header
+     * or from baggage.
+     */
+    static String tenantIdOf() {
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        return authentication instanceof TenantJwtAuthenticationToken tenant && authentication.isAuthenticated()
+                ? tenant.tenantId()
+                : null;
     }
 
     /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */
@@ -89,6 +106,13 @@ public class CallerContextFilter extends OncePerRequestFilter {
             return;
         }
         MDC.put(MDCKeys.USER_ID, userIdOf(request, serviceAuthority));
+        String tenantId = tenantIdOf();
+        if (tenantId != null) {
+            MDC.put(MDCKeys.TENANT_ID, tenantId);
+            // The server span carries the tenant (P51); a high-cardinality key never becomes a metric tag.
+            ServerHttpObservationFilter.findObservationContext(request)
+                .ifPresent(context -> context.addHighCardinalityKeyValue(KeyValue.of(SPAN_TENANT_ID, tenantId)));
+        }
         try {
             Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
             if (!isServiceToken(authentication, serviceAuthority)) {
@@ -99,6 +123,7 @@ public class CallerContextFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             MDC.remove(MDCKeys.USER_ID);
+            MDC.remove(MDCKeys.TENANT_ID);
         }
     }
 }

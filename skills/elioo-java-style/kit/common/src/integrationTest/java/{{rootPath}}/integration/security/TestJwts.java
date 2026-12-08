@@ -38,6 +38,12 @@ public final class TestJwts {
         return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of("roles", List.of(roles)));
     }
 
+    /** A valid five-minute token for a subject in a tenant (P51): the {@code tenant_id} claim, mode {@code realm}. */
+    public static String forTenant(String subject, String tenantId, String... roles) {
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300),
+                Map.of("roles", List.of(roles), "tenant_id", tenantId, "tenant_mode", "realm"));
+    }
+
     /** A valid five-minute token for the subject carrying one claim, whatever its shape (a nested object, a string). */
     public static String withClaim(String subject, String claim, Object value) {
         return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of(claim, value));

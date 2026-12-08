@@ -18,6 +18,9 @@ public final class MDCKeys {
     /** The authenticated caller's id: on every line after authentication (decided: D17). */
     public static final String USER_ID = "userId";
 
+    /** The caller's tenant (P51): on every line after authentication, only when the token names one. */
+    public static final String TENANT_ID = "tenantId";
+
     private MDCKeys() {
     }
 }

@@ -1,5 +1,6 @@
 package {{root}}.integration.security;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.boot.test.context.TestComponent;
@@ -26,7 +27,13 @@ public class WhoAmIRoute {
 
     @GetMapping({PATH, DOCTOR_PATH})
     public Map<String, Object> whoAmI(Caller caller) {
-        return Map.of("userId", caller.userId(), "roles", caller.roles());
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("userId", caller.userId());
+        answer.put("roles", caller.roles());
+        if (caller.hasTenant()) {
+            answer.put("tenantId", caller.tenantId());
+        }
+        return answer;
     }
 
     @GetMapping(PUBLIC_PATH)

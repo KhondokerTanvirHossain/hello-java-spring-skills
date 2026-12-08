@@ -3,6 +3,7 @@ package {{root}}.core.security;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.http.server.reactive.observation.ServerRequestObservationContext;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -16,6 +17,7 @@ import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.filters.UserIdBaggage;
 
+import io.micrometer.common.KeyValue;
 import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
@@ -43,6 +45,10 @@ import reactor.util.context.Context;
  * Two writers put {@code userId} in the MDC, the kit's context accessor and Boot's baggage
  * correlation, always with the same value, so neither can contradict the other.
  *
+ * <p>A token that names a tenant (P51) adds {@code tenantId} the same two ways (the MDC key and the
+ * baggage) and the span attribute {@code tenant.id}; tenancy off never produces a tenant. This
+ * filter only logs the tenant: the tenant admission binds {@code TenantContext}.
+ *
  * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
  * thread-local, opened on the thread that subscribes and closed on the one that completes. When
  * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
@@ -56,6 +62,9 @@ public class CallerContextFilter implements WebFilter {
 
     /** Exchange attribute holding the request's {@link Caller}; absent for an anonymous request. */
     public static final String CALLER_ATTRIBUTE = Caller.class.getName();
+
+    /** The span attribute holding the caller's tenant (P51). */
+    static final String SPAN_TENANT_ID = "tenant.id";
 
     private final String serviceAuthority;
 
@@ -75,14 +84,32 @@ public class CallerContextFilter implements WebFilter {
                 Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
                 boolean service = isServiceToken(authentication);
                 String userId = service ? claimed.orElse(subject) : subject;
+                String tenantId = authentication instanceof TenantJwtAuthenticationToken tenant ? tenant.tenantId() : null;
+                Map<String, String> baggage = tenantId == null
+                    ? Map.of(MDCKeys.USER_ID, userId)
+                    : Map.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId);
+                tagServerSpan(exchange, tenantId);
                 return warnIfBaggageDiffers(claimed, subject, service)
                     .then(chain.filter(exchange))
-                    .contextWrite(Context.of(MDCKeys.USER_ID, userId))
-                    .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, userId)))
+                    .contextWrite(tenantId == null ? Context.of(MDCKeys.USER_ID, userId)
+                        : Context.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId))
+                    .contextWrite(ReactorBaggage.append(baggage))
                     .thenReturn(true);
             })
             .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
             .then();
+    }
+
+    /**
+     * The server span carries the tenant (P51). A high-cardinality key becomes a span attribute and
+     * never a metric tag. Without the server observation (a slice test) there is no span to tag.
+     */
+    private static void tagServerSpan(ServerWebExchange exchange, String tenantId) {
+        if (tenantId == null) {
+            return;
+        }
+        ServerRequestObservationContext.findCurrent(exchange.getAttributes())
+            .ifPresent(context -> context.addHighCardinalityKeyValue(KeyValue.of(SPAN_TENANT_ID, tenantId)));
     }
 
     /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */

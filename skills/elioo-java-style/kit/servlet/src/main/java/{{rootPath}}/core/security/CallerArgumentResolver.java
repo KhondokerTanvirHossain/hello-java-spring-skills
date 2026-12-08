@@ -61,6 +61,7 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
                 .filter(authority -> authority != null && authority.startsWith(ROLE_PREFIX))
                 .map(authority -> authority.substring(ROLE_PREFIX.length()))
                 .collect(Collectors.toUnmodifiableSet());
-        return new Caller(authentication.getName(), roles);
+        String tenantId = authentication instanceof TenantJwtAuthenticationToken tenant ? tenant.tenantId() : null;
+        return new Caller(authentication.getName(), roles, tenantId);
     }
 }

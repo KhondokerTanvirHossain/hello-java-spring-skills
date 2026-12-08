@@ -61,6 +61,9 @@ public class SecurityConfig {
         "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**"
     };
 
+    /** Off unless the tenancy layer's {@code tenancy.properties} (or a test) turns it on (P51). */
+    static final String TENANCY_ENABLED = "elioo.tenancy.enabled";
+
     static final String AUDIENCES = "spring.security.oauth2.resourceserver.jwt.audiences";
 
     @Bean
@@ -98,7 +101,7 @@ public class SecurityConfig {
                 throw new IllegalStateException("elioo.security.mode=" + mode.name().toLowerCase(Locale.ROOT)
                     + " needs " + AUDIENCES + " (JWT_AUDIENCE): the audience this service's tokens carry");
             }
-            verifyJwt(http, properties, entryPoint, errorWriter);
+            verifyJwt(http, properties, entryPoint, errorWriter, environment.getProperty(TENANCY_ENABLED, Boolean.class, false));
         }
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
@@ -119,12 +122,15 @@ public class SecurityConfig {
     }
 
     private static void verifyJwt(ServerHttpSecurity http, SecurityProperties properties,
-                                  ServerAuthenticationEntryPoint entryPoint, SecurityErrorWriter errorWriter) {
+                                  ServerAuthenticationEntryPoint entryPoint, SecurityErrorWriter errorWriter,
+                                  boolean tenancy) {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> RolesClaim.read(jwt.getClaims(), properties.rolesClaim()).stream()
                 .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                 .toList());
-        ReactiveJwtAuthenticationConverterAdapter toAuthentication = new ReactiveJwtAuthenticationConverterAdapter(converter);
+        ReactiveJwtAuthenticationConverterAdapter toAuthentication = new ReactiveJwtAuthenticationConverterAdapter(
+            // With tenancy on, a token that names a tenant carries it (P51); off, the claims are ignored.
+            tenancy ? new TenantClaimsConverter(converter) : converter);
         // A token that fails verification is the caller's problem: 401. The issuer being
         // unreachable is ours: 503, so a client does not loop through re-login.
         ServerAuthenticationFailureHandler failureHandler = (filterExchange, exception) ->
