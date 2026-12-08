@@ -1,0 +1,25 @@
+{
+  "id": "acme",
+  "name": "Acme Health",
+  "status": "active",
+  "modes": ["realm", "organization", "api-client"],
+  "identity": {
+    "realm": "t-acme",
+    "organizationId": "org-acme-01",
+    "clientIds": ["acme-integration", "acme-reports"]
+  },
+  "hosts": ["acme.localhost", "portal.acme.example.test"],
+  "placements": {
+    "appointment": { "database": "main", "schema": "t_acme" },
+    "reporting": { "database": "main", "schema": "t_acme" }
+  },
+  "offboarding": {
+    "exportRequired": true,
+    "graceDays": 30,
+    "dataRetentionDays": 90,
+    "auditRetention": "P7Y"
+  },
+  "plan": "standard",
+  "limits": { "requestsPerSecond": 50 },
+  "updatedAt": "2026-12-08T09:30:00Z"
+}

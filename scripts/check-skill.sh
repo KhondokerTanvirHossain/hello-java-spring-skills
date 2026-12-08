@@ -1378,6 +1378,7 @@ check_platform_gateway() {
       config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
       src/main/java/*)                    dest=services/gateway/src/main/java/${in#src/main/java/} ;;
       src/main/resources/*)               dest=services/gateway/src/main/resources/${in#src/main/resources/} ;;
+      *src/test/resources/*)              dest=services/gateway/src/test/resources/${in#*src/test/resources/} ;;
       *) fail platform "kit-files.txt: no destination for $rel"; continue ;;
     esac
     dest=$(printf '%s' "$dest" | gateway_render)
