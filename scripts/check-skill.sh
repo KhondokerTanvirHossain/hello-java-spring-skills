@@ -304,6 +304,26 @@ TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.jav
 main/adapter/out/messaging/{{Feature}}AuditAdapter.java
 integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
 
+# The analytics service kind (P52), relative to templates/common/analytics: rendered by build-sample.sh
+# --analytics-service, to the same paths without analytics/ (the stack's own files come with Tasks 9 and 10).
+TEMPLATE_COMMON_ANALYTICS_FILES='resources/analytics/sources.yaml
+resources/analytics/allowlists/{{source_service}}.v1.yaml
+resources/analytics.properties
+resources/db/changelog/analytics-include.yaml
+resources/db/changelog/analytics/create-raw-and-report-schemas.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-appointment-table.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-doctor-table.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-cdc-heartbeat-table.sql
+resources/db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
+resources/db/changelog/analytics/enable-row-level-security.sql
+main/domain/AppointmentsPerDoctorDay.java
+main/domain/ReportRange.java
+main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
+test/analytics/SourcesTest.java
+test/domain/ReportRangeTest.java
+test-resources/analytics/init-analytics.sql
+integrationTest/AnalyticsSchemaIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -335,6 +355,15 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
   done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/analytics/$rel" ] || fail templates "missing common/analytics/$rel"
+  done <<< "$TEMPLATE_COMMON_ANALYTICS_FILES"
+  # The test copy of the roles script is the original, byte for byte (the integration test runs the copy).
+  cmp -s "$S/platform/analytics/compose/init-analytics.sql" "$d/common/analytics/test-resources/analytics/init-analytics.sql" \
+    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql differs from platform/analytics/compose/init-analytics.sql"
+  # The allowlist copy is the demo allowlist (the golden fixture).
+  cmp -s "$S/platform/analytics/tests/golden/allowlist.yaml" "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" \
+    || fail templates "common/analytics allowlist copy differs from platform/analytics/tests/golden/allowlist.yaml"
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
@@ -364,7 +393,8 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' 2>/dev/null)
+  # test-resources/ holds scripts a test runs (the analytics roles script), not changesets.
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' ! -path '*/test-resources/*' 2>/dev/null)
   [ $FAILS -eq $before ] && ok templates
 }
 

@@ -10,7 +10,7 @@ resources/test folders named below), then replace every placeholder. A slice tak
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
 (`--stack servlet`) in controller style, (`--messaging`) the messaging set on both stacks, and
-(`--audit`, which implies `--messaging`) the audited slice.
+(`--audit`, which implies `--messaging`) the audited slice, and (`--analytics-service`) the analytics service kind.
 Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders
@@ -36,6 +36,7 @@ Where a repo's own code differs (package root, routing style, migration tool), t
 | `{{Source}}` / `{{source}}` / `{{sourceCamel}}` | Messaging only: the entity whose topic the slice copies (class, package segment, variable) | `Appointment` / `appointment` / `appointment` |
 | `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
 | `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
+| `{{source_service}}` / `{{source_context}}` | Analytics service only: the service whose allowlist is copied, and the context its raw tables are prefixed with (`raw.<context>_<table>`) | `appointment` / `appointment` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -212,3 +213,36 @@ in the sample, after messaging's):
 
 Delete the audit port, adapter, view, mapper and `*AuditTrailIntegrationTest`, and the calls above,
 when the slice is not audited (§17).
+
+## Analytics service
+
+The analytics service kind (GUIDE P52, analytics through CDC) is a service of its own, not a slice: it reads
+the raw copies the Debezium sink writes, and serves reports from them. It adds the files under
+`templates/{common,<stack>}/analytics/`, copied to the same destinations as the files above without `analytics/`
+(`test-resources/…` goes to `src/test/resources/`). It takes the kit alone: no plain slice, no messaging, tenancy
+or analytics layer of the kit. `scripts/build-sample.sh --analytics-service` renders it, with
+`tests/sample/analytics/service.env` laid over `values.env`: `service=analytics`, `schema=analytics`,
+`root=com.elioo.analytics`, `feature=appointmentsperdoctorday`, `source_service=appointment` and
+`source_context=appointment`.
+
+Its database is `analytics`, with the roles `platform/analytics/compose/init-analytics.sql` creates. The
+migrator `migrator_analytics` runs the changelog; the service connects as `app_analytics`, which owns nothing. The
+integration tests start Postgres, run that script (kept as `test-resources/analytics/init-analytics.sql`, equal to
+the original) and run the changelog as the migrator.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `resources/analytics/sources.yaml` | Where the data comes from: per source its context, the allowlist versions it accepts, the copy kept here and the path of the source's published file; per report, the columns it reads |
+| `common` | `resources/analytics/allowlists/{{source_service}}.v1.yaml` | The copy of the source's allowlist; `platform/analytics/pull-allowlist.sh` refreshes it |
+| `common` | `resources/db/changelog/analytics/*.sql`, `analytics-include.yaml` | The schemas `raw` and `report`, one raw table for every table of the copy and the heartbeat, the report tables, and (Liquibase context `tenancy` only) the tenant column and forced row-level security; the include is appended after the kit's |
+| `common` | `resources/analytics.properties` | Imported by `application.properties`: the refresh interval, `spring.liquibase.contexts=${ANALYTICS_MODE:single}` and the roles `analytics-viewer`, `analytics-admin` |
+| `common` | `main/domain/AppointmentsPerDoctorDay.java`, `ReportRange.java` | A report row, and the range a request may ask for (366 days at most, both ends included) |
+| `common` | `main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java` | The response row; `tenantId` is in the JSON on the admin route of a tenancy service only |
+| `common` | `test/analytics/SourcesTest.java`, `test/domain/ReportRangeTest.java` | `sources.yaml` against its copies, and the range rule at its boundaries |
+| `common` | `integrationTest/AnalyticsSchemaIntegrationTest.java` | The roles' limits, the raw columns, `__ingested_at`, and with the `tenancy` context the forced row-level security |
+
+A raw table is written by the sink through `raw_owner`, so the migrator hands each table over inside its changeset:
+Postgres lets a role take a table only when it has `CREATE` on the schema, so the changeset grants that, changes the
+owner and takes it back. The kit's own `LiquibaseMigrationTest` is not part of a rendered analytics service: it
+runs the changelog as a superuser on a database without the roles, and `AnalyticsSchemaIntegrationTest` runs it
+as the migrator instead, with a rollback of every changeset.

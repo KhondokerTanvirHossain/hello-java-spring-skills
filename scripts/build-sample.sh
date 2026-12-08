@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit] [--tenancy] [--analytics]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging | --analytics-service] [--messaging] [--audit] [--tenancy] [--analytics]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -48,6 +48,15 @@
 #                    and puts tests/sample/analytics/allowlist.yaml and allowlist.lock into
 #                    src/main/resources/analytics/. Without it every analytics/ path is skipped, and no plain render
 #                    holds an Analytics class. A violation fixture holding a file named ANALYTICS turns it on by itself.
+#   --analytics-service  renders the analytics service kind (P52) instead of the slice: the kit, then
+#                    templates/{common,<stack>}/analytics/ (the analytics/ prefix stripped) with
+#                    tests/sample/analytics/service.env laid over values.env. No plain slice, no fixtures, no kit
+#                    messaging, tenancy or analytics layer. Appends analytics-include.yaml to the master changelog and
+#                    imports analytics.properties. The kit's own LiquibaseMigrationTest is removed: it runs the
+#                    changelog as the container's superuser, where the roles init-analytics.sql creates do not
+#                    exist; AnalyticsSchemaIntegrationTest runs it as migrator_analytics instead. The kit's other
+#                    integration tests get the init script on their Postgres container. --tenancy is
+#                    refused until the tenancy layer's rls mode (lay_tenancy_layer <svc> <stack> rls) is here.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy][-analytics].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -72,7 +81,7 @@ MESSAGING=0
 AUDIT=0
 TENANCY=0
 ANALYTICS=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit] [--tenancy] [--analytics]" >&2; exit 2; }
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging|--analytics-service] [--messaging] [--audit] [--tenancy] [--analytics]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -83,6 +92,7 @@ while [ $# -gt 0 ]; do
     --violation) set_mode violation; [ $# -ge 2 ] && [ -n "$2" ] || usage; RULE=$2; shift 2 ;;
     --up) set_mode up; shift ;;
     --demo-messaging) set_mode demo-messaging; shift ;;
+    --analytics-service) set_mode analytics-service; shift ;;
     --messaging) MESSAGING=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
     --tenancy) TENANCY=1; MESSAGING=1; shift ;;
@@ -103,6 +113,11 @@ if [ "$MODE" = violation ]; then
   [ -f "$V/MESSAGING" ] && MESSAGING=1
   [ -f "$V/TENANCY" ] && { TENANCY=1; MESSAGING=1; }
   [ -f "$V/ANALYTICS" ] && ANALYTICS=1
+fi
+if [ "$MODE" = analytics-service ]; then
+  [ "$TENANCY" = 0 ] || { echo "$0: --analytics-service --tenancy needs the tenancy layer's rls mode (lay_tenancy_layer <svc> <stack> rls), which is not here yet" >&2; exit 2; }
+  [ "$MESSAGING" = 0 ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] \
+    || { echo "$0: --analytics-service takes no --messaging, --audit or --analytics (it renders no slice)" >&2; exit 2; }
 fi
 case $MODE in
   full|kit-only|violation) ;;
@@ -153,6 +168,18 @@ while IFS='=' read -r k v; do
   case $k in ''|\#*) continue ;; esac
   KEYS+=("$k"); VALS+=("$v")
 done < "$SAMPLE_SRC/values.env"
+VALUES_FILE=$SAMPLE_SRC/values.env
+# The analytics service kind: its own values win over the sample slice's, in the shell and in the files.
+if [ "$MODE" = analytics-service ]; then
+  [ -f "$SAMPLE_SRC/analytics/service.env" ] || fail "no tests/sample/analytics/service.env"
+  while IFS='=' read -r k v; do
+    case $k in ''|\#*) continue ;; esac
+    for i in "${!KEYS[@]}"; do [ "${KEYS[$i]}" = "$k" ] && { unset 'KEYS[i]' 'VALS[i]'; }; done
+    KEYS+=("$k"); VALS+=("$v")
+  done < "$SAMPLE_SRC/analytics/service.env"
+  VALUES_FILE=$LOGS/values-$STACK-analytics-service.env
+  cat "$SAMPLE_SRC/values.env" "$SAMPLE_SRC/analytics/service.env" > "$VALUES_FILE"
+fi
 val() { local i; for i in "${!KEYS[@]}"; do [ "${KEYS[$i]}" = "$1" ] && { echo "${VALS[$i]}"; return; }; done; echo ""; }
 
 ROOT_PATH=$(val rootPath)
@@ -326,20 +353,48 @@ place_template() {
     test-resources/*) put_template "$src" "$SVC/src/test/resources/${out_rel#test-resources/}" "$name" ;;
     integrationTest/*) put_template "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" "$name" ;;
     # Appended below, after the fixtures' tables.
-    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml) : ;;
+    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml|resources/db/changelog/analytics-include.yaml) : ;;
     resources/*)  put_template "$src" "$SVC/src/main/${out_rel}" "$name" ;;
     *) fail "template with no destination: $name" ;;
   esac
 }
 
-# Templates, per templates/README.md "Files": common/ first, then the stack's folder.
-if [ "$MODE" != kit-only ]; then
+# Templates, per templates/README.md "Files": common/ first, then the stack's folder. The analytics service
+# kind renders no slice: only its own templates/{common,<stack>}/analytics/ (below).
+if [ "$MODE" = analytics-service ]; then
+  # An analytics template never replaces another. The stack's folder may not exist yet: the common files alone
+  # then render, and the build fails only on what the stack's classes would supply.
+  TPL_NO_REPLACE=1
+  while IFS= read -r lrel; do
+    layer=${lrel%%/*}
+    place_template "$TPL/$layer/analytics/${lrel#*/}" "${lrel#*/}" "$layer/analytics/${lrel#*/}"
+  done < <(for layer in common "$STACK"; do
+             [ -d "$TPL/$layer/analytics" ] && files_in "$TPL/$layer/analytics" | sed "s|^|$layer/|"
+           done)
+  TPL_NO_REPLACE=0
+  # The kit's changelog test runs the changelog as the container's superuser, where the roles do not exist.
+  rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/LiquibaseMigrationTest.java"
+  # The kit's other integration tests boot the service on a throwaway Postgres, and the changelog grants to roles
+  # that database does not have: its container runs the init script (the superuser creates the roles, then
+  # Liquibase runs as that superuser). Task-level stopgap: a stack's own integration base may replace it.
+  put "$SKILL/platform/analytics/compose/init-analytics.sql" "$SVC/src/integrationTest/resources/analytics/init-analytics.sql"
+  IBASE=$SVC/src/integrationTest/java/$ROOT_PATH/integration/AbstractIntegrationTest.java
+  perl -0pi -e 's|(\.withPassword\("test"\))|$1\n            .withInitScript("analytics/init-analytics.sql")|' "$IBASE"
+  grep -q 'withInitScript("analytics/init-analytics.sql")' "$IBASE" || fail "AbstractIntegrationTest has no container line to give the init script"
+  # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
+  for layer in common "$STACK"; do
+    INC=$TPL/$layer/analytics/resources/db/changelog/analytics-include.yaml
+    [ -f "$INC" ] && grep -v '^#' "$INC" >> "$MASTER"
+  done
+  APP_PROPS=$SVC/src/main/resources/application.properties
+  printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
+elif [ "$MODE" != kit-only ]; then
   no_overlap "$TPL"
   # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail
   # prints but does not stop the script.
   while IFS= read -r lrel; do
     case ${lrel#*/} in
-      messaging/*|audit/*|tenancy/*) continue ;;   # laid down below, with --messaging, --audit and --tenancy
+      messaging/*|audit/*|tenancy/*|analytics/*) continue ;;   # laid down below, with --messaging, --audit, --tenancy and --analytics-service
       *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
@@ -414,9 +469,9 @@ if [ "$MODE" = violation ]; then
 fi
 
 # --- placeholders in contents --------------------------------------------------------
-VALUES="$SAMPLE_SRC/values.env" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
+VALUES="$VALUES_FILE" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
   -o -name '*.xml' -o -name '*.properties' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sql' -o -name 'Dockerfile' \
-  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' -o -name '*.lock' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
+  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' -o -name '*.lock' \) -print0 | VALUES="$VALUES_FILE" xargs -0 perl -pi -e '
     BEGIN { open(my $f, "<", $ENV{VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
     s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge'
 

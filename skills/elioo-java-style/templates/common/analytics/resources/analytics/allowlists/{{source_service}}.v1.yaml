@@ -1,0 +1,8 @@
+# Fixture: the demo's appointment allowlist.
+version: 1
+tables:
+  appointment:
+    columns: [id, doctor_id, patient_id, starts_at, status, created_at, updated_at, deleted_at]
+    hash: [patient_id]
+  doctor:
+    columns: [id, specialty, created_at, updated_at, deleted_at]
