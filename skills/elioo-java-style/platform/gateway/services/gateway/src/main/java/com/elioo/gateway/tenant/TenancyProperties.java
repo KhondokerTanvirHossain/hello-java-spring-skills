@@ -1,0 +1,39 @@
+package com.elioo.gateway.tenant;
+
+import java.util.List;
+import java.util.Map;
+
+import jakarta.validation.Valid;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * Where the tenant registry is read from and which routes are tenant routes (switch: {@code elioo.tenancy.enabled}).
+ *
+ * @param topic            the registry topic
+ * @param bootstrapServers the Kafka brokers
+ * @param kafka            extra consumer settings (SASL); the fixed ones in {@link TenantFeed} always win
+ * @param feedEnabled      false only in integration tests that load the directory by hand
+ * @param groups           the route groups
+ * @param signIn           web sign-in settings
+ */
+@ConfigurationProperties("elioo.gateway.tenancy")
+@Validated
+public record TenancyProperties(
+        @DefaultValue("platform.tenant.v1") String topic,
+        String bootstrapServers,
+        @DefaultValue Map<String, String> kafka,
+        @DefaultValue("true") boolean feedEnabled,
+        @Valid List<RouteGroup> groups,
+        @DefaultValue SignIn signIn) {
+
+    public TenancyProperties {
+        groups = groups == null ? List.of() : List.copyOf(groups);
+    }
+
+    /** Web sign-in settings. */
+    public record SignIn(@DefaultValue("false") boolean tenantCodePage) {
+    }
+}
