@@ -1,6 +1,3 @@
-  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
-    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
-    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
 #!/usr/bin/env bash
 # Content check for the elioo-java-style skill. Acts as the test suite for a
 # repository that holds text, not a program.
