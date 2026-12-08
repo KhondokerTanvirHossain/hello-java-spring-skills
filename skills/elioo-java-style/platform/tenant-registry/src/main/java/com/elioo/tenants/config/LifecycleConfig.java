@@ -10,9 +10,14 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.elioo.tenants.lifecycle.ActivateStep;
 import com.elioo.tenants.lifecycle.LifecycleRunner;
 import com.elioo.tenants.lifecycle.LifecycleStep;
+import com.elioo.tenants.lifecycle.MigrateStep;
 import com.elioo.tenants.lifecycle.StepStore;
+import com.elioo.tenants.messaging.MigrationReports;
+import com.elioo.tenants.tenant.TenantChange;
+import com.elioo.tenants.tenant.TenantEvents;
 import com.elioo.tenants.tenant.TenantStore;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -34,5 +39,21 @@ class LifecycleConfig {
     @Bean
     LifecycleRunner lifecycleRunner(StepStore stepStore, TenantStore tenantStore, ObjectProvider<LifecycleStep> lifecycleSteps, Clock clock) {
         return new LifecycleRunner(stepStore, tenantStore, lifecycleSteps.orderedStream().toList(), clock);
+    }
+
+    @Bean
+    MigrationReports migrationReports(JdbcClient jdbcClient) {
+        return new MigrationReports(jdbcClient);
+    }
+
+    @Bean
+    MigrateStep migrateStep(TenantEvents tenantEvents, MigrationReports migrationReports, RegistryProperties settings,
+            TransactionTemplate transactionTemplate, Clock clock) {
+        return new MigrateStep(tenantEvents, migrationReports, settings, transactionTemplate, clock);
+    }
+
+    @Bean
+    ActivateStep activateStep(TenantChange tenantChange) {
+        return new ActivateStep(tenantChange);
     }
 }

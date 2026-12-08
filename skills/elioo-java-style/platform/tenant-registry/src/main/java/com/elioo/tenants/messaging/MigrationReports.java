@@ -1,0 +1,50 @@
+package com.elioo.tenants.messaging;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * The latest report of each (tenant, service, context), in {@code registry.migration_report} (R3). A report replaces the
+ * stored one only when its {@code at} is newer, so a late or repeated report changes nothing.
+ */
+public class MigrationReports {
+
+    private final JdbcClient jdbc;
+
+    public MigrationReports(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /**
+     * Keeps the report when it is the first of its (tenant, service, context) or newer than the stored one.
+     *
+     * @return true when the table changed
+     */
+    public boolean upsert(MigrationReport report, Instant receivedAt) {
+        return jdbc.sql("INSERT INTO registry.migration_report (tenant_id, service, context, status, error, reported_at, received_at)"
+                        + " VALUES (:tenant, :service, :context, :status, :error, :at, :received)"
+                        + " ON CONFLICT (tenant_id, service, context) DO UPDATE SET status = EXCLUDED.status,"
+                        + " error = EXCLUDED.error, reported_at = EXCLUDED.reported_at, received_at = EXCLUDED.received_at"
+                        + " WHERE registry.migration_report.reported_at < EXCLUDED.reported_at")
+                .param("tenant", report.tenantId()).param("service", report.service()).param("context", report.context())
+                .param("status", report.status()).param("error", report.error())
+                .param("at", Timestamp.from(report.at().truncatedTo(ChronoUnit.MICROS)))
+                .param("received", Timestamp.from(receivedAt.truncatedTo(ChronoUnit.MICROS)))
+                .update() > 0;
+    }
+
+    /** The stored reports of the tenant. */
+    public List<MigrationReport> of(String tenantId) {
+        return jdbc.sql("SELECT tenant_id, service, context, status, error, reported_at FROM registry.migration_report"
+                        + " WHERE tenant_id = :tenant ORDER BY service, context")
+                .param("tenant", tenantId)
+                .query((rs, row) -> new MigrationReport(rs.getString("tenant_id"), rs.getString("service"),
+                        rs.getString("context"), rs.getString("status"), rs.getString("error"),
+                        rs.getTimestamp("reported_at").toInstant()))
+                .list();
+    }
+}
