@@ -13,7 +13,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 kubectl kustomize strimzi > "$out/production.yaml"
 kubectl kustomize --load-restrictor=LoadRestrictionsNone strimzi/one-node > "$out/one-node.yaml"
-echo "rendered: strimzi ($(grep -c '^kind:' "$out/production.yaml") objects), strimzi/one-node ($(grep -c '^kind:' "$out/one-node.yaml") objects)"
+echo "rendered: strimzi ($(grep -c '^kind:' "$out/production.yaml") objects, $(grep -c '^kind: KafkaConnect$' "$out/production.yaml") KafkaConnect), strimzi/one-node ($(grep -c '^kind:' "$out/one-node.yaml") objects, $(grep -c '^kind: KafkaConnect$' "$out/one-node.yaml") KafkaConnect)"
 
 if ! command -v kubeconform > /dev/null 2>&1; then
   echo "skipped: kubeconform not installed"
@@ -22,7 +22,7 @@ fi
 # The Strimzi CRDs are fetched as JSON schemas from the release tag, not from memory.
 crds=$(mktemp -d)
 trap 'rm -rf "$out" "$crds"' EXIT
-for crd in 040-Crd-kafka 043-Crd-kafkatopic 044-Crd-kafkauser 045-Crd-kafkanodepool; do
+for crd in 040-Crd-kafka 043-Crd-kafkatopic 044-Crd-kafkauser 045-Crd-kafkanodepool 041-Crd-kafkaconnect 047-Crd-kafkaconnector; do
   curl -fsSL "https://raw.githubusercontent.com/strimzi/strimzi-kafka-operator/$STRIMZI_VERSION/install/cluster-operator/$crd.yaml" -o "$crds/$crd.yaml"
 done
 if command -v python3 > /dev/null 2>&1 && python3 -c 'import yaml' 2> /dev/null; then

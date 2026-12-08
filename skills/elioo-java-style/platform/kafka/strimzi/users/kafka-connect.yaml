@@ -1,0 +1,47 @@
+# The Connect worker and its connectors: its own storage topics (connect.), the CDC topics the source
+# writes (cdc.), the signal topics the source reads (cdc.signal.) and the sink's consumer groups. The
+# KafkaUser secret "kafka-connect" is the worker's login (kafka-connect.yaml) and, as sasl.jaas.config,
+# the signal consumer's.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: kafka-connect
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: connect.
+          patternType: prefix
+        operations: [All]
+      - resource:
+          type: topic
+          name: cdc.
+          patternType: prefix
+        # Write for the source; Read for the sink, which consumes the cdc.<context>.<table> topics.
+        operations: [Read, Write, Describe]
+      - resource:
+          type: topic
+          name: cdc.signal.
+          patternType: prefix
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: elioo-connect
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: group
+          name: connect-analytics-sink-
+          patternType: prefix
+        operations: [Read]
+      - resource:
+          type: group
+          name: cdc-signal-
+          patternType: prefix
+        operations: [Read]

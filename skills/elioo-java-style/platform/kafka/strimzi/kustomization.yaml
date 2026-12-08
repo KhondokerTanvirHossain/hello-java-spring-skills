@@ -14,3 +14,10 @@ resources:
   - users/reporting.yaml
   - users/kafka-ui.yaml
   - kafka-ui.yaml
+  - connect/kafka-connect.yaml
+  - connect/rbac.yaml
+  - connect/connect-metrics.yaml
+  - users/kafka-connect.yaml
+  - topics/connect.configs.yaml
+  - topics/connect.offsets.yaml
+  - topics/connect.status.yaml

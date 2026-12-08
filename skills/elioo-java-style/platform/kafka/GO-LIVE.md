@@ -33,6 +33,20 @@
 - [ ] Check replication: `kafka-topics.sh --describe` shows `ReplicationFactor: 3` and
       `min.insync.replicas=2` for each topic (1 and 1 on one node), and every data topic
       `min.compaction.lag.ms=604800000`.
+- [ ] Kafka Connect (analytics, P52), only where a service joins analytics:
+  - Build and push the image: `bash scripts/build-connect-image.sh --image <registry>/elioo-kafka-connect:<tag>`,
+    then `docker push` it. Replace the placeholder `registry.example.com/elioo-kafka-connect:1.0.0` in
+    `strimzi/connect/kafka-connect.yaml` with that registry and tag.
+  - Create the Secrets in the Kafka namespace: `analytics-hmac` (key `key`: base64 of at least 32 random
+    bytes), `analytics-sink` (key `password`: the analytics database login `sink_analytics`) and one
+    `analytics-cdc-<service>` (key `password`: that service's `cdc_<service>` login) per service. Add each
+    `analytics-cdc-<service>` name to `strimzi/connect/rbac.yaml`. A key never sits in a rendered config.
+  - Apply `strimzi` (or `strimzi/one-node`): the `KafkaConnect`, its `KafkaUser` `kafka-connect`, the
+    `connect.*` topics and the Role. Wait until `elioo-connect` is Ready.
+  - On CloudNativePG or managed Postgres render the source with `CDC_SLOT_FAILOVER=true`
+    (`slot.failover=true`), and check the platform supports failover slots (Postgres 17 or later).
+  - Render the connectors with `render-connector.sh --format strimzi` and apply them; check each
+    `KafkaConnector` reports `Ready`.
 - [ ] Check the UI (`kubectl port-forward svc/kafka-ui 8080`; read-only, never routed by the
       gateway) lists the topics and groups.
 - [ ] Check the metrics: broker JMX metrics and Kafka Exporter's consumer lag are scraped; alert on

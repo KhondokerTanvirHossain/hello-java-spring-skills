@@ -42,6 +42,7 @@ export KEYCLOAK_OVERLAY_IMAGE=${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:l
 bash scripts/build-gateway.sh --image "$GATEWAY_IMAGE" || fail "the gateway image"
 bash scripts/build-flags-server.sh --image "$FLAGS_SERVER_IMAGE" || fail "the flags server image"
 bash scripts/build-audit.sh --image "$AUDIT_IMAGE" || fail "the audit image"
+bash scripts/build-connect-image.sh --image "${CONNECT_IMAGE:-elioo-kafka-connect:local}" || fail "the Connect image"
 
 LOG=$REPO/build/demo-images-logs/${DEMO##*/}.log
 mkdir -p "${LOG%/*}"

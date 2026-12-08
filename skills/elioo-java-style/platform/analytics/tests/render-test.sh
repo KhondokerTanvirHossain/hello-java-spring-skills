@@ -71,6 +71,18 @@ for p in files:
         sys.exit(1)
     if d["metadata"]["labels"]["strimzi.io/cluster"] != "elioo-connect":
         sys.exit(1)
+    if d["metadata"]["name"].startswith("analytics-source-"):
+        c = d["spec"]["config"]
+        want = {
+            "signal.consumer.security.protocol": "SASL_SSL",
+            "signal.consumer.sasl.mechanism": "SCRAM-SHA-512",
+            "signal.consumer.sasl.jaas.config": "${secrets:kafka/kafka-connect:sasl.jaas.config}",
+            "signal.consumer.ssl.truststore.type": "PEM",
+            "signal.consumer.ssl.truststore.certificates": "${secrets:kafka/elioo-kafka-cluster-ca-cert:ca.crt}",
+            "signal.kafka.bootstrap.servers": "elioo-kafka-kafka-bootstrap:9093",
+        }
+        if any(c.get(k) != v for k, v in want.items()):
+            sys.exit(1)
 sys.exit(0)
 PY
 }

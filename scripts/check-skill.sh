@@ -1203,6 +1203,9 @@ check_platform_kafka() {
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
              strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/connect/kafka-connect.yaml strimzi/connect/rbac.yaml strimzi/connect/connect-metrics.yaml strimzi/users/kafka-connect.yaml \
+             strimzi/topics/connect.configs.yaml strimzi/topics/connect.offsets.yaml strimzi/topics/connect.status.yaml \
+             connect/Dockerfile connect/connect-distributed.properties connect/register-connectors.sh \
              compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
     [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
   done
@@ -1212,6 +1215,25 @@ check_platform_kafka() {
     name=$(awk '/^  name:/ {print $2; exit}' "$f"); tn=$(awk '/^  topicName:/ {print $2; exit}' "$f")
     [ -n "$tn" ] && [ "$tn" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
     case $name in
+      connect.*)
+        # Connect's own storage topics (P52): compacted, 1/25/5 partitions by name.
+        case $name in connect.configs) n=1 ;; connect.offsets) n=25 ;; connect.status) n=5 ;; *) n=0 ;; esac
+        [ "$n" -gt 0 ] || fail platform "$f: unknown Connect topic $name"
+        for t in 'cleanup.policy: compact' "partitions: $n" '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: Connect topic lacks '$t'"
+        done ;;
+      cdc.signal.*)
+        for t in 'cleanup.policy: delete' 'partitions: 1' 'retention.ms: 604800000'; do
+          grep -q "$t" "$f" || fail platform "$f: signal topic lacks '$t'"
+        done ;;
+      cdc.heartbeat.*)
+        for t in 'cleanup.policy: delete' 'partitions: 1' 'retention.ms: 86400000'; do
+          grep -q "$t" "$f" || fail platform "$f: heartbeat topic lacks '$t'"
+        done ;;
+      cdc.*.*)
+        for t in 'cleanup.policy: delete' 'partitions: 6' 'retention.ms: 604800000' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: CDC topic lacks '$t'"
+        done ;;
       *.dlt.*)
         grep -q 'cleanup.policy: delete' "$f" && grep -q 'retention.ms: 1209600000' "$f" && grep -q 'partitions: 6' "$f" \
           || fail platform "$f: dead-letter topic needs delete, retention.ms 1209600000, 6 partitions" ;;
@@ -1273,6 +1295,12 @@ check_platform_kafka() {
     done
   done
   [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
+  # The Connect image's base is the Strimzi build of the same Kafka version (P52).
+  if [ -f "$k/connect/Dockerfile" ]; then
+    kv=${tags#apache/kafka:}
+    grep -qE "^FROM quay\.io/strimzi/kafka:[0-9.]+-kafka-$kv\$" "$k/connect/Dockerfile" \
+      || fail platform "connect/Dockerfile FROM must name strimzi/kafka:<strimzi>-kafka-$kv (the apache/kafka tag)"
+  fi
   for f in "$k"/*.sh "$k"/compose/*.sh; do
     [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
   done

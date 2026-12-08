@@ -14,7 +14,8 @@ Kafka UI `ghcr.io/kafbat/kafka-ui:v1.5.1`, `mikefarah/yq:4.54.3` (the Docker Hub
 |---|---|---|
 | Kubernetes, production | 3 combined controller+broker nodes, TLS listener 9093 with SCRAM-SHA-512, `simple` ACLs, topic and user operators, JMX metrics, Kafka Exporter (consumer lag), read-only Kafka UI (ClusterIP, no Ingress) | `strimzi/` |
 | Kubernetes, one node | the same, 1 node, every topic on 1 replica with `min.insync.replicas` 1 | `strimzi/one-node/` |
-| Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI | `compose.yml`, `compose/` |
+| Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI, Kafka Connect | `compose.yml`, `compose/`, `connect/` |
+| Kubernetes, Connect | the `KafkaConnect` `elioo-connect` (2 replicas, 1 on one node), its login and ACLs, its storage topics, the RBAC for its secrets | `strimzi/connect/`, `strimzi/users/kafka-connect.yaml`, `strimzi/topics/connect.*` |
 
 Compose: `docker compose -f compose.yml up -d`. Services reach Kafka at `kafka:9092` inside the network
 and at `localhost:${KAFKA_PORT:-9094}` from the host; the UI is at `localhost:${KAFKA_UI_PORT:-8085}`.
@@ -37,6 +38,35 @@ still reads a key's `DELETED`, not only its tombstone). Domain events: `delete`,
 `retention.ms=604800000`. Dead letters: `delete`, `retention.ms=1209600000`, named
 `<consumer>.dlt.<source topic>`, same partition count as the source. A listed health-data field would
 have to be named in this column; today none exists.
+
+## Kafka Connect (analytics, P52)
+
+One image, `elioo-kafka-connect:local` (env `CONNECT_IMAGE`), serves compose and Strimzi: the Strimzi
+Kafka base `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2` (the brokers' Kafka version), the Debezium
+`3.7.1.Final` Postgres source and JDBC sink plugins (SHA-256 checked, `connect/Dockerfile`) and the
+platform's SMT jar. Build it with `bash scripts/build-connect-image.sh [--test] [--image TAG]` from the
+repository root: it tests and packs `platform/analytics/smt/` in a scratch copy, then builds the image
+(about 800 MB; it refuses under 5 GB free). `scripts/build-demo-images.sh` builds it with the other
+platform images.
+
+- Compose: the `kafka-connect` service reads `connect/connect-distributed.properties` and serves the
+  REST API on `localhost:${CONNECT_PORT:-8083}`. `connect/register-connectors.sh <dir>` PUTs every
+  rendered `*.json` (from `platform/analytics/render-connector.sh`) and waits until each connector and
+  task is `RUNNING` (`CONNECT_URL` overrides the address). Secrets are files in `connect/secrets/`
+  (git-ignored, mounted at `/opt/kafka/external-configuration/analytics/`), read by the `file` config
+  provider: `<service>.properties` (`cdc.password`), `system.properties` (`hmac.key`) and
+  `sink.properties` (`sink.password`).
+- Kubernetes: `strimzi/connect/kafka-connect.yaml`. The worker logs in as KafkaUser `kafka-connect`,
+  trusts the cluster CA and reads secrets with the `secrets` config provider
+  (`${secrets:<namespace>/<secret>:<key>}`); `strimzi/connect/rbac.yaml` lets `elioo-connect-connect`
+  `get` exactly those Secrets. Connectors are `KafkaConnector` resources
+  (`render-connector.sh --format strimzi`).
+- Topics: `connect.configs` (1 partition), `connect.offsets` (25), `connect.status` (5), all compacted;
+  the `cdc.*` topics of each service are declared with that service's allowlist.
+- A rendered config never holds a key: only a reference to the secrets `analytics-hmac` (key `key`),
+  `analytics-sink` (key `password`) and `analytics-cdc-<service>` (key `password`).
+- Postgres behind a source connector: on CloudNativePG or managed Postgres set `slot.failover=true`
+  (`CDC_SLOT_FAILOVER=true` at render time) so the replication slot survives a failover (A§5.1).
 
 ## Adding a topic, a user, a consumer
 

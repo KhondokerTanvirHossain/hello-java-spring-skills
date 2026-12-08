@@ -1074,7 +1074,9 @@ exists only as Alpha; the Debezium parent pins Kafka 4.3.1). SHA-256 of the post
 Connect base image `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2`, matching Strimzi `1.3.1` and broker
 `apache/kafka:4.2.2`. Strimzi CRDs for `kubeconform`: `041-Crd-kafkaconnect` and
 `047-Crd-kafkaconnector`, both at tag `1.3.1`. `postgres:17-alpine`, `mikefarah/yq:4.54.3`,
-connect-api `4.2.2`.
+connect-api `4.2.2`. The Connect image's Java runtime is 21 (OpenJDK 21.0.13); the SMT jar is compiled
+`--release 17`. The base image already ships `curl` (`/usr/bin/curl`), so the Dockerfile only checks
+for it.
 Rulings:
 - R1 replica identity: stays `DEFAULT` (the primary key) with column lists, because Postgres 17 needs
   every replica identity column in the list for `UPDATE`/`DELETE`, and `FULL` would put every column in

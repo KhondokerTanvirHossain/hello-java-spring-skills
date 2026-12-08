@@ -17,6 +17,11 @@ HEARTBEAT_COLUMNS = ["id", "beat_at"]
 SECRET_DIR = "/opt/kafka/external-configuration/analytics"
 STRIMZI_API = "kafka.strimzi.io/v1"
 STRIMZI_CLUSTER = "elioo-connect"
+# The Kafka cluster of platform/kafka/strimzi/kafka.yaml: Connect's own consumers (the Debezium signal
+# channel opens one that does not inherit the worker's login) reach its tls listener with SCRAM-SHA-512.
+KAFKA_CLUSTER = "elioo-kafka"
+KAFKA_TLS_BOOTSTRAP = KAFKA_CLUSTER + "-kafka-bootstrap:9093"
+KAFKA_USER_SECRET = "kafka-connect"
 
 
 def db_id(text):
@@ -61,6 +66,19 @@ def secrets(fmt, service, namespace):
         "${secrets:%s/analytics-hmac:key}" % namespace,
         "${secrets:%s/analytics-sink:password}" % namespace,
     )
+
+
+def signal_consumer_auth(namespace):
+    """The signal consumer's own login and trust, as secret references (strimzi format only)."""
+    return {
+        "signal.consumer.security.protocol": "SASL_SSL",
+        "signal.consumer.sasl.mechanism": "SCRAM-SHA-512",
+        "signal.consumer.sasl.jaas.config":
+            "${secrets:%s/%s:sasl.jaas.config}" % (namespace, KAFKA_USER_SECRET),
+        "signal.consumer.ssl.truststore.type": "PEM",
+        "signal.consumer.ssl.truststore.certificates":
+            "${secrets:%s/%s-cluster-ca-cert:ca.crt}" % (namespace, KAFKA_CLUSTER),
+    }
 
 
 def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
@@ -127,6 +145,8 @@ def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
     cfg["transforms.route.topic.regex"] = r"^%s\.[^.]+\.([^.]+)$" % service
     cfg["transforms.route.topic.replacement"] = "cdc.%s.$1" % context
     cfg["transforms.route.key.enforce.uniqueness"] = "false"
+    if env["FORMAT"] == "strimzi":
+        cfg.update(signal_consumer_auth(env["K8S_NAMESPACE"]))
     return cfg
 
 
@@ -188,12 +208,14 @@ def main():
     ap.add_argument("--format", choices=["json", "strimzi"], default="json")
     ap.add_argument("--out", default=".")
     a = ap.parse_args()
+    default_bootstrap = KAFKA_TLS_BOOTSTRAP if a.format == "strimzi" else "kafka:9092"
     env = {
+        "FORMAT": a.format,
         "CDC_DB_HOST": os.environ.get("CDC_DB_HOST", "postgres"),
         "CDC_DB_PORT": os.environ.get("CDC_DB_PORT", "5432"),
         "CDC_DB_NAME": os.environ.get("CDC_DB_NAME", ""),
         "ANALYTICS_DB_HOST": os.environ.get("ANALYTICS_DB_HOST", "analytics-postgres"),
-        "KAFKA_BOOTSTRAP": os.environ.get("KAFKA_BOOTSTRAP", "kafka:9092"),
+        "KAFKA_BOOTSTRAP": os.environ.get("KAFKA_BOOTSTRAP", default_bootstrap),
         "K8S_NAMESPACE": os.environ.get("K8S_NAMESPACE", "kafka"),
         "CDC_SLOT_FAILOVER": os.environ.get("CDC_SLOT_FAILOVER", "false"),
     }
