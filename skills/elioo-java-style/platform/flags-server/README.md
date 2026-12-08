@@ -23,6 +23,7 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 | `GET /ff4j/store/groups/{group}` | a service | `Authorization: Bearer <read token>`; a group's flags in ff4j's `FeatureApiBean` shape; an unknown or empty group is 404 |
 | `GET /ff4j/propertyStore/properties` | a service | read token; the switches in `PropertyApiBean` shape |
 | `POST /flags/registrations` | a service | `Authorization: Bearer <register token>`; body at most 256 KB; answers 200 `{"created":n,"released":n,"unchanged":n}` |
+| `GET`, `PUT /flags/tenants/{slug}/overrides`, `DELETE /flags/tenants/{slug}` | the tenant registry | `Authorization: Bearer <tenant token>`; a tenant's route overrides (see Per-tenant switches) |
 | `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only |
 | `/login`, `/account/password` | a person | form sign-in; change your own password |
 | `/admin/users` | a person | accounts: create, disable, enable, reset a password |
@@ -44,6 +45,7 @@ answers 401 `AUTH_REQUIRED`; an anonymous browser request is redirected to `/log
 | `FLAGS_DB_MIGRATION_PASSWORD` | none (required) | its password |
 | `FLAGS_READ_TOKENS` | none (required) | one or two read tokens, comma-separated, each at least 32 characters |
 | `FLAGS_REGISTER_TOKENS` | none (required) | one or two register tokens, same rules; never a read token |
+| `FLAGS_TENANT_TOKENS` | empty | none, one or two tenant tokens, same rules; never a read or register token. With none, `/flags/tenants/**` answers 401 to everyone |
 | `FLAGS_BOOTSTRAP_ADMIN_USERNAME` | empty | the first account, created on first start only when no account exists |
 | `FLAGS_BOOTSTRAP_ADMIN_PASSWORD` | empty | its temporary password: at least 12 characters, at most 72 bytes, not the username |
 | `FLAGS_COOKIE_SECURE` | `true` | the session cookie is HTTPS-only; `false` only for a local run over plain HTTP |
@@ -124,6 +126,26 @@ which links to and loads images from other sites, while the console may referenc
 (its link stays only in the back bar of ff4j's About page itself). The monitoring
 tabs (feature usage, time series, ff4j's audit) read ff4j's in-memory event repository, which stays
 empty because ff4j's event audit is off; the audit trail is `/audit`.
+
+## Per-tenant switches
+
+A tenant can have a route switched off while it stays on for everyone else. The override is an ff4j
+property named `tenant.<slug>.<route flag>` with the value `true` or `false` and the fixed values
+`false` and `true`; the kit's flags client reads it from the property feed. The slug is
+`[a-z][a-z0-9-]{1,30}`. The tenant registry writes it through the API with the tenant token:
+
+- `GET /flags/tenants/{slug}/overrides` answers `{"route.GET./x": false}`;
+- `PUT /flags/tenants/{slug}/overrides` with `{"overrides":{"route.GET./x":false}}` sets them all or
+  none, and answers `{"set":n,"unchanged":n}`; an unknown route, a bad slug or a property name over
+  100 characters is 400 `FIELD_INVALID`;
+- `DELETE /flags/tenants/{slug}` removes every override of the tenant and answers `{"removed":n}`;
+  removing again answers `{"removed":0}`.
+
+A person reaches the same switches at `/flags/tenant-switches?tenant=<slug>`: every route flag with its
+global value and the tenant's override, and a button each for off, on and the global value. Both ways
+write through the audited property store: the API as the actor `tenant-registry`, the page as the
+signed-in user. No service may register under the name `tenant` (400, `service: reserved`), and the
+stale page leaves the overrides out: no service registers them.
 
 ## The audit trail
 

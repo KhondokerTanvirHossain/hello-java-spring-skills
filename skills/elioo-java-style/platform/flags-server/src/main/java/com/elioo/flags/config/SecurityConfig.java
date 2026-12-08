@@ -32,13 +32,13 @@ import com.elioo.flags.core.security.SecurityErrorWriter;
 import com.elioo.flags.core.validation.ErrorCode;
 
 /**
- * The three security chains (§6).
+ * The four security chains (§6).
  *
- * <p>Chains 1 ({@code /ff4j/**}, read token) and 2 ({@code /flags/registrations}, register token) are
- * stateless, with CSRF off and no sign-in: no token or a wrong one is 401 {@code AUTH_REQUIRED}, and
+ * <p>Chains 1 ({@code /ff4j/**}, read token), 2 ({@code /flags/registrations}, register token) and 3
+ * ({@code /flags/tenants/**}, tenant token, T§5.7) are stateless, with CSRF off and no sign-in: no token or a wrong one is 401 {@code AUTH_REQUIRED}, and
  * anything a valid token may not do is 404, the answer of a path that does not exist.
  *
- * <p>Chain 3 (§6): everything that is not the flags API. Form sign-in over the local accounts with a
+ * <p>Chain 4 (§6): everything that is not the flags API. Form sign-in over the local accounts with a
  * session; anonymous requests go to {@code /login}. Only {@code /actuator/health} and the sign-in
  * page are open. CSRF tokens guard our own pages; ff4j's console, whose pages carry none, is
  * exempt here and protected by an origin check instead. Every page answers with frame denial,
@@ -55,6 +55,7 @@ public class SecurityConfig {
     private static final String LOGIN = "/login";
     private static final String READ = "FLAGS_READ";
     private static final String REGISTER = "FLAGS_REGISTER";
+    private static final String TENANT = "FLAGS_TENANT";
     private static final int NOT_FOUND = 404;
     private static final String CSP = "Content-Security-Policy";
     private static final String PAGE_CSP =
@@ -101,6 +102,27 @@ public class SecurityConfig {
         return tokenChain(http, new StaticTokenFilter(properties.registerTokens(), REGISTER), errors);
     }
 
+    /**
+     * Chain 3: the tenant registry's API. {@code GET} and {@code PUT} of a tenant's overrides and
+     * {@code DELETE} of the tenant, with a tenant token; any other path or method is 404. With no
+     * tenant token configured nothing authenticates, so every request is 401. The body is capped
+     * after authorization, as for registration.
+     */
+    @Bean
+    @Order(3)
+    public SecurityFilterChain tenantChain(HttpSecurity http, FlagsServerProperties properties,
+            SecurityErrorWriter errors) {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        http.securityMatcher(paths.matcher("/flags/tenants/**"))
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(paths.matcher(HttpMethod.GET, "/flags/tenants/*/overrides"),
+                                paths.matcher(HttpMethod.PUT, "/flags/tenants/*/overrides"),
+                                paths.matcher(HttpMethod.DELETE, "/flags/tenants/*")).hasAuthority(TENANT)
+                        .anyRequest().denyAll())
+                .addFilterAfter(new BodyLimitFilter(errors), AuthorizationFilter.class);
+        return tokenChain(http, new StaticTokenFilter(properties.tenantTokens(), TENANT), errors);
+    }
+
     private SecurityFilterChain tokenChain(HttpSecurity http, StaticTokenFilter tokens, SecurityErrorWriter errors) {
         http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.disable())
@@ -120,7 +142,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    @Order(3)
+    @Order(4)
     public SecurityFilterChain consoleChain(HttpSecurity http, SecurityErrorWriter errors, ConsoleUsers users,
             SignInEvents signInEvents) {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();

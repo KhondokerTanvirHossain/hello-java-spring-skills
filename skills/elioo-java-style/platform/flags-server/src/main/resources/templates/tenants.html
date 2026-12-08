@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Tenant switches')}"></head>
+<body>
+<header th:replace="~{layout :: header}"></header>
+<main>
+ <h1>Tenant switches</h1>
+ <p>Switch a route off or on for one tenant. The global flag stays as it is; the tenant's switch wins for that tenant only.</p>
+ <form th:action="@{/flags/tenant-switches}" method="get">
+  <label>Tenant <input type="text" name="tenant" th:value="${tenant}" autocomplete="off" required="required"
+    pattern="[a-z][a-z0-9\-]{1,30}"/></label>
+  <button type="submit">Show</button>
+ </form>
+ <th:block th:if="${tenant != null}">
+  <h2>Routes for <span th:text="${tenant}">tenant</span></h2>
+  <p th:if="${#lists.isEmpty(rows)}">No route flags are registered.</p>
+  <table th:unless="${#lists.isEmpty(rows)}">
+   <thead>
+    <tr><th>Route</th><th>Global</th><th>This tenant</th><th>Switch for this tenant</th></tr>
+   </thead>
+   <tbody>
+    <tr th:each="row : ${rows}">
+     <td th:text="${row.uid}">route</td>
+     <td class="global" th:text="${row.global} ? 'on' : 'off'">on</td>
+     <td class="tenant" th:text="${row.override == null} ? '-' : (${row.override} ? 'on' : 'off')">-</td>
+     <td>
+      <form th:action="@{${row.action}}" method="post">
+       <button type="submit" name="value" value="false">Off</button>
+       <button type="submit" name="value" value="true">On</button>
+       <button type="submit" name="value" value="clear" th:disabled="${row.override == null}">Use global</button>
+      </form>
+     </td>
+    </tr>
+   </tbody>
+  </table>
+ </th:block>
+</main>
+</body>
+</html>
