@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
 import com.elioo.tenants.lifecycle.StepStore;
+import com.elioo.tenants.messaging.TenantCommands;
 import com.elioo.tenants.tenant.CommandResultStore;
 import com.elioo.tenants.tenant.HostsChanged;
 import com.elioo.tenants.tenant.TenantChange;
@@ -51,6 +52,12 @@ class TenantConfig {
             ObjectProvider<HostsChanged> hostsChanged) {
         return new TenantChange(tenantStore, tenantHistory, tenantEvents, stepStore, settings, transactionTemplate, clock,
                 hostsChanged.getIfAvailable(() -> tenant -> null));
+    }
+
+    @Bean
+    TenantCommands tenantCommands(OutboxWriter outboxWriter, JsonMapper jsonMapper, Clock clock,
+            TraceContextCodec traceContextCodec, @Value("${spring.application.name}") String serviceName) {
+        return new TenantCommands(outboxWriter, jsonMapper, clock, traceContextCodec, serviceName);
     }
 
     @Bean

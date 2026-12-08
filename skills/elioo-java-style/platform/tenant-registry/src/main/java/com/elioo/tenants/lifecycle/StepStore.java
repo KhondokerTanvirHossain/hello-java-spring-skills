@@ -65,6 +65,13 @@ public class StepStore {
                 .param("tenant", tenantId).param("process", process.json()).query(this::row).optional();
     }
 
+    /** One step of the tenant's process. */
+    public Optional<StepRow> find(String tenantId, Process process, String step) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant_step WHERE tenant_id = :tenant AND process = :process"
+                        + " AND step = :step")
+                .param("tenant", tenantId).param("process", process.json()).param("step", step).query(this::row).optional();
+    }
+
     /** The tenants with a step still open, the oldest tenant first. */
     public List<String> openTenants() {
         return jdbc.sql("SELECT s.tenant_id FROM registry.tenant_step s JOIN registry.tenant t ON t.id = s.tenant_id"

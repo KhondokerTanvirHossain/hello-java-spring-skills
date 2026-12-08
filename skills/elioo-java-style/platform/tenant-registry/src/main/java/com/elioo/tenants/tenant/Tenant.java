@@ -50,6 +50,18 @@ public record Tenant(String id, String name, Set<TenantMode> modes, Identity ide
                 apiClient, createdAt, updatedAt, offboardingStarted, handedOverAt, removedAt, version);
     }
 
+    /** This tenant with the time its export was handed over. */
+    public Tenant withHandedOverAt(Instant at) {
+        return new Tenant(id, name, modes, identity, hosts, placements, status, statusReason, plan, offboarding, limits, firstAdmin,
+                apiClient, createdAt, updatedAt, offboardingStartedAt, at, removedAt, version);
+    }
+
+    /** This tenant with the time its data and identity were removed. */
+    public Tenant withRemovedAt(Instant at) {
+        return new Tenant(id, name, modes, identity, hosts, placements, status, statusReason, plan, offboarding, limits, firstAdmin,
+                apiClient, createdAt, updatedAt, offboardingStartedAt, handedOverAt, at, version);
+    }
+
     /** This tenant with this identity at the identity provider. */
     public Tenant withIdentity(Identity newIdentity) {
         return new Tenant(id, name, modes, newIdentity, hosts, placements, status, statusReason, plan, offboarding, limits, firstAdmin,

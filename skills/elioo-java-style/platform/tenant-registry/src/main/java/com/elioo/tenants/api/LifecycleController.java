@@ -22,7 +22,7 @@ import com.elioo.tenants.identity.Credentials;
 import com.elioo.tenants.tenant.TenantChange;
 
 /**
- * The tenant's lifecycle (T§5.6): suspend, resume, offboard, retry a failed step, and write every tenant to
+ * The tenant's lifecycle (T§5.6): suspend, resume, offboard, confirm a hand-over, retry a failed step, and write every tenant to
  * {@code platform.tenant.v1} again. Behind the role platform-admin.
  */
 @RestController
@@ -53,6 +53,14 @@ class LifecycleController {
     @PostMapping("/{id}/offboard")
     ApiResponse<TenantView> offboard(@PathVariable String id, @AuthenticationPrincipal Jwt who) {
         return ApiResponse.ok(TenantView.of(change.offboard(id, Actors.of(who))), "Tenant offboarding");
+    }
+
+    /** Confirms that the export was handed over: 409 unless the {@code handover} step is waiting. */
+    @PostMapping("/{id}/handover")
+    ApiResponse<TenantDetail> handover(@PathVariable String id, @Valid @RequestBody(required = false) Handover handover,
+            @AuthenticationPrincipal Jwt who) {
+        change.handOver(id, handover == null ? null : handover.note(), Actors.of(who));
+        return ApiResponse.ok(details.of(id), "Hand-over recorded");
     }
 
     @PostMapping("/{id}/retry")

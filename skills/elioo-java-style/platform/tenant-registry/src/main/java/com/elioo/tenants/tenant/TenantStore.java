@@ -180,6 +180,11 @@ public class TenantStore {
         });
     }
 
+    /** Records who confirmed the hand-over (call in the transaction that set the time). */
+    public void setHandedOverBy(String id, String actor) {
+        jdbc.sql("UPDATE registry.tenant SET handed_over_by = :actor WHERE id = :id").param("actor", actor).param("id", id).update();
+    }
+
     private static List<String> normalized(List<String> hosts) {
         return hosts.stream().map(Hosts::normalize).toList();
     }

@@ -14,6 +14,7 @@ import com.elioo.tenants.core.util.exception.AppException;
 import com.elioo.tenants.core.validation.ErrorCode;
 import com.elioo.tenants.lifecycle.Process;
 import com.elioo.tenants.lifecycle.Processes;
+import com.elioo.tenants.lifecycle.StepState;
 import com.elioo.tenants.lifecycle.StepStore;
 
 /**
@@ -131,8 +132,9 @@ public class TenantChange {
                 if (!current.status().canMoveTo(next) || (requiredFrom != null && current.status() != requiredFrom)) {
                     throw conflict(current);
                 }
-                return current.withStatus(next, next == TenantStatus.SUSPENDED ? reason : null,
+                Tenant moving = current.withStatus(next, next == TenantStatus.SUSPENDED ? reason : null,
                         next == TenantStatus.OFFBOARDING ? clock.instant() : current.offboardingStartedAt());
+                return next == TenantStatus.REMOVED ? moving.withRemovedAt(clock.instant()) : moving;
             });
             if (next == TenantStatus.OFFBOARDING) {
                 if (before[0].status() == TenantStatus.PROVISIONING) {
@@ -259,6 +261,32 @@ public class TenantChange {
                 throw new AppException(ErrorCode.CONFLICT, "tenant " + id + " has no failed step");
             }
             history.record(id, actor, "retried", null);
+        });
+    }
+
+    /**
+     * Confirms that the export was handed over (R6): who and when are recorded, with the note, and the waiting
+     * {@code handover} step is due at once.
+     *
+     * @param note 0 to 500 characters; null is none
+     * @throws AppException {@code NOT_FOUND}; {@code FIELD_INVALID} for a note over 500 characters; {@code CONFLICT} unless the
+     *                      tenant's {@code handover} step is waiting
+     */
+    public Tenant handOver(String id, String note, String actor) {
+        if (note != null && note.length() > REASON_MAX) {
+            throw new AppException(ErrorCode.FIELD_INVALID, "note: must be at most 500 characters");
+        }
+        return tx.execute(status -> {
+            store.findLocked(id).orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "tenant: " + id + " does not exist"));
+            boolean waiting = steps.find(id, Process.OFFBOARD, "handover").filter(row -> row.state() == StepState.WAITING).isPresent();
+            if (!waiting) {
+                throw new AppException(ErrorCode.CONFLICT, "tenant " + id + " is not waiting for a hand-over");
+            }
+            Tenant handed = store.update(id, current -> current.withHandedOverAt(clock.instant()));
+            store.setHandedOverBy(id, actor);
+            history.record(id, actor, "handed-over", note == null ? null : Map.of("note", note));
+            steps.wake(id, Process.OFFBOARD, "handover");
+            return handed;
         });
     }
 

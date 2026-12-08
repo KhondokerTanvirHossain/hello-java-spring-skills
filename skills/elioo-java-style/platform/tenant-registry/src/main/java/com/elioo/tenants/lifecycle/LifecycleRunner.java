@@ -2,6 +2,7 @@ package com.elioo.tenants.lifecycle;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,26 @@ public class LifecycleRunner {
             if (byKey.put(key(step.process(), step.name()), step) != null) {
                 throw new IllegalStateException("two steps are named " + step.name() + " in " + step.process().json());
             }
+        }
+    }
+
+    /**
+     * Refuses a start in which a step named in {@link Processes} has no bean: a process that stops at "no step is defined" is
+     * found when the service starts, not when the first tenant reaches it.
+     *
+     * @throws IllegalStateException naming each missing step as {@code <process>/<step>}
+     */
+    public void requireEveryStep() {
+        List<String> missing = new ArrayList<>();
+        for (Process process : Process.values()) {
+            for (String name : Processes.of(process)) {
+                if (!byKey.containsKey(key(process, name))) {
+                    missing.add(key(process, name));
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("no LifecycleStep bean for: " + String.join(", ", missing));
         }
     }
 
