@@ -1,0 +1,13 @@
+# Written by ./gradlew analyticsAllowlistLock; commit it, never edit it.
+# What each allowlist version published: a drop, rename or un-hash needs a new version.
+version: 1
+columns:
+  - {{table}}.id
+  - {{table}}.{{owner_table}}_id
+  - {{table}}.type
+  - {{table}}.value
+  - {{table}}.created_at
+  - {{table}}.updated_at
+  - {{table}}.deleted_at
+hashed:
+  - {{table}}.{{owner_table}}_id

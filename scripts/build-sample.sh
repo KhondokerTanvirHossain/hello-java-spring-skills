@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit] [--tenancy]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit] [--tenancy] [--analytics]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -42,8 +42,14 @@
 #                    deleted; neither list is copied. After messaging's and audit's apply.sh it runs
 #                    tests/sample/tenancy/apply.sh when present. Without it every tenancy/ path is skipped. A
 #                    violation fixture holding a file named TENANCY turns it on by itself.
+#   --analytics      a modifier, with the default mode or --violation. Analytics through CDC (P52): lays down
+#                    kit/common/analytics/ then kit/<stack>/analytics/ (the analytics/ prefix stripped; its
+#                    identifying-columns.txt goes to src/test/resources/analytics/), applies gradle/analytics.gradle,
+#                    and puts tests/sample/analytics/allowlist.yaml and allowlist.lock into
+#                    src/main/resources/analytics/. Without it every analytics/ path is skipped, and no plain render
+#                    holds an Analytics class. A violation fixture holding a file named ANALYTICS turns it on by itself.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
-# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy].log.
+# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy][-analytics].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -65,7 +71,8 @@ RULE=""
 MESSAGING=0
 AUDIT=0
 TENANCY=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit] [--tenancy]" >&2; exit 2; }
+ANALYTICS=0
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit] [--tenancy] [--analytics]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -79,6 +86,7 @@ while [ $# -gt 0 ]; do
     --messaging) MESSAGING=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
     --tenancy) TENANCY=1; MESSAGING=1; shift ;;
+    --analytics) ANALYTICS=1; shift ;;
     *) usage ;;
   esac
 done
@@ -94,20 +102,25 @@ if [ "$MODE" = violation ]; then
   [ -d "$V" ] || V=$SAMPLE_SRC/violations/common/$RULE
   [ -f "$V/MESSAGING" ] && MESSAGING=1
   [ -f "$V/TENANCY" ] && { TENANCY=1; MESSAGING=1; }
+  [ -f "$V/ANALYTICS" ] && ANALYTICS=1
 fi
 case $MODE in
   full|kit-only|violation) ;;
   *) [ "$MESSAGING" = 0 ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
 esac
 [ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
+[ "$ANALYTICS" = 0 ] || [ "$MODE" = full ] || [ "$MODE" = violation ] \
+  || { echo "$0: --analytics goes with the default mode or --violation" >&2; exit 2; }
 MSG_SUFFIX=""
 [ "$MESSAGING" = 1 ] && MSG_SUFFIX=messaging
 [ "$AUDIT" = 1 ] && MSG_SUFFIX=messaging-audit
 TEN_SUFFIX=""
 [ "$TENANCY" = 1 ] && TEN_SUFFIX=tenancy
+ANA_SUFFIX=""
+[ "$ANALYTICS" = 1 ] && ANA_SUFFIX=analytics
 
 mkdir -p "$LOGS"
-LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$TEN_SUFFIX}.log
+LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$TEN_SUFFIX}${ANA_SUFFIX:+-$ANA_SUFFIX}.log
 : > "$LOG"
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
 
@@ -192,7 +205,7 @@ no_overlap "$KIT"
 for layer in common "$STACK"; do
   while IFS= read -r rel; do
     case $rel in
-      messaging/*|tenancy/*) continue ;;
+      messaging/*|tenancy/*|analytics/*) continue ;;
       *) place_kit_file "$KIT/$layer" "$rel" ;;
     esac
   done < <(files_in "$KIT/$layer")
@@ -255,6 +268,31 @@ if [ "$TENANCY" = 1 ]; then
     "$SVC/src/main/resources/application.properties"
   grep -qx 'spring.config.import=classpath:messaging.properties,classpath:tenancy.properties' "$SVC/src/main/resources/application.properties" \
     || fail "application.properties has no messaging import line to extend with tenancy.properties"
+fi
+
+# Analytics (P52): the same paths without analytics/, after tenancy's. identifying-columns.txt is the one file
+# outside the kit's folders: it goes to the test resources. The service build applies analytics.gradle, and
+# the sample's allowlist and lock are published beside the code. An analytics file never replaces a kit file.
+if [ "$ANALYTICS" = 1 ]; then
+  for layer in common "$STACK"; do
+    [ -d "$KIT/$layer/analytics" ] || continue
+    while IFS= read -r rel; do
+      case $rel in
+        identifying-columns.txt) dest=$SVC/src/test/resources/analytics/$rel ;;
+        src/*) dest=$SVC/$(render_str "$rel") ;;
+        *) dest=$OUT/$rel ;;
+      esac
+      [ ! -e "$dest" ] || fail "kit $layer/analytics/$rel would replace a kit file"
+      case $rel in
+        identifying-columns.txt) put "$KIT/$layer/analytics/$rel" "$dest" ;;
+        *) place_kit_file "$KIT/$layer/analytics" "$rel" ;;
+      esac
+    done < <(files_in "$KIT/$layer/analytics")
+  done
+  [ -d "$SAMPLE_SRC/analytics" ] || fail "no tests/sample/analytics"
+  put "$SAMPLE_SRC/analytics/allowlist.yaml" "$SVC/src/main/resources/analytics/allowlist.yaml"
+  put "$SAMPLE_SRC/analytics/allowlist.lock" "$SVC/src/main/resources/analytics/allowlist.lock"
+  printf '\napply from: rootProject.file('"'"'gradle/analytics.gradle'"'"')\n' >> "$SVC/build.gradle"
 fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
@@ -368,7 +406,7 @@ fi
 # --- placeholders in contents --------------------------------------------------------
 VALUES="$SAMPLE_SRC/values.env" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
   -o -name '*.xml' -o -name '*.properties' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sql' -o -name 'Dockerfile' \
-  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
+  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' -o -name '*.lock' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
     BEGIN { open(my $f, "<", $ENV{VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
     s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge'
 
@@ -465,7 +503,7 @@ if not ok:
 print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
 sys.exit(0 if ok else 1)
 PYEOF
-    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
+    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
     ;;
   up)
     [ -f "$SAMPLE_SRC/up.sh" ] || fail "--up not implemented"
@@ -475,13 +513,13 @@ PYEOF
   *)
     ./gradlew build --console=plain >>"$LOG" 2>&1 || {
       grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
-      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX})"
+      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX})"
     }
     # A green build whose Checkstyle checked nothing is green for the wrong reason (it happened:
     # an exclusion matched the build/ directory the sample lives in).
     checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
-    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX})"
+    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX})"
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX} (Checkstyle checked $checked files)"
+    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (Checkstyle checked $checked files)"
     ;;
 esac

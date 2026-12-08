@@ -763,6 +763,16 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
 
+# The analytics layer (P52), relative to kit/common/analytics: copied only by a service that publishes
+# to analytics, without the analytics/ prefix (identifying-columns.txt goes to src/test/resources/analytics/).
+KIT_COMMON_ANALYTICS_FILES='gradle/analytics.gradle
+identifying-columns.txt
+src/main/java/{{rootPath}}/core/analytics/Allowlist.java
+src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
+src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
+src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
+src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java'
+
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
 
@@ -797,6 +807,9 @@ check_kit() {
   while IFS= read -r rel; do
     [ -z "$rel" ] || [ -f "$sv/tenancy/$rel" ] || fail kit "missing servlet/tenancy/$rel"
   done <<< "$KIT_SERVLET_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/analytics/$rel" ] || fail kit "missing common/analytics/$rel"
+  done <<< "$KIT_COMMON_ANALYTICS_FILES"
   # A path in REMOVES or REPLACES is a kit file the layer deletes or overwrites: it must exist (a stale
   # entry would delete or overwrite nothing, and the layer would think it had).
   for list in REMOVES REPLACES; do

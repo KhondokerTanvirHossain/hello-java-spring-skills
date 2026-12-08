@@ -20,6 +20,10 @@ builds it.
   published slice into an audited one (templates/README.md "Audit"): the service wiring, the four audit
   service tests (the snippet), `elioo.audit.enabled=true` in the service's `messaging.properties`, and the
   integration base running with messaging on; a missing anchor fails the run and names it.
+- `--analytics` (a modifier of `build-sample.sh`, with the default mode or `--violation`): the service
+  publishes to analytics (P52). It lays down `kit/common/analytics/` and `analytics/allowlist.yaml` and
+  `allowlist.lock` (the slice's table, `{{owner_table}}_id` hashed). A violation fixture holding a file
+  named `ANALYTICS` turns it on. Every other render holds no analytics file.
 - `fixtures/<stack>/`: what the templates expect to exist and do not provide: the owner slice
   (`patient`), the remote client behind `{{Remote}}ClientAdapter`, and (functional mode only)
   `RouteNames`. Also the feature-flag proof (GUIDE §15): a `ReadingRounding` domain policy
