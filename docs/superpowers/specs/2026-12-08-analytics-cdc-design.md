@@ -103,9 +103,12 @@ Anti-goals
 - **The publication lists columns.** A publication with column lists (Postgres 15+) carries only
   the allowlisted columns, so an unlisted column never leaves the database at all, not just the
   connector.
-- **Full row on delete.** The migrator sets `REPLICA IDENTITY FULL` on allowlisted tables, so a
-  delete event carries the whole row. The soft delete in `raw` then keeps the row's values, and
-  unchanged large (TOAST) columns arrive complete.
+- **The row's values survive a delete.** Postgres refuses `REPLICA IDENTITY FULL` on a table
+  whose publication has a column list, so the identity stays the primary key, which the allowlist
+  must list. A small SMT (`KeepStoredValues`, in `platform/analytics`) turns a delete into an
+  update of the key and `__deleted` only, and drops Debezium's placeholder for unchanged large
+  (TOAST) columns. The sink then updates only those fields, so the soft delete in `raw` keeps the
+  stored values. (Changed during planning, 2026-12-08; the result is what was approved.)
 - **With tenancy.** A new tenant's tables are added to the publication by the service's migrator
   when it migrates that tenant (P51 watch mode), with `ALTER PUBLICATION … ADD TABLE`. A regex in
   the connector alone would not publish them.
@@ -343,8 +346,8 @@ so each read is audited (P46).
 8. **Reports return aggregates or hashed ids.** A report showing an identifying column is a
    sensitive read and is audited.
 9. **The outbox and infrastructure tables are never published to analytics.**
-10. **Postgres 17+, publications with column lists, `REPLICA IDENTITY FULL` on allowlisted
-    tables**, a heartbeat table, the Kafka signal channel, and `snapshot.mode=when_needed`. The
+10. **Postgres 17+, publications with column lists, primary-key identity with a
+    `KeepStoredValues` SMT** so a soft delete keeps the stored row, a heartbeat table, the Kafka signal channel, and `snapshot.mode=when_needed`. The
     runbook truncates before a re-snapshot.
 11. **IDs are hashed with HMAC under a key per system, derived per tenant**, using a small SMT in
     the platform. Keys come from a config provider.
