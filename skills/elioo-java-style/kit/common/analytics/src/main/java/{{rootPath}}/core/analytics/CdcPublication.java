@@ -1,0 +1,297 @@
+package {{root}}.core.analytics;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * What the migrator keeps in a service's database for analytics (P52, R4): the {@code cdc_<service>} login, the
+ * heartbeat row, column-level {@code SELECT} on exactly the allowlisted columns, and the publication
+ * {@code analytics_<service>}. Debezium creates the slot itself on first start.
+ *
+ * <p>Every call runs in one transaction on the connection it is given (the migrator's), and is idempotent. A name
+ * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password goes through {@code format(... %L)}
+ * on the server. No SQL is built from an unchecked string.
+ */
+public final class CdcPublication {
+
+    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,62}");
+    private static final Pattern TENANT_SCHEMA = Pattern.compile("^t_[a-z][a-z0-9_]{1,30}$");
+    private static final String TENANT_SCHEMA_SQL = "^t_[a-z][a-z0-9_]{1,30}$";
+    private static final String HEARTBEAT = "platform.cdc_heartbeat";
+    private static final String HEARTBEAT_COLUMNS = "(\"id\", \"beat_at\")";
+
+    private final Allowlist allowlist;
+    private final CdcSettings settings;
+    private final boolean tenancy;
+
+    public CdcPublication(Allowlist allowlist, CdcSettings settings, boolean tenancy) {
+        this.allowlist = allowlist;
+        this.settings = settings;
+        this.tenancy = tenancy;
+    }
+
+    /** The publication, and the slot Debezium creates: {@code analytics_<service>}. */
+    public static String publicationName(String service) {
+        return "analytics_" + service.replace('-', '_');
+    }
+
+    /** The login Debezium connects as: {@code cdc_<service>}. */
+    public static String loginName(String service) {
+        return "cdc_" + service.replace('-', '_');
+    }
+
+    /**
+     * Brings the database to the state the allowlist describes.
+     *
+     * @throws IllegalStateException for a blank password, or an allowlisted table without a primary key or with a
+     *                               replica identity other than the default, named in the message
+     */
+    public void applyDatabase(Connection c) throws SQLException {
+        if (settings.cdcPassword() == null || settings.cdcPassword().isBlank()) {
+            throw new IllegalStateException("set ANALYTICS_CDC_PASSWORD");
+        }
+        inTransaction(c, () -> {
+            String login = quote(loginName(settings.service()));
+            ensureLogin(c, login);
+            ensureHeartbeat(c, login);
+            List<Source> sources = sources(c);
+            for (Source source : sources) {
+                check(c, source);
+                grant(c, source, login);
+            }
+            publish(c, quote(publicationName(settings.service())), sources);
+        });
+    }
+
+    /**
+     * Grants the login and publishes the allowlisted tables of one new tenant schema, before it returns, so no
+     * change made in the tenant's first minutes is missed.
+     */
+    public void applyTenantSchema(Connection c, String tenantId, String schema) throws SQLException {
+        if (!TENANT_SCHEMA.matcher(schema).matches()) {
+            throw new IllegalArgumentException("tenant " + tenantId + ": " + schema + " is not a tenant schema name");
+        }
+        inTransaction(c, () -> {
+            String login = quote(loginName(settings.service()));
+            String publication = quote(publicationName(settings.service()));
+            Set<String> published = publishedTables(c, publicationName(settings.service()));
+            for (Map.Entry<String, Allowlist.Table> entry : allowlist.tables().entrySet()) {
+                if (!tableExists(c, schema, entry.getKey())) {
+                    continue;
+                }
+                Source source = new Source(schema, entry.getKey(), entry.getValue().columns());
+                check(c, source);
+                grant(c, source, login);
+                if (!published.contains(schema + "." + entry.getKey())) {
+                    execute(c, "ALTER PUBLICATION " + publication + " ADD TABLE " + source.target() + " " + source.columnList());
+                }
+            }
+        });
+    }
+
+    private void ensureLogin(Connection c, String login) throws SQLException {
+        String name = loginName(settings.service());
+        if (!exists(c, "SELECT 1 FROM pg_roles WHERE rolname = ?", name)) {
+            boolean attribute = "attribute".equals(settings.replicationGrant());
+            execute(c, "CREATE ROLE " + login + " LOGIN" + (attribute ? " REPLICATION" : ""));
+        }
+        if (!"attribute".equals(settings.replicationGrant())) {
+            execute(c, "GRANT " + quote(settings.replicationGrant()) + " TO " + login);
+        } else {
+            execute(c, "ALTER ROLE " + login + " REPLICATION");
+        }
+        // The password is a literal escaped by the server (%L); it is set on every run, so a rotation reaches it.
+        try (PreparedStatement ps = c.prepareStatement("SELECT format('ALTER ROLE %s PASSWORD %L', ?, ?)")) {
+            ps.setString(1, login);
+            ps.setString(2, settings.cdcPassword());
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                execute(c, rs.getString(1));
+            }
+        }
+    }
+
+    private void ensureHeartbeat(Connection c, String login) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO " + HEARTBEAT + " (id, beat_at) VALUES (?, now()) ON CONFLICT (id) DO NOTHING")) {
+            ps.setString(1, settings.databaseAlias());
+            ps.executeUpdate();
+        }
+        execute(c, "GRANT USAGE ON SCHEMA platform TO " + login);
+        execute(c, "GRANT SELECT, UPDATE ON TABLE " + HEARTBEAT + " TO " + login);
+        if (tenancy) {
+            String policy = "cdc_heartbeat_" + settings.service().replace('-', '_');
+            if (!exists(c, "SELECT 1 FROM pg_policies WHERE schemaname = 'platform' AND tablename = 'cdc_heartbeat'"
+                    + " AND policyname = ?", policy)) {
+                execute(c, "CREATE POLICY " + quote(policy) + " ON " + HEARTBEAT + " TO " + login
+                        + " USING (true) WITH CHECK (true)");
+            }
+        }
+    }
+
+    /** Every allowlisted table in every schema it is published from. */
+    private List<Source> sources(Connection c) throws SQLException {
+        List<Source> sources = new ArrayList<>();
+        for (Map.Entry<String, Allowlist.Table> entry : allowlist.tables().entrySet()) {
+            String table = entry.getKey();
+            if (tenancy) {
+                for (String schema : tenantSchemasHolding(c, table)) {
+                    sources.add(new Source(schema, table, entry.getValue().columns()));
+                }
+            } else {
+                sources.add(new Source(settings.sourceSchema(), table, entry.getValue().columns()));
+            }
+        }
+        return sources;
+    }
+
+    private static List<String> tenantSchemasHolding(Connection c, String table) throws SQLException {
+        List<String> schemas = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT n.nspname FROM pg_namespace n WHERE n.nspname ~ ?"
+                + " AND EXISTS (SELECT 1 FROM pg_class t WHERE t.relnamespace = n.oid AND t.relname = ?"
+                + " AND t.relkind = 'r') ORDER BY n.nspname")) {
+            ps.setString(1, TENANT_SCHEMA_SQL);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    schemas.add(rs.getString(1));
+                }
+            }
+        }
+        return schemas;
+    }
+
+    /** A table must have a primary key and the default replica identity: a column list needs the key (R1). */
+    private static void check(Connection c, Source source) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT t.relreplident,"
+                + " EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND i.indisprimary)"
+                + " FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace"
+                + " WHERE n.nspname = ? AND t.relname = ? AND t.relkind = 'r'")) {
+            ps.setString(1, source.schema());
+            ps.setString(2, source.table());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("allowlisted table " + source.name() + " does not exist");
+                }
+                if (!rs.getBoolean(2)) {
+                    throw new IllegalStateException("allowlisted table " + source.name() + " has no primary key");
+                }
+                if (!"d".equals(rs.getString(1))) {
+                    throw new IllegalStateException("allowlisted table " + source.name()
+                            + " must keep the default replica identity (its primary key)");
+                }
+            }
+        }
+    }
+
+    /** Column-level SELECT on exactly the allowlisted columns: what was granted before is revoked first. */
+    private static void grant(Connection c, Source source, String login) throws SQLException {
+        execute(c, "GRANT USAGE ON SCHEMA " + quote(source.schema()) + " TO " + login);
+        execute(c, "REVOKE ALL ON TABLE " + source.target() + " FROM " + login);
+        execute(c, "GRANT SELECT " + source.columnList() + " ON TABLE " + source.target() + " TO " + login);
+    }
+
+    private void publish(Connection c, String publication, List<Source> sources) throws SQLException {
+        StringBuilder tables = new StringBuilder(HEARTBEAT + " " + HEARTBEAT_COLUMNS);
+        for (Source source : sources) {
+            tables.append(", ").append(source.target()).append(' ').append(source.columnList());
+        }
+        boolean present = exists(c, "SELECT 1 FROM pg_publication WHERE pubname = ?", publicationName(settings.service()));
+        execute(c, present
+                ? "ALTER PUBLICATION " + publication + " SET TABLE " + tables
+                : "CREATE PUBLICATION " + publication + " FOR TABLE " + tables);
+    }
+
+    private static Set<String> publishedTables(Connection c, String publication) throws SQLException {
+        Set<String> tables = new HashSet<>();
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT schemaname || '.' || tablename FROM pg_publication_tables WHERE pubname = ?")) {
+            ps.setString(1, publication);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    tables.add(rs.getString(1));
+                }
+            }
+        }
+        return tables;
+    }
+
+    private static boolean tableExists(Connection c, String schema, String table) throws SQLException {
+        return exists(c, "SELECT 1 FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace"
+                + " WHERE n.nspname = ? AND t.relname = ? AND t.relkind = 'r'", schema, table);
+    }
+
+    private static boolean exists(Connection c, String sql, String... parameters) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                ps.setString(i + 1, parameters[i]);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /** Runs a statement whose identifiers were all quoted through {@link #quote}. */
+    private static void execute(Connection c, String sql) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute(sql);
+        }
+    }
+
+    /** An identifier in double quotes, after it matches {@code [a-z][a-z0-9_]{0,62}}. */
+    private static String quote(String name) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new IllegalArgumentException("not a safe database name: " + name);
+        }
+        return "\"" + name + "\"";
+    }
+
+    private static void inTransaction(Connection c, SqlWork work) throws SQLException {
+        boolean autoCommit = c.getAutoCommit();
+        c.setAutoCommit(false);
+        try {
+            work.run();
+            c.commit();
+        } catch (SQLException | RuntimeException e) {
+            c.rollback();
+            throw e;
+        } finally {
+            c.setAutoCommit(autoCommit);
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlWork {
+        void run() throws SQLException;
+    }
+
+    /** One table in one schema, with the columns published from it. */
+    private record Source(String schema, String table, List<String> columns) {
+
+        String name() {
+            return schema + "." + table;
+        }
+
+        String target() {
+            return quote(schema) + "." + quote(table);
+        }
+
+        String columnList() {
+            List<String> quoted = new ArrayList<>();
+            for (String column : columns) {
+                quoted.add(quote(column));
+            }
+            return "(" + String.join(", ", quoted) + ")";
+        }
+    }
+}

@@ -293,6 +293,16 @@ if [ "$ANALYTICS" = 1 ]; then
   put "$SAMPLE_SRC/analytics/allowlist.yaml" "$SVC/src/main/resources/analytics/allowlist.yaml"
   put "$SAMPLE_SRC/analytics/allowlist.lock" "$SVC/src/main/resources/analytics/allowlist.lock"
   printf '\napply from: rootProject.file('"'"'gradle/analytics.gradle'"'"')\n' >> "$SVC/build.gradle"
+  # analytics.properties joins the one spring.config.import line (a second line would override the first).
+  APP_PROPS=$SVC/src/main/resources/application.properties
+  if grep -q '^spring\.config\.import=' "$APP_PROPS"; then
+    perl -pi -e 's|^(spring\.config\.import=.*)$|$1,classpath:analytics.properties|' "$APP_PROPS"
+  else
+    printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
+  fi
+  # Single-tenant: no platform/ master, so the heartbeat table is included from the service's own master. The
+  # tenancy-only row-level-security changeset (platform/enable-cdc-heartbeat-row-level-security.sql) is not.
+  [ "$TENANCY" = 1 ] || printf '  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n' >> "$MASTER"
 fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE

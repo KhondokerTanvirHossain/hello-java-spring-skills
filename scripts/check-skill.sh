@@ -768,6 +768,12 @@ src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
 KIT_COMMON_ANALYTICS_FILES='gradle/analytics.gradle
 identifying-columns.txt
 src/main/java/{{rootPath}}/core/analytics/Allowlist.java
+src/main/java/{{rootPath}}/core/analytics/CdcSettings.java
+src/main/java/{{rootPath}}/core/analytics/CdcPublication.java
+src/main/resources/analytics.properties
+src/main/resources/db/changelog/platform/create-cdc-heartbeat-table.sql
+src/main/resources/db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql
+src/integrationTest/java/{{rootPath}}/integration/analytics/CdcPublicationIntegrationTest.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
 src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
