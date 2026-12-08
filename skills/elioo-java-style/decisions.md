@@ -1056,8 +1056,9 @@ services, but none is built for reporting.
 Change: as the spec. Debezium reads the logical log of each service database, only for the tables and
 columns on that service's allowlist, and writes to `cdc.<context>.<table>` topics; a sink connector
 upserts them into a separate `analytics` Postgres (schema `raw`), and an analytics service refreshes
-`report` tables and serves them on the `analytics-viewer` and `analytics-admin` routes. Identifying
-columns are hashed in the source connector by an SMT before they reach Kafka. With tenancy, every row
+`report` tables and serves them on the `analytics-viewer` and `analytics-admin` routes. Columns listed
+under `hash` (ids) are replaced by a keyed HMAC in the source connector by an SMT before they reach
+Kafka; identifying columns are refused unless declared with a reason. With tenancy, every row
 carries `tenant_id` and row-level security bounds each caller. Guide sections 9, 10, 16 and 19 gain
 the rules.
 Cost: a Connect cluster with one image, a second Postgres, a login, publication and slot per service
