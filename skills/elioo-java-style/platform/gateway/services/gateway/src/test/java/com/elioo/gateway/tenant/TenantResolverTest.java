@@ -253,4 +253,12 @@ class TenantResolverTest {
         assertThatThrownBy(() -> resolver.resolve(platform, realmToken(), Optional.empty()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void removedRealmOnlyTenantWithOrganizationTokenIsUnknown() {
+        put("acme", "removed", List.of("realm"), "t-acme", null, List.of());
+        directory.markCaughtUp();
+
+        refused(ORG_GROUP, orgToken(Set.of("org-1")), ErrorCode.AUTH_REQUIRED, null, "unknown-tenant");
+    }
 }

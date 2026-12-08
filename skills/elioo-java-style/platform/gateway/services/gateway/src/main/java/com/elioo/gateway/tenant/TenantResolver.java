@@ -102,10 +102,11 @@ public final class TenantResolver {
         return switch (mode) {
             case REALM -> realm != null && realm.equals(identity.realm());
             case ORGANIZATION -> sharedRealm.equals(realm) && claims.organizations().size() == 1
+                    && identity.organizationId() != null
                     && claims.organizations().contains(identity.organizationId());
             case API_CLIENT -> realm != null && claims.clientId() != null
                     && (sharedRealm.equals(realm) || realm.equals(identity.realm()))
-                    && identity.clientIds().contains(claims.clientId());
+                    && identity.clientIds() != null && identity.clientIds().contains(claims.clientId());
         };
     }
 
