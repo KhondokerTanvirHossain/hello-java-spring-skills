@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.oauth2.client.registration.InMemoryReactiveClientRegistrationRepository;
@@ -90,6 +91,11 @@ class TenantSignInIntegrationTest extends AbstractTenancyIntegrationTest {
         ResponseCookie cookie = result.getResponseCookies().getFirst(name);
         assertThat(cookie).as("Set-Cookie " + name).isNotNull();
         return cookie;
+    }
+
+    /** {@code pathAndQuery} sent exactly as written: a String URI would percent-encode its {@code %} again. */
+    static URI raw(Environment environment, String pathAndQuery) {
+        return URI.create("http://127.0.0.1:" + environment.getProperty("local.server.port") + pathAndQuery);
     }
 
     /** The start of a sign-in on {@code host}: Keycloak's sign-in page, as the browser is sent there. */
@@ -207,6 +213,25 @@ class TenantSignInIntegrationTest extends AbstractTenancyIntegrationTest {
                 .expectBody().jsonPath("$.error.code").isEqualTo("TENANT_NOT_READY").returnResult();
 
         assertThat(refused.getResponseHeaders().get(HttpHeaders.RETRY_AFTER)).containsExactly("5");
+    }
+
+    /** A percent-encoded letter is the same path to Spring's matchers, so it is the same sign-in start here. */
+    @Test
+    void encodedSignInPathOnSuspendedTenantIs403() {
+        client.get().uri(raw(environment, "/oauth2/authoriz%61tion/keycloak")).header("Host", "frozen.it.example")
+                .exchange()
+                .expectStatus().isForbidden().expectHeader().doesNotExist(HttpHeaders.LOCATION)
+                .expectBody().jsonPath("$.error.code").isEqualTo("TENANT_SUSPENDED");
+    }
+
+    @Test
+    void encodedSignInPathOnUnknownHostIs404() {
+        client.get().uri(raw(environment, "/oauth2/authoriz%61tion/keycloak")).header("Host", "unknown.example")
+                .exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
+        client.get().uri(raw(environment, "/oauth2/authorization/%6Beycloak")).header("Host", "unknown.example")
+                .exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
     }
 
     @Test
@@ -358,6 +383,19 @@ class TenantSignInIntegrationTest extends AbstractTenancyIntegrationTest {
             assertThat(location.toString()).startsWith(AUTH + "t-acme/protocol/openid-connect/auth");
             assertThat(decode(rawQuery(location).get("redirect_uri")))
                     .isEqualTo("https://app.it.example/login/oauth2/code/tenant-acme");
+        }
+
+        @Test
+        void encodedExplicitRegistrationOfNonActiveTenantIs404() {
+            client.get().uri(raw(environment, "/oauth2/authorization/tenant-%66rozen")).header("Host", "app.it.example")
+                    .exchange()
+                    .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
+        }
+
+        @Test
+        void encodedTenantCodePageOnUnknownHostIs404() {
+            client.get().uri(raw(environment, "/sign-%69n")).header("Host", "unknown.example").exchange()
+                    .expectStatus().isNotFound();
         }
 
         @Test

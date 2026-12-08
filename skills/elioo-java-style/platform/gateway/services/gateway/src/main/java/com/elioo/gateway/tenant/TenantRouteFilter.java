@@ -4,9 +4,13 @@ import java.net.InetSocketAddress;
 import java.util.Optional;
 
 import org.springframework.core.Ordered;
+import org.springframework.http.server.PathContainer;
+import org.springframework.security.oauth2.client.web.server.DefaultServerOAuth2AuthorizationRequestResolver;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 import com.elioo.gateway.core.security.SecurityErrorWriter;
 import com.elioo.gateway.core.validation.ErrorCode;
@@ -21,9 +25,9 @@ import reactor.core.publisher.Mono;
  * no group holds, loses its route target and ends 404 like an unknown path, with no token check. Does nothing on
  * the auth host.
  *
- * <p>Sign-in start (R18): {@code /oauth2/authorization/**}, and the tenant-code page {@code /sign-in}, are 404 on a
- * host nobody knows (a removed tenant's host is one). On a tenant's host, a sign-in start for a tenant that is not
- * active is refused: {@code provisioning} 503 {@code TENANT_NOT_READY}, {@code suspended} or {@code offboarding} 403
+ * <p>Sign-in start (R18): {@code /oauth2/authorization/{registrationId}}, and the tenant-code page {@code /sign-in},
+ * are 404 on a host nobody knows (a removed tenant's host is one). Both are matched on the decoded path, as Spring
+ * Security and the page match them. On a tenant's host, a sign-in start for a tenant that is not active is refused: {@code provisioning} 503 {@code TENANT_NOT_READY}, {@code suspended} or {@code offboarding} 403
  * {@code TENANT_SUSPENDED}. On a host that is no tenant's, {@code tenant-<slug>} asked directly is 404 unless that
  * tenant is active, as for a slug nobody owns, so the tenant-code page's way in tells no one which tenants exist.
  * The callback and logout are never refused here: a suspended tenant's sessions still refresh and log out (R23).
@@ -31,8 +35,13 @@ import reactor.core.publisher.Mono;
 @Slf4j
 public class TenantRouteFilter implements WebFilter, Ordered {
 
-    private static final String SIGN_IN_START = "/oauth2/authorization/";
-    private static final String TENANT_CODE_PAGE = "/sign-in";
+    /**
+     * The paths are told with the same patterns, and the same decoded matching, as Spring Security's authorization
+     * request matcher and the page's route use: a percent-encoded letter is the same path to them, so it is here.
+     */
+    private static final PathPattern SIGN_IN_START = PathPatternParser.defaultInstance
+            .parse(DefaultServerOAuth2AuthorizationRequestResolver.DEFAULT_AUTHORIZATION_REQUEST_PATTERN);
+    private static final PathPattern TENANT_CODE_PAGE = PathPatternParser.defaultInstance.parse(TenantCodePage.PATH);
 
     private final TenantDirectory directory;
     private final RouteGroups groups;
@@ -53,9 +62,10 @@ public class TenantRouteFilter implements WebFilter, Ordered {
         Optional<TenantRecord> tenant = directory.byHost(hostName);
         tenant.ifPresent(record -> exchange.getAttributes().put(GatewayAttributes.HOST_TENANT, record));
         boolean knownHost = groups.knownHost(hostName, tenant.isPresent());
-        String path = exchange.getRequest().getPath().pathWithinApplication().value();
-        if (path.startsWith(SIGN_IN_START) || path.equals(TENANT_CODE_PAGE)) {
-            Optional<Mono<Void>> refused = refuseSignIn(exchange, path, knownHost, tenant);
+        PathContainer path = exchange.getRequest().getPath().pathWithinApplication();
+        PathPattern.PathMatchInfo signInStart = SIGN_IN_START.matchAndExtract(path);
+        if (signInStart != null || TENANT_CODE_PAGE.matches(path)) {
+            Optional<Mono<Void>> refused = refuseSignIn(exchange, signInStart, knownHost, tenant);
             if (refused.isPresent()) {
                 return refused.get();
             }
@@ -77,12 +87,13 @@ public class TenantRouteFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
-    private Optional<Mono<Void>> refuseSignIn(ServerWebExchange exchange, String path, boolean knownHost,
-            Optional<TenantRecord> hostTenant) {
+    /** {@code signInStart}: the sign-in start's match, its registration id decoded; null for the tenant-code page. */
+    private Optional<Mono<Void>> refuseSignIn(ServerWebExchange exchange, PathPattern.PathMatchInfo signInStart,
+            boolean knownHost, Optional<TenantRecord> hostTenant) {
         if (!knownHost) {
             return Optional.of(notFound(exchange));
         }
-        if (!path.startsWith(SIGN_IN_START)) {
+        if (signInStart == null) {
             return Optional.empty();
         }
         if (hostTenant.isPresent()) {
@@ -93,7 +104,8 @@ public class TenantRouteFilter implements WebFilter, Ordered {
                 case REMOVED -> Optional.of(notFound(exchange));
             };
         }
-        Optional<String> slug = TenantClientRegistrations.slugOf(path.substring(SIGN_IN_START.length()));
+        Optional<String> slug = TenantClientRegistrations.slugOf(signInStart.getUriVariables()
+                .get(DefaultServerOAuth2AuthorizationRequestResolver.DEFAULT_REGISTRATION_ID_URI_VARIABLE_NAME));
         if (slug.isPresent() && directory.bySlug(slug.get()).filter(t -> t.status() == TenantStatus.ACTIVE).isEmpty()) {
             return Optional.of(notFound(exchange));
         }
