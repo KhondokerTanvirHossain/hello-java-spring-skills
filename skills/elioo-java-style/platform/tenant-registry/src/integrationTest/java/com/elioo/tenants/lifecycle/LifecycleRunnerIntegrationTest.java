@@ -255,6 +255,27 @@ class LifecycleRunnerIntegrationTest {
     }
 
     @Test
+    @DisplayName("the first tick recovers a running row once, runs the step once, and later ticks leave a running row alone")
+    void firstTickRecoversOnlyOnce() {
+        Fixture f = new Fixture();
+        String id = f.newTenant();
+        f.runner.runDue(id);
+        steps.begin(id, Process.PROVISION, "two", CLOCK.instant());
+
+        f.runner.tick();
+
+        assertThat(states(id)).containsExactly(StepState.DONE, StepState.DONE, StepState.PENDING);
+        assertThat(f.two.calls).containsExactly(id + "#2");
+
+        String other = f.newTenant();
+        steps.begin(other, Process.PROVISION, "one", CLOCK.instant());
+        f.runner.tick();
+
+        assertThat(states(other)).containsExactly(StepState.RUNNING, StepState.PENDING, StepState.PENDING);
+        assertThat(f.one.calls).doesNotContain(other + "#1", other + "#2");
+    }
+
+    @Test
     @DisplayName("one tenant failing does not stop another, in a tick that covers both")
     void oneTenantFailingDoesNotBlockAnother() {
         Fixture f = new Fixture();

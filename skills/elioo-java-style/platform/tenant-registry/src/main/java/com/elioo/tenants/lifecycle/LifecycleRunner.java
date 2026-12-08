@@ -6,9 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import com.elioo.tenants.tenant.Tenant;
@@ -27,6 +26,7 @@ public class LifecycleRunner {
     private final TenantStore tenants;
     private final Map<String, LifecycleStep> byKey = new HashMap<>();
     private final Clock clock;
+    private final AtomicBoolean recovered = new AtomicBoolean();
 
     public LifecycleRunner(StepStore steps, TenantStore tenants, List<LifecycleStep> lifecycleSteps, Clock clock) {
         this.steps = steps;
@@ -43,18 +43,24 @@ public class LifecycleRunner {
         return process.json() + "/" + name;
     }
 
-    /** Once, when the service is up: a step left running by a crash runs again. */
-    @EventListener(ApplicationReadyEvent.class)
-    void recover() {
-        int recovered = steps.recoverRunning();
-        if (recovered > 0) {
-            log.info("{} step(s) left running at the last stop are pending again", recovered);
+    /**
+     * Once, before the first step of the first pass: a step left running by a crash runs again. Done on the one
+     * scheduler thread, never as a separate event, so it cannot flip a step this process has begun.
+     */
+    private void recoverOnce() {
+        if (!recovered.get()) {
+            int count = steps.recoverRunning();
+            recovered.set(true);
+            if (count > 0) {
+                log.info("{} step(s) left running at the last stop are pending again", count);
+            }
         }
     }
 
     /** One pass: every tenant with an open process, oldest first, one step each. */
     @Scheduled(fixedDelayString = "${elioo.tenant-registry.step-poll}")
     void tick() {
+        recoverOnce();
         for (String tenantId : steps.openTenants()) {
             try {
                 runDue(tenantId);
