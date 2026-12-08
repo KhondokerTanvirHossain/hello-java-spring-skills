@@ -1,6 +1,7 @@
 package com.elioo.analytics.smt;
 
 import java.util.Map;
+
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
 
