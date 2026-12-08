@@ -1,0 +1,98 @@
+package com.elioo.tenants.lifecycle;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
+
+import com.elioo.tenants.tenant.Tenant;
+import com.elioo.tenants.tenant.TenantStore;
+
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Runs each tenant's open process one step at a time, on one thread (one replica, R12). Steps are never retried
+ * automatically: a failed step waits for {@link StepStore#retry}. A waiting step is looked at every poll.
+ */
+@Slf4j
+public class LifecycleRunner {
+
+    private final StepStore steps;
+    private final TenantStore tenants;
+    private final Map<String, LifecycleStep> byKey = new HashMap<>();
+    private final Clock clock;
+
+    public LifecycleRunner(StepStore steps, TenantStore tenants, List<LifecycleStep> lifecycleSteps, Clock clock) {
+        this.steps = steps;
+        this.tenants = tenants;
+        this.clock = clock;
+        for (LifecycleStep step : lifecycleSteps) {
+            if (byKey.put(key(step.process(), step.name()), step) != null) {
+                throw new IllegalStateException("two steps are named " + step.name() + " in " + step.process().json());
+            }
+        }
+    }
+
+    private static String key(Process process, String name) {
+        return process.json() + "/" + name;
+    }
+
+    /** Once, when the service is up: a step left running by a crash runs again. */
+    @EventListener(ApplicationReadyEvent.class)
+    void recover() {
+        int recovered = steps.recoverRunning();
+        if (recovered > 0) {
+            log.info("{} step(s) left running at the last stop are pending again", recovered);
+        }
+    }
+
+    /** One pass: every tenant with an open process, oldest first, one step each. */
+    @Scheduled(fixedDelayString = "${elioo.tenant-registry.step-poll}")
+    void tick() {
+        for (String tenantId : steps.openTenants()) {
+            try {
+                runDue(tenantId);
+            } catch (RuntimeException e) {
+                log.warn("lifecycle: tenant {} could not be advanced: {}", tenantId, StepErrors.describe(e));
+            }
+        }
+    }
+
+    /** Runs the next step of the tenant's open process, if it is due. */
+    public void runDue(String tenantId) {
+        for (Process process : Process.values()) {
+            Optional<StepRow> current = steps.current(tenantId, process);
+            if (current.isPresent()) {
+                advance(tenantId, process, current.get());
+                return;
+            }
+        }
+    }
+
+    private void advance(String tenantId, Process process, StepRow row) {
+        Instant now = clock.instant();
+        if (row.state() == StepState.FAILED || row.state() == StepState.RUNNING
+                || (row.state() == StepState.WAITING && row.waitingUntil() != null && row.waitingUntil().isAfter(now))) {
+            return;
+        }
+        Tenant tenant = tenants.get(tenantId);
+        StepRun run = steps.begin(tenantId, process, row.step(), now);
+        try {
+            LifecycleStep step = byKey.get(key(process, row.step()));
+            if (step == null) {
+                throw new StepFailedException("no step is defined for " + row.step());
+            }
+            steps.finish(tenantId, process, row.step(), step.run(tenant, run), clock.instant());
+        } catch (RuntimeException e) {
+            String error = StepErrors.describe(e);
+            log.warn("lifecycle: tenant {} step {} attempt {} failed: {}", tenantId, row.step(), run.attempt(), error);
+            steps.fail(tenantId, process, row.step(), error, clock.instant());
+        }
+    }
+}
