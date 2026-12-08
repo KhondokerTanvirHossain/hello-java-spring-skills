@@ -1,0 +1,13 @@
+# Not in the image: build output, the manifests and the local stack (they are run from the repository's copy), the
+# documents, and the integration tests' resources.
+build/
+.gradle/
+.idea/
+.DS_Store
+k8s/
+compose/
+docker/
+compose.yml
+README.md
+GO-LIVE.md
+src/integrationTest/

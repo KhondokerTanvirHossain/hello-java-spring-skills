@@ -701,6 +701,12 @@ expect_admin /admin/realms/demo/roles 'map(.name) | (index("platform-admin") != 
 expect_admin "/admin/realms/demo/clients?clientId=demo-registry" \
   '.[0] | (.publicClient == false and .standardFlowEnabled == true and .directAccessGrantsEnabled == false)' \
   "demo-registry is not a confidential standard-flow client"
+expect_admin "/admin/realms/demo/clients?clientId=demo-registry" \
+  '.[0].attributes["post.logout.redirect.uris"] | (split("##") | (index("http://localhost:18100/tenants") != null))' \
+  "demo-registry does not allow the post-logout redirect to /tenants"
+expect_admin "/admin/realms/demo/clients?clientId=demo-registry" \
+  '.[0].protocolMappers | any(.[]; .name == "realm roles in ID token" and .config["claim.name"] == "realm_access.roles" and .config["id.token.claim"] == "true")' \
+  "demo-registry has no realm roles in its ID token"
 uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-registry" | jq -r '.[0].id')
 expect_admin "/admin/realms/demo/clients/$uuid/default-client-scopes" \
   'map(.name) | (index("demo-api-audience") != null and index("basic") != null and index("roles") != null)' \

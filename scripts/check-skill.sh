@@ -1473,7 +1473,7 @@ check_platform_gateway() {
 # platform/tenant-registry/ (P51): the kit files it copies must equal the kit's, rendered with its kit-values.env
 # (kit-files.txt lists them; a copy lives at its path without the layer prefix). The Keycloak overlay's two scripts
 # and the four event JSON Schemas are byte copies; the catalog is a superset of the kit's. The Kubernetes rules are
-# the audit service's (one writer, no owner credentials, secrets by reference) and apply once the manifests exist.
+# the audit service's (one writer, no owner credentials, secrets by reference), and the README names its contract.
 # scripts/build-tenant-registry.sh does not run this part; check-skill.sh platform does.
 check_platform_tenant_registry() {
   local before=$FAILS p=$S/platform/tenant-registry rel in dest line f schema
@@ -1522,20 +1522,37 @@ check_platform_tenant_registry() {
         || fail platform "tenant-registry catalog lacks the kit's line: $line"
     done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
   fi
-  # The manifests (a later task adds them): one writer, and never the owner's credentials.
-  if [ -d "$p/k8s" ]; then
-    if [ -f "$p/k8s/deployment.yaml" ]; then
-      grep -qE '^  replicas: 1$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'replicas: 1' (one engine)"
-      grep -qE '^    type: Recreate$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'type: Recreate'"
-      grep -q 'REGISTRY_DB_MIGRATION' "$p/k8s/deployment.yaml" && fail platform "tenant-registry deployment.yaml: the service never holds the owner's credentials"
-    else
-      fail platform "missing tenant-registry/k8s/deployment.yaml"
-    fi
-    # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
-    for f in "$p"/k8s/*.yaml; do
-      [ -f "$f" ] || continue
-      awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-        || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
+  # The image, the compose stack and the documents (the registry's delivery), and the manifests: one writer, and never the
+  # owner's credentials.
+  for rel in Dockerfile .dockerignore compose.yml README.md GO-LIVE.md compose/tenant-registry.yaml compose/overlay.env \
+             k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml k8s/migrate-job.yaml \
+             k8s/configmap.yaml; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f tests/tenant-registry/up.sh ] || fail platform "tests/tenant-registry/up.sh missing"
+  if [ -f "$p/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 1$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'replicas: 1' (one engine)"
+    grep -qE '^    type: Recreate$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'type: Recreate'"
+    grep -q 'REGISTRY_DB_MIGRATION' "$p/k8s/deployment.yaml" && fail platform "tenant-registry deployment.yaml: the service never holds the owner's credentials"
+    grep -q 'REGISTRY_CONFIG' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: REGISTRY_CONFIG (the mounted config file) is not set"
+    for var in REGISTRY_OIDC_ISSUER_URI REGISTRY_CONSOLE_CLIENT_ID REGISTRY_CONSOLE_CLIENT_SECRET REGISTRY_COOKIE_SECURE REGISTRY_SESSION_IDLE \
+               REGISTRY_JWT_ISSUER_URI REGISTRY_JWT_AUDIENCE; do
+      grep -q "name: $var\$" "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: $var is not set"
+    done
+  fi
+  if [ -f "$p/k8s/migrate-job.yaml" ]; then
+    grep -q 'REGISTRY_DB_MIGRATION_PASSWORD' "$p/k8s/migrate-job.yaml" || fail platform "tenant-registry migrate-job.yaml: the owner's password is not set"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
+  for f in "$p"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
+  done
+  # The README names what the other plans and the operators look for.
+  if [ -f "$p/README.md" ]; then
+    for phrase in platform-admin tenant_provisioner platform.tenant.v1 platform.tenant-command.v1; do
+      grep -qF -- "$phrase" "$p/README.md" || fail platform "tenant-registry README.md does not mention $phrase"
     done
   fi
   [ $FAILS -eq $before ] && ok platform_tenant_registry

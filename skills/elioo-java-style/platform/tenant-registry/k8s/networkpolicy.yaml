@@ -1,0 +1,66 @@
+# GUIDE §17. Ingress to the registry pod only from the namespace of the internal ingress controller; nothing else in the
+# cluster, and not the public gateway, reaches it. Egress only to what the registry uses: its own database, the context
+# databases, Kafka, Keycloak, the flags server, the telemetry collector, and DNS. Replace each namespace label with your
+# cluster's; the audit service is reached through Kafka, never directly.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-registry
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tenant-registry
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-internal   # the internal ingress controller's namespace
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The registry's own database and the context databases (tenant_provisioner).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+      ports:
+        - {protocol: TCP, port: 5432}
+    # Kafka.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kafka
+      ports:
+        - {protocol: TCP, port: 9093}
+    # Keycloak (the admin API and the overlay's kcadm).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8443}
+    # The flags server.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: flags
+      ports:
+        - {protocol: TCP, port: 8080}
+    # The telemetry collector.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - {protocol: TCP, port: 4318}

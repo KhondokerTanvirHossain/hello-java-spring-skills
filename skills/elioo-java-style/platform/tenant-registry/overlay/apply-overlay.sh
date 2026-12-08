@@ -666,6 +666,10 @@ ensure_console_client() {
     "attributes": {"pkce.code.challenge.method": "S256"}}'
   uris=$(jq -cn --arg u "$base/login/oauth2/code/keycloak" '[$u]')
   post=$(jq -cn --arg u "$base/" '[$u]')
+  # The registry console (any role but auditor) signs out to {baseUrl}/tenants, its own start page.
+  if [ "$role" != auditor ]; then
+    post=$(jq -cn --arg u "$base/" --arg t "$base/tenants" '[$u, $t]')
+  fi
   merge_client "$cid" "$desired" "$uris" "$post" '{"webOrigins": []}'
   CONSOLE_UUID=$CLIENT_UUID
   if [ "$role" = auditor ]; then
