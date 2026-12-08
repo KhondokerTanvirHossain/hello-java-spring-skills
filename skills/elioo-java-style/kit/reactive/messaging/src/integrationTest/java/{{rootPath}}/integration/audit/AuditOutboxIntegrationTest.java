@@ -22,6 +22,8 @@ import {{root}}.core.audit.AuditOutbox;
 import {{root}}.core.audit.AuditSubject;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
 import {{root}}.core.util.Ids;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 
@@ -160,6 +162,26 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
 
         assertThat(rows()).singleElement().satisfies(row -> {
             assertThat(row.payload().path("actor").asString()).isEqualTo("u1");
+            assertThat(row.payload().path("actorType").asString()).isEqualTo("USER");
+            assertThat(row.payload().path("actorRoles").valueStream().map(JsonNode::asString).toList())
+                    .containsExactly("DOCTOR");
+        });
+    }
+
+    @Test
+    @DisplayName("the actor is the request's recorded caller, X-Subject-Ref applied: ref:<value>, the token's roles")
+    void actorIsTheRecordedCaller() {
+        UUID id = Ids.newId();
+
+        update(id, new AppointmentView(id, null, "BOOKED", "a"), new AppointmentView(id, null, "BOOKED", "b"))
+                .as(transaction::transactional)
+                .contextWrite(signedIn("client-a", "DOCTOR"))
+                .contextWrite(Context.of(CallerContextFilter.CALLER_ATTRIBUTE,
+                        new Caller("ref:doc-17", java.util.Set.of("DOCTOR"), "alpha")))
+                .block();
+
+        assertThat(rows()).singleElement().satisfies(row -> {
+            assertThat(row.payload().path("actor").asString()).isEqualTo("ref:doc-17");
             assertThat(row.payload().path("actorType").asString()).isEqualTo("USER");
             assertThat(row.payload().path("actorRoles").valueStream().map(JsonNode::asString).toList())
                     .containsExactly("DOCTOR");

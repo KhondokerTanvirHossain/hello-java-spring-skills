@@ -1,8 +1,10 @@
 package {{root}}.integration.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,11 +24,14 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
 import {{root}}.core.security.SubjectRef;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.LogLines;
 import {{root}}.integration.TestTraceparents;
 
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -43,6 +48,7 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
 
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String LOGGING_PATH = "/api/v1/test/kit-a/subject-ref-log";
+    private static final String CONTEXT_PATH = "/api/v1/test/kit-a/subject-ref-context";
     private static final Logger log = LoggerFactory.getLogger(SubjectRefIntegrationTest.class);
 
     /** A handler that logs one line, so the lines after authentication can be read. */
@@ -54,7 +60,8 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
             return route().GET(LOGGING_PATH, request -> {
                 log.info("subject-ref handler");
                 return ServerResponse.ok().bodyValue("ok");
-            }).build();
+            }).GET(CONTEXT_PATH, request -> Mono.deferContextual(context -> ServerResponse.ok()
+                    .bodyValue(context.<Caller>get(CallerContextFilter.CALLER_ATTRIBUTE).userId()))).build();
         }
     }
 
@@ -89,10 +96,13 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
+        // the response line is written after the client has its answer: wait for the handler line, which is written before it
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(LogLines.withMessage(output, "subject-ref handler")).as("the handler line").hasSize(1));
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
-        assertThat(lines).as("request and handler lines").hasSizeGreaterThanOrEqualTo(2);
         List<JsonNode> authenticated = lines.stream().filter(line -> !line.path(MDCKeys.USER_ID).isMissingNode()).toList();
-        assertThat(authenticated).as("lines after authentication").isNotEmpty();
+        assertThat(authenticated).as("lines after authentication, the handler's among them")
+                .anyMatch(line -> "subject-ref handler".equals(line.path("message").asString()));
         assertThat(authenticated).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).asString())
                 .as("userId on %s", line.path("message").asString()).isEqualTo("ref:doc-" + RUN));
         assertThat(output.getOut()).as("the client's own subject is never the userId of this request")
@@ -141,6 +151,49 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.detail").isEqualTo("Invalid header: X-Subject-Ref");
 
         assertThat(output.getOut().lines().filter(line -> line.contains(value))).as("lines holding the value").isEmpty();
+    }
+
+    @Test
+    @DisplayName("an empty X-Subject-Ref with an api-client token is 400 FIELD_INVALID, not the client itself")
+    void emptySubjectRefIs400() {
+        webTestClient.get().uri(WhoAmIRoute.PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, "");
+                })
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid header: X-Subject-Ref");
+    }
+
+    @Test
+    @DisplayName("a comma-only X-Subject-Ref with an api-client token is 400 FIELD_INVALID, not the client itself")
+    void commaOnlySubjectRefIs400() {
+        webTestClient.get().uri(WhoAmIRoute.PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, ",");
+                })
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid header: X-Subject-Ref");
+    }
+
+    @Test
+    @DisplayName("the request's recorded caller, X-Subject-Ref applied, is in the Reactor context for code that cannot see the exchange")
+    void recordedCallerIsInTheReactorContext() {
+        webTestClient.get().uri(CONTEXT_PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, "doc-17");
+                })
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("ref:doc-17");
     }
 
     @Test

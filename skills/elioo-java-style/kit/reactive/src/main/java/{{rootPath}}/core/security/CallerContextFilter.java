@@ -68,7 +68,11 @@ import reactor.util.context.Context;
 @Slf4j
 public class CallerContextFilter implements WebFilter {
 
-    /** Exchange attribute holding the request's {@link Caller}; absent for an anonymous request. */
+    /**
+     * Exchange attribute holding the request's {@link Caller}; absent for an anonymous request. Also the
+     * Reactor context key under which the same {@link Caller} travels, for code that cannot see the
+     * exchange, such as the audit outbox's actor.
+     */
     public static final String CALLER_ATTRIBUTE = Caller.class.getName();
 
     /** The span attribute holding the caller's tenant (P51). */
@@ -90,7 +94,9 @@ public class CallerContextFilter implements WebFilter {
                 && !(authentication instanceof AnonymousAuthenticationToken))
             .flatMap(authentication -> {
                 Caller caller = CallerArgumentResolver.toCaller(authentication);
-                List<String> subjectRefs = exchange.getRequest().getHeaders().getValuesAsList(HeaderNames.SUBJECT_REF);
+                // getOrEmpty keeps each header value raw: getValuesAsList splits on commas and drops empty tokens,
+                // so an empty or comma-only header would read as absent and let a malformed one through (R16)
+                List<String> subjectRefs = exchange.getRequest().getHeaders().getOrEmpty(HeaderNames.SUBJECT_REF);
                 boolean ignoredRef = false;
                 if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
                     if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
@@ -103,7 +109,8 @@ public class CallerContextFilter implements WebFilter {
                         ignoredRef = true;
                     }
                 }
-                exchange.getAttributes().put(CALLER_ATTRIBUTE, caller);
+                Caller effective = caller;
+                exchange.getAttributes().put(CALLER_ATTRIBUTE, effective);
                 String subject = caller.userId();
                 Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
                 boolean service = isServiceToken(authentication);
@@ -118,6 +125,7 @@ public class CallerContextFilter implements WebFilter {
                     .then(chain.filter(exchange))
                     .contextWrite(tenantId == null ? Context.of(MDCKeys.USER_ID, userId)
                         : Context.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId))
+                    .contextWrite(Context.of(CALLER_ATTRIBUTE, effective))
                     .contextWrite(ReactorBaggage.append(baggage))
                     .thenReturn(true);
             })

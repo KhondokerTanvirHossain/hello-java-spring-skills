@@ -159,10 +159,13 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
 
         callOutbound(traceId, marker, headers -> { });
 
+        // the response line is written after the client has its answer, so it may not be captured yet: the handler line, written before it, is the one to wait for
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).as("the handler line").hasSize(1));
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
         assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).singleElement()
                 .satisfies(line -> assertThat(line.path(MDCKeys.TENANT_ID).asString()).isEqualTo("alpha"));
-        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(lines).as("request and handler lines").hasSizeGreaterThanOrEqualTo(2);
         assertThat(lines).allSatisfy(line -> {
             boolean afterAuthentication = !line.path(MDCKeys.USER_ID).isMissingNode();
             assertThat(line.path(MDCKeys.TENANT_ID).asString("alpha"))
@@ -218,8 +221,13 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
             headers.set(MDCKeys.TENANT_ID, "beta");
         });
 
+        // the response line is written after the client has its answer, so it may not be captured yet: the handler line, written before it, is the one to wait for
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).as("the handler line").hasSize(1));
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
-        assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(3);
+        assertThat(lines).as("the handler line, carrying the token's tenant, is among the lines read").anyMatch(line ->
+                ("outbound marker=" + marker).equals(line.path("message").asString())
+                        && "alpha".equals(line.path(MDCKeys.TENANT_ID).asString()));
         assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.TENANT_ID).asString("alpha"))
                 .as("tenantId on %s", line.path("message").asString()).isEqualTo("alpha"));
         LoggedRequest sent = downstreamCall();

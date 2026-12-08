@@ -12,11 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import {{root}}.core.audit.AuditAction;
 import {{root}}.core.audit.AuditJob;
@@ -24,6 +27,8 @@ import {{root}}.core.audit.AuditOutbox;
 import {{root}}.core.audit.AuditSubject;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
 import {{root}}.core.util.Ids;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 
@@ -71,6 +76,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
     @AfterEach
     void clearCaller() {
         SecurityContextHolder.clearContext();
+        RequestContextHolder.resetRequestAttributes();
     }
 
     private List<StoredRow> rows() {
@@ -155,6 +161,27 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
 
         assertThat(rows()).singleElement().satisfies(row -> {
             assertThat(row.payload().path("actor").asString()).isEqualTo("u1");
+            assertThat(row.payload().path("actorType").asString()).isEqualTo("USER");
+            assertThat(row.payload().path("actorRoles").valueStream().map(JsonNode::asString).toList())
+                    .containsExactly("DOCTOR");
+        });
+    }
+
+    @Test
+    @DisplayName("the actor is the request's recorded caller, X-Subject-Ref applied: ref:<value>, the token's roles")
+    void actorIsTheRecordedCaller() {
+        UUID id = Ids.newId();
+        signIn("client-a", "DOCTOR");
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CallerContextFilter.CALLER_ATTRIBUTE,
+                new Caller("ref:doc-17", java.util.Set.of("DOCTOR"), "alpha"));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        transaction.executeWithoutResult(status -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
+                new AppointmentView(id, null, "BOOKED", "b")));
+
+        assertThat(rows()).singleElement().satisfies(row -> {
+            assertThat(row.payload().path("actor").asString()).isEqualTo("ref:doc-17");
             assertThat(row.payload().path("actorType").asString()).isEqualTo("USER");
             assertThat(row.payload().path("actorRoles").valueStream().map(JsonNode::asString).toList())
                     .containsExactly("DOCTOR");

@@ -16,7 +16,9 @@ import {{root}}.core.messaging.CloudEventHeaders;
 import {{root}}.core.messaging.OutboxEvent;
 import {{root}}.core.messaging.OutboxWriter;
 import {{root}}.core.messaging.TraceContextCodec;
+import {{root}}.core.security.Caller;
 import {{root}}.core.security.CallerArgumentResolver;
+import {{root}}.core.security.CallerContextFilter;
 
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
@@ -33,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Outside a transaction the returned {@code Mono} fails with {@link IllegalStateException} and nothing
  * is written.
  *
- * <p>The actor is the authenticated caller in the Reactor context; with none, the job named by
+ * <p>The actor is the request's recorded caller in the Reactor context (the one {@code X-Subject-Ref} may have
+ * renamed, P51), else the authenticated caller; with none, the job named by
  * {@link AuditJob} ({@code system:<job>}), else {@code system:<service>}. The trace id and the client
  * request id are read inside the chain with the Reactor context restored, as
  * {@code core/logging/ContextPropagationConfig} restores the MDC keys around every signal, so a write
@@ -103,8 +106,17 @@ public class AuditOutbox {
                 mapper.writeValueAsString(event));
     }
 
-    /** The authenticated caller, else the job, else the service itself. */
+    /**
+     * The request's recorded caller (with {@code X-Subject-Ref} applied, P51), else the authenticated
+     * caller, else the job, else the service itself.
+     */
     private Mono<AuditActor> actor() {
+        return Mono.deferContextual(context -> context.<Caller>getOrEmpty(CallerContextFilter.CALLER_ATTRIBUTE)
+                .map(caller -> Mono.just(AuditActor.of(caller)))
+                .orElseGet(this::authenticatedActor));
+    }
+
+    private Mono<AuditActor> authenticatedActor() {
         return ReactiveSecurityContextHolder.getContext()
                 .flatMap(context -> Mono.justOrEmpty(context.getAuthentication()))
                 .filter(authentication -> authentication.isAuthenticated()
