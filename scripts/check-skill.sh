@@ -364,7 +364,7 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' 2>/dev/null)
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' ! -path '*/db/tenancy/*' 2>/dev/null)   # db/tenancy/ holds the DBA's scripts, not changesets
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -757,6 +757,9 @@ src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
 src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/integrationTest/resources/tenancy/test-tenants.json
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/main/resources/db/tenancy/bootstrap.sql
+src/test/resources/tenancy/provision-tenant.sql
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
@@ -767,6 +770,7 @@ src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
@@ -779,6 +783,7 @@ src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
