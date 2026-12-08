@@ -1,0 +1,24 @@
+package com.elioo.tenants.console;
+
+import org.springframework.security.oauth2.jwt.Jwt;
+
+/** Who a request is made by, as the registry's history and logs name them. */
+public final class Actors {
+
+    /** The log key of the caller's name (beside {@code userId}). */
+    public static final String MDC_KEY = "consoleUser";
+    private static final int MAX_LENGTH = 200;
+
+    private Actors() {
+    }
+
+    /** The token's {@code preferred_username}, or else its subject, at most 200 characters (the history's limit). */
+    public static String of(Jwt token) {
+        String name = token.getClaimAsString("preferred_username");
+        String actor = name != null && !name.isBlank() ? name : token.getSubject();
+        if (actor == null || actor.isBlank()) {
+            throw new IllegalArgumentException("a token names its caller by username or subject");
+        }
+        return actor.length() > MAX_LENGTH ? actor.substring(0, MAX_LENGTH) : actor;
+    }
+}

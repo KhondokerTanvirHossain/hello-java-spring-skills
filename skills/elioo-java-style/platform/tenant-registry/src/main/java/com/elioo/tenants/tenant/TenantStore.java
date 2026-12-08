@@ -113,6 +113,16 @@ public class TenantStore {
     }
 
     /**
+     * Every tenant that is not removed, by id, each read under a share lock held to the end of the caller's
+     * transaction: a change that is written but not yet committed is waited for, so an event written from this list
+     * is never older than one already on the outbox (the Republisher rule).
+     */
+    public List<Tenant> listLive() {
+        return tx.execute(status -> jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant WHERE status <> 'removed'"
+                + " ORDER BY id FOR SHARE").query(this::row).list());
+    }
+
+    /**
      * Reads the tenant under a row lock, applies the change and writes the result: the version goes up by one and
      * the update time moves forward. The change cannot rename the tenant. A change of hosts replaces them.
      *
@@ -140,7 +150,7 @@ public class TenantStore {
                 jdbc.sql("DELETE FROM registry.tenant_host WHERE tenant_id = :id").param("id", id).update();
                 insertHosts(id, hosts);
             }
-            jdbc.sql("UPDATE registry.tenant SET name = :name, modes = string_to_array(:modes, ','), realm = :realm,"
+            int written = jdbc.sql("UPDATE registry.tenant SET name = :name, modes = string_to_array(:modes, ','), realm = :realm,"
                             + " organization_id = :organizationId,"
                             + " client_ids = COALESCE(string_to_array(NULLIF(:clientIds, ''), ','), '{}'::text[]),"
                             + " placements = CAST(:placements AS jsonb), status = :status, status_reason = :statusReason,"
@@ -154,6 +164,10 @@ public class TenantStore {
                     .param("version", next.version())
                     .param("expectedVersion", before.version())
                     .update();
+            // The row is locked and read in this transaction, so exactly one row matches; anything else is a bug.
+            if (written != 1) {
+                throw new IllegalStateException("tenant " + id + ": the version-guarded update changed " + written + " rows");
+            }
             return next;
         });
     }

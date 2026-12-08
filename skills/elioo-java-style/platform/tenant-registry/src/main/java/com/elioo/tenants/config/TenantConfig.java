@@ -11,6 +11,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
+import com.elioo.tenants.lifecycle.StepStore;
+import com.elioo.tenants.tenant.CommandResultStore;
+import com.elioo.tenants.tenant.TenantChange;
 import com.elioo.tenants.tenant.TenantEvents;
 import com.elioo.tenants.tenant.TenantHistory;
 import com.elioo.tenants.tenant.TenantStore;
@@ -33,6 +36,17 @@ class TenantConfig {
     @Bean
     TenantHistory tenantHistory(JdbcClient jdbcClient, JsonMapper jsonMapper, Clock clock) {
         return new TenantHistory(jdbcClient, jsonMapper, clock);
+    }
+
+    @Bean
+    CommandResultStore commandResultStore(JdbcClient jdbcClient) {
+        return new CommandResultStore(jdbcClient);
+    }
+
+    @Bean
+    TenantChange tenantChange(TenantStore tenantStore, TenantHistory tenantHistory, TenantEvents tenantEvents, StepStore stepStore,
+            RegistryProperties settings, TransactionTemplate transactionTemplate, Clock clock) {
+        return new TenantChange(tenantStore, tenantHistory, tenantEvents, stepStore, settings, transactionTemplate, clock);
     }
 
     @Bean

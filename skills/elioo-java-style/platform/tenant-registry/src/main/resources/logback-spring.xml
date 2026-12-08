@@ -22,7 +22,7 @@
         <appender name="Text" class="ch.qos.logback.core.ConsoleAppender">
             <target>${logTarget}</target>
             <encoder>
-                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [client-request-id: %X{client-request-id:-}] [user: %X{userId:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%highlight(%-5level)] [%cyan(${appName}, %X{spanId:-}, %X{traceId:-}, %X{Method}, %X{Uri})] [client-request-id: %X{client-request-id:-}] [user: %X{userId:-}] [console-user: %X{consoleUser:-}] [%thread] %boldYellow(%class{0}) - %msg%n%ex</pattern>
             </encoder>
         </appender>
         <root level="INFO">
@@ -41,6 +41,7 @@
                 <includeMdcKeyName>Trace-Id</includeMdcKeyName>
                 <includeMdcKeyName>client-request-id</includeMdcKeyName>
                 <includeMdcKeyName>userId</includeMdcKeyName>
+                <includeMdcKeyName>consoleUser</includeMdcKeyName>
                 <includeMdcKeyName>Method</includeMdcKeyName>
                 <includeMdcKeyName>Uri</includeMdcKeyName>
                 <customFields>{"service.name":"${appName}","service.version":"${serviceVersion}","deployment.environment":"${environment}"}</customFields>

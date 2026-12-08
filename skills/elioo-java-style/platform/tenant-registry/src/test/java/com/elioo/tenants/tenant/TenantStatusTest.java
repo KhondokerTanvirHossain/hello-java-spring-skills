@@ -3,8 +3,14 @@ package com.elioo.tenants.tenant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Set;
+import java.util.stream.Stream;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @DisplayName("TenantStatus, TenantMode, AuditRetention and OffboardingPolicy")
 class TenantStatusTest {
@@ -27,6 +33,43 @@ class TenantStatusTest {
         }
         assertThat(TenantStatus.OFFBOARDING.json()).isEqualTo("offboarding");
         assertThat(TenantStatus.of("suspended")).isEqualTo(TenantStatus.SUSPENDED);
+    }
+
+    /** The moves the lifecycle allows (T§5.5, T§5.6): everything else is refused. */
+    private static final java.util.Map<TenantStatus, Set<TenantStatus>> ALLOWED = java.util.Map.of(
+            TenantStatus.PROVISIONING, Set.of(TenantStatus.ACTIVE, TenantStatus.OFFBOARDING),
+            TenantStatus.ACTIVE, Set.of(TenantStatus.SUSPENDED, TenantStatus.OFFBOARDING),
+            TenantStatus.SUSPENDED, Set.of(TenantStatus.ACTIVE, TenantStatus.OFFBOARDING),
+            TenantStatus.OFFBOARDING, Set.of(TenantStatus.REMOVED),
+            TenantStatus.REMOVED, Set.of());
+
+    private static Stream<Arguments> allowedPairs() {
+        return ALLOWED.entrySet().stream().flatMap(e -> e.getValue().stream().map(next -> Arguments.of(e.getKey(), next)));
+    }
+
+    private static Stream<Arguments> refusedPairs() {
+        return Stream.of(TenantStatus.values()).flatMap(from -> Stream.of(TenantStatus.values())
+                .filter(next -> !ALLOWED.get(from).contains(next)).map(next -> Arguments.of(from, next)));
+    }
+
+    @ParameterizedTest(name = "{0} to {1}")
+    @MethodSource("allowedPairs")
+    @DisplayName("allowedMoves: these moves are allowed")
+    void allowedMoves(TenantStatus from, TenantStatus next) {
+        assertThat(from.canMoveTo(next)).isTrue();
+    }
+
+    @ParameterizedTest(name = "{0} to {1}")
+    @MethodSource("refusedPairs")
+    @DisplayName("everythingElseRefused: the other pairs, itself included, are refused")
+    void everythingElseRefused(TenantStatus from, TenantStatus next) {
+        assertThat(from.canMoveTo(next)).isFalse();
+    }
+
+    @Test
+    @DisplayName("the allowed and the refused pairs are the 25 pairs of five statuses")
+    void allTwentyFivePairsAreCovered() {
+        assertThat(allowedPairs().count() + refusedPairs().count()).isEqualTo(25);
     }
 
     @Test

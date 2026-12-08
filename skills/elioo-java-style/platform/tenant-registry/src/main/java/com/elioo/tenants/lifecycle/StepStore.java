@@ -11,6 +11,9 @@ import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.elioo.tenants.core.util.exception.AppException;
+import com.elioo.tenants.core.validation.ErrorCode;
+
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -70,11 +73,11 @@ public class StepStore {
     }
 
     /**
-     * Starts a run: the step is running. A pending step (or a failed one) is a new attempt; a waiting step that is run
-     * again keeps its attempt.
+     * Starts a run: the step is running. A pending step is a new attempt; a waiting step that is run again keeps its
+     * attempt. A failed step is never begun: only {@link #retry} moves it back to pending.
      *
      * @return what the step is told, with the detail it left
-     * @throws IllegalStateException the step has no row, or is running, done or skipped
+     * @throws IllegalStateException the step has no row, or is running, failed, done or skipped
      */
     public StepRun begin(String tenantId, Process process, String step, Instant now) {
         Instant at = now.truncatedTo(ChronoUnit.MICROS);
@@ -84,7 +87,7 @@ public class StepStore {
                     .param("tenant", tenantId).param("process", process.json()).param("step", step).query(this::row)
                     .optional().orElseThrow(() -> new IllegalStateException("no step " + step + " for " + tenantId));
             boolean again = row.state() == StepState.WAITING;
-            if (!again && row.state() != StepState.PENDING && row.state() != StepState.FAILED) {
+            if (!again && row.state() != StepState.PENDING) {
                 throw new IllegalStateException("step " + step + " of " + tenantId + " is " + row.state().json());
             }
             int attempt = again ? row.attempt() : row.attempt() + 1;
@@ -123,6 +126,30 @@ public class StepStore {
     public void fail(String tenantId, Process process, String step, String error, Instant now) {
         update(tenantId, process, step, "state = 'failed', finished_at = :at, error = :reason, waiting_until = NULL,"
                 + " waiting_reason = NULL", Timestamp.from(now.truncatedTo(ChronoUnit.MICROS)), null, error, null);
+    }
+
+    /**
+     * Skips every step of the process that is not done or skipped, as one change that waits for any step being begun
+     * (the rows are locked), and keeps the reason as the step's detail. Used when offboarding replaces provisioning.
+     *
+     * @return how many steps were skipped
+     * @throws AppException {@code CONFLICT} when a step of the process is running; nothing is changed
+     */
+    public int supersede(String tenantId, Process process, String reason, Instant now) {
+        Timestamp at = Timestamp.from(now.truncatedTo(ChronoUnit.MICROS));
+        return tx.execute(status -> {
+            List<String> states = jdbc.sql("SELECT state FROM registry.tenant_step WHERE tenant_id = :tenant"
+                            + " AND process = :process FOR UPDATE")
+                    .param("tenant", tenantId).param("process", process.json()).query(String.class).list();
+            if (states.contains(StepState.RUNNING.json())) {
+                throw new AppException(ErrorCode.CONFLICT, "tenant " + tenantId + " has a step running");
+            }
+            return jdbc.sql("UPDATE registry.tenant_step SET state = 'skipped', finished_at = :at, waiting_until = NULL,"
+                            + " waiting_reason = NULL, error = NULL, detail = CAST(:detail AS jsonb)"
+                            + " WHERE tenant_id = :tenant AND process = :process AND " + OPEN)
+                    .param("at", at).param("detail", json(mapper.createObjectNode().put("reason", reason)))
+                    .param("tenant", tenantId).param("process", process.json()).update();
+        });
     }
 
     /** Puts a tenant's failed steps back to pending, keeping the attempt and the detail; false when none had failed. */

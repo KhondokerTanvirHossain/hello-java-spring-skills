@@ -3,6 +3,8 @@ package com.elioo.tenants.lifecycle;
 import static com.elioo.tenants.tenant.TenantFixtures.slug;
 import static com.elioo.tenants.tenant.TenantFixtures.tenant;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -12,6 +14,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import javax.sql.DataSource;
@@ -259,7 +263,9 @@ class LifecycleRunnerIntegrationTest {
     void firstTickRecoversOnlyOnce() {
         Fixture f = new Fixture();
         String id = f.newTenant();
-        f.runner.runDue(id);
+        // Not through runDue: it recovers too, and this test is about the first tick.
+        steps.begin(id, Process.PROVISION, "one", CLOCK.instant());
+        steps.finish(id, Process.PROVISION, "one", new StepResult.Done(null), CLOCK.instant());
         steps.begin(id, Process.PROVISION, "two", CLOCK.instant());
 
         f.runner.tick();
@@ -309,6 +315,68 @@ class LifecycleRunnerIntegrationTest {
         String error = steps.of(id).get(0).error();
         assertThat(error).contains("***").doesNotContain("hunter");
         assertThat(error).isEqualTo("IllegalStateException: connect jdbc:postgresql://***@db/x failed, password=***");
+    }
+
+    @Test
+    @DisplayName("runDue recovers a running row first, as the first tick does")
+    void runDueRecoversBeforeItRuns() {
+        Fixture f = new Fixture();
+        String id = f.newTenant();
+        steps.begin(id, Process.PROVISION, "one", CLOCK.instant());
+        assertThat(states(id)).containsExactly(StepState.RUNNING, StepState.PENDING, StepState.PENDING);
+
+        f.runner.runDue(id);
+
+        assertThat(states(id)).containsExactly(StepState.DONE, StepState.PENDING, StepState.PENDING);
+        assertThat(f.one.calls).containsExactly(id + "#2");
+    }
+
+    @Test
+    @DisplayName("begin refuses a failed step: only a retry moves it back to pending")
+    void beginRefusesAFailedStep() {
+        Fixture f = new Fixture();
+        String id = f.newTenant();
+        steps.begin(id, Process.PROVISION, "one", CLOCK.instant());
+        steps.fail(id, Process.PROVISION, "one", "boom", CLOCK.instant());
+
+        assertThatThrownBy(() -> steps.begin(id, Process.PROVISION, "one", CLOCK.instant()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("failed");
+        assertThat(states(id)).containsExactly(StepState.FAILED, StepState.PENDING, StepState.PENDING);
+    }
+
+    @Test
+    @DisplayName("a tick and an API-triggered runDue never run together: the second waits for the first")
+    void tickAndRunDueAreSerialised() throws Exception {
+        Fixture f = new Fixture();
+        String id = f.newTenant();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        f.one.behaviour.put(id, r -> {
+            entered.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new StepResult.Done(null);
+        });
+
+        Thread ticker = new Thread(f.runner::tick);
+        ticker.start();
+        assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+        Thread api = new Thread(() -> f.runner.runDue(id));
+        api.start();
+        await().atMost(Duration.ofSeconds(30)).until(() -> api.getState() == Thread.State.WAITING);
+        // The tick also advanced tenants other tests left open; only this tenant's calls tell.
+        assertThat(f.two.calls).noneMatch(call -> call.startsWith(id));
+
+        release.countDown();
+        ticker.join(30_000);
+        api.join(30_000);
+
+        assertThat(api.isAlive()).isFalse();
+        assertThat(f.one.calls).filteredOn(call -> call.startsWith(id)).containsExactly(id + "#1");
+        assertThat(f.two.calls).filteredOn(call -> call.startsWith(id)).containsExactly(id + "#1");
     }
 
     /** A clock the test moves. */

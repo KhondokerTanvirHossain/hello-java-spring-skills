@@ -44,6 +44,25 @@ public record Tenant(String id, String name, Set<TenantMode> modes, Identity ide
         placements = Collections.unmodifiableMap(new LinkedHashMap<>(placements));
     }
 
+    /** This tenant with another status, its reason, and the time offboarding began (null: not begun). */
+    public Tenant withStatus(TenantStatus next, String reason, Instant offboardingStarted) {
+        return new Tenant(id, name, modes, identity, hosts, placements, next, reason, plan, offboarding, limits, firstAdmin,
+                apiClient, createdAt, updatedAt, offboardingStarted, handedOverAt, removedAt, version);
+    }
+
+    /** This tenant with these plain settings and hosts. */
+    public Tenant withSettings(String newName, String newPlan, Limits newLimits, OffboardingPolicy newOffboarding,
+            List<String> newHosts) {
+        return new Tenant(id, newName, modes, identity, newHosts, placements, status, statusReason, newPlan, newOffboarding,
+                newLimits, firstAdmin, apiClient, createdAt, updatedAt, offboardingStartedAt, handedOverAt, removedAt, version);
+    }
+
+    /** This tenant with these placements. */
+    public Tenant withPlacements(Map<String, Placement> newPlacements) {
+        return new Tenant(id, name, modes, identity, hosts, newPlacements, status, statusReason, plan, offboarding, limits,
+                firstAdmin, apiClient, createdAt, updatedAt, offboardingStartedAt, handedOverAt, removedAt, version);
+    }
+
     /**
      * The first admin of a realm or organization tenant.
      *

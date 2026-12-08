@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -18,6 +19,9 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Runs each tenant's open process one step at a time, on one thread (one replica, R12). Steps are never retried
  * automatically: a failed step waits for {@link StepStore#retry}. A waiting step is looked at every poll.
+ *
+ * <p>The scheduled {@link #tick} and an API-triggered {@link #runDue} hold one lock, so two never run at once, and
+ * both recover the steps a crash left running before they run any step.
  */
 @Slf4j
 public class LifecycleRunner {
@@ -27,6 +31,7 @@ public class LifecycleRunner {
     private final Map<String, LifecycleStep> byKey = new HashMap<>();
     private final Clock clock;
     private final AtomicBoolean recovered = new AtomicBoolean();
+    private final ReentrantLock lock = new ReentrantLock();
 
     public LifecycleRunner(StepStore steps, TenantStore tenants, List<LifecycleStep> lifecycleSteps, Clock clock) {
         this.steps = steps;
@@ -44,8 +49,9 @@ public class LifecycleRunner {
     }
 
     /**
-     * Once, before the first step of the first pass: a step left running by a crash runs again. Done on the one
-     * scheduler thread, never as a separate event, so it cannot flip a step this process has begun.
+     * Once, before the first step of the first pass (a tick or a runDue, whichever comes first): a step left running by a
+     * crash runs again. Done under the lock and never as a separate event, so it cannot flip a step this process has
+     * begun.
      */
     private void recoverOnce() {
         if (!recovered.get()) {
@@ -60,18 +66,33 @@ public class LifecycleRunner {
     /** One pass: every tenant with an open process, oldest first, one step each. */
     @Scheduled(fixedDelayString = "${elioo.tenant-registry.step-poll}")
     void tick() {
-        recoverOnce();
-        for (String tenantId : steps.openTenants()) {
-            try {
-                runDue(tenantId);
-            } catch (RuntimeException e) {
-                log.warn("lifecycle: tenant {} could not be advanced: {}", tenantId, StepErrors.describe(e));
+        lock.lock();
+        try {
+            recoverOnce();
+            for (String tenantId : steps.openTenants()) {
+                try {
+                    runNext(tenantId);
+                } catch (RuntimeException e) {
+                    log.warn("lifecycle: tenant {} could not be advanced: {}", tenantId, StepErrors.describe(e));
+                }
             }
+        } finally {
+            lock.unlock();
         }
     }
 
-    /** Runs the next step of the tenant's open process, if it is due. */
+    /** Runs the next step of the tenant's open process, if it is due; waits for a pass or a run in progress. */
     public void runDue(String tenantId) {
+        lock.lock();
+        try {
+            recoverOnce();
+            runNext(tenantId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void runNext(String tenantId) {
         for (Process process : Process.values()) {
             Optional<StepRow> current = steps.current(tenantId, process);
             if (current.isPresent()) {

@@ -71,7 +71,7 @@ public record NewTenantRequest(String id, String name, List<String> modes, List<
         checkPlacements(settings, found);
         checkFirstAdmin(found, known);
         checkApiClient(found, known);
-        checkOffboarding(found);
+        checkOffboarding(offboarding, found);
         if (requestsPerSecond != null && (requestsPerSecond < 1 || requestsPerSecond > RATE_MAX)) {
             found.add("requestsPerSecond: must be 1 to 100000");
         }
@@ -225,7 +225,8 @@ public record NewTenantRequest(String id, String name, List<String> modes, List<
         }
     }
 
-    private void checkOffboarding(List<String> found) {
+    /** The rules of an offboarding policy asked for in a request, for a new tenant and for a patch. */
+    static void checkOffboarding(Offboarding offboarding, List<String> found) {
         if (offboarding == null) {
             return;
         }
@@ -261,12 +262,7 @@ public record NewTenantRequest(String id, String name, List<String> modes, List<
         Instant now = clock.instant();
         Map<String, Placement> placed = new LinkedHashMap<>();
         effectivePlacements(settings).forEach((context, database) -> placed.put(context, new Placement(database, Slug.schema(id))));
-        OffboardingPolicy defaults = OffboardingPolicy.defaults();
-        OffboardingPolicy policy = offboarding == null ? defaults : new OffboardingPolicy(
-                offboarding.exportRequired() == null ? defaults.exportRequired() : offboarding.exportRequired(),
-                offboarding.graceDays() == null ? defaults.graceDays() : offboarding.graceDays(),
-                offboarding.dataRetentionDays() == null ? defaults.dataRetentionDays() : offboarding.dataRetentionDays(),
-                offboarding.auditRetention() == null ? defaults.auditRetention() : AuditRetention.parse(offboarding.auditRetention()));
+        OffboardingPolicy policy = merged(offboarding, OffboardingPolicy.defaults());
         Tenant.ApiClient client = !tenantModes.contains(TenantMode.API_CLIENT) ? null
                 : apiClient == null ? new Tenant.ApiClient(CLIENT_SECRET, null)
                 : new Tenant.ApiClient(apiClient.auth() == null ? CLIENT_SECRET : apiClient.auth(), apiClient.jwksUrl());
@@ -274,6 +270,15 @@ public record NewTenantRequest(String id, String name, List<String> modes, List<
                 placed, TenantStatus.PROVISIONING, null, plan == null ? DEFAULT_PLAN : plan, policy,
                 new Limits(requestsPerSecond == null ? settings.defaultRequestsPerSecond() : requestsPerSecond),
                 firstAdmin, client, now, now, null, null, null, 0);
+    }
+
+    /** The policy with what the request states over {@code base}; the request must have no violation. */
+    static OffboardingPolicy merged(Offboarding asked, OffboardingPolicy base) {
+        return asked == null ? base : new OffboardingPolicy(
+                asked.exportRequired() == null ? base.exportRequired() : asked.exportRequired(),
+                asked.graceDays() == null ? base.graceDays() : asked.graceDays(),
+                asked.dataRetentionDays() == null ? base.dataRetentionDays() : asked.dataRetentionDays(),
+                asked.auditRetention() == null ? base.auditRetention() : AuditRetention.parse(asked.auditRetention()));
     }
 
     /** {@code <id>.<baseDomain>} first for a realm tenant, then the listed hosts, normalized and without a repeat. */
