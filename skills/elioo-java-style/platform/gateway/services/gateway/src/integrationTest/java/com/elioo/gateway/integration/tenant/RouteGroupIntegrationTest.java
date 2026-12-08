@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,8 @@ class RouteGroupIntegrationTest extends AbstractTenancyIntegrationTest {
             {"id":"acme","name":"Acme","modes":["realm"],"identity":{"realm":"acme-realm"},
              "hosts":["acme.it.example"],"status":"active","plan":"standard","limits":{"requestsPerSecond":50},
              "updatedAt":"2026-12-08T10:00:00Z"}""";
+    /** Any realm's introspection path: the token below is a tenant realm's, so no one path may be assumed. */
+    private static final String INTROSPECTION = ".*/protocol/openid-connect/token/introspect";
     private static final String PATIENT = "/api/v2/appointment/patient/me";
 
     /** Copies the resolved host tenant into a response header, so a test can read it. */
@@ -65,7 +68,7 @@ class RouteGroupIntegrationTest extends AbstractTenancyIntegrationTest {
     void reset() {
         resetServers();
         tenant(ACME);
-        // A tenant's own token: the gate refuses one that names no tenant, before any route filter runs.
+        // A tenant's own token: the gate refuses one that names no tenant, before the GlobalFilter that echoes the host tenant runs.
         bearer = "Bearer " + realmToken("acme-realm", "u1",
                 java.util.Map.of("client_id", "web", "tenant_id", "acme", "tenant_mode", "realm"));
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
@@ -76,7 +79,7 @@ class RouteGroupIntegrationTest extends AbstractTenancyIntegrationTest {
         client.get().uri(PATIENT).header("Host", "evil.it.example").header("Authorization", bearer).exchange()
                 .expectStatus().isNotFound().expectBody().jsonPath("$.error.code").isEqualTo("HTTP_404");
 
-        keycloak.verify(0, postRequestedFor(urlEqualTo("/realms/demo/protocol/openid-connect/token/introspect")));
+        keycloak.verify(0, postRequestedFor(urlMatching(INTROSPECTION)));
         appointment.verify(0, anyRequestedFor(anyUrl()));
     }
 
@@ -91,7 +94,7 @@ class RouteGroupIntegrationTest extends AbstractTenancyIntegrationTest {
         client.get().uri(PATIENT).header("Host", "api.it.example").header("Authorization", bearer).exchange()
                 .expectStatus().isNotFound().expectBody().jsonPath("$.error.code").isEqualTo("HTTP_404");
 
-        keycloak.verify(0, postRequestedFor(urlEqualTo("/realms/demo/protocol/openid-connect/token/introspect")));
+        keycloak.verify(0, postRequestedFor(urlMatching(INTROSPECTION)));
         appointment.verify(0, anyRequestedFor(anyUrl()));
     }
 
