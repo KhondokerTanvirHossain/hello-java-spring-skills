@@ -4,7 +4,8 @@
 # its path without the layer:
 #   <layer>/src/main/java/{{rootPath}}/X  ->  src/main/java/com/elioo/tenants/X
 #   <layer>/src/main/resources/X          ->  src/main/resources/X
-# core/validation/ErrorCode.java is the kit's, unchanged. gradle/libs.versions.toml is not listed: it is
+# core/messaging/OutboxSender.java is the kit's plus one header: it also sends tenant-id (the registry's records carry
+# it), so it is the registry's own file and not listed. core/validation/ErrorCode.java is the kit's, unchanged. gradle/libs.versions.toml is not listed: it is
 # checked as a superset of the kit's.
 common/src/main/java/{{rootPath}}/core/config/ClockConfig.java
 common/src/main/java/{{rootPath}}/core/config/LoggingConfig.java
@@ -37,9 +38,13 @@ common/messaging/src/main/java/{{rootPath}}/core/messaging/TopicName.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/Backlog.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/ChangeType.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxEventFactory.java
-common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 common/messaging/src/main/resources/db/changelog/create-outbox-event-table.sql
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/Republisher.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/MessagingOffWarning.java

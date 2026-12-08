@@ -8,9 +8,14 @@ resources:
   - topics/appointment.reminder-due.v1.yaml
   - topics/appointment.audit.v1.yaml
   - topics/gateway.activity.v1.yaml
+  - topics/platform.tenant.v1.yaml
+  - topics/platform.tenant-migration.v1.yaml
+  - topics/platform.tenant-command.v1.yaml
+  - topics/platform.tenant-command-result.v1.yaml
   - users/appointment.yaml
   - users/audit.yaml
   - users/gateway.yaml
   - users/reporting.yaml
+  - users/tenant-registry.yaml
   - users/kafka-ui.yaml
   - kafka-ui.yaml

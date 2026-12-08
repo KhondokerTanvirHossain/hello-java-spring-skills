@@ -1,0 +1,15 @@
+# Migration reports (P51): each service's migrator reports, per tenant and context, that it migrated the tenant's schema or failed to. Key <slug>:<service>. 7 days: the registry reads every report while a tenant provisions, and a report older than the attempt is ignored anyway.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: platform.tenant-migration.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: platform.tenant-migration.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    min.insync.replicas: 2
