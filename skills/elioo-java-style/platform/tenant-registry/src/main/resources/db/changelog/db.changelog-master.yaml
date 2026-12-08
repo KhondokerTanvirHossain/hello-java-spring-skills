@@ -19,3 +19,5 @@ databaseChangeLog:
       file: db/changelog/create-outbox-event-table.sql
   - include:
       file: db/changelog/grant-runtime-user.sql
+  - include:
+      file: db/changelog/allow-upper-case-history-actions.sql

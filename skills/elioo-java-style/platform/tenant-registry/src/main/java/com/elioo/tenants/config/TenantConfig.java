@@ -2,6 +2,7 @@ package com.elioo.tenants.config;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -13,6 +14,7 @@ import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
 import com.elioo.tenants.lifecycle.StepStore;
 import com.elioo.tenants.tenant.CommandResultStore;
+import com.elioo.tenants.tenant.HostsChanged;
 import com.elioo.tenants.tenant.TenantChange;
 import com.elioo.tenants.tenant.TenantEvents;
 import com.elioo.tenants.tenant.TenantHistory;
@@ -45,8 +47,10 @@ class TenantConfig {
 
     @Bean
     TenantChange tenantChange(TenantStore tenantStore, TenantHistory tenantHistory, TenantEvents tenantEvents, StepStore stepStore,
-            RegistryProperties settings, TransactionTemplate transactionTemplate, Clock clock) {
-        return new TenantChange(tenantStore, tenantHistory, tenantEvents, stepStore, settings, transactionTemplate, clock);
+            RegistryProperties settings, TransactionTemplate transactionTemplate, Clock clock,
+            ObjectProvider<HostsChanged> hostsChanged) {
+        return new TenantChange(tenantStore, tenantHistory, tenantEvents, stepStore, settings, transactionTemplate, clock,
+                hostsChanged.getIfAvailable(() -> tenant -> { }));
     }
 
     @Bean

@@ -50,6 +50,12 @@ public record Tenant(String id, String name, Set<TenantMode> modes, Identity ide
                 apiClient, createdAt, updatedAt, offboardingStarted, handedOverAt, removedAt, version);
     }
 
+    /** This tenant with this identity at the identity provider. */
+    public Tenant withIdentity(Identity newIdentity) {
+        return new Tenant(id, name, modes, newIdentity, hosts, placements, status, statusReason, plan, offboarding, limits, firstAdmin,
+                apiClient, createdAt, updatedAt, offboardingStartedAt, handedOverAt, removedAt, version);
+    }
+
     /** This tenant with these plain settings and hosts. */
     public Tenant withSettings(String newName, String newPlan, Limits newLimits, OffboardingPolicy newOffboarding,
             List<String> newHosts) {

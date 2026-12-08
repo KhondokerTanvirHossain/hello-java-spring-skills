@@ -1,10 +1,13 @@
 package com.elioo.tenants.api;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import jakarta.validation.Valid;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.elioo.tenants.console.Actors;
 import com.elioo.tenants.core.response.ApiResponse;
+import com.elioo.tenants.identity.Credentials;
 import com.elioo.tenants.tenant.TenantChange;
 
 /**
@@ -28,10 +32,12 @@ class LifecycleController {
 
     private final TenantChange change;
     private final TenantDetails details;
+    private final Credentials credentials;
 
-    LifecycleController(TenantChange change, TenantDetails details) {
+    LifecycleController(TenantChange change, TenantDetails details, Credentials credentials) {
         this.change = change;
         this.details = details;
+        this.credentials = credentials;
     }
 
     @PostMapping("/{id}/suspend")
@@ -53,6 +59,32 @@ class LifecycleController {
     ApiResponse<TenantDetail> retry(@PathVariable String id, @AuthenticationPrincipal Jwt who) {
         change.retry(id, Actors.of(who));
         return ApiResponse.ok(details.of(id), "Failed steps will run again");
+    }
+
+    /**
+     * Gives the tenant's API client a new secret and returns it, once. The old one stops working. The answer is never
+     * cached, and nothing keeps the secret.
+     */
+    @PostMapping("/{id}/credential")
+    ResponseEntity<ApiResponse<Map<String, String>>> credential(@PathVariable String id, @AuthenticationPrincipal Jwt who) {
+        String secret = credentials.issueApiClientSecret(id, Actors.of(who));
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("clientId", "api-" + id);
+        data.put("clientSecret", secret);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(data, "API client secret issued"));
+    }
+
+    /**
+     * Gives the first admin a new temporary password and returns it, once; the admin changes it at the next sign-in. The
+     * answer is never cached, and nothing keeps the password.
+     */
+    @PostMapping("/{id}/first-admin/password")
+    ResponseEntity<ApiResponse<Map<String, String>>> firstAdminPassword(@PathVariable String id, @AuthenticationPrincipal Jwt who) {
+        String password = credentials.resetFirstAdminPassword(id, Actors.of(who));
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("username", credentials.firstAdminUsername(id));
+        data.put("temporaryPassword", password);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(data, "Temporary password issued"));
     }
 
     @PostMapping("/republish")

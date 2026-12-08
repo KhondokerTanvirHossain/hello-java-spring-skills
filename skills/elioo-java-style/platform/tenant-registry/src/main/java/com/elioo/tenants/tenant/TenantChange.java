@@ -35,9 +35,17 @@ public class TenantChange {
     private final RegistryProperties settings;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final HostsChanged hostsChanged;
 
     public TenantChange(TenantStore store, TenantHistory history, TenantEvents events, StepStore steps,
             RegistryProperties settings, TransactionTemplate tx, Clock clock) {
+        this(store, history, events, steps, settings, tx, clock, tenant -> { });
+    }
+
+    /** As above, and {@code hostsChanged} runs after a change of a realm tenant's hosts has been stored. */
+    public TenantChange(TenantStore store, TenantHistory history, TenantEvents events, StepStore steps,
+            RegistryProperties settings, TransactionTemplate tx, Clock clock, HostsChanged hostsChanged) {
+        this.hostsChanged = hostsChanged;
         this.store = store;
         this.history = history;
         this.events = events;
@@ -144,7 +152,9 @@ public class TenantChange {
 
     /**
      * Changes the plain settings and the custom hosts, and publishes the result (not while provisioning, R2). A removed
-     * tenant cannot change, and once offboarding has begun its policy cannot.
+     * tenant cannot change, and once offboarding has begun its policy cannot. When the hosts of a realm tenant whose
+     * identity exists change, the identity provider is told after the change is stored ({@link HostsChanged}); before the
+     * identity step is done it is not, because that step uses the hosts as they are then.
      *
      * @throws AppException {@code FIELD_INVALID}, {@code NOT_FOUND}, {@code CONFLICT}
      */
@@ -153,12 +163,14 @@ public class TenantChange {
         if (!violations.isEmpty()) {
             throw new AppException(ErrorCode.FIELD_INVALID, String.join("; ", violations));
         }
-        return tx.execute(status -> {
+        Tenant[] before = new Tenant[1];
+        Tenant stored = tx.execute(status -> {
             Tenant changed = store.update(id, current -> {
                 if (current.status() == TenantStatus.REMOVED
                         || (current.status() == TenantStatus.OFFBOARDING && patch.offboarding() != null)) {
                     throw conflict(current);
                 }
+                before[0] = current;
                 return patch.applyTo(current, settings);
             });
             if (changed.status() != TenantStatus.PROVISIONING) {
@@ -167,6 +179,11 @@ public class TenantChange {
             history.record(id, actor, "updated", Map.of("fields", patch.fields()));
             return changed;
         });
+        boolean leaving = stored.status() == TenantStatus.OFFBOARDING || stored.status() == TenantStatus.REMOVED;
+        if (!leaving && stored.identity().realm() != null && !stored.hosts().equals(before[0].hosts())) {
+            hostsChanged.run(stored);
+        }
+        return stored;
     }
 
     /**
