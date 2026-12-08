@@ -364,7 +364,7 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" -name '*.sql')
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' 2>/dev/null)
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -683,6 +683,30 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationT
 src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
+# The tenancy layer (P51), relative to kit/common/tenancy, kit/reactive/tenancy and kit/servlet/tenancy:
+# copied only by a service that serves tenants, to the same paths without tenancy/. REMOVES and
+# REPLACES list the kit files the layer deletes or overwrites; they are not copied.
+KIT_COMMON_TENANCY_FILES='REMOVES
+REPLACES
+gradle/tenancy.gradle
+src/main/resources/tenancy.properties
+src/test/resources/tenancy/platform.tenant.v1.schema.json
+src/test/resources/tenancy/platform.tenant-migration.v1.schema.json
+src/test/resources/tenancy/platform.tenant-command.v1.schema.json
+src/test/resources/tenancy/platform.tenant-command-result.v1.schema.json
+src/test/resources/tenancy/examples/tenant-active.json
+src/test/resources/tenancy/examples/tenant-removed.json
+src/test/resources/tenancy/examples/migration-succeeded.json
+src/test/resources/tenancy/examples/migration-failed.json
+src/test/resources/tenancy/examples/command-export.json
+src/test/resources/tenancy/examples/result-export-succeeded.json
+src/test/resources/tenancy/examples/result-export-failed.json
+src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java'
+
+KIT_REACTIVE_TENANCY_FILES=''
+
+KIT_SERVLET_TENANCY_FILES=''
+
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
 
@@ -708,6 +732,24 @@ check_kit() {
   while IFS= read -r rel; do
     [ -z "$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "missing servlet/messaging/$rel"
   done <<< "$KIT_SERVLET_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/tenancy/$rel" ] || fail kit "missing common/tenancy/$rel"
+  done <<< "$KIT_COMMON_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$r/tenancy/$rel" ] || fail kit "missing reactive/tenancy/$rel"
+  done <<< "$KIT_REACTIVE_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$sv/tenancy/$rel" ] || fail kit "missing servlet/tenancy/$rel"
+  done <<< "$KIT_SERVLET_TENANCY_FILES"
+  # A path in REMOVES or REPLACES is a kit file the layer deletes or overwrites: it must exist (a stale
+  # entry would delete or overwrite nothing, and the layer would think it had).
+  for list in REMOVES REPLACES; do
+    [ -f "$c/tenancy/$list" ] || continue
+    while IFS= read -r rel; do
+      case $rel in ''|\#*) continue ;; esac
+      [ -f "$c/$rel" ] || [ -f "$r/$rel" ] || [ -f "$sv/$rel" ] || fail kit "tenancy/$list names $rel, which is no kit file"
+    done < "$c/tenancy/$list"
+  done
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \

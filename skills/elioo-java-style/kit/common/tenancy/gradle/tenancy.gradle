@@ -1,0 +1,10 @@
+// gradle/tenancy.gradle (P51): only a service that serves tenants applies it, after the integrationTest
+// suite and after messaging.gradle (tenancy implies messaging), from its build.gradle:
+//     apply from: rootProject.file('gradle/tenancy.gradle')
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+
+dependencies {
+    testImplementation catalog.findLibrary('json-schema-validator').get()   // the tenant event schemas are tested
+}

@@ -57,7 +57,7 @@ public abstract class AbstractIntegrationTest {
 
     // Singleton container: started once, shared by every subclass. Protected: a test may pause it
     // to take the database away for a while, and unpauses it in a finally block.
-    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
+    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("{{schema}}_test")
             .withUsername("test")
             .withPassword("test");

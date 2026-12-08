@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit] [--tenancy]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -34,8 +34,16 @@
 #                    stripped), then runs tests/sample/audit/apply.sh after messaging's, which wires the
 #                    audit port into the service and its test and sets elioo.audit.enabled=true. Without
 #                    it every audit/ path is skipped, and no plain or --messaging render holds an Audit class.
+#   --tenancy        a modifier, with the default mode, --kit-only, --violation and --audit; implies --messaging
+#                    (tenancy rides the outbox and Kafka). Multi-tenancy (P51): lays down kit/common/tenancy/ then
+#                    kit/<stack>/tenancy/ (the tenancy/ prefix stripped), applies gradle/tenancy.gradle and
+#                    imports tenancy.properties beside messaging.properties. A layer path listed in its REPLACES
+#                    may overwrite a kit file; any other existing path is an error; every path in its REMOVES is
+#                    deleted; neither list is copied. After messaging's and audit's apply.sh it runs
+#                    tests/sample/tenancy/apply.sh when present. Without it every tenancy/ path is skipped. A
+#                    violation fixture holding a file named TENANCY turns it on by itself.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
-# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]].log.
+# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -56,7 +64,8 @@ MODE=full
 RULE=""
 MESSAGING=0
 AUDIT=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit]" >&2; exit 2; }
+TENANCY=0
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit] [--tenancy]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -69,6 +78,7 @@ while [ $# -gt 0 ]; do
     --demo-messaging) set_mode demo-messaging; shift ;;
     --messaging) MESSAGING=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
+    --tenancy) TENANCY=1; MESSAGING=1; shift ;;
     *) usage ;;
   esac
 done
@@ -83,6 +93,7 @@ if [ "$MODE" = violation ]; then
   V=$SAMPLE_SRC/violations/$STACK/$RULE
   [ -d "$V" ] || V=$SAMPLE_SRC/violations/common/$RULE
   [ -f "$V/MESSAGING" ] && MESSAGING=1
+  [ -f "$V/TENANCY" ] && { TENANCY=1; MESSAGING=1; }
 fi
 case $MODE in
   full|kit-only|violation) ;;
@@ -92,9 +103,11 @@ esac
 MSG_SUFFIX=""
 [ "$MESSAGING" = 1 ] && MSG_SUFFIX=messaging
 [ "$AUDIT" = 1 ] && MSG_SUFFIX=messaging-audit
+TEN_SUFFIX=""
+[ "$TENANCY" = 1 ] && TEN_SUFFIX=tenancy
 
 mkdir -p "$LOGS"
-LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}.log
+LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$TEN_SUFFIX}.log
 : > "$LOG"
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
 
@@ -179,7 +192,7 @@ no_overlap "$KIT"
 for layer in common "$STACK"; do
   while IFS= read -r rel; do
     case $rel in
-      messaging/*) continue ;;
+      messaging/*|tenancy/*) continue ;;
       *) place_kit_file "$KIT/$layer" "$rel" ;;
     esac
   done < <(files_in "$KIT/$layer")
@@ -205,6 +218,43 @@ if [ "$MESSAGING" = 1 ]; then
   printf '\napply from: rootProject.file('"'"'gradle/messaging.gradle'"'"')\n' >> "$SVC/build.gradle"
   printf '\nspring.config.import=classpath:messaging.properties\n' >> "$SVC/src/main/resources/application.properties"
   printf '  - include:\n      file: db/changelog/create-outbox-event-table.sql\n' >> "$MASTER"
+fi
+
+# Tenancy (P51): the same paths without tenancy/, after messaging's. A tenancy file never replaces a
+# kit file, except a path listed in the common layer's REPLACES; every path in REMOVES is deleted; neither
+# list is copied. The service build applies tenancy.gradle and application.properties imports
+# tenancy.properties on the line messaging wrote (a second spring.config.import would override the first).
+if [ "$TENANCY" = 1 ]; then
+  TEN_REPLACES=""; TEN_REMOVES=""
+  [ -f "$KIT/common/tenancy/REPLACES" ] && TEN_REPLACES=$(grep -v '^#' "$KIT/common/tenancy/REPLACES")
+  [ -f "$KIT/common/tenancy/REMOVES" ] && TEN_REMOVES=$(grep -v '^#' "$KIT/common/tenancy/REMOVES")
+  for layer in common "$STACK"; do
+    [ -d "$KIT/$layer/tenancy" ] || continue
+    while IFS= read -r rel; do
+      case $rel in REMOVES|REPLACES) continue ;; esac
+      case $rel in
+        src/*) dest=$SVC/$(render_str "$rel") ;;
+        *) dest=$OUT/$rel ;;
+      esac
+      if [ -e "$dest" ] && ! printf '%s\n' "$TEN_REPLACES" | grep -qxF "$rel"; then
+        fail "kit $layer/tenancy/$rel would replace a kit file"
+      fi
+      place_kit_file "$KIT/$layer/tenancy" "$rel"
+    done < <(files_in "$KIT/$layer/tenancy")
+  done
+  # A REMOVES line is a kit path, relative to kit/common/, as the layer's paths are.
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    case $rel in
+      src/*) rm -f "$SVC/$(render_str "$rel")" ;;
+      *) rm -f "$OUT/$rel" ;;
+    esac
+  done <<< "$TEN_REMOVES"
+  printf '\napply from: rootProject.file('"'"'gradle/tenancy.gradle'"'"')\n' >> "$SVC/build.gradle"
+  perl -pi -e 's|^spring\.config\.import=classpath:messaging\.properties$|spring.config.import=classpath:messaging.properties,classpath:tenancy.properties|' \
+    "$SVC/src/main/resources/application.properties"
+  grep -qx 'spring.config.import=classpath:messaging.properties,classpath:tenancy.properties' "$SVC/src/main/resources/application.properties" \
+    || fail "application.properties has no messaging import line to extend with tenancy.properties"
 fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
@@ -241,7 +291,7 @@ if [ "$MODE" != kit-only ]; then
   # prints but does not stop the script.
   while IFS= read -r lrel; do
     case ${lrel#*/} in
-      messaging/*|audit/*) continue ;;   # laid down below, with --messaging and --audit
+      messaging/*|audit/*|tenancy/*) continue ;;   # laid down below, with --messaging, --audit and --tenancy
       *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
@@ -346,6 +396,15 @@ if [ "$MODE" != kit-only ] && [ "$AUDIT" = 1 ]; then
   }
 fi
 
+# The tenant slice (P51): edits the audited or published slice, so it runs after both. Absent until the
+# kit's tenancy tests need it.
+if [ "$MODE" != kit-only ] && [ "$TENANCY" = 1 ] && [ -f "$SAMPLE_SRC/tenancy/apply.sh" ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/tenancy/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/tenancy/apply.sh failed"
+  }
+fi
+
 # --- wrapper -----------------------------------------------------------------------------
 if [ ! -x "$WRAPPER_CACHE/gradlew" ]; then
   G=$(ls -d "$HOME"/.gradle/wrapper/dists/gradle-9*/*/gradle-9*/bin/gradle 2>/dev/null | tail -1)
@@ -406,7 +465,7 @@ if not ok:
 print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
 sys.exit(0 if ok else 1)
 PYEOF
-    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
+    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
     ;;
   up)
     [ -f "$SAMPLE_SRC/up.sh" ] || fail "--up not implemented"
@@ -416,13 +475,13 @@ PYEOF
   *)
     ./gradlew build --console=plain >>"$LOG" 2>&1 || {
       grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
-      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
+      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX})"
     }
     # A green build whose Checkstyle checked nothing is green for the wrong reason (it happened:
     # an exclusion matched the build/ directory the sample lives in).
     checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
-    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
+    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX})"
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX} (Checkstyle checked $checked files)"
+    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX} (Checkstyle checked $checked files)"
     ;;
 esac

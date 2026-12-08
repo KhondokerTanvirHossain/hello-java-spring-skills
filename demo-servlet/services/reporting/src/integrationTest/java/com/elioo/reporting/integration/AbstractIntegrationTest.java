@@ -56,7 +56,7 @@ public abstract class AbstractIntegrationTest {
     protected static final String SCHEMA = "reporting";
 
     // Singleton container: started once, shared by every subclass.
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("reporting_test")
             .withUsername("test")
             .withPassword("test");

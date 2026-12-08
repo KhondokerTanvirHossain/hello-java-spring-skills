@@ -19,6 +19,7 @@ resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
 ff4j                        = "3.0.0"
 openfeature                 = "1.23.0"
+json-schema-validator       = "3.0.9"
 # 2.60.0: the latest release on Maven Central on 2026-12-06 (checked again for the digest destination).
 awssdk                      = "2.60.0"
 
@@ -37,6 +38,7 @@ wiremock                    = { module = "org.wiremock:wiremock-standalone",    
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
 ff4j-core                   = { module = "org.ff4j:ff4j-core",                                  version.ref = "ff4j" }
 openfeature-sdk             = { module = "dev.openfeature:sdk",                                 version.ref = "openfeature" }
+json-schema-validator       = { module = "com.networknt:json-schema-validator",                  version.ref = "json-schema-validator" }
 
 # Audit service
 awssdk-s3                   = { module = "software.amazon.awssdk:s3",                           version.ref = "awssdk" }

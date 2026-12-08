@@ -35,7 +35,7 @@ class LiquibaseMigrationTest {
     private static final String SCHEMA = "appointment";
 
     @Container
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
 
     /** Runs the changelog on its own connection: closing Liquibase closes it. */
     private void migrate() throws Exception {
