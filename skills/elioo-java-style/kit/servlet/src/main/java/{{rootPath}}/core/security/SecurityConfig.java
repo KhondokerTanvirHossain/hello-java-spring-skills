@@ -139,7 +139,7 @@ public class SecurityConfig {
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(properties), authentication);
+        http.addFilterAfter(new CallerContextFilter(properties, errorWriter), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {

@@ -44,6 +44,12 @@ public final class TestJwts {
                 Map.of("roles", List.of(roles), "tenant_id", tenantId, "tenant_mode", "realm"));
     }
 
+    /** A valid five-minute token for a tenant's API client (P51): the {@code tenant_id} claim, mode {@code api-client}. */
+    public static String forApiClient(String subject, String tenantId, String... roles) {
+        return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300),
+                Map.of("roles", List.of(roles), "tenant_id", tenantId, "tenant_mode", "api-client"));
+    }
+
     /** A valid five-minute token for the subject carrying one claim, whatever its shape (a nested object, a string). */
     public static String withClaim(String subject, String claim, Object value) {
         return sign(KEY, ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(300), Map.of(claim, value));

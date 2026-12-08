@@ -35,6 +35,10 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
     @Override
     public Mono<Object> resolveArgument(MethodParameter parameter, BindingContext bindingContext,
                                         ServerWebExchange exchange) {
+        Caller recorded = CallerContextFilter.callerOf(exchange);
+        if (recorded != null) {
+            return Mono.just(recorded);
+        }
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
                 .filter(Authentication::isAuthenticated)
@@ -45,6 +49,10 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
 
     /** The caller of a functional request. */
     public static Mono<Caller> from(ServerRequest request) {
+        Caller recorded = CallerContextFilter.callerOf(request.exchange());
+        if (recorded != null) {
+            return Mono.just(recorded);
+        }
         return request.principal()
                 .cast(Authentication.class)
                 .map(CallerArgumentResolver::toCaller)

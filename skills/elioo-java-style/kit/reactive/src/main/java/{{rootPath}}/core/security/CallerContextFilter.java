@@ -1,5 +1,6 @@
 package {{root}}.core.security;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -16,6 +17,7 @@ import org.springframework.web.server.WebFilterChain;
 import {{root}}.core.filters.HeaderNames;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.filters.UserIdBaggage;
+import {{root}}.core.validation.ErrorCode;
 
 import io.micrometer.common.KeyValue;
 import io.micrometer.tracing.contextpropagation.reactor.ReactorBaggage;
@@ -49,6 +51,12 @@ import reactor.util.context.Context;
  * baggage) and the span attribute {@code tenant.id}; tenancy off never produces a tenant. This
  * filter only logs the tenant: the tenant admission binds {@code TenantContext}.
  *
+ * <p>The recorded {@link Caller} is the one {@link CallerArgumentResolver} hands out, with
+ * {@code X-Subject-Ref} applied (P51, R16), only with tenancy on: an {@code api-client} token's valid
+ * header makes {@code userId} {@code ref:<value>} (roles and tenant stay the token's), its malformed
+ * one is 400 {@code FIELD_INVALID}, and any other token's header is ignored with one WARN
+ * ({@link SubjectRef#WARNING}). The value is never logged.
+ *
  * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
  * thread-local, opened on the thread that subscribes and closed on the one that completes. When
  * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
@@ -67,9 +75,11 @@ public class CallerContextFilter implements WebFilter {
     static final String SPAN_TENANT_ID = "tenant.id";
 
     private final String serviceAuthority;
+    private final SecurityErrorWriter errorWriter;
 
-    public CallerContextFilter(SecurityProperties properties) {
+    public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter) {
         this.serviceAuthority = properties.serviceAuthority();
+        this.errorWriter = errorWriter;
     }
 
     @Override
@@ -79,17 +89,32 @@ public class CallerContextFilter implements WebFilter {
             .filter(authentication -> authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken))
             .flatMap(authentication -> {
-                exchange.getAttributes().put(CALLER_ATTRIBUTE, CallerArgumentResolver.toCaller(authentication));
-                String subject = authentication.getName();
+                Caller caller = CallerArgumentResolver.toCaller(authentication);
+                List<String> subjectRefs = exchange.getRequest().getHeaders().getValuesAsList(HeaderNames.SUBJECT_REF);
+                boolean ignoredRef = false;
+                if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
+                    if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
+                        String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
+                        if (ref == null) {
+                            return errorWriter.write(exchange, ErrorCode.FIELD_INVALID, SubjectRef.INVALID).thenReturn(true);
+                        }
+                        caller = new Caller(ref, caller.roles(), caller.tenantId());
+                    } else {
+                        ignoredRef = true;
+                    }
+                }
+                exchange.getAttributes().put(CALLER_ATTRIBUTE, caller);
+                String subject = caller.userId();
                 Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
                 boolean service = isServiceToken(authentication);
                 String userId = service ? claimed.orElse(subject) : subject;
-                String tenantId = authentication instanceof TenantJwtAuthenticationToken tenant ? tenant.tenantId() : null;
+                String tenantId = caller.tenantId();
                 Map<String, String> baggage = tenantId == null
                     ? Map.of(MDCKeys.USER_ID, userId)
                     : Map.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId);
                 tagServerSpan(exchange, tenantId);
-                return warnIfBaggageDiffers(claimed, subject, service)
+                return warnIfSubjectRefIgnored(ignoredRef)
+                    .then(warnIfBaggageDiffers(claimed, subject, service))
                     .then(chain.filter(exchange))
                     .contextWrite(tenantId == null ? Context.of(MDCKeys.USER_ID, userId)
                         : Context.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId))
@@ -116,6 +141,11 @@ public class CallerContextFilter implements WebFilter {
     private boolean isServiceToken(Authentication authentication) {
         return authentication instanceof JwtAuthenticationToken
             && authentication.getAuthorities().stream().anyMatch(role -> serviceAuthority.equals(role.getAuthority()));
+    }
+
+    /** One WARN, inside the request's context, when a token that is no api-client's sent {@code X-Subject-Ref}; never its value. */
+    private static Mono<Void> warnIfSubjectRefIgnored(boolean ignored) {
+        return ignored ? Mono.fromRunnable(() -> log.warn(SubjectRef.WARNING)) : Mono.empty();
     }
 
     /** One WARN, inside the request's context (so the line carries the subject as userId), when a user token's caller's baggage names another. */

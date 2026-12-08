@@ -45,6 +45,14 @@ public class SecurityErrorWriter {
         return respond(exchange, errorCode);
     }
 
+    /** As {@link #write(ServerWebExchange, ErrorCode)}, with a detail for the body (never logged). */
+    public Mono<Void> write(ServerWebExchange exchange, ErrorCode errorCode, String detail) {
+        String path = exchange.getRequest().getPath().value();
+        log.warn("Request refused at {}: {} {}", path, errorCode.getHttpStatus(), errorCode.name());
+        return send(exchange, errorCode.getHttpStatus(),
+            ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock)));
+    }
+
     /** Writes the envelope only: for a caller that has logged the error itself. */
     public Mono<Void> respond(ServerWebExchange exchange, ErrorCode errorCode) {
         String path = exchange.getRequest().getPath().value();

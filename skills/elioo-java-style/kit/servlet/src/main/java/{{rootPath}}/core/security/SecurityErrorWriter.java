@@ -46,6 +46,13 @@ public class SecurityErrorWriter {
         respond(request, response, errorCode);
     }
 
+    /** As {@link #write(HttpServletRequest, HttpServletResponse, ErrorCode)}, with a detail for the body (never logged). */
+    public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode, String detail)
+            throws IOException {
+        log.warn("Request refused at {}: {} {}", request.getRequestURI(), errorCode.getHttpStatus(), errorCode.name());
+        send(response, ProblemDetail.of(errorCode, detail, request.getRequestURI(), problemBaseUri, Instant.now(clock)));
+    }
+
     /** Writes the envelope only: for a caller that has logged the error itself. */
     public void respond(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode) throws IOException {
         send(response, ProblemDetail.of(errorCode, null, request.getRequestURI(), problemBaseUri, Instant.now(clock)));

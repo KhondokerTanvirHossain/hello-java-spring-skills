@@ -10,6 +10,8 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 
@@ -51,6 +53,12 @@ public class CallerArgumentResolver implements HandlerMethodArgumentResolver {
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) {
             return null;
+        }
+        // The caller the request's filter built, with X-Subject-Ref applied; outside a request, the token's own.
+        RequestAttributes request = RequestContextHolder.getRequestAttributes();
+        if (request != null && request.getAttribute(CallerContextFilter.CALLER_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST)
+                instanceof Caller built) {
+            return built;
         }
         return toCaller(authentication);
     }
