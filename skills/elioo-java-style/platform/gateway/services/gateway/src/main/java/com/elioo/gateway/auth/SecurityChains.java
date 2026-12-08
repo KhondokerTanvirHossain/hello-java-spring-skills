@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.function.Predicate;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -106,7 +107,8 @@ public class SecurityChains {
             ServerOAuth2AuthorizedClientRepository authorizedClients,
             ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver,
             ServerAuthorizationRequestRepository<OAuth2AuthorizationRequest> authorizationRequests,
-            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak, ObjectProvider<TenantGate> gate) {
+            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak, ObjectProvider<TenantGate> gate,
+            @Value("${elioo.tenancy.enabled:false}") boolean tenancy) {
         return common(http, refusals)
                 .oauth2Login(login -> login
                         .clientRegistrationRepository(clientRegistrations)
@@ -126,22 +128,29 @@ public class SecurityChains {
                 .logout(logout -> logout
                         .requiresLogout(ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/logout"))
                         .logoutHandler(handlers -> handlers.add(new WebSessionServerLogoutHandler()))
-                        .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak)))
+                        .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak, tenancy)))
                 .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens,
                         gate.getIfAvailable(() -> TenantGate.OFF)),
                         SecurityWebFiltersOrder.AUTHORIZATION)
                 .build();
     }
 
-    /** Off to Keycloak's end-session endpoint with the ID token as hint; Keycloak then sends the browser to {@code /}. */
+    /**
+     * Off to Keycloak's end-session endpoint (of the session's realm) with the ID token as hint; Keycloak then sends
+     * the browser to {@code /}. With tenancy on (R18) that is {@code /} on the host the logout came to, which
+     * Spring Security expands from the request ({@code {baseHost}{basePort}}), with the public base URL's scheme
+     * since TLS ends at the ingress.
+     */
     private static ServerLogoutSuccessHandler rpInitiatedLogout(ReactiveClientRegistrationRepository clientRegistrations,
-            KeycloakProperties keycloak) {
-        String home = keycloak.publicBaseUrl().toString().replaceAll("/+$", "") + "/";
+            KeycloakProperties keycloak, boolean tenancy) {
+        String home = tenancy
+                ? keycloak.publicBaseUrl().getScheme() + "://{baseHost}{basePort}/"
+                : keycloak.publicBaseUrl().toString().replaceAll("/+$", "") + "/";
         OidcClientInitiatedServerLogoutSuccessHandler handler =
                 new OidcClientInitiatedServerLogoutSuccessHandler(clientRegistrations);
         handler.setPostLogoutRedirectUri(home);
-        // No signed-in session (nothing to end at Keycloak): straight home.
-        handler.setLogoutSuccessUrl(URI.create(home));
+        // No signed-in session, or its registration is gone (nothing to end at Keycloak): straight home.
+        handler.setLogoutSuccessUrl(URI.create(tenancy ? "/" : home));
         return handler;
     }
 

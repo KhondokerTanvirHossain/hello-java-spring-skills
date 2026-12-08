@@ -7,6 +7,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.server.ServerOAuth2AuthorizationRequestResolver;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import com.elioo.gateway.auth.TokenCheck;
@@ -16,6 +18,7 @@ import com.elioo.gateway.auth.keycloak.KeycloakProperties;
 import com.elioo.gateway.auth.keycloak.KnownRealms;
 import com.elioo.gateway.auth.keycloak.RealmTokenCheck;
 import com.elioo.gateway.auth.keycloak.Rfc7662TokenCheck;
+import com.elioo.gateway.core.security.SecurityErrorWriter;
 import com.elioo.gateway.error.Refusals;
 import com.elioo.gateway.limit.LimitProperties;
 import com.elioo.gateway.limit.RateLayers;
@@ -93,8 +96,23 @@ public class TenancyConfig {
     }
 
     @Bean
-    TenantRouteFilter tenantRouteFilter(TenantDirectory directory, RouteGroups groups) {
-        return new TenantRouteFilter(directory, groups);
+    TenantRouteFilter tenantRouteFilter(TenantDirectory directory, RouteGroups groups, SecurityErrorWriter writer) {
+        return new TenantRouteFilter(directory, groups, writer);
+    }
+
+    /** Web sign-in to the realm the host names (R18), in place of the one {@code keycloak} registration. */
+    @Bean
+    @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
+    ReactiveClientRegistrationRepository clientRegistrations(KeycloakProperties k, KeycloakEndpoints shared,
+            TenantDirectory directory, RouteGroups groups) {
+        return new TenantClientRegistrations(k, shared, directory, groups);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
+    ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver(
+            ReactiveClientRegistrationRepository clientRegistrations, TenancyProperties properties) {
+        return new TenantAuthorizationRequestResolver(clientRegistrations, properties.signIn().tenantCodePage());
     }
 
     /** The tenant rate layer, between the IP layers and the user layer. */
