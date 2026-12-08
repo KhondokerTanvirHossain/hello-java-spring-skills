@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
 /**
  * What the migrator keeps in a service's database for analytics (P52, R4): the {@code cdc_<service>} login, the
  * heartbeat row, column-level {@code SELECT} on exactly the allowlisted columns, and the publication
- * {@code analytics_<service>}. Debezium creates the slot itself on first start.
+ * {@code analytics_<service>}. Debezium creates the slot itself on first start. A table dropped from the allowlist
+ * loses the login's grants in the same run (and a schema with no source its {@code USAGE}).
  *
  * <p>Every call runs in one transaction on the connection it is given (the migrator's), and is idempotent. A name
  * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password goes through {@code format(... %L)}
@@ -64,6 +65,7 @@ public final class CdcPublication {
             ensureLogin(c, login);
             ensureHeartbeat(c, login);
             List<Source> sources = sources(c);
+            revokeStale(c, login, sources);
             for (Source source : sources) {
                 check(c, source);
                 grant(c, source, login);
@@ -198,6 +200,56 @@ public final class CdcPublication {
         execute(c, "GRANT USAGE ON SCHEMA " + quote(source.schema()) + " TO " + login);
         execute(c, "REVOKE ALL ON TABLE " + source.target() + " FROM " + login);
         execute(c, "GRANT SELECT " + source.columnList() + " ON TABLE " + source.target() + " TO " + login);
+    }
+
+    /**
+     * Withdraws everything the login holds outside the current allowlist: any table (or column) privilege except the
+     * heartbeat and the current sources, and {@code USAGE} on any schema that holds no source (platform stays).
+     */
+    private static void revokeStale(Connection c, String login, List<Source> sources) throws SQLException {
+        String role = login.substring(1, login.length() - 1);
+        Set<String> keep = new HashSet<>();
+        keep.add(HEARTBEAT);
+        Set<String> keepSchemas = new HashSet<>();
+        keepSchemas.add("platform");
+        for (Source source : sources) {
+            keep.add(source.name());
+            keepSchemas.add(source.schema());
+        }
+        List<String[]> relations = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT DISTINCT n.nspname, t.relname FROM pg_class t"
+                + " JOIN pg_namespace n ON n.oid = t.relnamespace WHERE t.oid IN ("
+                + "SELECT r.oid FROM pg_class r, aclexplode(r.relacl) a WHERE a.grantee = to_regrole(?)::oid"
+                + " UNION SELECT k.attrelid FROM pg_attribute k, aclexplode(k.attacl) a"
+                + " WHERE a.grantee = to_regrole(?)::oid) ORDER BY 1, 2")) {
+            ps.setString(1, role);
+            ps.setString(2, role);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    relations.add(new String[] {rs.getString(1), rs.getString(2)});
+                }
+            }
+        }
+        for (String[] relation : relations) {
+            if (!keep.contains(relation[0] + "." + relation[1])) {
+                execute(c, "REVOKE ALL ON TABLE " + quote(relation[0]) + "." + quote(relation[1]) + " FROM " + login);
+            }
+        }
+        List<String> schemas = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT n.nspname FROM pg_namespace n,"
+                + " aclexplode(n.nspacl) a WHERE a.grantee = to_regrole(?)::oid ORDER BY 1")) {
+            ps.setString(1, role);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    schemas.add(rs.getString(1));
+                }
+            }
+        }
+        for (String schema : schemas) {
+            if (!keepSchemas.contains(schema)) {
+                execute(c, "REVOKE ALL ON SCHEMA " + quote(schema) + " FROM " + login);
+            }
+        }
     }
 
     private void publish(Connection c, String publication, List<Source> sources) throws SQLException {

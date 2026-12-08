@@ -98,6 +98,24 @@ class CdcPublicationIntegrationTest {
     }
 
     @Test
+    @DisplayName("a table removed from the allowlist loses its grants")
+    void removedTableLosesItsGrants() throws SQLException {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE clinic.visit (id uuid PRIMARY KEY, note text)");
+            Allowlist both = new Allowlist(1, Map.of(
+                    "appointment", new Allowlist.Table(List.of("id", "doctor_id"), List.of(), Map.of()),
+                    "visit", new Allowlist.Table(List.of("id"), List.of(), Map.of())));
+            new CdcPublication(both, settings(PASSWORD), false).applyDatabase(c);
+            publication(false, "id", "doctor_id").applyDatabase(c);
+        }
+        try (Connection cdc = login(PASSWORD); Statement s = cdc.createStatement()) {
+            s.executeQuery("SELECT id FROM clinic.appointment").close();
+            assertThatThrownBy(() -> s.executeQuery("SELECT id FROM clinic.visit"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    @Test
     @DisplayName("the CDC login has REPLICATION")
     void cdcLoginHasReplication() throws SQLException {
         try (Connection c = superuser()) {
