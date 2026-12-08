@@ -1,0 +1,45 @@
+# Kit files the tenant registry copies, one kit-relative path per line (<layer>/<path in the layer>).
+# Each is rendered with kit-values.env and must equal the registry's copy; see check_platform_tenant_registry
+# in scripts/check-skill.sh. A layer is common, servlet, common/messaging or servlet/messaging; a copy lives at
+# its path without the layer:
+#   <layer>/src/main/java/{{rootPath}}/X  ->  src/main/java/com/elioo/tenants/X
+#   <layer>/src/main/resources/X          ->  src/main/resources/X
+# core/validation/ErrorCode.java is the kit's, unchanged. gradle/libs.versions.toml is not listed: it is
+# checked as a superset of the kit's.
+common/src/main/java/{{rootPath}}/core/config/ClockConfig.java
+common/src/main/java/{{rootPath}}/core/config/LoggingConfig.java
+common/src/main/java/{{rootPath}}/core/filters/HeaderNames.java
+common/src/main/java/{{rootPath}}/core/filters/MDCKeys.java
+common/src/main/java/{{rootPath}}/core/filters/RequestLogProperties.java
+common/src/main/java/{{rootPath}}/core/filters/TraceIds.java
+common/src/main/java/{{rootPath}}/core/response/ApiMeta.java
+common/src/main/java/{{rootPath}}/core/response/ApiResponse.java
+common/src/main/java/{{rootPath}}/core/response/PaginationMeta.java
+common/src/main/java/{{rootPath}}/core/response/ProblemDetail.java
+common/src/main/java/{{rootPath}}/core/util/Ids.java
+common/src/main/java/{{rootPath}}/core/util/PiiMasker.java
+common/src/main/java/{{rootPath}}/core/util/exception/AppException.java
+common/src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
+common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+servlet/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
+servlet/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
+servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java
+servlet/src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxEvent.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRow.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/RoundResult.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/MessagingProperties.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/TransientFailures.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/CloudEventHeaders.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/TopicName.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/Backlog.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/ChangeType.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxEventFactory.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/RelayLock.java
+common/messaging/src/main/resources/db/changelog/create-outbox-event-table.sql

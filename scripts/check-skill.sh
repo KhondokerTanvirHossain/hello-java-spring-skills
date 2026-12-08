@@ -1428,6 +1428,77 @@ check_platform_gateway() {
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
+# platform/tenant-registry/ (P51): the kit files it copies must equal the kit's, rendered with its kit-values.env
+# (kit-files.txt lists them; a copy lives at its path without the layer prefix). The Keycloak overlay's two scripts
+# and the four event JSON Schemas are byte copies; the catalog is a superset of the kit's. The Kubernetes rules are
+# the audit service's (one writer, no owner credentials, secrets by reference) and apply once the manifests exist.
+# scripts/build-tenant-registry.sh does not run this part; check-skill.sh platform does.
+check_platform_tenant_registry() {
+  local before=$FAILS p=$S/platform/tenant-registry rel in dest line f schema
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-tenant-registry.sh ] || fail platform "scripts/build-tenant-registry.sh missing"
+  for rel in kit-values.env kit-files.txt settings.gradle build.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle \
+             gradle/spotless.gradle config/checkstyle/checkstyle.xml compose/init-users.sql docker/context-db-bootstrap.sql \
+             src/main/resources/application.properties src/main/resources/application-owner.properties \
+             src/main/resources/logback-spring.xml src/main/resources/db/changelog/db.changelog-master.yaml \
+             src/main/resources/db/changelog/create-registry-schema.sql src/main/resources/db/changelog/create-tenant-table.sql \
+             src/main/resources/db/changelog/create-tenant-host-table.sql src/main/resources/db/changelog/create-tenant-step-table.sql \
+             src/main/resources/db/changelog/create-migration-report-table.sql src/main/resources/db/changelog/create-command-result-table.sql \
+             src/main/resources/db/changelog/create-tenant-history-table.sql src/main/resources/db/changelog/grant-runtime-user.sql; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f "$p/kit-values.env" ] && [ -f "$p/kit-files.txt" ] || return
+  # Kit drift: each listed file, rendered with kit-values.env, equals the copy.
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=$(printf '%s' "$rel" | sed -E 's#^(common/messaging|servlet/messaging|common|servlet)/##')
+    case $in in
+      src/main/*) dest=$in ;;
+      *) fail platform "tenant-registry kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | GW_VALUES=$p/kit-values.env gateway_render)
+    if [ ! -f "$p/$dest" ]; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/} (missing)"
+    elif ! GW_VALUES=$p/kit-values.env gateway_render "$S/kit/$rel" | diff -q - "$p/$dest" >/dev/null 2>&1; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/}"
+    fi
+  done < "$p/kit-files.txt"
+  # The Keycloak overlay's scripts the registry runs from its own image: byte copies.
+  for f in apply-overlay.sh overlay-lib.sh; do
+    cmp -s "$S/platform/keycloak/$f" "$p/overlay/$f" \
+      || fail platform "tenant-registry overlay/$f is not a copy of platform/keycloak/$f"
+  done
+  # The four event JSON Schemas (R-C): byte copies of the kit's test resources, so producer and consumers never drift.
+  for schema in platform.tenant.v1 platform.tenant-migration.v1 platform.tenant-command.v1 platform.tenant-command-result.v1; do
+    cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
+      || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
+  done
+  # The catalog: every line of the kit's, unchanged, and the registry's own on top.
+  if [ -f "$p/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$p/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "tenant-registry catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  # The manifests (a later task adds them): one writer, and never the owner's credentials.
+  if [ -d "$p/k8s" ]; then
+    if [ -f "$p/k8s/deployment.yaml" ]; then
+      grep -qE '^  replicas: 1$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'replicas: 1' (one engine)"
+      grep -qE '^    type: Recreate$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'type: Recreate'"
+      grep -q 'REGISTRY_DB_MIGRATION' "$p/k8s/deployment.yaml" && fail platform "tenant-registry deployment.yaml: the service never holds the owner's credentials"
+    else
+      fail platform "missing tenant-registry/k8s/deployment.yaml"
+    fi
+    # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
+    for f in "$p"/k8s/*.yaml; do
+      [ -f "$f" ] || continue
+      awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+        || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
+    done
+  fi
+  [ $FAILS -eq $before ] && ok platform_tenant_registry
+}
+
 # A platform service's ErrorCode.java may differ from the kit's in its codes, never in the fields
 # and constructor the kit's copied files call (e.g. getRetryAfterSeconds). Every field the kit's
 # enum declares must be declared in each platform copy.
@@ -1436,6 +1507,7 @@ check_platform_error_codes() {
   kit=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
   for f in "$S"/platform/flags-server/src/main/java/com/elioo/flags/core/validation/ErrorCode.java \
            "$S"/platform/audit/src/main/java/com/elioo/audit/core/validation/ErrorCode.java \
+           "$S"/platform/tenant-registry/src/main/java/com/elioo/tenants/core/validation/ErrorCode.java \
            "$S"/platform/gateway/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java; do
     [ -f "$f" ] || { fail platform "missing $f"; continue; }
     while IFS= read -r field; do
@@ -1454,6 +1526,7 @@ check_platform() {
   check_platform_audit
   check_platform_flags_server
   check_platform_gateway
+  check_platform_tenant_registry
   [ $FAILS -eq $before ] && ok platform
 }
 
@@ -1461,7 +1534,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
