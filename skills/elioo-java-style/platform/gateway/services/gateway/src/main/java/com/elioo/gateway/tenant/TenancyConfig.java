@@ -72,6 +72,17 @@ public class TenancyConfig {
         });
     }
 
+    /** The shared realm's name is the one the gateway's own Keycloak settings name; it is the realm of organization tokens. */
+    @Bean
+    TenantResolver tenantResolver(TenantDirectory directory, KeycloakEndpoints shared) {
+        return new TenantResolver(directory, shared.realm(), shared);
+    }
+
+    @Bean
+    TenantGate tenantGate(TenantResolver resolver, MeterRegistry meters) {
+        return new DirectoryTenantGate(resolver, meters);
+    }
+
     @Bean
     TenantHeaderFilter tenantHeaderFilter() {
         return new TenantHeaderFilter();

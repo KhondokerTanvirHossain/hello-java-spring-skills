@@ -24,15 +24,13 @@ class TenantFeedKafkaDownAtStartIntegrationTest extends AbstractTenancyIntegrati
         }
 
         assertThat(directory.caughtUp()).isFalse();
-        // Task 7 (the gate): call tenantRouteIsNotReady() here. It is not called yet because the build refuses a
-        // skipped test, so an @Disabled test cannot carry it.
+        tenantRouteIsNotReady();
     }
 
-    /** The 503 half: a tenant route asked while the copy is empty and unread. Needs Task 7's gate. */
-    @SuppressWarnings("unused")
+    /** The 503 half: a tenant route asked while the copy is empty and unread. */
     private void tenantRouteIsNotReady() {
         client.get().uri("/api/v2/appointment/patient/bookings")
-                .header(HttpHeaders.HOST, "acme.localhost")
+                .header(HttpHeaders.HOST, "app.it.example")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeToken("u1"))
                 .exchange().expectStatus().isEqualTo(503)
                 .expectHeader().valueEquals("Retry-After", "5")

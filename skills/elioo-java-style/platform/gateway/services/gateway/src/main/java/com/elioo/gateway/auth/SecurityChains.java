@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.Optional;
 import java.util.function.Predicate;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,6 +40,7 @@ import com.elioo.gateway.auth.keycloak.SessionTokenSource;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.Hosts;
 import com.elioo.gateway.error.Refusals;
+import com.elioo.gateway.tenant.TenantGate;
 
 import reactor.core.publisher.Mono;
 
@@ -88,8 +90,9 @@ public class SecurityChains {
 
     @Bean
     @Order(2)
-    public SecurityWebFilterChain bearerChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
-        return bearerOnly(http, tokenCheck, refusals)
+    public SecurityWebFilterChain bearerChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
+        return bearerOnly(http, tokenCheck, refusals, gate)
                 .securityMatcher(matcher(exchange -> BearerTokens.claimed(exchange.getRequest())
                         && !hasSessionCookie(exchange)))
                 .build();
@@ -103,7 +106,7 @@ public class SecurityChains {
             ServerOAuth2AuthorizedClientRepository authorizedClients,
             ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver,
             ServerAuthorizationRequestRepository<OAuth2AuthorizationRequest> authorizationRequests,
-            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak) {
+            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak, ObjectProvider<TenantGate> gate) {
         return common(http, refusals)
                 .oauth2Login(login -> login
                         .clientRegistrationRepository(clientRegistrations)
@@ -124,7 +127,8 @@ public class SecurityChains {
                         .requiresLogout(ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/logout"))
                         .logoutHandler(handlers -> handlers.add(new WebSessionServerLogoutHandler()))
                         .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak)))
-                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens),
+                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens,
+                        gate.getIfAvailable(() -> TenantGate.OFF)),
                         SecurityWebFiltersOrder.AUTHORIZATION)
                 .build();
     }
@@ -144,17 +148,20 @@ public class SecurityChains {
     @Bean
     @Order(3)
     @ConditionalOnProperty(name = PROVIDER, havingValue = "firebase")
-    public SecurityWebFilterChain firebaseChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
-        return bearerOnly(http, tokenCheck, refusals).build();
+    public SecurityWebFilterChain firebaseChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
+        return bearerOnly(http, tokenCheck, refusals, gate).build();
     }
 
     /** No session and no CSRF: the request's own bearer is checked. */
-    private static ServerHttpSecurity bearerOnly(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
+    private static ServerHttpSecurity bearerOnly(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
         return common(http, refusals)
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
-                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, BEARER_TOKENS),
+                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, BEARER_TOKENS,
+                        gate.getIfAvailable(() -> TenantGate.OFF)),
                         SecurityWebFiltersOrder.AUTHORIZATION);
     }
 

@@ -65,7 +65,9 @@ class RouteGroupIntegrationTest extends AbstractTenancyIntegrationTest {
     void reset() {
         resetServers();
         tenant(ACME);
-        bearer = "Bearer " + activeToken("u1");
+        // A tenant's own token: the gate refuses one that names no tenant, before any route filter runs.
+        bearer = "Bearer " + realmToken("acme-realm", "u1",
+                java.util.Map.of("client_id", "web", "tenant_id", "acme", "tenant_mode", "realm"));
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
     }
 
