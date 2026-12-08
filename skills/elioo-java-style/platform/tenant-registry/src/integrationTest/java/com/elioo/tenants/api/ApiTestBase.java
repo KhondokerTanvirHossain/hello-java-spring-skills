@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties")
-abstract class ApiTestBase {
+public abstract class ApiTestBase {
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -61,7 +61,7 @@ abstract class ApiTestBase {
     protected MockMvc mvc;
 
     @BeforeEach
-    void buildMvc() {
+    protected void buildMvc() {
         when(overlay.run(any())).thenReturn(new OverlayResult(0, List.of()));
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }

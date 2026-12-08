@@ -25,8 +25,13 @@ public class RealmRolesMapper implements Converter<Jwt, Collection<GrantedAuthor
 
     @Override
     public Collection<GrantedAuthority> convert(Jwt jwt) {
+        return fromClaims(jwt.getClaims());
+    }
+
+    /** The authorities of the claims of a token, the ID token's too. */
+    Collection<GrantedAuthority> fromClaims(Map<String, Object> claims) {
         Set<GrantedAuthority> mapped = new LinkedHashSet<>();
-        realmRoles(jwt.getClaims()).forEach(role -> mapped.add(new SimpleGrantedAuthority(ROLE_PREFIX + role.toUpperCase(Locale.ROOT))));
+        realmRoles(claims).forEach(role -> mapped.add(new SimpleGrantedAuthority(ROLE_PREFIX + role.toUpperCase(Locale.ROOT))));
         return mapped;
     }
 

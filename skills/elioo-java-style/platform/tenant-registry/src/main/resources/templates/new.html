@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>New tenant - Tenant registry</title>
+</head>
+<body>
+<main>
+    <h1>New tenant</h1>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+    <form method="post" th:action="@{/tenants}">
+        <p>
+            <label for="id">Id (a slug)</label>
+            <input id="id" name="id" type="text" th:value="${values['id']}">
+        </p>
+        <ul class="errors" data-for="id" th:if="${errors['id']}"><li th:each="rule : ${errors['id']}" th:text="${rule}">rule</li></ul>
+        <p>
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" th:value="${values['name']}">
+        </p>
+        <ul class="errors" data-for="name" th:if="${errors['name']}"><li th:each="rule : ${errors['name']}" th:text="${rule}">rule</li></ul>
+        <fieldset>
+            <legend>Modes</legend>
+            <label><input type="checkbox" name="modes" value="realm" th:checked="${selectedModes.contains('realm')}"> realm</label>
+            <label><input type="checkbox" name="modes" value="organization" th:checked="${selectedModes.contains('organization')}"> organization</label>
+            <label><input type="checkbox" name="modes" value="api-client" th:checked="${selectedModes.contains('api-client')}"> api-client</label>
+        </fieldset>
+        <ul class="errors" data-for="modes" th:if="${errors['modes']}"><li th:each="rule : ${errors['modes']}" th:text="${rule}">rule</li></ul>
+        <p>
+            <label for="hosts">More hosts (realm mode; one per line)</label>
+            <textarea id="hosts" name="hosts" rows="3" th:text="${values['hosts']}"></textarea>
+        </p>
+        <ul class="errors" data-for="hosts" th:if="${errors['hosts']}"><li th:each="rule : ${errors['hosts']}" th:text="${rule}">rule</li></ul>
+        <fieldset>
+            <legend>Placements (empty: the context's default database)</legend>
+            <p th:each="context : ${contexts}">
+                <label th:for="${'placement-' + context.key}" th:text="${context.key}">clinic</label>
+                <select th:id="${'placement-' + context.key}" th:name="${'placement.' + context.key}">
+                    <option value="" th:text="${'default (' + context.value.defaultDatabase() + ')'}">default</option>
+                    <option th:each="database : ${databases}" th:value="${database}" th:text="${database}"
+                            th:selected="${database == values['placement.' + context.key]}">main</option>
+                </select>
+            </p>
+        </fieldset>
+        <ul class="errors" data-for="placements" th:if="${errors['placements']}"><li th:each="rule : ${errors['placements']}" th:text="${rule}">rule</li></ul>
+        <p>
+            <label for="plan">Plan</label>
+            <input id="plan" name="plan" type="text" th:value="${values['plan']}">
+        </p>
+        <ul class="errors" data-for="plan" th:if="${errors['plan']}"><li th:each="rule : ${errors['plan']}" th:text="${rule}">rule</li></ul>
+        <p>
+            <label for="requestsPerSecond">Requests a second</label>
+            <input id="requestsPerSecond" name="requestsPerSecond" type="text" th:value="${values['requestsPerSecond']}">
+        </p>
+        <ul class="errors" data-for="requestsPerSecond" th:if="${errors['requestsPerSecond']}"><li th:each="rule : ${errors['requestsPerSecond']}" th:text="${rule}">rule</li></ul>
+        <fieldset>
+            <legend>First admin (realm and organization modes)</legend>
+            <p>
+                <label for="firstAdminUsername">Username</label>
+                <input id="firstAdminUsername" name="firstAdminUsername" type="text" th:value="${values['firstAdminUsername']}">
+            </p>
+            <ul class="errors" data-for="firstAdmin.username" th:if="${errors['firstAdmin.username']}"><li th:each="rule : ${errors['firstAdmin.username']}" th:text="${rule}">rule</li></ul>
+            <p>
+                <label for="firstAdminEmail">Email</label>
+                <input id="firstAdminEmail" name="firstAdminEmail" type="text" th:value="${values['firstAdminEmail']}">
+            </p>
+            <ul class="errors" data-for="firstAdmin.email" th:if="${errors['firstAdmin.email']}"><li th:each="rule : ${errors['firstAdmin.email']}" th:text="${rule}">rule</li></ul>
+            <ul class="errors" data-for="firstAdmin" th:if="${errors['firstAdmin']}"><li th:each="rule : ${errors['firstAdmin']}" th:text="${rule}">rule</li></ul>
+        </fieldset>
+        <fieldset>
+            <legend>API client (api-client mode)</legend>
+            <p>
+                <label for="apiClientAuth">Authentication</label>
+                <select id="apiClientAuth" name="apiClientAuth">
+                    <option value="" th:selected="${values['apiClientAuth'] == null or values['apiClientAuth'] == ''}">client-secret (default)</option>
+                    <option value="client-secret" th:selected="${values['apiClientAuth'] == 'client-secret'}">client-secret</option>
+                    <option value="private-key-jwt" th:selected="${values['apiClientAuth'] == 'private-key-jwt'}">private-key-jwt</option>
+                </select>
+            </p>
+            <ul class="errors" data-for="apiClient.auth" th:if="${errors['apiClient.auth']}"><li th:each="rule : ${errors['apiClient.auth']}" th:text="${rule}">rule</li></ul>
+            <p>
+                <label for="apiClientJwksUrl">JWKS URL (private-key-jwt)</label>
+                <input id="apiClientJwksUrl" name="apiClientJwksUrl" type="text" th:value="${values['apiClientJwksUrl']}">
+            </p>
+            <ul class="errors" data-for="apiClient.jwksUrl" th:if="${errors['apiClient.jwksUrl']}"><li th:each="rule : ${errors['apiClient.jwksUrl']}" th:text="${rule}">rule</li></ul>
+            <ul class="errors" data-for="apiClient" th:if="${errors['apiClient']}"><li th:each="rule : ${errors['apiClient']}" th:text="${rule}">rule</li></ul>
+        </fieldset>
+        <fieldset>
+            <legend>Offboarding (empty: the defaults)</legend>
+            <p>
+                <label for="exportRequired">Export required</label>
+                <select id="exportRequired" name="exportRequired">
+                    <option value="" th:selected="${values['exportRequired'] == null or values['exportRequired'] == ''}">default (yes)</option>
+                    <option value="true" th:selected="${values['exportRequired'] == 'true'}">yes</option>
+                    <option value="false" th:selected="${values['exportRequired'] == 'false'}">no</option>
+                </select>
+            </p>
+            <p>
+                <label for="graceDays">Grace days</label>
+                <input id="graceDays" name="graceDays" type="text" th:value="${values['graceDays']}">
+            </p>
+            <ul class="errors" data-for="offboarding.graceDays" th:if="${errors['offboarding.graceDays']}"><li th:each="rule : ${errors['offboarding.graceDays']}" th:text="${rule}">rule</li></ul>
+            <p>
+                <label for="dataRetentionDays">Data retention days</label>
+                <input id="dataRetentionDays" name="dataRetentionDays" type="text" th:value="${values['dataRetentionDays']}">
+            </p>
+            <ul class="errors" data-for="offboarding.dataRetentionDays" th:if="${errors['offboarding.dataRetentionDays']}"><li th:each="rule : ${errors['offboarding.dataRetentionDays']}" th:text="${rule}">rule</li></ul>
+            <p>
+                <label for="auditRetention">Audit retention (with-data, or a period such as P2Y)</label>
+                <input id="auditRetention" name="auditRetention" type="text" th:value="${values['auditRetention']}">
+            </p>
+            <ul class="errors" data-for="offboarding.auditRetention" th:if="${errors['offboarding.auditRetention']}"><li th:each="rule : ${errors['offboarding.auditRetention']}" th:text="${rule}">rule</li></ul>
+        </fieldset>
+        <button type="submit">Create tenant</button>
+    </form>
+</main>
+</body>
+</html>
