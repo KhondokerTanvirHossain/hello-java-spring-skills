@@ -319,7 +319,7 @@ so each read is audited (P46).
 
 - The exact SMT chain and the sink connector settings.
 - The refresh schedule per report.
-- Whether a report is a materialized view or an incremental table.
+- How each report table is refreshed incrementally (they are ordinary tables, §5.5).
 - Alert thresholds beyond the defaults stated.
 - The Kafka Connect image build (Strimzi build or a prebuilt image with pinned plugin versions).
 
@@ -330,7 +330,7 @@ so each read is audited (P46).
 2. **WAL safety:** heartbeat, a retained-WAL alert and `max_slot_wal_keep_size`. A stuck connector
    can never fill the service database's disk.
 3. **The allowlist is a versioned contract.** Nothing leaves by default. Identifying columns need a
-   written reason. Ids are hashed with a salt. A build check guards renames and drops on both
+   written reason. Ids are hashed with a keyed hash (call 11). A build check guards renames and drops on both
    sides.
 4. **Latest state only, with soft deletes**, in `raw`, and `report` built by SQL. History stays the
    audit trail's job.

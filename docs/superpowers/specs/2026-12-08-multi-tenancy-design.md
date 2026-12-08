@@ -205,7 +205,7 @@ In every mode:
   write, and as its first statements runs:
   ```sql
   SET LOCAL search_path TO t_acme, ref;   -- tenant schema, then the shared reference schema
-  SET LOCAL ROLE t_acme_rw;               -- or t_acme_ro in a read-only transaction
+  SET LOCAL ROLE t_acme__clinic_rw;      -- or t_acme__clinic_ro in a read-only transaction
   ```
   Both end with the transaction, so a pooled connection carries nothing to the next request.
 - **Reads also run in a transaction** (`readOnly`), so they get the tenant's schema and role. The
@@ -257,7 +257,7 @@ In every mode:
   - **Credentials.** Migrations run as `migrator_<service>`, a credential only the migrator holds,
     never the application. Tenant schemas are owned by `tenant_owner`, and `migrator_<service>` is
     a member of it. `ALTER DEFAULT PRIVILEGES FOR ROLE tenant_owner IN SCHEMA t_x` grants every new
-    table to `t_x_rw` and `t_x_ro`, so a new table needs no grant of its own.
+    table to `t_x__<context>_rw` and `t_x__<context>_ro`, so a new table needs no grant of its own.
   - **The migrator is the service's own image in `migrate` run mode, single replica.**
     - At deploy time it applies `ref/` and `platform/`, then `tenant/` to every tenant schema in
       its placements, in parallel up to a set limit. It fails the rollout when any schema fails.
@@ -309,7 +309,7 @@ steps; each can be re-run, and records its progress:
    - `organization` mode: create the organization;
    - `api-client` mode: create the client and hand over its credential once.
 2. Database, in each bounded context's database: create the schema `t_<tenant>` and the roles
-   `t_<tenant>_rw` and `_ro`, and grant `app_<service>` membership. The registry runs this with a
+   `t_<tenant>__<context>_rw` and `_ro`, and grant `app_<service>` membership. The registry runs this with a
    provisioning role that owns tenant schemas; services never hold it.
 3. Migrate: publish the tenant as `provisioning`. Each service's migrator migrates its schemas and
    reports on `platform.tenant-migration.v1` (§5.4). The registry waits until every context has
