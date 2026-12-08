@@ -26,6 +26,8 @@ import org.springframework.web.reactive.function.server.support.RouterFunctionMa
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.pattern.PathPattern;
 
+import {{root}}.core.migrate.NotMigrating;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
@@ -38,6 +40,7 @@ import reactor.core.publisher.Mono;
  * {@code public} is always allowed.
  */
 @Component
+@NotMigrating
 @RequiredArgsConstructor
 @Slf4j
 public class RouteRoleCheck implements ApplicationListener<ContextRefreshedEvent> {

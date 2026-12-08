@@ -56,9 +56,10 @@ public abstract class AbstractIntegrationTest {
     /** The service's schema; cleanup sweeps every base table in it. */
     protected static final String SCHEMA = "{{schema}}";
 
-    // Singleton container: started once, shared by every subclass. Protected: a test may pause it
-    // to take the database away for a while, and unpauses it in a finally block.
-    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+    // Singleton container: started once, shared by every subclass. Public: the migrate test makes its
+    // own databases on it. A test may pause it to take the database away for a while, and unpauses it
+    // in a finally block.
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("{{schema}}_test")
             .withUsername("test")
             .withPassword("test");

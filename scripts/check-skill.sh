@@ -397,6 +397,21 @@ src/main/java/{{rootPath}}/core/idempotency/Claim.java
 src/main/java/{{rootPath}}/core/idempotency/IdempotencyProperties.java
 src/main/java/{{rootPath}}/core/cache/CacheSettings.java
 src/main/java/{{rootPath}}/core/cache/CacheEntry.java
+src/main/java/{{rootPath}}/core/migrate/MigrateMode.java
+src/main/java/{{rootPath}}/core/migrate/MigrateProperties.java
+src/main/java/{{rootPath}}/core/migrate/MigrateModeEnvironment.java
+src/main/java/{{rootPath}}/core/migrate/ChangelogRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/SingleSchemaMigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/MigrateRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationStep.java
+src/main/java/{{rootPath}}/core/migrate/MigrationSteps.java
+src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
+src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/resources/META-INF/spring.factories
+src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -464,6 +479,7 @@ src/test/resources/flags/properties.json
 Dockerfile'
 
 KIT_REACTIVE_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
@@ -530,6 +546,7 @@ src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupsTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties

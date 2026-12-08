@@ -15,6 +15,8 @@ import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.support.RouterFunctionMapping;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import {{root}}.core.migrate.NotMigrating;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -30,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
  * {@link RouterFunctionMapping} holds no router function unless one is declared.
  */
 @Component
+@NotMigrating
 @RequiredArgsConstructor
 @Slf4j
 public class RouteRoleCheck implements ApplicationListener<ContextRefreshedEvent> {
