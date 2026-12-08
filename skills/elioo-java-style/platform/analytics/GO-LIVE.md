@@ -9,7 +9,7 @@ Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a cha
       `analytics-role-app` (`kubernetes.io/basic-auth`: `username` is the role name, `password` a generated value) in the
       database's namespace, then `kubectl apply -f k8s/analytics-cluster.yaml`. Wait until the `Cluster` `analytics` is Ready.
 - [ ] **The role grants.** The cluster creates the four roles; the grants the local script also holds run once, as the
-      superuser: `kubectl cnpg psql analytics -- -d analytics -f compose/init-analytics.sql`. It is safe to run again, leaves
+      superuser: `kubectl cnpg psql analytics -- -d analytics < compose/init-analytics.sql` (the script goes in on stdin, because the psql runs inside the pod and cannot open a local file). It is safe to run again, leaves
       the roles and their passwords alone, and adds `CREATE` on the database and on `public` for `migrator_analytics`. Never
       use the local passwords (they equal the login names) anywhere else.
 - [ ] **The Kafka Secrets** (Kafka namespace, see `../kafka/GO-LIVE.md`): `analytics-hmac` (key `key`: base64 of at least
@@ -41,8 +41,9 @@ Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a cha
 
 In the commands, `$CONNECT` is Connect's REST address (`http://localhost:8083` in compose, a port-forward of the
 `elioo-connect-connect-api` Service on Kubernetes), `<service>` the source service and `<context>` its raw prefix. On
-Kubernetes each connector is a `KafkaConnector`; the REST calls below also work there, but Strimzi puts the connector
-back to its resource, so change configs in the resource.
+Kubernetes each connector is a `KafkaConnector`; the REST calls below also work there for reading, but Strimzi reconciles each connector toward its resource, so change configs, stop
+and resume in the `KafkaConnector` (`spec.state`: `running`, `paused`, `stopped`). A connector stopped through REST can be put back
+to `running` by the operator before the next step; never stop or resume through REST on Kubernetes.
 
 ### Restart a failed connector
 
@@ -75,7 +76,8 @@ raw*. On a secured cluster add `--producer.config <client.properties>`.
 
 For a slot that is stuck, invalidated or lost (a failover without failover slots).
 
-1. Stop the connector, so the slot is no longer active: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/stop`.
+1. Stop the connector, so the slot is no longer active: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/stop` (compose);
+   on Kubernetes set `spec.state: stopped` on the `KafkaConnector` and wait until it reports stopped.
 2. On the source database: `SELECT pg_drop_replication_slot('analytics_<service>');` (a slot of another database of the
    service is `analytics_<service>_<alias>`). Check it is gone: `SELECT slot_name, active, wal_status FROM pg_replication_slots;`.
 3. A new slot means a gap in the changes, and rows deleted during the gap would survive. Go on with *Rebuild raw*, from its
@@ -86,13 +88,18 @@ For a slot that is stuck, invalidated or lost (a failover without failover slots
 For a lost or invalidated slot, a gap in the changes, a wrong copy, or a new HMAC key. `raw` is a copy, so it can be thrown
 away; the source keeps the truth.
 
-1. Stop the source connector: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/stop`. (The sink can keep running.)
+1. Stop the source connector: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/stop` (compose); on Kubernetes set
+   `spec.state: stopped` on the `KafkaConnector`. (The sink can keep running.)
 2. Truncate the affected raw tables first, so rows deleted during the gap do not survive the new snapshot. As the migrator or
    the database owner: `TRUNCATE raw.<context>_<table>[, ...];`. Keep `raw.<context>_cdc_heartbeat` in the list: it refills
    within a minute. Rebuild only the tables of this one service.
 3. Delete the connector's offsets, or drop its slot (*Drop and re-create a slot*), or both. Without an offset or a slot the
-   connector takes a new snapshot (`snapshot.mode=when_needed`): `curl -X DELETE $CONNECT/connectors/analytics-source-<service>/offsets`.
-4. Resume: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/resume`. The connector takes the snapshot, creates the
+   connector takes a new snapshot (`snapshot.mode=when_needed`): `curl -X DELETE $CONNECT/connectors/analytics-source-<service>/offsets`
+   (compose). On Kubernetes, with the connector at `spec.state: stopped`:
+   `kubectl annotate kafkaconnector analytics-source-<service> strimzi.io/connector-offsets=reset -n <namespace>`. The annotation
+   stays until the reset succeeds; check that `kubectl get kafkaconnector analytics-source-<service> -o jsonpath='{.metadata.annotations}'`
+   no longer lists it (`listOffsets` with a ConfigMap shows an empty `offsets` list).
+4. Resume: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/resume` (compose); on Kubernetes set `spec.state: running`. The connector takes the snapshot, creates the
    slot again if it was dropped, and streams.
 5. Check: the row counts of `raw.<context>_<table>` against the source, and the heartbeat. The reports refresh by themselves
    from the re-ingested rows (`__ingested_at`); a report that kept stale numbers recomputes after
@@ -126,8 +133,8 @@ A key change changes every hash, so `raw` would hold two kinds of hash for the s
 1. Write down why; generate the new key (`openssl rand -base64 32`); store it as `analytics-hmac` (compose: `hmac.key` in
    `system.properties`).
 2. Stop every source connector, and truncate the raw tables that hold a hashed column (*Rebuild raw*, steps 1 and 2).
-3. Restart Connect so the connectors read the new key (the Connect pods roll when `analytics-hmac` is replaced; in compose
-   restart the `kafka-connect` service).
+3. Make the connectors read the new key: restart the connectors (resume re-reads the secret; Strimzi does not roll the Connect pods
+   when a Secret read through a config provider changes). In compose restart the `kafka-connect` service.
 4. Delete the offsets, resume, and check a hashed column against a value computed with the new key (the recipe is in
    `tests/pipeline.sh`, `expected_hash`).
 5. The old key is not reused for anything.

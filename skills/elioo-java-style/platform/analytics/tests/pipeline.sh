@@ -391,23 +391,28 @@ check_sink_cannot_create() {
 }
 
 check_incremental_snapshot() {
-  local name=incrementalSnapshotViaKafkaSignal schema attempt collections=""
+  local name=incrementalSnapshotViaKafkaSignal schema collections="" source=analytics-source-appointment before after
   publication_sql 1 1 | src || { bad $name "the publication update failed"; return; }
   create_topic cdc.appointment.doctor 6 >/dev/null 2>&1
   render "$WORK/allowlist-3.yaml" "$WORK/connectors-3" && register "$WORK/connectors-3" >/dev/null \
     || { bad $name "re-registering the connectors with the doctor table failed"; return; }
-  # Adding the table to the publication and the connector copies nothing by itself: only the signal does.
+  # register returns when it sees the old task RUNNING; wait until the task runs the NEW config (doctor in table.include.list).
+  until_true 120 bash -c "curl -sf '$CONNECT_URL/connectors/$source/tasks' | jq -e '.[0].config[\"table.include.list\"] | contains(\"doctor\")' \
+      && [ \"\$(curl -sf '$CONNECT_URL/connectors/$source/status' | jq -r '.tasks[0].state')\" = RUNNING ]" \
+    || { bad $name "the source task never took the config with the doctor table"; return; }
+  # Adding the table to the publication and the connector copies nothing by itself: only the signal does. Settle, then prove it.
   sleep 10
-  an_true "SELECT count(*) = 0 FROM raw.appointment_doctor" || { bad $name "doctor rows arrived before the signal"; return; }
+  an_true "SELECT count(*) = 0 FROM raw.appointment_doctor" || { bad $name "doctor rows arrived before the signal (a full snapshot?)"; return; }
+  before=$(an_q "SELECT max(__ingested_at) FROM raw.appointment_appointment")
   for schema in "${SCHEMAS[@]}"; do collections="$collections\"$schema.doctor\","; done
-  # A signal read by a task that has not restarted yet does not know the table; it is sent again (at most 3 times, 30 s apart).
-  for attempt in 1 2 3; do
-    send_kafka cdc.signal.appointment appointment \
-      "{\"type\":\"execute-snapshot\",\"data\":{\"data-collections\":[${collections%,}],\"type\":\"INCREMENTAL\"}}"
-    until_true 30 an_true "SELECT count(*) = $PRIMARY_COUNT FROM raw.appointment_doctor" && break
-  done
-  an_true "SELECT count(*) = $PRIMARY_COUNT FROM raw.appointment_doctor" \
-    && pass $name || bad $name "raw.appointment_doctor has $(an_q 'SELECT count(*) FROM raw.appointment_doctor' 2>&1) of $PRIMARY_COUNT rows after 90 s"
+  send_kafka cdc.signal.appointment appointment \
+    "{\"type\":\"execute-snapshot\",\"data\":{\"data-collections\":[${collections%,}],\"type\":\"INCREMENTAL\"}}"
+  until_true 90 an_true "SELECT count(*) = $PRIMARY_COUNT FROM raw.appointment_doctor" \
+    || { bad $name "raw.appointment_doctor has $(an_q 'SELECT count(*) FROM raw.appointment_doctor' 2>&1) of $PRIMARY_COUNT rows 90 s after the signal"; return; }
+  compose logs --no-color kafka-connect 2>&1 | grep "Requested 'INCREMENTAL' snapshot" | grep -q doctor \
+    || { bad $name "Connect's log has no \"Requested 'INCREMENTAL' snapshot\" line naming the doctor table"; return; }
+  after=$(an_q "SELECT max(__ingested_at) FROM raw.appointment_appointment")
+  [ "$before" = "$after" ] && pass $name || bad $name "appointment rows were ingested again (max __ingested_at '$before' became '$after'): a full snapshot ran"
 }
 
 check_slot_cap() {
