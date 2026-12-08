@@ -10,24 +10,37 @@
 #   audience-scope-default-mobile, realm-default-scopes, gateway-client, mobile-client,
 #   token-lifespan, refresh-rotation, brute-force.
 #   With AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL both set: audit-role, audit-client.
+#   With TENANCY=tenant-realm (TENANT_ID, KC_REALM = TENANT_REALM_PREFIX + TENANT_ID): tenant-scope,
+#   tenant-mode-clients. With TENANCY=shared-realm: organizations-enabled, organization-tenant-mapper.
+#   With --api-client SLUG (and API_CLIENT_ROLES): api-client (the mappers, the service account and its
+#   roles, no direct grants).
 # Token level (--tokens; dev and staging only, refused when ENVIRONMENT=prod in the file or the
 # environment, or when the two differ): the configuration checks, then the test user
 # TEST_USERNAME signs in through <SYSTEM_AUDIENCE>-conformance (made by apply-overlay.sh
 # --test-client), the gateway client introspects the token, and the user's sessions are ended
 # through the admin API (the one change this script makes):
 #   token-sub, token-aud, token-roles, token-lifetime, introspection-active,
-#   introspection-claims, introspection-after-logout.
+#   introspection-claims, introspection-after-logout. In a tenant realm also token-tenant-id and
+#   token-tenant-mode (tenant_id = TENANT_ID, tenant_mode = realm); with --api-client SLUG also
+#   client-token-tenant (client credentials of api-SLUG, the secret read through the admin API:
+#   tenant_id = SLUG, tenant_mode = api-client, aud holds SYSTEM_AUDIENCE).
+# --each-tenant-realm: lists the realms named TENANT_REALM_PREFIX* (default t-) through the admin API and
+#   runs the configuration level on each, with KC_REALM=<realm> and TENANT_ID=<realm minus prefix>.
+#   Prints "realm <name>: <p> passed, <f> failed" for each (and the failed checks), then the total line.
 # Firebase mode (--firebase): no Keycloak and no overlay file; the claims of a Firebase ID token:
 #   firebase-discovery, firebase-iss, firebase-aud, firebase-sub, firebase-roles.
 #   The signature is not checked here: the gateway's Firebase adapter verifies it.
 #
-# Usage: conformance.sh [--env FILE] [--tokens]
+# Usage: conformance.sh [--env FILE] [--tokens] [--api-client SLUG]
+#        conformance.sh [--env FILE] --each-tenant-realm
 #        conformance.sh --firebase PROJECT --token - < token-file
 #   --env FILE         the system's overlay file (default ./overlay.env when it exists; the
 #                      variables may also all come from the environment; see overlay.env.example).
 #                      A variable set in the environment wins over the file; each one that
 #                      differs prints "note: <KEY> from the environment overrides <file>"
 #   --tokens           the token level as well
+#   --api-client SLUG  also checks the API client api-SLUG (and with --tokens, its client credentials)
+#   --each-tenant-realm  the configuration level on every tenant realm (see above); no --tokens
 #   --firebase PROJECT the Firebase project id; never reads an overlay file
 #   --token -          reads a Firebase ID token of a user with a role from stdin; use this
 #                      form, so the token stays off the command line ("--token TOKEN" also works)
@@ -48,7 +61,8 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 . "$HERE/overlay-lib.sh"
 
 usage() {
-  echo "usage: $0 [--env FILE] [--tokens]" >&2
+  echo "usage: $0 [--env FILE] [--tokens] [--api-client SLUG]" >&2
+  echo "       $0 [--env FILE] --each-tenant-realm" >&2
   echo "       $0 --firebase PROJECT --token -   (the token on stdin)" >&2
   exit 2
 }
@@ -190,6 +204,8 @@ summary() {
 # --- arguments and variables ------------------------------------------------------------------
 ENV_FILE=""
 TOKENS=0
+EACH=0
+API_SLUG=""
 FB_PROJECT=""
 FB_TOKEN=""
 FB_TOKEN_SET=0
@@ -197,6 +213,8 @@ while [ $# -gt 0 ]; do
   case $1 in
     --env) [ $# -ge 2 ] || usage; ENV_FILE=$2; shift 2 ;;
     --tokens) TOKENS=1; shift ;;
+    --each-tenant-realm) EACH=1; shift ;;
+    --api-client) [ $# -ge 2 ] || usage; API_SLUG=$2; shift 2 ;;
     --firebase) [ $# -ge 2 ] || usage; FB_PROJECT=$2; shift 2 ;;
     --token) [ $# -ge 2 ] || usage; FB_TOKEN=$2; FB_TOKEN_SET=1; shift 2 ;;
     *) usage ;;
@@ -218,12 +236,61 @@ if [ -n "$FB_PROJECT" ] || [ "$FB_TOKEN_SET" = 1 ]; then
   firebase_checks "$FB_PROJECT" "$FB_TOKEN"
 fi
 
+if [ "$EACH" = 1 ] && { [ "$TOKENS" = 1 ] || [ -n "$API_SLUG" ]; }; then usage; fi
+
 if [ -z "$ENV_FILE" ] && [ -f ./overlay.env ]; then ENV_FILE=./overlay.env; fi
 if [ -n "$ENV_FILE" ]; then
   load_overlay_env "$ENV_FILE"
 else
   KC_ADMIN_REALM=${KC_ADMIN_REALM:-${KC_REALM:-}}
   ROLES=$(lower "${ROLES:-}")
+fi
+
+# --each-tenant-realm: every realm named TENANT_REALM_PREFIX* gets the configuration level, run as this
+# script again with KC_REALM and TENANT_ID set (so each realm's own failures name themselves).
+admin_realms() {
+  local token
+  token=$(admin_token) || return 1
+  {
+    printf 'url = "%s/admin/realms?briefRepresentation=true"\n' "$KC_URL"
+    printf 'header = "Authorization: Bearer %s"\n' "$token"
+  } | curl -sS -f -K - 2>/dev/null
+}
+
+each_tenant_realm() {
+  local prefix=${TENANT_REALM_PREFIX:-t-} names name out p f line
+  require_vars KC_URL KC_ADMIN_USER KC_ADMIN_PASSWORD KC_ADMIN_REALM
+  KC_URL=${KC_URL%/}
+  command -v jq >/dev/null 2>&1 || die 2 "jq is not installed"
+  command -v curl >/dev/null 2>&1 || die 2 "curl is not installed"
+  names=$(admin_realms | jq -r --arg p "$prefix" '.[].realm | select(startswith($p) and length > ($p | length))' | sort) \
+    || die 1 "cannot list the realms at $KC_URL (admin realm $KC_ADMIN_REALM)"
+  if [ -z "$names" ]; then
+    check tenant-realms 1 "no realm is named $prefix*"
+    summary
+  fi
+  while IFS= read -r name; do
+    out=$(env KC_REALM="$name" TENANT_ID="${name#"$prefix"}" TENANCY=tenant-realm bash "$0" ${ENV_FILE:+--env "$ENV_FILE"} </dev/null 2>&1)
+    line=$(printf '%s\n' "$out" | grep -E '^conformance: [0-9]+ passed, [0-9]+ failed$' | tail -n 1)
+    if [ -z "$line" ]; then
+      printf 'realm %s: 0 passed, 1 failed\n' "$name"
+      printf '%s\n' "$out" | grep -E '^FAIL ' | head -n 3 | sed 's/^/  /'
+      FAILED=$((FAILED + 1))
+      continue
+    fi
+    p=$(printf '%s' "$line" | sed -E 's/^conformance: ([0-9]+) passed, ([0-9]+) failed$/\1/')
+    f=$(printf '%s' "$line" | sed -E 's/^conformance: ([0-9]+) passed, ([0-9]+) failed$/\2/')
+    printf 'realm %s: %s passed, %s failed\n' "$name" "$p" "$f"
+    printf '%s\n' "$out" | grep -E '^FAIL ' | sed 's/^/  /'
+    PASSED=$((PASSED + p))
+    FAILED=$((FAILED + f))
+  done <<<"$names"
+  summary
+}
+
+if [ "$EACH" = 1 ]; then
+  [ -n "${KC_ADMIN_REALM:-}" ] || KC_ADMIN_REALM=${KC_REALM:-}
+  each_tenant_realm
 fi
 
 # The token level makes a test user sign in: never in prod, refused before any call. Prod in the
@@ -254,6 +321,15 @@ command -v curl >/dev/null 2>&1 || die 2 "curl is not installed"
 
 AUD_SCOPE="$SYSTEM_AUDIENCE-audience"
 test_user_defaults
+tenancy_check 0
+TENANT_SCOPE="$SYSTEM_AUDIENCE-tenant"
+if [ -n "$API_SLUG" ]; then
+  slug_ok "$API_SLUG" || die 2 "--api-client: '$API_SLUG' must match [a-z][a-z0-9-]{1,30}"
+  [ "$TENANCY" != tenant-realm ] || [ "$API_SLUG" = "$TENANT_ID" ] \
+    || die 2 "--api-client $API_SLUG must equal TENANT_ID ($TENANT_ID) with TENANCY=tenant-realm"
+  API_CLIENT_ROLES=$(lower "${API_CLIENT_ROLES:-}")
+  [ -n "$API_CLIENT_ROLES" ] || die 2 "API_CLIENT_ROLES is not set (--api-client needs it)"
+fi
 
 # --- discovery and key set (public) -------------------------------------------------------------
 disc=$(curl -sS -f "$KC_URL/realms/$KC_REALM/.well-known/openid-configuration" 2>/dev/null)
@@ -374,10 +450,129 @@ else
   check brute-force 1 "brute-force detection is off"
 fi
 
+# --- tenancy ------------------------------------------------------------------------------------
+# client_optional_or_default CLIENT_ID SCOPE: exit 0 when the scope is a default or optional scope of the client.
+client_optional_or_default() {
+  local id
+  id=$(admin_get "/clients?clientId=$1" | jq -r '.[0].id // empty')
+  [ -n "$id" ] || return 1
+  { admin_get "/clients/$id/default-client-scopes"; admin_get "/clients/$id/optional-client-scopes"; } \
+    | jq -es --arg n "$2" 'any(.[][]; .name == $n)' >/dev/null 2>&1
+}
+
+# client_exists CLIENT_ID: exit 0 when the realm has the client.
+client_exists() {
+  admin_get "/clients?clientId=$1" | jq -e 'length > 0' >/dev/null 2>&1
+}
+
+# The claims every tenant mapper must set: access token, ID token and introspection.
+# shellcheck disable=SC2016 # jq variables
+TENANT_CLAIMS='.config["access.token.claim"] == "true" and .config["id.token.claim"] == "true"
+  and .config["introspection.token.claim"] == "true"'
+
+if [ "$TENANCY" = tenant-realm ]; then
+  # shellcheck disable=SC2016 # jq variables
+  if printf '%s' "$scopes" | jq -e --arg n "$TENANT_SCOPE" --arg t "$TENANT_ID" \
+    "any(.[]; .name == \$n and any(.protocolMappers[]?; .protocolMapper == \"oidc-hardcoded-claim-mapper\"
+      and .config[\"claim.name\"] == \"tenant_id\" and .config[\"claim.value\"] == \$t and ($TENANT_CLAIMS)))" >/dev/null 2>&1; then
+    missing=""
+    printf '%s' "$realm_defaults" | jq -e --arg n "$TENANT_SCOPE" 'any(.[]; .name == $n)' >/dev/null 2>&1 \
+      || missing="$missing realm-default"
+    for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID" ${AUDIT_CONSOLE_CLIENT_ID:+"$AUDIT_CONSOLE_CLIENT_ID"} "$TEST_CLIENT_ID"; do
+      if [ "$cid" = "$TEST_CLIENT_ID" ] && ! client_exists "$cid"; then continue; fi
+      client_scopes_of "$cid" | grep -Fxq "$TENANT_SCOPE" || missing="$missing $cid"
+    done
+    if [ -z "$missing" ]; then
+      check tenant-scope 0 ""
+    else
+      check tenant-scope 1 "$TENANT_SCOPE is not a default scope of:$missing"
+    fi
+  else
+    check tenant-scope 1 "client scope $TENANT_SCOPE is missing, or lacks a hardcoded tenant_id mapper with value $TENANT_ID in the access token, ID token and introspection"
+  fi
+  missing=""
+  for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID" ${AUDIT_CONSOLE_CLIENT_ID:+"$AUDIT_CONSOLE_CLIENT_ID"} "$TEST_CLIENT_ID"; do
+    if [ "$cid" = "$TEST_CLIENT_ID" ] && ! client_exists "$cid"; then continue; fi
+    # shellcheck disable=SC2016 # jq variables
+    admin_get "/clients?clientId=$cid" | jq -e "any(.[0].protocolMappers[]?; .protocolMapper == \"oidc-hardcoded-claim-mapper\"
+      and .config[\"claim.name\"] == \"tenant_mode\" and .config[\"claim.value\"] == \"realm\" and ($TENANT_CLAIMS))" >/dev/null 2>&1 \
+      || missing="$missing $cid"
+  done
+  if [ -z "$missing" ]; then
+    check tenant-mode-clients 0 ""
+  else
+    check tenant-mode-clients 1 "no hardcoded tenant_mode=realm mapper (access token, ID token, introspection) on:$missing"
+  fi
+fi
+
+if [ "$TENANCY" = shared-realm ]; then
+  if jq_ok "$realm" '.organizationsEnabled == true'; then
+    check organizations-enabled 0 ""
+  else
+    check organizations-enabled 1 "organizationsEnabled is not true"
+  fi
+  # shellcheck disable=SC2016 # jq variables
+  if printf '%s' "$scopes" | jq -e "any(.[]; .name == \"organization\"
+      and any(.protocolMappers[]?; .name == \"tenant_id\" and .protocolMapper == \"oidc-organization-membership-mapper\"
+        and .config[\"claim.name\"] == \"tenant_id\" and .config[\"multivalued\"] == \"false\" and ($TENANT_CLAIMS))
+      and any(.protocolMappers[]?; .protocolMapper == \"oidc-hardcoded-claim-mapper\" and .config[\"claim.name\"] == \"tenant_mode\"
+        and .config[\"claim.value\"] == \"organization\" and ($TENANT_CLAIMS))
+      and any(.protocolMappers[]?; .name == \"organization\" and .protocolMapper == \"oidc-organization-membership-mapper\"
+        and .config[\"claim.name\"] == \"organization\" and .config[\"multivalued\"] == \"true\"
+        and .config[\"addOrganizationId\"] == \"true\" and ($TENANT_CLAIMS)))" >/dev/null 2>&1; then
+    missing=""
+    for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID"; do
+      client_optional_or_default "$cid" organization || missing="$missing $cid"
+    done
+    if [ -z "$missing" ]; then
+      check organization-tenant-mapper 0 ""
+    else
+      check organization-tenant-mapper 1 "the scope organization is not a scope of:$missing"
+    fi
+  else
+    check organization-tenant-mapper 1 "the client scope organization is missing, or lacks the tenant_id (single-valued), tenant_mode=organization or organization (multivalued, with ids) mapper, each in the access token, ID token and introspection"
+  fi
+fi
+
+if [ -n "$API_SLUG" ]; then
+  api=$(admin_get "/clients?clientId=api-$API_SLUG") || api='[]'
+  api_id=$(printf '%s' "$api" | jq -r '.[0].id // empty')
+  api_ok=1
+  # shellcheck disable=SC2016 # jq variables
+  if printf '%s' "$api" | jq -e --arg s "$API_SLUG" "
+      .[0] | (.publicClient == false and .serviceAccountsEnabled == true and .directAccessGrantsEnabled == false
+        and .standardFlowEnabled == false and .implicitFlowEnabled == false
+        and any(.protocolMappers[]?; .name == \"tenant_id\" and .protocolMapper == \"oidc-hardcoded-claim-mapper\"
+          and .config[\"claim.value\"] == \$s and ($TENANT_CLAIMS))
+        and any(.protocolMappers[]?; .name == \"tenant_mode\" and .protocolMapper == \"oidc-hardcoded-claim-mapper\"
+          and .config[\"claim.value\"] == \"api-client\" and ($TENANT_CLAIMS)))" >/dev/null 2>&1; then
+    sa=$(admin_get "/clients/$api_id/service-account-user") || sa='{}'
+    sa_id=$(printf '%s' "$sa" | jq -r '.id // empty')
+    sa_roles='[]'
+    [ -z "$sa_id" ] || sa_roles=$(admin_get "/users/$sa_id/role-mappings/realm") || sa_roles='[]'
+    missing=""
+    for role in $(split_list "$API_CLIENT_ROLES" | tr '\n' ' '); do
+      printf '%s' "$sa_roles" | jq -e --arg r "$role" 'any(.[]; (.name | ascii_downcase) == $r)' >/dev/null 2>&1 \
+        || missing="$missing $role"
+    done
+    if [ -z "$sa_id" ]; then
+      check api-client 1 "api-$API_SLUG has no service account user"
+    elif [ -n "$missing" ]; then
+      check api-client 1 "the service account of api-$API_SLUG lacks the realm roles:$missing"
+    else
+      check api-client 0 ""
+    fi
+  else
+    check api-client 1 "api-$API_SLUG must exist, confidential, with a service account, no standard flow, implicit flow or direct grants, and hardcoded tenant_id=$API_SLUG and tenant_mode=api-client mappers (access token, ID token, introspection)"
+  fi
+fi
+
 [ "$TOKENS" = 1 ] || summary
 
 # --- token level ----------------------------------------------------------------------------------
 TOKEN_CHECKS="token-sub token-aud token-roles token-lifetime introspection-active introspection-claims introspection-after-logout"
+[ "$TENANCY" != tenant-realm ] || TOKEN_CHECKS="$TOKEN_CHECKS token-tenant-id token-tenant-mode"
+[ -z "$API_SLUG" ] || TOKEN_CHECKS="$TOKEN_CHECKS client-token-tenant"
 
 # fail_tokens DETAIL: every token check fails with DETAIL, then the summary.
 fail_tokens() {
@@ -450,6 +645,19 @@ else
   check token-lifetime 1 "exp - iat is $(printf '%s' "$payload" | jq -c '.exp - .iat' 2>/dev/null), more than 300"
 fi
 
+if [ "$TENANCY" = tenant-realm ]; then
+  if printf '%s' "$payload" | jq -e --arg t "$TENANT_ID" '.tenant_id == $t' >/dev/null 2>&1; then
+    check token-tenant-id 0 ""
+  else
+    check token-tenant-id 1 "tenant_id is $(printf '%s' "$payload" | jq -c '.tenant_id'), not \"$TENANT_ID\""
+  fi
+  if jq_ok "$payload" '.tenant_mode == "realm"'; then
+    check token-tenant-mode 0 ""
+  else
+    check token-tenant-mode 1 "tenant_mode is $(printf '%s' "$payload" | jq -c '.tenant_mode'), not \"realm\""
+  fi
+fi
+
 intro=$(introspect)
 if jq_ok "$intro" '.active == true'; then
   check introspection-active 0 ""
@@ -474,5 +682,32 @@ elif jq_ok "$(introspect)" '.active == false'; then
   check introspection-after-logout 0 ""
 else
   check introspection-after-logout 1 "introspection still answers active after the sessions of $TEST_USERNAME were ended"
+fi
+
+# The API client signs in with client credentials; its secret is read through the admin API.
+if [ -n "$API_SLUG" ]; then
+  api_secret=$(client_secret "api-$API_SLUG")
+  if [ -z "$api_secret" ]; then
+    check client-token-tenant 1 "client api-$API_SLUG has no readable secret (private-key-jwt clients have none)"
+  else
+    answer=$({
+      printf 'url = "%s/realms/%s/protocol/openid-connect/token"\n' "$KC_URL" "$KC_REALM"
+      printf 'data-urlencode = "grant_type=client_credentials"\n'
+      printf 'data-urlencode = "client_id=%s"\n' "$(curl_cfg_escape "api-$API_SLUG")"
+      printf 'data-urlencode = "client_secret=%s"\n' "$(curl_cfg_escape "$api_secret")"
+    } | curl -sS -K - 2>/dev/null)
+    api_token=$(printf '%s' "$answer" | jq -r '.access_token // empty' 2>/dev/null)
+    if [ -z "$api_token" ]; then
+      check client-token-tenant 1 "api-$API_SLUG cannot sign in: $(printf '%s' "$answer" | jq -r '.error_description // .error // "no answer"' 2>/dev/null)"
+    else
+      payload=$(jwt_payload "$api_token" 2>/dev/null)
+      jq_ok "${payload:-null}" 'type == "object"' || payload='{}'
+      if printf '%s' "$payload" | jq -e --arg s "$API_SLUG" --arg a "$SYSTEM_AUDIENCE" "(.tenant_id == \$s) and (.tenant_mode == \"api-client\") and ($HAS_AUD)" >/dev/null 2>&1; then
+        check client-token-tenant 0 ""
+      else
+        check client-token-tenant 1 "the token of api-$API_SLUG has tenant_id $(printf '%s' "$payload" | jq -c '.tenant_id'), tenant_mode $(printf '%s' "$payload" | jq -c '.tenant_mode'), aud $(printf '%s' "$payload" | jq -c '.aud'); expected $API_SLUG, api-client and aud $SYSTEM_AUDIENCE"
+      fi
+    fi
+  fi
 fi
 summary

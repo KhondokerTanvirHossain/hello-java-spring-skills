@@ -15,15 +15,29 @@
 #   - the realm's security settings, raised and never lowered: access token lifespan 300 s at most,
 #     refresh tokens revoked on use, brute-force detection (turned on only when it is off) and a
 #     password policy (set only when the realm has none).
+# With TENANCY set (see "Tenancy" in README.md) it also ensures what a tenant needs: in a tenant realm
+# (TENANCY=tenant-realm, realm <TENANT_REALM_PREFIX><TENANT_ID>) the client scope
+# <SYSTEM_AUDIENCE>-tenant with a hardcoded tenant_id claim, a hardcoded tenant_mode=realm claim on
+# the gateway, mobile, audit console and test clients, and the gateway's per-tenant redirect URIs; in a
+# shared realm (TENANCY=shared-realm) organizations, the client scope organization with the tenant_id,
+# tenant_mode and organization mappers, and that scope as an optional scope of the gateway and mobile
+# clients. With REGISTRY_CONSOLE_CLIENT_ID and REGISTRY_CONSOLE_BASE_URL both set: the realm role
+# platform-admin and the registry console's client, as for the audit console. With --api-client SLUG:
+# the client api-SLUG (client credentials only) with its tenant claims and service-account roles.
 # With --test-client (dev and staging only), it then ensures the conformance test client
 # <SYSTEM_AUDIENCE>-conformance (confidential, direct grants through the realm's built-in
 # "direct grant" flow) and the test user TEST_USERNAME, complete for the realm's User Profile.
 #
-# Usage: apply-overlay.sh [--env FILE] [--test-client | --remove-test-client]
+# Usage: apply-overlay.sh [--env FILE] [--test-client | --remove-test-client] [--create-realm]
+#                         [--api-client SLUG]
 #   --env FILE              the system's overlay file (default ./overlay.env; see overlay.env.example)
 #   --test-client           the whole overlay, then the test client and user; refused when
 #                           ENVIRONMENT=prod in the file or the environment, or when the two differ
 #   --remove-test-client    only deletes the test client and user (allowed in every environment)
+#   --create-realm          TENANCY=tenant-realm only: creates the realm (enabled) when it is missing, then
+#                           runs the overlay; the admin account must be one that may create realms
+#   --api-client SLUG       the whole overlay, then the client api-SLUG (API_CLIENT_ROLES, API_CLIENT_AUTH,
+#                           API_CLIENT_JWKS_URL); with a tenant realm SLUG must equal TENANT_ID
 # A variable set in the environment wins over the file; each one that differs from the file prints
 # "note: <KEY> from the environment overrides <file>" (never the value).
 # Environment (never the file): KC_ADMIN_USER and KC_ADMIN_PASSWORD (a realm admin, signed in on
@@ -44,19 +58,24 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 # shellcheck source=overlay-lib.sh
 . "$HERE/overlay-lib.sh"
 
-usage() { echo "usage: $0 [--env FILE] [--test-client | --remove-test-client]" >&2; exit 2; }
+usage() { echo "usage: $0 [--env FILE] [--test-client | --remove-test-client] [--create-realm] [--api-client SLUG]" >&2; exit 2; }
 
 # --- preflight 1: arguments ----------------------------------------------------------------
 ENV_FILE=./overlay.env
 MODE=apply
+CREATE_REALM=0
+API_SLUG=""
 while [ $# -gt 0 ]; do
   case $1 in
     --env) [ $# -ge 2 ] || usage; ENV_FILE=$2; shift 2 ;;
     --test-client) [ "$MODE" = apply ] || usage; MODE=test-client; shift ;;
     --remove-test-client) [ "$MODE" = apply ] || usage; MODE=remove-test-client; shift ;;
+    --create-realm) CREATE_REALM=1; shift ;;
+    --api-client) [ $# -ge 2 ] || usage; API_SLUG=$2; shift 2 ;;
     *) usage ;;
   esac
 done
+if [ "$MODE" = remove-test-client ] && { [ "$CREATE_REALM" = 1 ] || [ -n "$API_SLUG" ]; }; then usage; fi
 
 # --- preflight 2-4: the overlay file, the variables, their values ---------------------------
 load_overlay_env "$ENV_FILE"
@@ -90,6 +109,51 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
   case $AUDIT_CONSOLE_BASE_URL in
     http://?* | https://?*) AUDIT_CONSOLE_BASE_URL=${AUDIT_CONSOLE_BASE_URL%/} ;;
     *) die 2 "AUDIT_CONSOLE_BASE_URL must start with http:// or https://" ;;
+  esac
+fi
+registry_console_check
+if [ "$REGISTRY_CONSOLE" = 1 ]; then
+  case $REGISTRY_CONSOLE_CLIENT_ID in
+    *[[:space:]]*) die 2 "REGISTRY_CONSOLE_CLIENT_ID '$REGISTRY_CONSOLE_CLIENT_ID' must not contain white space" ;;
+    "$GATEWAY_CLIENT_ID" | "$MOBILE_CLIENT_ID" | "$SYSTEM_AUDIENCE-conformance")
+      die 2 "REGISTRY_CONSOLE_CLIENT_ID '$REGISTRY_CONSOLE_CLIENT_ID' is the gateway, mobile or test client; the console needs its own client" ;;
+  esac
+  [ "$AUDIT_CONSOLE" = 0 ] || [ "$REGISTRY_CONSOLE_CLIENT_ID" != "$AUDIT_CONSOLE_CLIENT_ID" ] \
+    || die 2 "REGISTRY_CONSOLE_CLIENT_ID is the audit console's client; each console needs its own client"
+  case $REGISTRY_CONSOLE_BASE_URL in
+    http://?* | https://?*) REGISTRY_CONSOLE_BASE_URL=${REGISTRY_CONSOLE_BASE_URL%/} ;;
+    *) die 2 "REGISTRY_CONSOLE_BASE_URL must start with http:// or https://" ;;
+  esac
+fi
+
+# Tenancy: the mode, the tenant realm's name and origins, and the API client's inputs.
+if [ "$MODE" = remove-test-client ]; then tenancy_check 0; else tenancy_check 1; fi
+[ "$CREATE_REALM" = 0 ] || [ "$TENANCY" = tenant-realm ] || die 2 "--create-realm needs TENANCY=tenant-realm"
+API_CLIENT_AUTH=${API_CLIENT_AUTH:-client-secret}
+API_ROLE_LIST=""
+ROLE_SET=$(split_list "$ROLES" | tr '\n' ' ')
+if [ -n "$API_SLUG" ]; then
+  slug_ok "$API_SLUG" || die 2 "--api-client: '$API_SLUG' must match [a-z][a-z0-9-]{1,30}"
+  [ "$TENANCY" != tenant-realm ] || [ "$API_SLUG" = "$TENANT_ID" ] \
+    || die 2 "--api-client $API_SLUG must equal TENANT_ID ($TENANT_ID) with TENANCY=tenant-realm"
+  [ -n "${API_CLIENT_ROLES:-}" ] || die 2 "API_CLIENT_ROLES is not set (--api-client needs it)"
+  while IFS= read -r role; do
+    role=$(lower "$role")
+    case " $ROLE_SET" in
+      *" $role "*) ;;
+      *) die 2 "API_CLIENT_ROLES: '$role' is not one of ROLES" ;;
+    esac
+    API_ROLE_LIST="$API_ROLE_LIST$role"$'\n'
+  done <<<"$(split_list "$API_CLIENT_ROLES")"
+  [ -n "$API_ROLE_LIST" ] || die 2 "API_CLIENT_ROLES holds no role"
+  case $API_CLIENT_AUTH in
+    client-secret) ;;
+    private-key-jwt)
+      case ${API_CLIENT_JWKS_URL:-} in
+        https://?*) ;;
+        *) die 2 "API_CLIENT_JWKS_URL must start with https:// with API_CLIENT_AUTH=private-key-jwt" ;;
+      esac ;;
+    *) die 2 "API_CLIENT_AUTH must be client-secret or private-key-jwt, not '$API_CLIENT_AUTH'" ;;
   esac
 fi
 
@@ -254,7 +318,7 @@ ensure_realm_default_scopes() {
   local have optional="" name id
   kc_call "read realm default scopes" get default-default-client-scopes -r "$KC_REALM" </dev/null
   have=$KC_OUT
-  for name in basic roles "$AUDIENCE_SCOPE"; do
+  for name in basic roles "$AUDIENCE_SCOPE" ${TENANT_REALM_SCOPE:+"$TENANT_REALM_SCOPE"}; do
     jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$have" >/dev/null && continue
     id=$(scope_id "$name")
     [ -n "$id" ] || die 1 "realm '$KC_REALM' has no client scope '$name'"
@@ -293,7 +357,153 @@ ensure_roles() {
     body=$(jq -cn --arg r "$role" '{name: $r}')
     kc_call "create role $role" create roles -r "$KC_REALM" -f - <<<"$body"
     created role "$role"
-  done 3<<<"$(split_list "$ROLES"; [ "$AUDIT_CONSOLE" = 1 ] && echo auditor)"
+  done 3<<<"$(split_list "$ROLES"
+    [ "$AUDIT_CONSOLE" = 0 ] || echo auditor
+    [ "$REGISTRY_CONSOLE" = 0 ] || echo platform-admin
+    { [ "$TENANCY" = shared-realm ] && [ "$AUDIT_CONSOLE" = 1 ]; } && echo platform-auditor
+    true)"
+}
+
+# --- tenancy: scopes and mappers ----------------------------------------------------------------
+# Every mapper this overlay adds for a tenant sets the access token, ID token and introspection claims:
+# the gateway judges tenant claims from the introspection answer only.
+TENANT_SCOPE=$SYSTEM_AUDIENCE-tenant
+TENANT_REALM_SCOPE=""
+[ "$TENANCY" != tenant-realm ] || TENANT_REALM_SCOPE=$TENANT_SCOPE
+TENANT_MODE_REALM_MAPPER=""
+
+# hardcoded_mapper NAME VALUE: a hardcoded claim mapper (a string claim NAME with the value VALUE).
+hardcoded_mapper() {
+  jq -cn --arg n "$1" --arg v "$2" '{name: $n, protocol: "openid-connect", protocolMapper: "oidc-hardcoded-claim-mapper",
+    config: {"claim.name": $n, "claim.value": $v, "jsonType.label": "String",
+      "access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true"}}'
+}
+
+# ensure_scope_mapper SCOPE MAPPER_JSON: the mapper of that name in the scope (read from SCOPES_JSON):
+# added when missing; otherwise our config keys are laid over the stored ones, each change reported.
+ensure_scope_mapper() {
+  local scope=$1 want=$2 id name config mapper diffs body key old new
+  id=$(scope_id "$scope")
+  name=$(jq -r .name <<<"$want")
+  config=$(jq -c .config <<<"$want")
+  mapper=$(jq -c --arg id "$id" --arg n "$name" 'first(.[] | select(.id == $id) | .protocolMappers[]?
+    | select(.name == $n)) // empty' <<<"$SCOPES_JSON")
+  if [ -z "$mapper" ]; then
+    kc_call "add the $name mapper to $scope" create "client-scopes/$id/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$want"
+    added client-scope "$scope" protocolMappers "$name"
+    return 0
+  fi
+  diffs=$(jq -r --argjson want "$config" '.config as $have | $want | to_entries[]
+    | select($have[.key] != .value) | [.key, ($have[.key] // "(none)"), .value] | @tsv' <<<"$mapper")
+  [ -n "$diffs" ] || return 0
+  body=$(jq -c --argjson want "$config" '.config += $want' <<<"$mapper")
+  kc_call "update the $name mapper of $scope" \
+    update "client-scopes/$id/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
+  while IFS=$'\t' read -r key old new; do
+    changed client-scope "$scope" "mapper $name $key" "$old" "$new"
+  done <<<"$diffs"
+}
+
+# ensure_bare_scope NAME DESCRIPTION: creates the client scope when it is missing (no mappers).
+ensure_bare_scope() {
+  local body
+  [ -z "$(scope_id "$1")" ] || return 0
+  body=$(jq -cn --arg n "$1" --arg d "$2" '{name: $n, protocol: "openid-connect", description: $d}')
+  kc_call "create client scope $1" create client-scopes -r "$KC_REALM" -f - <<<"$body"
+  created client-scope "$1"
+  load_scopes
+}
+
+# Tenant realm: the scope <SYSTEM_AUDIENCE>-tenant puts the tenant's slug into every token of the realm.
+ensure_tenant_scope() {
+  ensure_bare_scope "$TENANT_SCOPE" "Puts the tenant id of realm $KC_REALM into tokens and introspection"
+  ensure_scope_mapper "$TENANT_SCOPE" "$(hardcoded_mapper tenant_id "$TENANT_ID")"
+  load_scopes
+}
+
+# Shared realm: organizations on (raised, never lowered).
+ensure_organizations() {
+  kc_call "read realm $KC_REALM" get "realms/$KC_REALM" </dev/null
+  jq -e '.organizationsEnabled == true' <<<"$KC_OUT" >/dev/null && return 0
+  local old
+  old=$(jq -r '.organizationsEnabled // false' <<<"$KC_OUT")
+  kc_call "turn organizations on in realm $KC_REALM" update "realms/$KC_REALM" -f - <<<'{"organizationsEnabled": true}'
+  changed realm "$KC_REALM" organizationsEnabled "$old" true
+}
+
+# Shared realm: the scope organization carries the tenant claims. Requested as organization:<alias>
+# (or organization:*), it is an optional scope, so a token without it has none of these claims.
+ensure_organization_scope() {
+  local m
+  ensure_bare_scope organization "Organization membership: tenant_id, tenant_mode and organization claims"
+  m=$(jq -cn '{name: "tenant_id", protocol: "openid-connect", protocolMapper: "oidc-organization-membership-mapper",
+    config: {"claim.name": "tenant_id", "jsonType.label": "String", "multivalued": "false",
+      "access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true"}}')
+  ensure_scope_mapper organization "$m"
+  ensure_scope_mapper organization "$(hardcoded_mapper tenant_mode organization)"
+  m=$(jq -cn '{name: "organization", protocol: "openid-connect", protocolMapper: "oidc-organization-membership-mapper",
+    config: {"claim.name": "organization", "jsonType.label": "String", "multivalued": "true", "addOrganizationId": "true",
+      "access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true"}}')
+  ensure_scope_mapper organization "$m"
+  load_scopes
+}
+
+# ensure_client_mappers UUID CLIENT_ID MAPPERS_JSON: MAPPERS_JSON is a list of client mappers. Each
+# missing one is added; of an existing one (by name) our config keys are laid over the stored ones.
+ensure_client_mappers() {
+  local uuid=$1 cid=$2 wanted=$3 have want name config mapper diffs body key old new
+  kc_call "read mappers of client $cid" get "clients/$uuid/protocol-mappers/models" -r "$KC_REALM" </dev/null
+  have=$KC_OUT
+  while IFS= read -r want <&3; do
+    [ -n "$want" ] || continue
+    name=$(jq -r .name <<<"$want")
+    config=$(jq -c .config <<<"$want")
+    mapper=$(jq -c --arg n "$name" 'first(.[] | select(.name == $n)) // empty' <<<"$have")
+    if [ -z "$mapper" ]; then
+      kc_call "add the $name mapper to $cid" create "clients/$uuid/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$want"
+      added client "$cid" protocolMappers "$name"
+      continue
+    fi
+    diffs=$(jq -r --argjson want "$config" '.config as $have | $want | to_entries[]
+      | select($have[.key] != .value) | [.key, ($have[.key] // "(none)"), .value] | @tsv' <<<"$mapper")
+    [ -n "$diffs" ] || continue
+    body=$(jq -c --argjson want "$config" '.config += $want' <<<"$mapper")
+    kc_call "update the $name mapper of $cid" \
+      update "clients/$uuid/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
+    while IFS=$'\t' read -r key old new; do
+      changed client "$cid" "mapper $name $key" "$old" "$new"
+    done <<<"$diffs"
+  done 3<<<"$(jq -c '.[]' <<<"$wanted")"
+}
+
+# ensure_client_optional_scope UUID CLIENT_ID SCOPE: the scope is an optional (or already a default)
+# scope of the client; added as optional when it is neither. Nothing is removed.
+ensure_client_optional_scope() {
+  local uuid=$1 cid=$2 name=$3 id list
+  for list in optional default; do
+    kc_call "read $list scopes of client $cid" get "clients/$uuid/$list-client-scopes" -r "$KC_REALM" </dev/null
+    ! jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$KC_OUT" >/dev/null || return 0
+  done
+  id=$(scope_id "$name")
+  [ -n "$id" ] || die 1 "realm '$KC_REALM' has no client scope '$name'"
+  kc_call "add $name as an optional scope of client $cid" \
+    update "clients/$uuid/optional-client-scopes/$id" -r "$KC_REALM" </dev/null
+  added client "$cid" "optional scope" "$name"
+}
+
+# tenancy_client_extras UUID CLIENT_ID [organization]: what TENANCY adds to a client the overlay manages.
+# Tenant realm: the tenant scope as a default scope and a hardcoded tenant_mode=realm mapper.
+# Shared realm, with "organization": the organization scope as an optional scope.
+tenancy_client_extras() {
+  case $TENANCY in
+    tenant-realm)
+      ensure_client_default_scopes "$1" "$2" "$TENANT_SCOPE"
+      ensure_client_mappers "$1" "$2" "[$(hardcoded_mapper tenant_mode realm)]"
+      ;;
+    shared-realm)
+      [ "${3:-}" != organization ] || ensure_client_optional_scope "$1" "$2" organization
+      ;;
+  esac
 }
 
 # --- clients --------------------------------------------------------------------------------
@@ -390,17 +600,42 @@ merge_client() {
   kc_call "update client $cid" update "clients/$CLIENT_UUID" -r "$KC_REALM" -f - <<<"$body"
 }
 
+# ensure_client_web_origins CLIENT_ID ORIGINS_JSON: each origin the client lacks is added to its web
+# origins; nothing is removed. Sets CLIENT_UUID.
+ensure_client_web_origins() {
+  local cid=$1 origins=$2 new origin body
+  client_uuid "$cid"
+  new=$(jq -r --argjson want "$origins" '(.webOrigins // []) as $have | $want[] | select(. as $o | $have | index($o) | not)' <<<"$CLIENT_JSON")
+  [ -n "$new" ] || return 0
+  body=$(jq -c --argjson want "$origins" '{webOrigins: ((.webOrigins // []) as $h
+    | $h + [$want[] | select(. as $o | $h | index($o) | not)])}' <<<"$CLIENT_JSON")
+  kc_call "add web origins to client $cid" update "clients/$CLIENT_UUID" -r "$KC_REALM" -f - <<<"$body"
+  while IFS= read -r origin; do
+    added client "$cid" webOrigins "$origin"
+  done <<<"$new"
+}
+
 GATEWAY_UUID=""
 ensure_gateway_client() {
-  local desired uris post
+  local desired uris post origins
   desired='{"publicClient": false, "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
     "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
     "attributes": {"pkce.code.challenge.method": "S256"}}'
-  uris=$(jq -cn --arg u "$GATEWAY_BASE_URL/login/oauth2/code/keycloak" '[$u]')
-  post=$(jq -cn --arg u "$GATEWAY_BASE_URL/" '[$u]')
-  merge_client "$GATEWAY_CLIENT_ID" "$desired" "$uris" "$post"
+  if [ "$TENANCY" = tenant-realm ]; then
+    # One redirect URI, post-logout URI and web origin per gateway origin; added, never removed.
+    origins=$(printf '%s' "$GATEWAY_ORIGIN_LIST" | jq -R . | jq -cs .)
+    uris=$(jq -c --arg t "$TENANT_ID" 'map(. + "/login/oauth2/code/tenant-" + $t)' <<<"$origins")
+    post=$(jq -c 'map(. + "/")' <<<"$origins")
+    merge_client "$GATEWAY_CLIENT_ID" "$desired" "$uris" "$post" "$(jq -cn --argjson o "$origins" '{webOrigins: $o}')"
+    ensure_client_web_origins "$GATEWAY_CLIENT_ID" "$origins"
+  else
+    uris=$(jq -cn --arg u "$GATEWAY_BASE_URL/login/oauth2/code/keycloak" '[$u]')
+    post=$(jq -cn --arg u "$GATEWAY_BASE_URL/" '[$u]')
+    merge_client "$GATEWAY_CLIENT_ID" "$desired" "$uris" "$post"
+  fi
   GATEWAY_UUID=$CLIENT_UUID
   ensure_client_default_scopes "$CLIENT_UUID" "$GATEWAY_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+  tenancy_client_extras "$CLIENT_UUID" "$GATEWAY_CLIENT_ID" organization
 }
 
 ensure_mobile_client() {
@@ -411,53 +646,95 @@ ensure_mobile_client() {
   uris=$(split_list "$MOBILE_REDIRECT_URIS" | jq -R . | jq -cs .)
   merge_client "$MOBILE_CLIENT_ID" "$desired" "$uris" '[]'
   ensure_client_default_scopes "$CLIENT_UUID" "$MOBILE_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+  tenancy_client_extras "$CLIENT_UUID" "$MOBILE_CLIENT_ID" organization
 }
 
-# The audit console: a confidential client, no direct grants, no audience scope (its tokens reach no
-# service), and a mapper that puts the realm roles into the ID token, where the console reads them.
-AUDIT_MAPPER_NAME="realm roles in ID token"
-AUDIT_MAPPER_CONFIG='{"claim.name": "realm_access.roles", "multivalued": "true", "id.token.claim": "true",
+# A console: a confidential client for a service's own console, no direct grants, and a mapper that
+# puts the realm roles into the ID token, where the console reads them.
+#   ensure_console_client ID BASE_URL ROLE   sets CONSOLE_UUID
+# ROLE is the realm role the console is for. The audit console (auditor) has no audience scope: its
+# tokens reach no service. Any other console (the registry's platform-admin) calls its own service's
+# API with its user's token, so it gets the audience scope and its aud holds SYSTEM_AUDIENCE.
+CONSOLE_UUID=""
+CONSOLE_MAPPER_NAME="realm roles in ID token"
+CONSOLE_MAPPER_CONFIG='{"claim.name": "realm_access.roles", "multivalued": "true", "id.token.claim": "true",
   "access.token.claim": "true", "userinfo.token.claim": "true", "jsonType.label": "String"}'
-ensure_audit_console_client() {
-  local desired uris post mapper body diffs key old new
+ensure_console_client() {
+  local cid=$1 base=$2 role=$3 desired uris post mapper body diffs key old new sid list
   desired='{"publicClient": false, "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
     "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
     "attributes": {"pkce.code.challenge.method": "S256"}}'
-  uris=$(jq -cn --arg u "$AUDIT_CONSOLE_BASE_URL/login/oauth2/code/keycloak" '[$u]')
-  post=$(jq -cn --arg u "$AUDIT_CONSOLE_BASE_URL/" '[$u]')
-  merge_client "$AUDIT_CONSOLE_CLIENT_ID" "$desired" "$uris" "$post" '{"webOrigins": []}'
-  AUDIT_UUID=$CLIENT_UUID
-  # No audience scope: the console's tokens reach no service. A new client inherits the realm's
-  # default scopes, so the audience scope is taken off again (this repairs an adopted client too).
-  local sid list
-  sid=$(scope_id "$AUDIENCE_SCOPE")
-  for list in default optional; do
-    kc_call "read $list scopes of client $AUDIT_CONSOLE_CLIENT_ID" get "clients/$AUDIT_UUID/$list-client-scopes" -r "$KC_REALM" </dev/null
-    if jq -e --arg n "$AUDIENCE_SCOPE" 'any(.[]; .name == $n)' <<<"$KC_OUT" >/dev/null; then
-      kc_call "remove $AUDIENCE_SCOPE from client $AUDIT_CONSOLE_CLIENT_ID" \
-        delete "clients/$AUDIT_UUID/$list-client-scopes/$sid" -r "$KC_REALM" </dev/null
-      removed client "$AUDIT_CONSOLE_CLIENT_ID $list scope $AUDIENCE_SCOPE"
-    fi
-  done
-  client_uuid "$AUDIT_CONSOLE_CLIENT_ID"
-  mapper=$(jq -c --arg n "$AUDIT_MAPPER_NAME" 'first(.protocolMappers[]? | select(.name == $n)) // empty' <<<"$CLIENT_JSON")
+  uris=$(jq -cn --arg u "$base/login/oauth2/code/keycloak" '[$u]')
+  post=$(jq -cn --arg u "$base/" '[$u]')
+  merge_client "$cid" "$desired" "$uris" "$post" '{"webOrigins": []}'
+  CONSOLE_UUID=$CLIENT_UUID
+  if [ "$role" = auditor ]; then
+    # A new client inherits the realm's default scopes, so the audience scope is taken off again (this
+    # repairs an adopted client too).
+    sid=$(scope_id "$AUDIENCE_SCOPE")
+    for list in default optional; do
+      kc_call "read $list scopes of client $cid" get "clients/$CONSOLE_UUID/$list-client-scopes" -r "$KC_REALM" </dev/null
+      if jq -e --arg n "$AUDIENCE_SCOPE" 'any(.[]; .name == $n)' <<<"$KC_OUT" >/dev/null; then
+        kc_call "remove $AUDIENCE_SCOPE from client $cid" \
+          delete "clients/$CONSOLE_UUID/$list-client-scopes/$sid" -r "$KC_REALM" </dev/null
+        removed client "$cid $list scope $AUDIENCE_SCOPE"
+      fi
+    done
+  else
+    ensure_client_default_scopes "$CONSOLE_UUID" "$cid" "$AUDIENCE_SCOPE" basic roles
+  fi
+  client_uuid "$cid"
+  mapper=$(jq -c --arg n "$CONSOLE_MAPPER_NAME" 'first(.protocolMappers[]? | select(.name == $n)) // empty' <<<"$CLIENT_JSON")
   if [ -z "$mapper" ]; then
-    body=$(jq -cn --arg n "$AUDIT_MAPPER_NAME" --argjson c "$AUDIT_MAPPER_CONFIG" \
+    body=$(jq -cn --arg n "$CONSOLE_MAPPER_NAME" --argjson c "$CONSOLE_MAPPER_CONFIG" \
       '{name: $n, protocol: "openid-connect", protocolMapper: "oidc-usermodel-realm-role-mapper", config: $c}')
-    kc_call "add the $AUDIT_MAPPER_NAME mapper to $AUDIT_CONSOLE_CLIENT_ID" \
-      create "clients/$AUDIT_UUID/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$body"
-    added client "$AUDIT_CONSOLE_CLIENT_ID" protocolMappers "$AUDIT_MAPPER_NAME"
+    kc_call "add the $CONSOLE_MAPPER_NAME mapper to $cid" \
+      create "clients/$CONSOLE_UUID/protocol-mappers/models" -r "$KC_REALM" -f - <<<"$body"
+    added client "$cid" protocolMappers "$CONSOLE_MAPPER_NAME"
     return 0
   fi
-  diffs=$(jq -r --argjson want "$AUDIT_MAPPER_CONFIG" '.config as $have | $want | to_entries[]
+  diffs=$(jq -r --argjson want "$CONSOLE_MAPPER_CONFIG" '.config as $have | $want | to_entries[]
     | select($have[.key] != .value) | [.key, ($have[.key] // "(none)"), .value] | @tsv' <<<"$mapper")
   [ -n "$diffs" ] || return 0
-  body=$(jq -c --argjson want "$AUDIT_MAPPER_CONFIG" '.config += $want' <<<"$mapper")
-  kc_call "update the $AUDIT_MAPPER_NAME mapper of $AUDIT_CONSOLE_CLIENT_ID" \
-    update "clients/$AUDIT_UUID/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
+  body=$(jq -c --argjson want "$CONSOLE_MAPPER_CONFIG" '.config += $want' <<<"$mapper")
+  kc_call "update the $CONSOLE_MAPPER_NAME mapper of $cid" \
+    update "clients/$CONSOLE_UUID/protocol-mappers/models/$(jq -r .id <<<"$mapper")" -r "$KC_REALM" -f - <<<"$body"
   while IFS=$'\t' read -r key old new; do
-    changed client "$AUDIT_CONSOLE_CLIENT_ID" "mapper $AUDIT_MAPPER_NAME $key" "$old" "$new"
+    changed client "$cid" "mapper $CONSOLE_MAPPER_NAME $key" "$old" "$new"
   done <<<"$diffs"
+}
+
+# The API client api-<SLUG>: client credentials only (no flow, no direct grants), with the audience scope,
+# the tenant claims as client mappers and the service account's realm roles API_CLIENT_ROLES (added, never
+# removed). Its secret (or, with private-key-jwt, its JWKS URL) is never printed.
+API_UUID=""
+ensure_api_client() {
+  local cid=api-$API_SLUG desired auth sa sa_id sa_name have role match
+  auth=client-secret
+  [ "$API_CLIENT_AUTH" != private-key-jwt ] || auth=client-jwt
+  desired=$(jq -cn --arg a "$auth" --arg url "${API_CLIENT_JWKS_URL:-}" '{publicClient: false, standardFlowEnabled: false,
+    directAccessGrantsEnabled: false, implicitFlowEnabled: false, serviceAccountsEnabled: true, clientAuthenticatorType: $a,
+    attributes: (if $a == "client-jwt" then {"use.jwks.url": "true", "jwks.url": $url} else {} end)}')
+  merge_client "$cid" "$desired" '[]' '[]'
+  API_UUID=$CLIENT_UUID
+  ensure_client_default_scopes "$API_UUID" "$cid" "$AUDIENCE_SCOPE" basic roles
+  ensure_client_mappers "$API_UUID" "$cid" "[$(hardcoded_mapper tenant_id "$API_SLUG"), $(hardcoded_mapper tenant_mode api-client)]"
+  kc_call "read the service account of client $cid" get "clients/$API_UUID/service-account-user" -r "$KC_REALM" </dev/null
+  sa=$KC_OUT
+  sa_id=$(jq -r .id <<<"$sa")
+  sa_name=$(jq -r .username <<<"$sa")
+  kc_call "read realm roles" get roles -r "$KC_REALM" </dev/null
+  have=$KC_OUT
+  kc_call "read realm roles of $sa_name" get "users/$sa_id/role-mappings/realm" -r "$KC_REALM" </dev/null
+  while IFS= read -r role <&3; do
+    [ -n "$role" ] || continue
+    # The role as the realm spells it (roles are compared regardless of case).
+    match=$(jq -r --arg r "$role" 'first(.[] | .name | select(ascii_downcase == $r)) // empty' <<<"$have")
+    [ -n "$match" ] || die 1 "realm '$KC_REALM' has no role '$role' (API_CLIENT_ROLES)"
+    jq -e --arg r "$match" 'any(.[]; .name == $r)' <<<"$KC_OUT" >/dev/null && continue
+    kc_call "add role $match to $sa_name" add-roles -r "$KC_REALM" --uusername "$sa_name" --rolename "$match" </dev/null
+    added user "$sa_name" "realm role" "$match"
+  done 3<<<"$API_ROLE_LIST"
 }
 
 # --- the test client and user (--test-client, --remove-test-client) ----------------------------
@@ -473,6 +750,7 @@ ensure_test_client() {
     directAccessGrantsEnabled: true, authenticationFlowBindingOverrides: {direct_grant: $flow}}')
   merge_client "$TEST_CLIENT_ID" "$desired" '[]' '[]'
   ensure_client_default_scopes "$CLIENT_UUID" "$TEST_CLIENT_ID" "$AUDIENCE_SCOPE" basic roles
+  tenancy_client_extras "$CLIENT_UUID" "$TEST_CLIENT_ID" organization
 }
 
 # USER_ID and USER_JSON: the test user (empty when there is none); set by test_user_lookup, which
@@ -634,9 +912,15 @@ fi
 kc get "realms/$KC_REALM" </dev/null >/dev/null 2>"$WORK/kc.err"
 rc=$?
 if [ "$rc" -ne 0 ]; then
-  grep -qi 'not found' "$WORK/kc.err" && die 1 "realm '$KC_REALM' not found at $KC_URL; the Keycloak team creates it"
-  show_kc_error
-  die 1 "read realm $KC_REALM: kcadm exited $rc"
+  if grep -qi 'not found' "$WORK/kc.err" && [ "$CREATE_REALM" = 1 ] && [ "$MODE" != remove-test-client ]; then
+    # --create-realm (tenant realm only): the realm is made enabled, then the overlay runs as usual.
+    kc_call "create realm $KC_REALM" create realms -s "realm=$KC_REALM" -s enabled=true </dev/null
+    created realm "$KC_REALM"
+  else
+    grep -qi 'not found' "$WORK/kc.err" && die 1 "realm '$KC_REALM' not found at $KC_URL; the Keycloak team creates it"
+    show_kc_error
+    die 1 "read realm $KC_REALM: kcadm exited $rc"
+  fi
 fi
 
 # --- preflight 8: one realm serves one system; Keycloak's built-in scopes are there ----------
@@ -657,22 +941,49 @@ if [ "$MODE" = remove-test-client ]; then
 fi
 
 ensure_audience_scope
+[ "$TENANCY" != tenant-realm ] || ensure_tenant_scope
+if [ "$TENANCY" = shared-realm ]; then
+  ensure_organizations
+  ensure_organization_scope
+fi
 ensure_realm_default_scopes
 ensure_roles
 ensure_gateway_client
 ensure_mobile_client
 AUDIT_UUID=""
-[ "$AUDIT_CONSOLE" = 0 ] || ensure_audit_console_client
+if [ "$AUDIT_CONSOLE" = 1 ]; then
+  ensure_console_client "$AUDIT_CONSOLE_CLIENT_ID" "$AUDIT_CONSOLE_BASE_URL" auditor
+  AUDIT_UUID=$CONSOLE_UUID
+  tenancy_client_extras "$AUDIT_UUID" "$AUDIT_CONSOLE_CLIENT_ID"
+fi
+REGISTRY_UUID=""
+if [ "$REGISTRY_CONSOLE" = 1 ]; then
+  ensure_console_client "$REGISTRY_CONSOLE_CLIENT_ID" "$REGISTRY_CONSOLE_BASE_URL" platform-admin
+  REGISTRY_UUID=$CONSOLE_UUID
+fi
 ensure_realm_security
 if [ "$MODE" = test-client ]; then
   ensure_test_client
   ensure_test_user
 fi
+[ -z "$API_SLUG" ] || ensure_api_client
 
 printf 'secret: read it in the admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or with kcadm get clients/%s/client-secret; it goes into the gateway'"'"'s secret store, never into a file in git\n' \
   "$GATEWAY_CLIENT_ID" "$GATEWAY_UUID"
 if [ "$AUDIT_CONSOLE" = 1 ]; then
   printf 'secret: the audit console client secret: admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or kcadm get clients/%s/client-secret; it goes into the audit service'"'"'s secret store as AUDIT_CONSOLE_CLIENT_SECRET, never into a file in git\n' \
     "$AUDIT_CONSOLE_CLIENT_ID" "$AUDIT_UUID"
+fi
+if [ "$REGISTRY_CONSOLE" = 1 ]; then
+  printf 'secret: the registry console client secret: admin console (Clients \xe2\x80\xba %s \xe2\x80\xba Credentials) or kcadm get clients/%s/client-secret; it goes into the registry'"'"'s secret store as REGISTRY_CONSOLE_CLIENT_SECRET, never into a file in git\n' \
+    "$REGISTRY_CONSOLE_CLIENT_ID" "$REGISTRY_UUID"
+fi
+if [ -n "$API_SLUG" ]; then
+  if [ "$API_CLIENT_AUTH" = private-key-jwt ]; then
+    printf 'secret: none for api-%s: it signs in with a private key JWT against %s\n' "$API_SLUG" "$API_CLIENT_JWKS_URL"
+  else
+    printf 'secret: the api-%s client secret: admin console (Clients \xe2\x80\xba api-%s \xe2\x80\xba Credentials) or kcadm get clients/%s/client-secret; hand it to the tenant once, never into a file in git\n' \
+      "$API_SLUG" "$API_SLUG" "$API_UUID"
+  fi
 fi
 printf 'overlay: %s changes\n' "$CHANGES"

@@ -517,4 +517,294 @@ run_overlay run-3 0 --
 expect_line run-3 '^overlay: 0 changes$'
 pass remove-test-client "run-3: overlay: 0 changes"
 
+# =====================================================================================
+# Tenancy (P51): a realm per tenant, organizations in a shared realm, API clients.
+# =====================================================================================
+TENANT_ENV=$REPO/tests/keycloak/tenant.env
+# The tenant-realm steps use demo.env without the User Profile attribute that only realm demo
+# requires; the tenancy variables come from the environment.
+grep -v '^TEST_USER_ATTRIBUTES=' "$KC_DIR/demo.env" > "$LOGS/tenant-realm.env"
+ONE_ORIGIN=http://acme.localhost:8080
+TWO_ORIGINS=http://acme.localhost:8080,https://care.example.org
+tenant_vars() { # SLUG ORIGINS
+  printf 'TENANCY=tenant-realm TENANT_ID=%s KC_REALM=t-%s KC_ADMIN_REALM=master GATEWAY_ORIGINS=%s' "$1" "$1" "$2"
+}
+
+# client_secret_of REALM CLIENT_ID: prints the client's secret (never logged; callers keep it in a
+# variable and hand it to curl on stdin).
+client_secret_of() {
+  local id
+  id=$(admin_api GET "/admin/realms/$1/clients?clientId=$2" | jq -r '.[0].id // empty')
+  [ -n "$id" ] || fail "client $2 is missing in realm $1"
+  admin_api GET "/admin/realms/$1/clients/$id/client-secret" | jq -r '.value // empty'
+}
+
+# token_claims REALM CLIENT_ID SECRET FORM_FIELD...: a token request; prints the decoded access token
+# payload ("{}" when none). The secret and the fields go to curl on stdin.
+token_claims() {
+  local realm=$1 cid=$2 secret=$3 answer tok
+  shift 3
+  answer=$({
+    printf 'url = "http://127.0.0.1:%s/realms/%s/protocol/openid-connect/token"\n' "$PORT" "$realm"
+    printf 'data-urlencode = "client_id=%s"\ndata-urlencode = "client_secret=%s"\n' "$cid" "$secret"
+    local f
+    for f in "$@"; do printf 'data-urlencode = "%s"\n' "$f"; done
+  } | curl -sS -K - 2>>"$LOGS/admin-api.log")
+  tok=$(printf '%s' "$answer" | jq -r '.access_token // empty')
+  [ -n "$tok" ] || { echo '{}'; return 0; }
+  printf '%s' "$tok" | jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson'
+}
+
+
+# --- step: tenant-realm-create ----------------------------------------------------------------
+run_overlay tenant-realm-create 0 $(tenant_vars acme "$ONE_ORIGIN") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-create '^created realm t-acme$'
+expect_line tenant-realm-create '^created client-scope demo-api-tenant$'
+expect_line tenant-realm-create '^created client demo-gateway$'
+pass tenant-realm-create "$(grep -E '^overlay: ' "$LOGS/tenant-realm-create.log")"
+
+# --- step: tenant-realm-again -----------------------------------------------------------------
+run_overlay tenant-realm-again 0 $(tenant_vars acme "$ONE_ORIGIN") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-again '^overlay: 0 changes$'
+expect_no_line tenant-realm-again '^created realm'
+pass tenant-realm-again "overlay: 0 changes"
+
+# --- step: tenant-realm-redirects -------------------------------------------------------------
+run_overlay tenant-realm-redirects 0 $(tenant_vars acme "$TWO_ORIGINS") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-redirects '^added client demo-gateway: redirectUris https://care.example.org/login/oauth2/code/tenant-acme$'
+expect_admin "/admin/realms/t-acme/clients?clientId=demo-gateway" \
+  '.[0] | (.redirectUris | (index("http://acme.localhost:8080/login/oauth2/code/tenant-acme") != null
+       and index("https://care.example.org/login/oauth2/code/tenant-acme") != null))' \
+  "t-acme demo-gateway lacks a tenant redirect URI"
+expect_admin "/admin/realms/t-acme/clients?clientId=demo-gateway" \
+  '.[0].attributes["post.logout.redirect.uris"] | (contains("http://acme.localhost:8080/") and contains("https://care.example.org/"))' \
+  "t-acme demo-gateway lacks a post-logout URI"
+expect_admin "/admin/realms/t-acme/clients?clientId=demo-gateway" \
+  '.[0].webOrigins | (index("http://acme.localhost:8080") != null and index("https://care.example.org") != null)' \
+  "t-acme demo-gateway lacks a web origin"
+run_overlay tenant-realm-redirects-again 0 $(tenant_vars acme "$TWO_ORIGINS") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-redirects-again '^overlay: 0 changes$'
+# Origins are only ever added: a run with one origin keeps both.
+run_overlay tenant-realm-redirects-one 0 $(tenant_vars acme "$ONE_ORIGIN") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-redirects-one '^overlay: 0 changes$'
+expect_admin "/admin/realms/t-acme/clients?clientId=demo-gateway" \
+  '.[0].redirectUris | index("https://care.example.org/login/oauth2/code/tenant-acme") != null' \
+  "t-acme demo-gateway lost a redirect URI"
+pass tenant-realm-redirects
+
+# --- step: refuse-realm-name ------------------------------------------------------------------
+run_overlay refuse-realm-name 2 TENANCY=tenant-realm TENANT_ID=acme KC_REALM=acme GATEWAY_ORIGINS="$ONE_ORIGIN" -- --env "$LOGS/tenant-realm.env"
+expect_line refuse-realm-name 'KC_REALM must be t-acme'
+expect_no_line refuse-realm-name 'cannot sign in'
+pass refuse-realm-name
+
+# --- step: refuse-create-realm-without-tenancy --------------------------------------------------
+run_overlay refuse-create-realm-without-tenancy 2 -- --create-realm
+expect_line refuse-create-realm-without-tenancy '^FAIL overlay: --create-realm needs TENANCY=tenant-realm$'
+pass refuse-create-realm-without-tenancy
+
+# --- step: refuse-tenancy-inputs ----------------------------------------------------------------
+run_overlay refuse-tenancy-value 2 TENANCY=both --
+expect_line refuse-tenancy-value 'TENANCY must be'
+run_overlay refuse-tenant-id 2 TENANCY=tenant-realm TENANT_ID=Acme KC_REALM=t-Acme GATEWAY_ORIGINS="$ONE_ORIGIN" --
+expect_line refuse-tenant-id 'TENANT_ID'
+run_overlay refuse-origin 2 $(tenant_vars acme "http://acme.localhost:8080/path") -- --env "$LOGS/tenant-realm.env"
+expect_line refuse-origin 'GATEWAY_ORIGINS'
+run_overlay refuse-api-client-roles 2 $(tenant_vars acme "$ONE_ORIGIN") -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line refuse-api-client-roles 'API_CLIENT_ROLES'
+run_overlay refuse-api-client-role-unknown 2 $(tenant_vars acme "$ONE_ORIGIN") API_CLIENT_ROLES=surgeon -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line refuse-api-client-role-unknown 'surgeon'
+run_overlay refuse-api-client-slug 2 $(tenant_vars acme "$ONE_ORIGIN") API_CLIENT_ROLES=doctor -- --env "$LOGS/tenant-realm.env" --api-client beta
+expect_line refuse-api-client-slug 'must equal TENANT_ID'
+run_overlay refuse-api-client-jwks 2 $(tenant_vars acme "$ONE_ORIGIN") API_CLIENT_ROLES=doctor API_CLIENT_AUTH=private-key-jwt API_CLIENT_JWKS_URL=http://x.example/jwks -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line refuse-api-client-jwks 'API_CLIENT_JWKS_URL'
+pass refuse-tenancy-inputs
+
+# --- step: tenant-realm-token -------------------------------------------------------------------
+TR_CONF=(TENANCY=tenant-realm TENANT_ID=acme KC_REALM=t-acme KC_ADMIN_REALM=master)
+run_conformance tenant-realm-token 0 "${TR_CONF[@]}" -- --env "$LOGS/tenant-realm.env" --tokens
+for check in tenant-scope tenant-mode-clients token-tenant-id token-tenant-mode; do
+  expect_line tenant-realm-token "^ok   $check\$"
+done
+expect_line tenant-realm-token '^conformance: 25 passed, 0 failed$'
+expect_no_line tenant-realm-token "$TEST_PW"
+expect_no_line tenant-realm-token 'eyJ'
+TEST_SECRET_ACME=$(client_secret_of t-acme demo-api-conformance)
+claims=$(token_claims t-acme demo-api-conformance "$TEST_SECRET_ACME" grant_type=password scope=openid username=conformance-user "password=$TEST_PW")
+printf '%s' "$claims" | jq '{tenant_id, tenant_mode}' > "$LOGS/tenant-realm-claims.json"
+printf '%s' "$claims" | jq -e '.tenant_id == "acme" and .tenant_mode == "realm"' >/dev/null \
+  || fail "tenant-realm-token: the claims are not tenant_id=acme, tenant_mode=realm (see $LOGS/tenant-realm-claims.json)"
+pass tenant-realm-token "tenant_id=acme tenant_mode=realm, 25 checks"
+
+# --- step: tenant-realm-api-client --------------------------------------------------------------
+API_VARS=(API_CLIENT_ROLES=doctor)
+run_overlay tenant-realm-api-client 0 $(tenant_vars acme "$ONE_ORIGIN") "${API_VARS[@]}" -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line tenant-realm-api-client '^created client api-acme$'
+expect_line tenant-realm-api-client '^added user service-account-api-acme: realm role doctor$'
+expect_line tenant-realm-api-client '^secret: .*api-acme'
+expect_no_line tenant-realm-api-client 'eyJ'
+run_overlay tenant-realm-api-client-again 0 $(tenant_vars acme "$ONE_ORIGIN") "${API_VARS[@]}" -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line tenant-realm-api-client-again '^overlay: 0 changes$'
+API_SECRET=$(client_secret_of t-acme api-acme)
+claims=$(token_claims t-acme api-acme "$API_SECRET" grant_type=client_credentials)
+printf '%s' "$claims" | jq '{tenant_id, tenant_mode, aud, roles: .realm_access.roles}' > "$LOGS/tenant-realm-api-claims.json"
+printf '%s' "$claims" | jq -e '.tenant_id == "acme" and .tenant_mode == "api-client"
+  and (.realm_access.roles | index("doctor") != null)
+  and (.aud | (if type == "array" then . else [.] end) | index("demo-api") != null)' >/dev/null \
+  || fail "tenant-realm-api-client: the api-acme token claims are wrong (see $LOGS/tenant-realm-api-claims.json)"
+expect_admin "/admin/realms/t-acme/clients?clientId=api-acme" \
+  '.[0] | (.publicClient == false and .serviceAccountsEnabled == true and .standardFlowEnabled == false
+       and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false)' \
+  "api-acme is not a confidential service-account client without flows"
+run_conformance tenant-realm-api-conformance 0 "${TR_CONF[@]}" "${API_VARS[@]}" -- --env "$LOGS/tenant-realm.env" --tokens --api-client acme
+expect_line tenant-realm-api-conformance '^ok   api-client$'
+expect_line tenant-realm-api-conformance '^ok   client-token-tenant$'
+expect_no_line tenant-realm-api-conformance "$API_SECRET"
+pass tenant-realm-api-client "tenant_id=acme tenant_mode=api-client, role doctor"
+
+# --- step: tenant-realm-private-key-jwt ---------------------------------------------------------
+run_overlay tenant-realm-jwt 0 $(tenant_vars acme "$ONE_ORIGIN") "${API_VARS[@]}" API_CLIENT_AUTH=private-key-jwt \
+  API_CLIENT_JWKS_URL=https://jwks.example.org/acme.json -- --env "$LOGS/tenant-realm.env" --api-client acme
+expect_line tenant-realm-jwt 'clientAuthenticatorType client-secret -> client-jwt'
+expect_admin "/admin/realms/t-acme/clients?clientId=api-acme" \
+  '.[0] | (.clientAuthenticatorType == "client-jwt" and .attributes["use.jwks.url"] == "true"
+       and .attributes["jwks.url"] == "https://jwks.example.org/acme.json")' \
+  "api-acme is not a private-key-jwt client with the JWKS URL"
+pass tenant-realm-private-key-jwt
+
+# --- step: shared-realm -------------------------------------------------------------------------
+run_overlay shared-realm 0 -- --env "$TENANT_ENV" --test-client
+expect_line shared-realm '^created client demo-registry$'
+expect_line shared-realm '^created role platform-admin$'
+expect_line shared-realm '^created role platform-auditor$'
+expect_admin /admin/realms/demo '.organizationsEnabled == true' "realm demo has no organizations"
+expect_admin /admin/realms/demo/client-scopes \
+  'any(.[] | select(.name == "organization") | .protocolMappers[];
+       .name == "tenant_id" and .protocolMapper == "oidc-organization-membership-mapper"
+       and .config["claim.name"] == "tenant_id" and .config["multivalued"] == "false"
+       and .config["access.token.claim"] == "true" and .config["id.token.claim"] == "true"
+       and .config["introspection.token.claim"] == "true")' \
+  "the organization scope has no tenant_id membership mapper"
+expect_admin /admin/realms/demo/client-scopes \
+  'any(.[] | select(.name == "organization") | .protocolMappers[];
+       .name == "tenant_mode" and .protocolMapper == "oidc-hardcoded-claim-mapper"
+       and .config["claim.value"] == "organization" and .config["introspection.token.claim"] == "true")' \
+  "the organization scope has no tenant_mode mapper"
+expect_admin /admin/realms/demo/client-scopes \
+  'any(.[] | select(.name == "organization") | .protocolMappers[];
+       .name == "organization" and .protocolMapper == "oidc-organization-membership-mapper"
+       and .config["claim.name"] == "organization" and .config["multivalued"] == "true"
+       and .config["addOrganizationId"] == "true" and .config["introspection.token.claim"] == "true")' \
+  "the organization scope has no organization membership mapper with the id"
+expect_admin /admin/realms/demo/roles 'map(.name) | (index("platform-admin") != null and index("platform-auditor") != null)' \
+  "realm demo lacks platform-admin or platform-auditor"
+expect_admin "/admin/realms/demo/clients?clientId=demo-registry" \
+  '.[0] | (.publicClient == false and .standardFlowEnabled == true and .directAccessGrantsEnabled == false)' \
+  "demo-registry is not a confidential standard-flow client"
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-registry" | jq -r '.[0].id')
+expect_admin "/admin/realms/demo/clients/$uuid/default-client-scopes" \
+  'map(.name) | (index("demo-api-audience") != null and index("basic") != null and index("roles") != null)' \
+  "demo-registry lacks the audience scope: a platform-admin token would carry no aud"
+for client in demo-gateway demo-mobile; do
+  uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=$client" | jq -r '.[0].id')
+  expect_admin "/admin/realms/demo/clients/$uuid/optional-client-scopes" 'any(.[]; .name == "organization")' \
+    "$client has no optional client scope organization"
+done
+run_overlay shared-realm-again 0 -- --env "$TENANT_ENV" --test-client
+expect_line shared-realm-again '^overlay: 0 changes$'
+run_conformance shared-realm-conformance 0 -- --env "$TENANT_ENV"
+for check in organizations-enabled organization-tenant-mapper; do
+  expect_line shared-realm-conformance "^ok   $check\$"
+done
+expect_line shared-realm-conformance '^conformance: 16 passed, 0 failed$'
+pass shared-realm "organizations on, organization scope with three mappers, platform roles, registry console"
+
+# --- step: shared-realm-organization-token ---------------------------------------------------------
+user=$(admin_api GET "/admin/realms/demo/users?username=conformance-user&exact=true" | jq -r '.[0].id')
+for alias in acme beta; do
+  jq -cn --arg a "$alias" '{name: $a, alias: $a, domains: [{name: ($a + ".tenants.internal"), verified: false}]}' > "$LOGS/org-$alias.json"
+  admin_do POST /admin/realms/demo/organizations "$LOGS/org-$alias.json"
+  org=$(admin_api GET "/admin/realms/demo/organizations?search=$alias&exact=true" | jq -r --arg a "$alias" 'first(.[] | select(.alias == $a) | .id)')
+  [ -n "$org" ] && [ "$org" != null ] || fail "shared-realm-organization-token: organization $alias was not created"
+  printf '"%s"' "$user" > "$LOGS/org-member.json"
+  admin_do POST "/admin/realms/demo/organizations/$org/members" "$LOGS/org-member.json"
+  eval "ORG_ID_$alias=$org"
+done
+TEST_SECRET_DEMO=$(client_secret_of demo demo-api-conformance)
+GW_SECRET_DEMO=$(client_secret_of demo demo-gateway)
+# introspect_org TOKEN_CLAIMS_FIELDS...: signs in with the scope, introspects with the gateway client.
+org_token_and_introspection() { # SCOPE -> sets ORG_CLAIMS and ORG_INTRO
+  local answer tok
+  answer=$({
+    printf 'url = "http://127.0.0.1:%s/realms/demo/protocol/openid-connect/token"\n' "$PORT"
+    printf 'data-urlencode = "client_id=demo-api-conformance"\ndata-urlencode = "client_secret=%s"\n' "$TEST_SECRET_DEMO"
+    printf 'data-urlencode = "grant_type=password"\ndata-urlencode = "scope=%s"\n' "$1"
+    printf 'data-urlencode = "username=conformance-user"\ndata-urlencode = "password=%s"\n' "$TEST_PW"
+  } | curl -sS -K -)
+  tok=$(printf '%s' "$answer" | jq -r '.access_token // empty')
+  [ -n "$tok" ] || fail "shared-realm-organization-token: no token for scope '$1' ($(printf '%s' "$answer" | jq -r '.error_description // .error // "no answer"'))"
+  ORG_CLAIMS=$(printf '%s' "$tok" | jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson')
+  ORG_INTRO=$({
+    printf 'url = "http://127.0.0.1:%s/realms/demo/protocol/openid-connect/token/introspect"\n' "$PORT"
+    printf 'data-urlencode = "client_id=demo-gateway"\ndata-urlencode = "client_secret=%s"\n' "$GW_SECRET_DEMO"
+    printf 'data-urlencode = "token=%s"\n' "$tok"
+  } | curl -sS -K -)
+}
+org_token_and_introspection "openid organization:acme"
+for kind in claims intro; do
+  if [ "$kind" = claims ]; then body=$ORG_CLAIMS; else body=$ORG_INTRO; fi
+  printf '%s' "$body" | jq '{active, tenant_id, tenant_mode, organization}' > "$LOGS/shared-realm-$kind.json"
+  printf '%s' "$body" | jq -e --arg id "$ORG_ID_acme" '.tenant_id == "acme" and .tenant_mode == "organization"
+      and .organization == {"acme": {"id": $id}}' >/dev/null \
+    || fail "shared-realm-organization-token: the $kind claims are not tenant_id \"acme\", tenant_mode organization, organization {acme: {id}} (see $LOGS/shared-realm-$kind.json)"
+done
+printf '%s' "$ORG_INTRO" | jq -e '.active == true' >/dev/null || fail "shared-realm-organization-token: the introspection answer is not active"
+org_token_and_introspection "openid"
+for kind in claims intro; do
+  if [ "$kind" = claims ]; then body=$ORG_CLAIMS; else body=$ORG_INTRO; fi
+  printf '%s' "$body" | jq -e 'has("tenant_id") | not' >/dev/null || fail "shared-realm-organization-token: the $kind without an organization scope has tenant_id"
+  printf '%s' "$body" | jq -e 'has("organization") | not' >/dev/null || fail "shared-realm-organization-token: the $kind without an organization scope has organization"
+  printf '%s' "$body" | jq -e 'has("tenant_mode") | not' >/dev/null || fail "shared-realm-organization-token: the $kind without an organization scope has tenant_mode"
+done
+pass shared-realm-organization-token "tenant_id \"acme\", tenant_mode organization, organization {acme: {id}}, token and introspection"
+
+# --- step: shared-realm-api-client --------------------------------------------------------------
+run_overlay shared-realm-api-client 0 API_CLIENT_ROLES=doctor -- --env "$TENANT_ENV" --test-client --api-client beta
+expect_line shared-realm-api-client '^created client api-beta$'
+BETA_SECRET=$(client_secret_of demo api-beta)
+claims=$(token_claims demo api-beta "$BETA_SECRET" grant_type=client_credentials)
+printf '%s' "$claims" | jq -e '.tenant_id == "beta" and .tenant_mode == "api-client"' >/dev/null \
+  || fail "shared-realm-api-client: the api-beta token has no tenant_id=beta, tenant_mode=api-client"
+run_overlay shared-realm-api-client-again 0 API_CLIENT_ROLES=doctor -- --env "$TENANT_ENV" --test-client --api-client beta
+expect_line shared-realm-api-client-again '^overlay: 0 changes$'
+pass shared-realm-api-client "tenant_id=beta tenant_mode=api-client"
+
+# --- step: conformance-each-tenant-realm ------------------------------------------------------------
+run_overlay tenant-realm-beta 0 $(tenant_vars beta "http://beta.localhost:8080") -- --env "$LOGS/tenant-realm.env" --create-realm
+expect_line tenant-realm-beta '^created realm t-beta$'
+run_conformance conformance-each-tenant-realm 0 KC_ADMIN_REALM=master -- --env "$LOGS/tenant-realm.env" --each-tenant-realm
+expect_line conformance-each-tenant-realm '^realm t-acme: [0-9]+ passed, 0 failed$'
+expect_line conformance-each-tenant-realm '^realm t-beta: [0-9]+ passed, 0 failed$'
+expect_line conformance-each-tenant-realm '^conformance: [0-9]+ passed, 0 failed$'
+# A drifted tenant realm is named and fails the run.
+uuid=$(admin_api GET "/admin/realms/t-beta/clients?clientId=demo-gateway" | jq -r '.[0].id')
+mapper=$(admin_api GET "/admin/realms/t-beta/clients/$uuid/protocol-mappers/models" | jq -c 'first(.[] | select(.name == "tenant_mode"))')
+admin_do DELETE "/admin/realms/t-beta/clients/$uuid/protocol-mappers/models/$(printf '%s' "$mapper" | jq -r .id)"
+run_conformance conformance-each-tenant-realm-drift 1 KC_ADMIN_REALM=master -- --env "$LOGS/tenant-realm.env" --each-tenant-realm
+expect_line conformance-each-tenant-realm-drift '^realm t-acme: [0-9]+ passed, 0 failed$'
+expect_line conformance-each-tenant-realm-drift '^realm t-beta: [0-9]+ passed, [1-9][0-9]* failed$'
+pass conformance-each-tenant-realm "t-acme and t-beta, drift in t-beta found"
+
+# --- step: untenanted-unchanged -------------------------------------------------------------------
+# The original demo overlay, without TENANCY, after the shared-realm run: nothing to do, and nothing
+# the shared realm added was removed.
+run_overlay untenanted-unchanged 0 -- --test-client
+expect_line untenanted-unchanged '^overlay: 0 changes$'
+expect_admin /admin/realms/demo '.organizationsEnabled == true' "the untenanted run lowered organizationsEnabled"
+expect_admin /admin/realms/demo/client-scopes 'any(.[]; .name == "organization")' "the organization scope is gone"
+run_conformance untenanted-unchanged-conformance 0 --
+expect_line untenanted-unchanged-conformance '^conformance: 14 passed, 0 failed$'
+pass untenanted-unchanged "overlay: 0 changes"
+
+
 pass overlay "all steps"
