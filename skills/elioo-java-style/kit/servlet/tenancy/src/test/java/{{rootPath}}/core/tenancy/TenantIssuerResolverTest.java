@@ -3,6 +3,8 @@ package {{root}}.core.tenancy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,9 +12,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -21,8 +25,12 @@ import {{root}}.core.security.CodedAuthenticationException;
 import {{root}}.core.security.KitJwtConverter;
 import {{root}}.core.security.SecurityProperties;
 import {{root}}.core.validation.ErrorCode;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
+import com.nimbusds.jwt.SignedJWT;
 
 /**
  * The issuer decision, before any key is fetched (P51, R3): a trusted issuer gets one cached decoder from the factory,
@@ -55,8 +63,11 @@ class TenantIssuerResolverTest {
     }
 
     private Authentication authenticate(String issuer) {
-        String token = new PlainJWT(new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").build()).serialize();
-        AuthenticationManager manager = resolver.resolve(new MockHttpServletRequest());
+        return authenticate(resolver, new PlainJWT(new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").build()).serialize());
+    }
+
+    private static Authentication authenticate(TenantIssuerResolver using, String token) {
+        AuthenticationManager manager = using.resolve(new MockHttpServletRequest());
         return manager.authenticate(new BearerTokenAuthenticationToken(token));
     }
 
@@ -107,5 +118,34 @@ class TenantIssuerResolverTest {
                 """);
 
         assertThatThrownBy(() -> authenticate(BASE + "t-alpha")).isInstanceOf(InvalidBearerTokenException.class);
+    }
+
+    @Test
+    @DisplayName("an issuer that cannot be reached is a service error (503), and the next request tries again")
+    void unreachableIssuerIsServiceError() throws Exception {
+        realm("alpha", "active", "t-alpha");
+        List<String> asked = new ArrayList<>();
+        JwtDecoderFactory<String> unreachable = issuer -> {
+            asked.add(issuer);
+            return NimbusJwtDecoder.withIssuerLocation(issuer).build();
+        };
+        TenantIssuerResolver real = new TenantIssuerResolver(
+                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/"), SHARED),
+                unreachable, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+        String token = signedToken("http://127.0.0.1:1/realms/t-alpha");
+
+        assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
+        assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
+
+        assertThat(asked).as("no broken decoder is kept").hasSize(2);
+    }
+
+    private static String signedToken(String issuer) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256),
+                new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").build());
+        jwt.sign(new RSASSASigner((RSAPrivateKey) generator.generateKeyPair().getPrivate()));
+        return jwt.serialize();
     }
 }

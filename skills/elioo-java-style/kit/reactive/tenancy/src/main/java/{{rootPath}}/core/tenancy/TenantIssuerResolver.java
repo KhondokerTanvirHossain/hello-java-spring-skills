@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.ReactiveAuthenticationManagerResolver;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -41,11 +42,26 @@ public final class TenantIssuerResolver implements ReactiveAuthenticationManager
             Converter<Jwt, AbstractAuthenticationToken> toAuthentication) {
         this.delegate = new JwtIssuerReactiveAuthenticationManagerResolver(issuer -> {
             if (issuers.trusted(issuer)) {
-                return Mono.just(managers.computeIfAbsent(issuer,
-                        trusted -> manager(decoders.createDecoder(trusted), toAuthentication)));
+                return Mono.just(managerOf(issuer, decoders, toAuthentication));
             }
             return issuers.pending(issuer) ? Mono.just(NOT_READY) : Mono.empty();
         });
+    }
+
+    /** The manager of a trusted issuer, built on first use; a factory failure is a service error (503) and is not kept. */
+    private ReactiveAuthenticationManager managerOf(String issuer, ReactiveJwtDecoderFactory<String> decoders,
+            Converter<Jwt, AbstractAuthenticationToken> toAuthentication) {
+        ReactiveAuthenticationManager known = managers.get(issuer);
+        if (known != null) {
+            return known;
+        }
+        ReactiveJwtDecoder decoder;
+        try {
+            decoder = decoders.createDecoder(issuer);
+        } catch (RuntimeException e) {
+            throw new AuthenticationServiceException("The issuer cannot be reached", e);
+        }
+        return managers.computeIfAbsent(issuer, trusted -> manager(decoder, toAuthentication));
     }
 
     @Override

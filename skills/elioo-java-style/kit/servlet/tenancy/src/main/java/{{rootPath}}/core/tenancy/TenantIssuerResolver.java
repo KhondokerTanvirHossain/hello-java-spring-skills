@@ -9,6 +9,7 @@ import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
@@ -40,10 +41,30 @@ public final class TenantIssuerResolver implements AuthenticationManagerResolver
             Converter<Jwt, AbstractAuthenticationToken> toAuthentication) {
         this.delegate = new JwtIssuerAuthenticationManagerResolver(issuer -> {
             if (issuers.trusted(issuer)) {
-                return managers.computeIfAbsent(issuer, trusted -> manager(decoders.createDecoder(trusted), toAuthentication));
+                return managerOf(issuer, decoders, toAuthentication);
             }
             return issuers.pending(issuer) ? NOT_READY : null;
         });
+    }
+
+    /**
+     * The manager of a trusted issuer, built on first use. Building a decoder may fetch the issuer's keys (Nimbus
+     * discovers the issuer when the servlet decoder is built), so it happens outside the map's lock, and a failure is
+     * ours to answer (503, a service error) and is not kept: the next request tries again.
+     */
+    private AuthenticationManager managerOf(String issuer, JwtDecoderFactory<String> decoders,
+            Converter<Jwt, AbstractAuthenticationToken> toAuthentication) {
+        AuthenticationManager known = managers.get(issuer);
+        if (known != null) {
+            return known;
+        }
+        JwtDecoder decoder;
+        try {
+            decoder = decoders.createDecoder(issuer);
+        } catch (RuntimeException e) {
+            throw new AuthenticationServiceException("The issuer cannot be reached", e);
+        }
+        return managers.computeIfAbsent(issuer, trusted -> manager(decoder, toAuthentication));
     }
 
     @Override
