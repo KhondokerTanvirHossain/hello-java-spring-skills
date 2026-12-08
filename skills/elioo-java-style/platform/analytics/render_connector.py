@@ -94,7 +94,7 @@ def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
         "signal.enabled.channels": "kafka",
         "signal.kafka.topic": "cdc.signal." + service,
         "signal.kafka.groupId": "cdc-signal-" + service,
-        "signal.consumer.bootstrap.servers": env["KAFKA_BOOTSTRAP"],
+        "signal.kafka.bootstrap.servers": env["KAFKA_BOOTSTRAP"],
         "read.only": "true",
         "table.include.list": ",".join(include),
         "column.include.list": ",".join(cols),
