@@ -22,6 +22,7 @@ common/src/main/java/{{rootPath}}/core/util/PiiMasker.java
 common/src/main/java/{{rootPath}}/core/util/exception/AppException.java
 common/src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+common/src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
 servlet/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 servlet/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
 servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java
