@@ -5,6 +5,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.UUID;
 
@@ -13,7 +14,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 
+import com.elioo.audit.tenant.ExportExistsException;
 import com.elioo.audit.tenant.TenantCommandResults;
+import com.elioo.audit.tenant.TenantExport;
 import com.elioo.audit.tenant.TenantRemoval;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -23,9 +26,10 @@ import tools.jackson.databind.json.JsonMapper;
 class TenantCommandListenerTest {
 
     private final TenantRemoval removal = mock(TenantRemoval.class);
+    private final TenantExport export = mock(TenantExport.class);
     private final TenantCommandResults results = mock(TenantCommandResults.class);
     private final TenantCommandListener listener = new TenantCommandListener(JsonMapper.builder().build(), removal,
-            results);
+            export, results);
 
     private static ConsumerRecord<String, String> command(String kind, String tenant, UUID id) {
         return raw("""
@@ -59,12 +63,40 @@ class TenantCommandListenerTest {
     }
 
     @Test
-    @DisplayName("export is not this task's: it is ignored, as is any kind the service does not handle")
+    @DisplayName("a kind the service does not handle is ignored: no removal, no export, no answer")
     void otherKindsAreIgnored() {
-        listener.onCommand(command("export", "acme", UUID.randomUUID()));
         listener.onCommand(command("rotate-keys", "acme", UUID.randomUUID()));
 
-        verifyNoInteractions(removal, results);
+        verifyNoInteractions(removal, export, results);
+    }
+
+    @Test
+    @DisplayName("export writes the tenant's zip and answers succeeded with where it is, its hash and its size")
+    void exportIsAnswered() {
+        UUID id = UUID.randomUUID();
+        TenantExport.ExportedFile file = new TenantExport.ExportedFile("file:/exports/acme/" + id + "/audit-audit.zip",
+                "a".repeat(64), 1234);
+        when(export.export("acme", id)).thenReturn(file);
+
+        listener.onCommand(command("export", "acme", id));
+
+        verify(results).exported(id, "acme", file);
+        verifyNoInteractions(removal);
+    }
+
+    @Test
+    @DisplayName("an export that fails is answered failed, with the failure's class; one that finds its object is answered exists")
+    void failedExportIsAnswered() {
+        UUID failing = UUID.randomUUID();
+        UUID repeated = UUID.randomUUID();
+        when(export.export("acme", failing)).thenThrow(new DataAccessResourceFailureException("db down"));
+        when(export.export("acme", repeated)).thenThrow(new ExportExistsException("acme/" + repeated));
+
+        listener.onCommand(command("export", "acme", failing));
+        listener.onCommand(command("export", "acme", repeated));
+
+        verify(results).failed(eq(failing), eq("acme"), eq("export"), eq(DataAccessResourceFailureException.class));
+        verify(results).failed(repeated, "acme", "export", "exists");
     }
 
     @Test

@@ -99,6 +99,12 @@ public class AuditQueries {
             where.append(" AND trace_id = ?");
             args.add(search.traceId());
         }
+        if (AuditSearch.NO_TENANT.equals(search.tenant())) {
+            where.append(" AND tenant_id IS NULL");
+        } else if (search.tenant() != null) {
+            where.append(" AND tenant_id = ?");
+            args.add(search.tenant());
+        }
         return where.toString();
     }
 

@@ -24,6 +24,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
@@ -42,8 +43,9 @@ import lombok.extern.slf4j.Slf4j;
  * The console's security (GUIDE §6, §17).
  *
  * <p>On ({@code elioo.audit.console.enabled}, the default): {@code oauth2Login} with registration
- * {@code keycloak}; every path but {@code /actuator/health} needs {@code ROLE_AUDITOR}, which
- * {@link RealmRolesMapper} reads from the ID token. A signed-in user without it gets 403 with
+ * {@code keycloak} (and, in tenancy mode, {@code tenant-<slug>}, checked by {@link TenantSignInCheck}); every path
+ * but {@code /actuator/health} needs {@code ROLE_AUDITOR} or {@code ROLE_PLATFORM-AUDITOR}, which
+ * {@link RealmRolesMapper} reads from the ID token; {@link ConsoleScope} then says whose rows. A signed-in user without it gets 403 with
  * {@code refused.html} and, once per session, a {@code SIGN_IN_REFUSED} row. CSRF is on. The session cookie
  * is {@code HttpOnly}, {@code Secure} by setting and {@code SameSite=Lax} (the redirect back from the
  * identity provider is cross-site), and ends after the idle time: all in {@code application.properties}.
@@ -86,10 +88,12 @@ public class ConsoleSecurityConfig {
             logout.setPostLogoutRedirectUri("{baseUrl}/");
             http.authorizeHttpRequests(requests -> requests
                             .requestMatchers(HEALTH, HEALTH + "/**").permitAll()
-                            .anyRequest().hasRole("AUDITOR"))
+                            .anyRequest().hasAnyRole("AUDITOR", "PLATFORM-AUDITOR"))
                     .oauth2Login(login -> login
                             .loginPage(LOGIN_PATH)
-                            .userInfoEndpoint(userInfo -> userInfo.userAuthoritiesMapper(new RealmRolesMapper()))
+                            .userInfoEndpoint(userInfo -> userInfo
+                                    .oidcUserService(new TenantSignInCheck(new OidcUserService(), auditor))
+                                    .userAuthoritiesMapper(new RealmRolesMapper()))
                             .failureHandler(Web::signInFailed))
                     .logout(out -> out.logoutSuccessHandler(logout))
                     .csrf(Customizer.withDefaults())

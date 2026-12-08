@@ -35,15 +35,26 @@ public class TenantCommandResults {
 
     /** The command was carried out. */
     public void succeeded(UUID commandId, String tenantId, String kind) {
-        send(commandId, tenantId, kind, "succeeded", null);
+        send(commandId, tenantId, kind, "succeeded", null, null);
+    }
+
+    /** An {@code export} was carried out: where the zip is, the SHA-256 of it (hex) and its size. */
+    public void exported(UUID commandId, String tenantId, TenantExport.ExportedFile file) {
+        send(commandId, tenantId, "export", "succeeded", null, file);
     }
 
     /** The command failed; {@code error} is the class of what failed. */
     public void failed(UUID commandId, String tenantId, String kind, Class<? extends Throwable> error) {
-        send(commandId, tenantId, kind, "failed", error.getName());
+        send(commandId, tenantId, kind, "failed", error.getName(), null);
     }
 
-    private void send(UUID commandId, String tenantId, String kind, String status, String error) {
+    /** The command failed for a reason of its own, named by {@code error} ({@code exists}). */
+    public void failed(UUID commandId, String tenantId, String kind, String error) {
+        send(commandId, tenantId, kind, "failed", error, null);
+    }
+
+    private void send(UUID commandId, String tenantId, String kind, String status, String error,
+            TenantExport.ExportedFile file) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("commandId", commandId.toString());
         value.put("tenantId", tenantId);
@@ -51,9 +62,9 @@ public class TenantCommandResults {
         value.put("service", SERVICE);
         value.put("context", SERVICE);
         value.put("status", status);
-        value.put("location", null);
-        value.put("sha256", null);
-        value.put("bytes", null);
+        value.put("location", file == null ? null : file.location());
+        value.put("sha256", file == null ? null : file.sha256());
+        value.put("bytes", file == null ? null : file.bytes());
         value.put("error", error);
         value.put("at", Instant.now(clock).toString());
         sender.send(TOPIC, tenantId + ":" + SERVICE, mapper.writeValueAsString(value));

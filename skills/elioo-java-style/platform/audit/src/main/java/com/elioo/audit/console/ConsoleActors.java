@@ -13,8 +13,10 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
  */
 public final class ConsoleActors {
 
-    /** The role the console requires. */
+    /** The role the console requires: of a tenant's realm, or the platform's. */
     public static final String AUDITOR = "ROLE_AUDITOR";
+    /** The platform realm's auditor, who reads across tenants (R8). */
+    public static final String PLATFORM_AUDITOR = "ROLE_PLATFORM-AUDITOR";
 
     private ConsoleActors() {
     }
@@ -36,6 +38,7 @@ public final class ConsoleActors {
     }
 
     public static boolean isAuditor(Authentication authentication) {
-        return authentication.getAuthorities().stream().anyMatch(authority -> AUDITOR.equals(authority.getAuthority()));
+        return authentication.getAuthorities().stream().anyMatch(authority -> AUDITOR.equals(authority.getAuthority())
+                || PLATFORM_AUDITOR.equals(authority.getAuthority()));
     }
 }

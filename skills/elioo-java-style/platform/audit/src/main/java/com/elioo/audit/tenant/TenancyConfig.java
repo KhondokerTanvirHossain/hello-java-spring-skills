@@ -14,7 +14,7 @@ import com.elioo.audit.core.messaging.ResultSender;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** The registry's commands (T§5.7): the listener, the removal and the answers, only when {@code elioo.audit.tenancy.enabled}. */
+/** The registry's commands (T§5.7): the listener, the removal and the answers (the export is {@link TenantExportConfig}'s), only when {@code elioo.audit.tenancy.enabled}. */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "elioo.audit.tenancy.enabled", havingValue = "true")
 public class TenancyConfig {
@@ -33,7 +33,7 @@ public class TenancyConfig {
 
     @Bean
     public TenantCommandListener tenantCommandListener(JsonMapper jsonMapper, TenantRemoval tenantRemoval,
-            TenantCommandResults tenantCommandResults) {
-        return new TenantCommandListener(jsonMapper, tenantRemoval, tenantCommandResults);
+            TenantExport tenantExport, TenantCommandResults tenantCommandResults) {
+        return new TenantCommandListener(jsonMapper, tenantRemoval, tenantExport, tenantCommandResults);
     }
 }

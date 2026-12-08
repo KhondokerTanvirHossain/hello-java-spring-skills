@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -16,6 +18,7 @@ import org.springframework.web.servlet.ModelAndView;
 import com.elioo.audit.console.ActivitySearch;
 import com.elioo.audit.console.ConsoleActors;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.console.InvalidSearchException;
 import com.elioo.audit.store.ActivityQueries;
 import com.elioo.audit.store.ActivityRow;
@@ -34,10 +37,20 @@ public class ActivitySearchController {
     private final ActivityQueries queries;
     private final Clock clock;
 
+    private final boolean tenancy;
+
     public ActivitySearchController(ConsoleAuditor auditor, ActivityQueries queries, Clock clock) {
+        this(auditor, queries, clock, false);
+    }
+
+    /** @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope}) */
+    @Autowired
+    public ActivitySearchController(ConsoleAuditor auditor, ActivityQueries queries, Clock clock,
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.queries = Objects.requireNonNull(queries, "queries");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.tenancy = tenancy;
     }
 
     @GetMapping(PAGE)
@@ -45,7 +58,8 @@ public class ActivitySearchController {
         ModelAndView page = new ModelAndView("activity").addObject("form", params);
         ActivitySearch search;
         try {
-            search = ActivitySearch.of(params, clock);
+            search = ActivitySearch.of(params, clock)
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
         } catch (InvalidSearchException e) {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());

@@ -12,6 +12,7 @@
 <body>
 <header>
     <strong>Audit console</strong>
+    <span th:if="${scopeLabel != null}" th:text="${scopeLabel}">Tenant: acme</span>
     <nav>
         <a th:href="@{/audit}">Audit</a>
         <a th:href="@{/activity}">Activity</a>

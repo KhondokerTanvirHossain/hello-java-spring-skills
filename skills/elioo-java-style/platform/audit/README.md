@@ -46,6 +46,9 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_SESSION_IDLE` | `30m` | an idle console session ends |
 | `AUDIT_COOKIE_SECURE` | `true` | `false` only for a local run over plain HTTP |
 | `AUDIT_EXPORT_TIMEOUT` | `10m` | the longest a CSV export may stream |
+| `AUDIT_TENANCY_ENABLED` | `false` | `true` for a multi-tenant system: the console is per tenant, and the service answers the registry's `remove-audit` and `export` commands (needs the next two) |
+| `AUDIT_TENANT_ISSUER_BASE_URI` | empty | the base of the tenant realms' issuers, ending in `/`: tenant `acme`'s is `<base>t-acme` (`t-` is the realm prefix) |
+| `AUDIT_TENANT_EXPORT_DESTINATION` | empty | where a tenant's export goes: `s3://bucket/prefix` (the digests' S3 endpoint, region and credential chain) or `file:/dir` |
 | `MESSAGING_ENABLED` | `false` | `true` where the service consumes |
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
 | `SERVER_PORT` | `8080` | HTTP port |
@@ -79,10 +82,52 @@ result. Exit 0 done, 1 failed or a problem found, 2 usage error.
 | `--elioo.audit.retention-run` | owner | creates the coming months' partitions, drops those past retention, prunes `audit_dedupe`, writes anchors |
 | `--elioo.audit.verify --elioo.audit.operator=<id>` | runtime | verifies every chain against the database and the digests; report on stdout or `--elioo.audit.out=<file>` |
 | `--elioo.audit.export=subject:<uuid>\|entity:<type>:<uuid>\|actor:<id> --elioo.audit.operator=<id>` | runtime | the console's CSV to a file; optional `--elioo.audit.from`, `--elioo.audit.to`, `--elioo.audit.out` |
+| `--elioo.audit.tenant-export=<slug> --elioo.audit.operator=<id>` | runtime | one tenant's export zip to a file (see "Tenant export"); optional `--elioo.audit.out` |
 
 Schedule apart: the service verifies at 03:00 (`AUDIT_VERIFY_CRON`) and the retention CronJob runs at 03:30.
 They must not overlap. Retention takes locks with a 10 s `lock_timeout`; a run that meets a long verify fails
 (exit 1) and runs again the next day. If a verify takes longer than 30 minutes, move one of the two.
+
+## Tenants
+
+With `AUDIT_TENANCY_ENABLED=true` the audit trail is per tenant (T§5.6, R7, R8). The default is off, and then the
+service and its console are exactly what they were.
+
+- **Streams.** A record whose `tenant-id` header holds a slug is chained in its own stream, `<slug>/<topic>:<partition>`,
+  with `tenant_id` set. A record without the header keeps today's stream and no tenant. The header is honoured
+  whatever the switch says.
+- **The console shows one tenant at a time.** The tenant is the `tenant_id` claim of the ID token (a plain string).
+  - A tenant's auditor signs in on the registration `tenant-<slug>` (`/oauth2/authorization/tenant-<slug>`): the
+    same client id, secret and scope as the realm's, against `AUDIT_TENANT_ISSUER_BASE_URI` + `t-` + the slug. The
+    ID token's `tenant_id` must be that slug, or the sign-in is refused (`tenant_mismatch`) and recorded as
+    `SIGN_IN_REFUSED`. At most 1000 registrations are kept in memory.
+  - A user with a `tenant_id` reads that tenant's audit rows and activity records, search and CSV alike. Asking
+    for another tenant with the `tenant` parameter is 403 with the refused page, and a search is recorded with its
+    tenant.
+  - The realm role `platform-auditor` (the platform's realm, no `tenant_id`) reads one tenant at a time: the
+    `tenant` field is required, a slug, or `-` for the rows with no tenant.
+  - An `auditor` without a `tenant_id` reads the rows with no tenant only.
+- **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
+  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`).
+
+## Tenant export
+
+The registry asks for a hand-over with an `export` command on `platform.tenant-command.v1`; the service writes
+`<destination>/<slug>/<commandId>/audit-audit.zip` and answers on `platform.tenant-command-result.v1` with the object's
+location, the SHA-256 of the zip (hex) and its size. An object is never replaced: the same command again is answered
+`failed` with the error `exists`. The zip holds:
+
+| File | What |
+| --- | --- |
+| `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns |
+| `activity-records.csv` | every activity record of the tenant, oldest first |
+| `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem"}], "verifiedAt"}` |
+| `manifest.json` | `{"tenantId", "service", "context", "commandId", "createdAt", "files": [{"name", "rows", "sha256"}]}` |
+
+A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. Each export is
+an `EXPORT` row of the `console` stream, written first. Without the registry, `--elioo.audit.tenant-export=<slug>`
+writes the same zip to `--elioo.audit.out` (default `./audit-tenant-<slug>-<time>.zip`; an existing file is never
+replaced), for the operator named by the required `--elioo.audit.operator`; it needs no tenancy settings.
 
 ## Adding a service's topic
 
