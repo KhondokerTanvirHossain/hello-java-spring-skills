@@ -38,7 +38,8 @@ import tools.jackson.databind.node.ObjectNode;
 public class ConsoleAuditor {
 
     /** What the console records. */
-    public enum Action { SIGN_IN, SIGN_IN_REFUSED, SEARCH, EXPORT, VERIFY, DIGEST_DOWNLOAD, DIGEST_WRITE }
+    public enum Action { SIGN_IN, SIGN_IN_REFUSED, SEARCH, EXPORT, VERIFY, DIGEST_DOWNLOAD, DIGEST_WRITE,
+        TENANT_STREAMS_REMOVED }
 
     static final String STREAM = "console";
     static final String SERVICE = "audit";

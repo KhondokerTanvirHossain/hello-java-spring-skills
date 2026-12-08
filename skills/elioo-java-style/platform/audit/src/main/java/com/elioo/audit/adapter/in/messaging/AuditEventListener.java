@@ -2,6 +2,7 @@ package com.elioo.audit.adapter.in.messaging;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -19,7 +20,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Consumes every {@code <service>.audit.v1} topic listed in {@code elioo.audit.topics} (GUIDE §17), one
  * record at a time, in partition order. A record's raw value is read by {@link AuditRecordReader} and
- * appended to the stream {@code <topic>:<partition>} by {@link AuditEventStore}; the offset is committed
+ * appended to the stream {@code <topic>:<partition>} by {@link AuditEventStore}, or {@code <slug>/<topic>:<partition>} when the
+ * record carries a {@code tenant-id} header ({@link TenantHeader}); the offset is committed
  * once the listener returns (ack mode {@code record}), after the append's transaction committed. An event
  * whose {@code service} is not its topic's ({@code <service>.audit.v1}) is refused like any other invalid
  * record: a service's credentials write its own topic only, so the topic is what vouches for the service.
@@ -75,8 +77,9 @@ public class AuditEventListener {
         if (!record.topic().equals(event.service() + TOPIC_SUFFIX)) {
             throw new InvalidAuditRecordException("service: not the service of the topic the event came on");
         }
-        String stream = record.topic() + ":" + record.partition();
-        Outcome outcome = store.append(stream, event);
+        Optional<String> tenant = TenantHeader.of(record);
+        String stream = TenantHeader.stream(record.topic() + ":" + record.partition(), tenant);
+        Outcome outcome = tenant.isPresent() ? store.append(stream, tenant.get(), event) : store.append(stream, event);
         if (outcome == Outcome.STORED) {
             stored.increment();
         } else {

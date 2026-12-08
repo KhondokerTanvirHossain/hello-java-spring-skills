@@ -22,6 +22,7 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import javax.sql.DataSource;
@@ -57,7 +58,11 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code stream_head} must be the last row or anchor ({@link Problem#HEAD_MISMATCH});</li>
  *   <li>every digest's signature must hold ({@link Problem#DIGEST_SIGNATURE_INVALID}), and each of its
  *       heads must be the row or anchor at that seq ({@link Problem#DIGEST_MISMATCH}). A head whose row
- *       retention dropped without an anchor at that seq (a later anchor exists) is past checking.</li>
+ *       retention dropped without an anchor at that seq (a later anchor exists) is past checking;</li>
+ *   <li>a tenant's rows, in a stream {@code <slug>/…}, must name that tenant in {@code tenant_id}, and the rows of
+ *       any other stream none ({@link Problem#TENANT_MISMATCH});</li>
+ *   <li>a stream removed with its tenant ({@code tenant_removal}) has no rows and no head: it is intact when no
+ *       signed head of it is past the removed head ({@link Problem#REMOVED_HEAD_MISMATCH}).</li>
  * </ul>
  * <p>An anchor stands for rows only retention may remove, and only the owner can write one. So it is
  * trusted only where retention can explain the rows it stands for: where the newest valid digest from before
@@ -82,6 +87,8 @@ public class ChainVerifier {
     private static final Period RETENTION_SLACK = Period.ofDays(31);
     /** Rows fetched per round trip: the cursor's window. */
     private static final int FETCH_SIZE = 500;
+    /** A tenant's slug: the prefix of its streams, up to the first slash. */
+    private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
     /**
      * Every stream with a head, an anchor or an event. Events and anchors are walked as a loose index scan on the
      * leading column of their primary key: each step is one index probe for the next stream, so the first answer
@@ -106,7 +113,7 @@ public class ChainVerifier {
     private static final String ROWS = """
             SELECT stream, seq, audit_id, service, service_version, entity_type, entity_id, subject_id, action, actor,
                 actor_type, actor_roles, occurred_at, received_at, trace_id, client_request_id,
-                changes::text AS changes, purpose, prev_hash, hash
+                changes::text AS changes, purpose, prev_hash, hash, tenant_id
             FROM audit.audit_event WHERE stream = ? ORDER BY seq""";
 
     private final DataSource dataSource;
@@ -167,6 +174,27 @@ public class ChainVerifier {
         return report(verify(streams, digests));
     }
 
+    /**
+     * Every stream of one tenant, {@code <slug>/…}: those with a head, an anchor, a row, a removal record or a head in
+     * a digest, each verified whole; a stream removed with its tenant is checked against the heads recorded then.
+     *
+     * @throws IllegalArgumentException {@code tenantId} is not a tenant slug
+     */
+    public VerificationReport verifyTenant(String tenantId) {
+        if (tenantId == null || !SLUG.matcher(tenantId).matches()) {
+            throw new IllegalArgumentException("tenantId: not a tenant slug");
+        }
+        String prefix = tenantId + "/";
+        Digests digests = readDigests();
+        SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(
+                "SELECT stream FROM (" + STREAMS + ") s WHERE starts_with(stream, ?) UNION"
+                        + " SELECT stream FROM audit.tenant_removal WHERE tenant_id = ?", String.class, prefix,
+                tenantId)));
+        digests.heads().keySet().stream().filter(stream -> stream.startsWith(prefix)).forEach(streams::add);
+        digests.invalid().keySet().stream().filter(stream -> stream.startsWith(prefix)).forEach(streams::add);
+        return report(verify(streams, digests));
+    }
+
     private VerificationReport report(List<StreamResult> results) {
         return new VerificationReport(results.stream().allMatch(StreamResult::intact), clock.instant(), results);
     }
@@ -217,6 +245,10 @@ public class ChainVerifier {
         // MVCC) without the anchors (chain_anchor is): a false MISSING_ROW. LOCK takes no snapshot, so the
         // snapshot is taken after the drop and sees it whole.
         jdbc.execute("LOCK TABLE audit.audit_event IN ACCESS SHARE MODE");
+        StreamResult removed = checkRemoved(stream, digests);
+        if (removed != null) {
+            return removed;
+        }
         Walk walk = new Walk(stream, digests);
         try (Stream<StoredRow> rows = jdbc.queryForStream(ROWS, (rs, rowNum) -> storedRow(rs), stream)) {
             Iterator<StoredRow> each = rows.iterator();
@@ -233,6 +265,52 @@ public class ChainVerifier {
         }
         StreamResult digest = checkDigests(walk, digests);
         return digest != null ? digest : new StreamResult(stream, walk.rowsChecked, null, null);
+    }
+
+    /**
+     * A stream removed with its tenant has no rows, no head and no anchor; what it was is in {@code tenant_removal}.
+     * It is intact (0 rows) when every signed head of it is at or below the removed head, with the same hash at it;
+     * a digest naming more is {@link Problem#REMOVED_HEAD_MISMATCH}. Null when the stream was not removed, or has
+     * rows, a head or an anchor again (then it is verified as any stream).
+     */
+    private StreamResult checkRemoved(String stream, Digests digests) {
+        Optional<Point> removed = jdbc.query("SELECT last_seq, last_hash FROM audit.tenant_removal WHERE stream = ?",
+                (rs, rowNum) -> new Point(rs.getLong("last_seq"), rs.getString("last_hash")), stream).stream()
+                .findFirst();
+        if (removed.isEmpty()) {
+            return null;
+        }
+        boolean present = Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM audit.audit_event WHERE stream = ?)
+                    OR EXISTS (SELECT 1 FROM audit.stream_head WHERE stream = ?)
+                    OR EXISTS (SELECT 1 FROM audit.chain_anchor WHERE stream = ?)""", Boolean.class, stream, stream,
+                stream));
+        if (present) {
+            return null;
+        }
+        Long invalidAt = digests.invalid().get(stream);
+        if (invalidAt != null) {
+            return new StreamResult(stream, 0, invalidAt, Problem.DIGEST_SIGNATURE_INVALID);
+        }
+        Point last = removed.get();
+        List<HeadDigest.Head> heads = digests.heads().getOrDefault(stream, List.of()).stream()
+                .map(SignedHead::head)
+                .sorted(Comparator.comparingLong(HeadDigest.Head::lastSeq))
+                .toList();
+        for (HeadDigest.Head head : heads) {
+            boolean beyond = head.lastSeq() > last.seq();
+            boolean differs = head.lastSeq() == last.seq() && !head.lastHash().equals(last.hash());
+            if (beyond || differs) {
+                return new StreamResult(stream, 0, head.lastSeq(), Problem.REMOVED_HEAD_MISMATCH);
+            }
+        }
+        return new StreamResult(stream, 0, null, null);
+    }
+
+    /** The tenant a stream names: the slug before its first slash; null for a stream of no tenant. */
+    private static String tenantOf(String stream) {
+        int slash = stream.indexOf('/');
+        return slash < 0 ? null : stream.substring(0, slash);
     }
 
     /** The rows of one stream, one at a time, in seq order. */
@@ -276,6 +354,9 @@ public class ChainVerifier {
             }
             if (!row.hash().equals(recomputed(row))) {
                 return broken(seq, Problem.HASH_MISMATCH);
+            }
+            if (!Objects.equals(tenantOf(stream), row.tenantId())) {
+                return broken(seq, Problem.TENANT_MISMATCH);
             }
             prevSeq = seq;
             prevHash = row.hash();
@@ -458,10 +539,10 @@ public class ChainVerifier {
                 rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("received_at", OffsetDateTime.class).toInstant(), rs.getString("trace_id"),
                 rs.getString("client_request_id"), mapper.readTree(rs.getString("changes")), rs.getString("purpose"));
-        return new StoredRow(row, rs.getString("prev_hash"), rs.getString("hash"));
+        return new StoredRow(row, rs.getString("prev_hash"), rs.getString("hash"), rs.getString("tenant_id"));
     }
 
-    private record StoredRow(ChainRow row, String prevHash, String hash) {
+    private record StoredRow(ChainRow row, String prevHash, String hash, String tenantId) {
     }
 
     private record Point(long seq, String hash) {

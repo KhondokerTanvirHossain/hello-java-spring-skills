@@ -32,6 +32,7 @@ import org.springframework.validation.annotation.Validated;
  * @param verify            how the verification reads the database
  * @param console           the auditors' console
  * @param activity          the gateway's activity records; bound from {@code elioo.activity.*}
+ * @param tenancy           the tenant registry's commands (T§5.7); off by default
  */
 @ConfigurationProperties("elioo.audit")
 @Validated
@@ -49,7 +50,8 @@ public record AuditServiceProperties(
         String traceUrlTemplate,
         @Valid @NotNull @DefaultValue Verify verify,
         @Valid @NotNull Console console,
-        @Valid @NotNull Activity activity) {
+        @Valid @NotNull Activity activity,
+        @Valid @NotNull @DefaultValue Tenancy tenancy) {
 
     /** Every setting but the digest key, which is a secret: shown as set or not. */
     @Override
@@ -59,7 +61,7 @@ public record AuditServiceProperties(
                 + ", digestKey=" + (digestKey == null || digestKey.isEmpty() ? "(none)" : "(set)")
                 + ", digestS3Endpoint=" + digestS3Endpoint + ", digestS3Region=" + digestS3Region + ", digestCron="
                 + digestCron + ", verifyCron=" + verifyCron + ", traceUrlTemplate=" + traceUrlTemplate + ", verify=" + verify + ", console="
-                + console + ", activity=" + activity + "]";
+                + console + ", activity=" + activity + ", tenancy=" + tenancy + "]";
     }
 
     /**
@@ -89,5 +91,30 @@ public record AuditServiceProperties(
      * @param retention how long an activity record is kept
      */
     public record Activity(@NotBlank String topic, @NotNull Duration retention) {
+    }
+
+    /**
+     * {@code elioo.audit.tenancy.*} (T§5.7). A record with a {@code tenant-id} header is chained per tenant whatever
+     * this says; what it switches is the registry's commands (removal, and the export that Task 12 adds).
+     *
+     * @param enabled           whether the service answers the registry's {@code remove-audit} and {@code export}
+     *                          commands; needs both URIs below
+     * @param issuerBaseUri     the base of the tenant realms' issuers, for the console's tenant sign-in
+     * @param realmPrefix       the prefix of a tenant realm's name, {@code t-} by default
+     * @param exportDestination where the tenant export goes: {@code s3://bucket/prefix} or {@code file:/dir}
+     */
+    public record Tenancy(boolean enabled, String issuerBaseUri, @DefaultValue("t-") String realmPrefix,
+            String exportDestination) {
+
+        public Tenancy {
+            if (enabled && (isBlank(issuerBaseUri) || isBlank(exportDestination))) {
+                throw new IllegalArgumentException(
+                        "elioo.audit.tenancy.enabled needs elioo.audit.tenancy.issuer-base-uri and export-destination");
+            }
+        }
+
+        private static boolean isBlank(String value) {
+            return value == null || value.isBlank();
+        }
     }
 }

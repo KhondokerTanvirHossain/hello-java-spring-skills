@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -28,8 +29,8 @@ public class ActivityStore {
 
     private static final String INSERT = """
             INSERT INTO audit.activity_record (id, occurred_at, received_at, user_id, method, route, status,
-                duration_ms, trace_id, client_ip, app_version, platform, gateway_instance)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS inet), ?, ?, ?)""";
+                duration_ms, trace_id, client_ip, app_version, platform, gateway_instance, tenant_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS inet), ?, ?, ?, ?)""";
 
     private final JdbcTemplate db;
     private final Clock clock;
@@ -45,6 +46,18 @@ public class ActivityStore {
      */
     @Transactional
     public void insertAll(List<ActivityRecord> records) {
+        insertAll(records, Collections.nCopies(records.size(), null));
+    }
+
+    /**
+     * As {@link #insertAll(List)}, each record with its tenant: {@code tenants.get(i)} is the slug of
+     * {@code records.get(i)}, or null for a record of no tenant.
+     */
+    @Transactional
+    public void insertAll(List<ActivityRecord> records, List<String> tenants) {
+        if (records.size() != tenants.size()) {
+            throw new IllegalArgumentException("one tenant (or null) per record");
+        }
         if (records.isEmpty()) {
             return;
         }
@@ -66,6 +79,7 @@ public class ActivityStore {
                 ps.setString(11, r.appVersion());
                 ps.setString(12, r.platform());
                 ps.setString(13, r.gatewayInstance());
+                ps.setString(14, tenants.get(i));
             }
 
             @Override

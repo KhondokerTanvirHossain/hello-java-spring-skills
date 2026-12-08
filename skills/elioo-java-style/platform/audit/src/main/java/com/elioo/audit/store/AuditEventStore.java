@@ -51,6 +51,22 @@ public class AuditEventStore {
      */
     @Transactional
     public Outcome append(String stream, IncomingAuditEvent event) {
+        return append(stream, null, event);
+    }
+
+    /**
+     * Stores {@code event} as the next row of a tenant's {@code stream}, or nothing when its audit id is already
+     * stored.
+     *
+     * @param stream   {@code <tenantId>/<topic>:<partition>} for a tenant's event, else as {@link #append(String, IncomingAuditEvent)}
+     * @param tenantId the tenant's slug, which the stream must start with; null is no tenant
+     * @throws StreamForkedException when the head moved since it was read; nothing is written
+     */
+    @Transactional
+    public Outcome append(String stream, String tenantId, IncomingAuditEvent event) {
+        if (tenantId != null && !stream.startsWith(tenantId + "/")) {
+            throw new IllegalArgumentException("a tenant's stream starts with its slug");
+        }
         // timestamptz keeps microseconds: a time is truncated before it is hashed and stored, or the
         // row read back would hash differently (Postgres rounds the nanoseconds away).
         Instant receivedAt = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
@@ -74,7 +90,7 @@ public class AuditEventStore {
 
         ChainRow row = rowOf(stream, head.lastSeq() + 1, event, receivedAt);
         String hash = ChainHash.next(head.lastHash(), row);
-        insert(row, head.lastHash(), hash);
+        insert(row, tenantId, head.lastHash(), hash);
 
         int moved = db.sql("UPDATE audit.stream_head SET last_seq = :seq, last_hash = :hash"
                         + " WHERE stream = :stream AND last_hash = :expected")
@@ -103,14 +119,14 @@ public class AuditEventStore {
                 event.clientRequestId(), changes, event.purpose());
     }
 
-    private void insert(ChainRow row, String prevHash, String hash) {
+    private void insert(ChainRow row, String tenantId, String prevHash, String hash) {
         db.sql("""
                 INSERT INTO audit.audit_event (stream, seq, audit_id, service, service_version, entity_type, entity_id,
                     subject_id, action, actor, actor_type, actor_roles, occurred_at, received_at, trace_id,
-                    client_request_id, changes, purpose, prev_hash, hash)
+                    client_request_id, changes, purpose, prev_hash, hash, tenant_id)
                 VALUES (:stream, :seq, :auditId, :service, :serviceVersion, :entityType, :entityId, :subjectId,
                     :action, :actor, :actorType, :actorRoles, :occurredAt, :receivedAt, :traceId, :clientRequestId,
-                    CAST(:changes AS jsonb), :purpose, :prevHash, :hash)
+                    CAST(:changes AS jsonb), :purpose, :prevHash, :hash, :tenantId)
                 """)
                 .param("stream", row.stream())
                 .param("seq", row.seq())
@@ -132,6 +148,7 @@ public class AuditEventStore {
                 .param("purpose", row.purpose())
                 .param("prevHash", prevHash)
                 .param("hash", hash)
+                .param("tenantId", tenantId, Types.VARCHAR)
                 .update();
     }
 

@@ -11,6 +11,7 @@ import com.elioo.audit.core.messaging.BatchListenerConfig;
 import com.elioo.audit.ingest.ActivityRecord;
 import com.elioo.audit.ingest.ActivityRecordReader;
 import com.elioo.audit.ingest.InvalidActivityRecordException;
+import com.elioo.audit.ingest.InvalidAuditRecordException;
 import com.elioo.audit.store.ActivityStore;
 
 import io.micrometer.core.instrument.Counter;
@@ -23,7 +24,8 @@ import lombok.extern.slf4j.Slf4j;
  * inserted as one batch by {@link ActivityStore}. The offsets are committed once the listener returns.
  *
  * <p>Lossy by design: a record that cannot be read (bad JSON, a missing field, a value past its bound)
- * is dropped and counted, never quarantined, and the rest of the batch is stored. A database failure
+ * is dropped and counted, never quarantined, and the rest of the batch is stored. A record's {@code tenant-id}
+ * header ({@link TenantHeader}) is the row's {@code tenant_id}; a header that is not a slug makes the record unreadable. A database failure
  * is not caught here: the container's error handling ({@link com.elioo.audit.core.messaging.BatchErrors})
  * retries the whole batch in place without limit, whatever the failure, from 1 s doubling to at most 60 s
  * (a record stored by a failed attempt is stored again: duplicates are tolerated). Nothing behind the batch
@@ -77,22 +79,25 @@ public class ActivityListener {
             containerFactory = BatchListenerConfig.BATCH_CONTAINER_FACTORY)
     public void onBatch(List<ConsumerRecord<byte[], byte[]>> records) {
         List<ActivityRecord> readable = new ArrayList<>(records.size());
+        List<String> tenants = new ArrayList<>(records.size());
         int routesSanitised = 0;
         int dropped = 0;
         for (ConsumerRecord<byte[], byte[]> record : records) {
             try {
                 ActivityRecordReader.Reading reading = reader.read(record.value());
+                String tenant = TenantHeader.of(record).orElse(null);
                 readable.add(reading.record());
+                tenants.add(tenant);
                 if (reading.routeSanitised()) {
                     routesSanitised++;
                 }
-            } catch (InvalidActivityRecordException e) {
+            } catch (InvalidActivityRecordException | InvalidAuditRecordException e) {
                 dropped++;
                 log.debug("Activity record dropped: topic={} partition={} offset={}", record.topic(),
                         record.partition(), record.offset());
             }
         }
-        store.insertAll(readable);
+        store.insertAll(readable, tenants);
         stored.increment(readable.size());
         sanitised.increment(routesSanitised);
         if (dropped > 0) {
