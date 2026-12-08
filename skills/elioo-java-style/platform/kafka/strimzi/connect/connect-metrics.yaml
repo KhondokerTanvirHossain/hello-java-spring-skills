@@ -10,6 +10,23 @@ data:
     lowercaseOutputName: true
     lowercaseOutputLabelNames: true
     rules:
+      # A connector's and a task's state is a string attribute: one series per state with value 1, so the alert
+      # AnalyticsConnectorNotRunning (platform/analytics/k8s/prometheus-rules.yaml) reads state != "running".
+      - pattern: 'kafka.connect<type=connector-metrics, connector=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_connector_state
+        value: 1
+        type: GAUGE
+        labels:
+          connector: "$1"
+          state: "$2"
+      - pattern: 'kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_task_state
+        value: 1
+        type: GAUGE
+        labels:
+          connector: "$1"
+          task: "$2"
+          state: "$3"
       - pattern: kafka.connect<type=connect-worker-metrics><>([a-z-]+)
         name: kafka_connect_worker_$1
         type: GAUGE

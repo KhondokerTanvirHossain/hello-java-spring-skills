@@ -1,0 +1,58 @@
+# Alerts of the analytics pipeline (P52, A§5.6), for the Prometheus Operator. Metrics come from:
+#   Kafka Connect's JMX exporter (strimzi/connect/connect-metrics.yaml): kafka_connect_connector_state, kafka_connect_task_state
+#   the database exporter of the source cluster (CloudNativePG's): pg_replication_slots_pg_wal_lsn_diff
+#   Kafka Exporter (strimzi/kafka.yaml): kafka_consumergroup_lag
+#   the analytics service (elioo.analytics.* gauges): elioo_analytics_raw_lag_seconds, the refresh failure counter
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: analytics-pipeline
+  labels:
+    app.kubernetes.io/part-of: analytics
+spec:
+  groups:
+    - name: analytics-pipeline
+      rules:
+        - alert: AnalyticsConnectorNotRunning
+          expr: |
+            max by (connector) (kafka_connect_connector_state{connector=~"analytics-.*", state!="running"}) == 1
+            or
+            max by (connector) (kafka_connect_task_state{connector=~"analytics-.*", state!="running"}) == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Analytics connector {{ $labels.connector }} is not running"
+            description: "The connector or one of its tasks has not been in state running for 5 minutes. Changes wait in the slot's WAL meanwhile. Runbook: platform/analytics/GO-LIVE.md, restart a failed connector."
+        - alert: AnalyticsSlotWalRetained
+          expr: pg_replication_slots_pg_wal_lsn_diff{slot_name=~"analytics_.*"} > 2147483648
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Replication slot {{ $labels.slot_name }} retains more than 2 GB of WAL"
+            description: "The connector is behind or stopped. At max_slot_wal_keep_size Postgres invalidates the slot. Runbook: platform/analytics/GO-LIVE.md, restart a failed connector, then drop and re-create a slot."
+        - alert: AnalyticsSinkLag
+          expr: sum by (consumergroup) (kafka_consumergroup_lag{consumergroup=~"connect-analytics-sink-.*"}) > 10000
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Analytics sink {{ $labels.consumergroup }} is more than 10000 records behind"
+            description: "The sink writes slower than the source produces, or it is stopped. Check the sink connector's state and the analytics database."
+        - alert: AnalyticsRawStale
+          expr: elioo_analytics_raw_lag_seconds > 120
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The newest heartbeat in raw is more than 2 minutes old"
+            description: "The heartbeat flows every 30 seconds through source connector, Kafka and sink, so something in that path is stuck. Check the connectors first."
+        - alert: AnalyticsReportRefreshFailing
+          expr: increase(elioo_analytics_report_refresh_failures_total[10m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A report refresh failed in the last 10 minutes"
+            description: "The last good report stays in place. The analytics service's log names the report and the cause."

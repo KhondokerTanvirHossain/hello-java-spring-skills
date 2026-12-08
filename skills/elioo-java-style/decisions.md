@@ -1135,5 +1135,17 @@ Rulings:
   `SET LOCAL app.tenant`.
 - R19 tenant removal: on a `removed` tenant event, the delete runs under `SET LOCAL app.tenant =
   '<slug>'`, so RLS itself bounds it to that tenant.
+Proved (`platform/analytics/tests/pipeline.sh`, 12 checks, 14 with `--tenancy`, against Debezium 3.7.1, Kafka 4.2.2
+and Postgres 17):
+- R3 holds as written: an incremental snapshot runs through the Kafka signal channel with `read.only=true` and
+  no signal table. The fallback (`platform.cdc_signal`) was not needed and is not built.
+- R1 holds as written: a hard delete arrives as the key plus `__deleted`, and the sink's upsert leaves the
+  stored `doctor_id` and `starts_at`. The "hard deletes keep only the key" limitation does not apply.
+- The sink cannot create a table: `CREATE TABLE` is refused with `permission denied for schema raw`. The
+  JDBC sink then tries to alter the table, finds none, and the task ends FAILED with "Could not find
+  table"; the refusal is in Connect's log, not in the task's trace.
+- Debezium 3.7.1 names the heartbeat topic prefix `topic.heartbeat.prefix`; `heartbeat.topics.prefix` is
+  ignored, so the heartbeat went to `__debezium-heartbeat.<service>`, which Kafka (auto-create off) does not
+  have, and the producer blocked the source task. The renderer now writes `topic.heartbeat.prefix`.
 
 ## Next id: P53

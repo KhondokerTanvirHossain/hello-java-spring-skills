@@ -53,7 +53,7 @@ platform images.
   REST API on `localhost:${CONNECT_PORT:-8083}`. `connect/register-connectors.sh <dir>` PUTs every
   rendered `*.json` (from `platform/analytics/render-connector.sh`) and waits until each connector and
   task is `RUNNING` (`CONNECT_URL` overrides the address). Secrets are files in `connect/secrets/`
-  (git-ignored, mounted at `/opt/kafka/external-configuration/analytics/`), read by the `file` config
+  (git-ignored, or the directory `CONNECT_SECRETS_DIR` names; mounted at `/opt/kafka/external-configuration/analytics/`; `../analytics/compose/secrets/` holds the local `system.properties` and `sink.properties`), read by the `file` config
   provider: `<service>.properties` (`cdc.password`), `system.properties` (`hmac.key`) and
   `sink.properties` (`sink.password`).
 - Kubernetes: `strimzi/connect/kafka-connect.yaml`. The worker logs in as KafkaUser `kafka-connect`,

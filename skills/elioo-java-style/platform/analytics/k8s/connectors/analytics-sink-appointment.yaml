@@ -1,0 +1,28 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  labels:
+    strimzi.io/cluster: elioo-connect
+  name: analytics-sink-appointment
+  namespace: kafka
+spec:
+  class: io.debezium.connector.jdbc.JdbcSinkConnector
+  config:
+    collection.name.format: raw.${topic}
+    connection.password: ${secrets:kafka/analytics-sink:password}
+    connection.url: jdbc:postgresql://analytics-rw:5432/analytics?stringtype=unspecified
+    connection.username: sink_analytics
+    delete.enabled: 'false'
+    insert.mode: upsert
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: 'true'
+    primary.key.mode: record_key
+    schema.evolution: basic
+    topics: cdc.appointment.appointment,cdc.appointment.doctor,cdc.appointment.cdc_heartbeat
+    transforms: raw
+    transforms.raw.regex: cdc\.([^.]+)\.([^.]+)
+    transforms.raw.replacement: $1_$2
+    transforms.raw.type: org.apache.kafka.connect.transforms.RegexRouter
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: 'true'
+  tasksMax: 1

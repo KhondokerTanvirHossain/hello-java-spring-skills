@@ -106,7 +106,7 @@ def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
         "snapshot.mode": "when_needed",
         "decimal.handling.mode": "string",
         "heartbeat.interval.ms": "30000",
-        "heartbeat.topics.prefix": "cdc.heartbeat",
+        "topic.heartbeat.prefix": "cdc.heartbeat",
         "heartbeat.action.query":
             "UPDATE platform.cdc_heartbeat SET beat_at = now() WHERE id = '%s'" % alias,
         "signal.enabled.channels": "kafka",
