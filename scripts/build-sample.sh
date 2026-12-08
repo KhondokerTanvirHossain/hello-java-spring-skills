@@ -398,9 +398,18 @@ if [ "$MODE" = analytics-service ]; then
                   '"spring.liquibase.user", () -> "migrator_analytics"' '"spring.liquibase.password", () -> "migrator_analytics"'; do
       grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
     done
-    # Two kit tests create and drop probe tables in the service's schema, which the app login may not do.
-    rm -rf "$SVC/src/integrationTest/java/$ROOT_PATH/integration/base" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/idempotency"
-  fi   # servlet: its one datasource stays the superuser until the stack's own classes come (Task 10)
+  else
+    # One JDBC DataSource serves the service; Liquibase takes its own login from spring.liquibase.user/password. The
+    # service's pool logs in as app_analytics and Liquibase as migrator_analytics, as a deploy does.
+    perl -0pi -e 's|(registry\.add\("spring\.datasource\.username", )POSTGRES::getUsername|$1() -> "app_analytics"|;
+                  s|(registry\.add\("spring\.datasource\.password", )POSTGRES::getPassword\);|$1() -> "app_analytics");\n        registry.add("spring.liquibase.user", () -> "migrator_analytics");\n        registry.add("spring.liquibase.password", () -> "migrator_analytics");|' "$IBASE"
+    for needle in 'registry.add("spring.datasource.username", () -> "app_analytics")' 'registry.add("spring.datasource.password", () -> "app_analytics")' \
+                  'registry.add("spring.liquibase.user", () -> "migrator_analytics")' 'registry.add("spring.liquibase.password", () -> "migrator_analytics")'; do
+      grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+    done
+  fi
+  # Two kit tests create and drop probe tables in the service's schema, which the app login may not do.
+  rm -rf "$SVC/src/integrationTest/java/$ROOT_PATH/integration/base" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/idempotency"
   # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
   for layer in common "$STACK"; do
     INC=$TPL/$layer/analytics/resources/db/changelog/analytics-include.yaml
