@@ -50,11 +50,16 @@ public record RegistryProperties(
     private static final Pattern CONTEXT_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,24}$");
     private static final Pattern SERVICE_NAME = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
 
+    /** True when the text is a context name, as {@code DatabaseProvisioner} needs one to build a role name. */
+    public static boolean validContextName(String name) {
+        return name != null && CONTEXT_NAME.matcher(name).matches();
+    }
+
     /** Refuses a start whose contexts cannot be provisioned: a name Postgres would truncate, an unknown database, no service. */
     public RegistryProperties {
         if (contexts != null) {
             contexts.forEach((name, context) -> {
-                if (name == null || !CONTEXT_NAME.matcher(name).matches()) {
+                if (!validContextName(name)) {
                     throw new IllegalArgumentException("Context name '" + name + "' is not a context name"
                             + " (" + CONTEXT_NAME.pattern() + "): a tenant role name must fit 63 bytes");
                 }

@@ -5,7 +5,7 @@
 # build/.wrapper-cache, as build-sample.sh does) and runs ./gradlew build there, so the source tree
 # never holds build output or the wrapper. Plan 1's tenancy schema folder (the four event JSON Schemas,
 # skills/elioo-java-style/kit/common/tenancy/src/test/resources/tenancy/) is copied into the copy's integrationTest
-# resources too.
+# resources too, with plan 1's bootstrap.sql and provision-tenant.sql.
 #
 # Usage: bash scripts/build-tenant-registry.sh
 #   (no flag)   ./gradlew build in the copy; log in build/tenant-registry-logs/build.log. Prints
@@ -20,6 +20,8 @@ cd "$(dirname "$0")/.." || exit 2
 REPO=$PWD
 SRC=$REPO/skills/elioo-java-style/platform/tenant-registry
 SCHEMAS=$REPO/skills/elioo-java-style/kit/common/tenancy/src/test/resources/tenancy
+BOOTSTRAP_SQL=$REPO/skills/elioo-java-style/kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql
+PROVISION_SQL=$SCHEMAS/provision-tenant.sql
 OUT=$REPO/build/tenant-registry
 LOGS=$REPO/build/tenant-registry-logs
 LOG=$LOGS/build.log
@@ -34,6 +36,7 @@ fail() { echo "FAIL tenant-registry: $1"; echo "      log: $LOG"; exit 1; }
 
 [ -d "$SRC" ] || fail "no $SRC"
 [ -d "$SCHEMAS" ] || fail "no tenancy schemas"
+[ -f "$BOOTSTRAP_SQL" ] && [ -f "$PROVISION_SQL" ] || fail "no tenancy SQL"
 command -v jq >/dev/null 2>&1 || fail "jq is not installed (the overlay needs it)"
 command -v bash >/dev/null 2>&1 || fail "bash is not installed (the overlay needs it)"
 
@@ -43,6 +46,9 @@ mkdir -p "$OUT"
 rsync -a --exclude build/ --exclude .gradle/ --exclude .DS_Store "$SRC/" "$OUT/" || fail "could not copy the project"
 mkdir -p "$OUT/src/integrationTest/resources/tenancy"
 rsync -a --exclude .DS_Store "$SCHEMAS/" "$OUT/src/integrationTest/resources/tenancy/" || fail "could not copy the tenancy schemas"
+# Plan 1's database bootstrap and its provisioning reference: the database tests run the first and compare the
+# registry's DatabaseProvisioner with the second.
+cp "$BOOTSTRAP_SQL" "$PROVISION_SQL" "$OUT/src/integrationTest/resources/tenancy/" || fail "no tenancy SQL"
 
 # --- wrapper ---------------------------------------------------------------------------------
 if [ ! -x "$WRAPPER_CACHE/gradlew" ]; then
