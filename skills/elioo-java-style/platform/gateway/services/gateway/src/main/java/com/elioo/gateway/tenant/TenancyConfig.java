@@ -7,8 +7,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
 
+import com.elioo.gateway.auth.TokenCheck;
+import com.elioo.gateway.auth.keycloak.KeycloakAuthConfig;
+import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
 import com.elioo.gateway.auth.keycloak.KeycloakProperties;
+import com.elioo.gateway.auth.keycloak.KnownRealms;
+import com.elioo.gateway.auth.keycloak.RealmTokenCheck;
+import com.elioo.gateway.auth.keycloak.Rfc7662TokenCheck;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -41,6 +48,28 @@ public class TenancyConfig {
         KeycloakProperties k = keycloak.getIfAvailable();
         URI baseUrl = k == null ? null : k.publicBaseUrl();
         return new RouteGroups(properties.groups(), baseUrl);
+    }
+
+    /** The realms this gateway serves and trusts: the configured one and every tenant realm not removed. */
+    @Bean
+    KnownRealms knownRealms(ObjectProvider<KeycloakEndpoints> keycloak, TenantDirectory directory) {
+        KeycloakEndpoints k = keycloak.getIfAvailable();
+        return realm -> k != null && (realm.equals(k.realm()) || directory.knownRealm(realm));
+    }
+
+    /**
+     * The provider's check under tenancy: each token is asked of the realm its issuer names, as the same
+     * gateway client in every realm. {@code TokenCheckConfig} wraps it in the one {@code auth-server} breaker.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
+    TokenCheck providerTokenCheck(WebClient introspectionClient, KeycloakEndpoints shared, KeycloakProperties k,
+            KnownRealms realms) {
+        return new RealmTokenCheck(shared, realms, realm -> {
+            KeycloakEndpoints endpoints = shared.forRealm(realm);
+            return new Rfc7662TokenCheck(introspectionClient, endpoints, k.clientId(), k.clientSecret(),
+                    KeycloakAuthConfig.preCheck(endpoints, introspectionClient), true);
+        });
     }
 
     @Bean

@@ -28,6 +28,16 @@ public record KeycloakEndpoints(URI publicIssuer, URI internalUrl, String realm,
         return new KeycloakEndpoints(publicIssuer, internalUrl, realm, authHost);
     }
 
+    /**
+     * The same Keycloak, another realm: same hosts and internal URL, the issuer's {@code /realms/<x>}
+     * replaced by {@code /realms/<realm>}.
+     */
+    public KeycloakEndpoints forRealm(String realm) {
+        String text = publicIssuer.toString();
+        int at = text.indexOf(REALMS);
+        return of(URI.create(text.substring(0, at + REALMS.length()) + realm), internalUrl);
+    }
+
     /** The browser's sign-in page. */
     public URI authorization() {
         return URI.create(trim(publicIssuer) + OIDC + "/auth");

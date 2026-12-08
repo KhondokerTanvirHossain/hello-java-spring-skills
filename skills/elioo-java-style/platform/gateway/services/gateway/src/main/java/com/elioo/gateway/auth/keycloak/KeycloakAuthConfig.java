@@ -73,6 +73,7 @@ public class KeycloakAuthConfig {
 
     /** The provider's own check; {@code TokenCheckConfig} wraps it in the breaker every caller gets. */
     @Bean
+    @ConditionalOnProperty(name = "elioo.tenancy.enabled", havingValue = "false", matchIfMissing = true)
     public TokenCheck providerTokenCheck(WebClient introspectionClient, KeycloakEndpoints endpoints,
             KeycloakProperties k, LocalJwtPreCheck preCheck) {
         return new Rfc7662TokenCheck(introspectionClient, endpoints, k.clientId(), k.clientSecret(), preCheck);

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 import com.elioo.gateway.auth.AuthProperties;
+import com.elioo.gateway.auth.TokenClaims;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.support.FakeKeycloak;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -87,6 +88,32 @@ class Rfc7662TokenCheckTest {
         introspects(200, "{\"active\":true,\"sub\":\"u1\"}");
 
         assertThat(verdict()).isEqualTo(new TokenVerdict.Active("u1"));
+    }
+
+    @Test
+    void claimsNoneByDefault() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\",\"tenant_id\":\"acme\",\"iss\":\"x\"}");
+
+        assertThat(((TokenVerdict.Active) verdict()).claims()).isEqualTo(TokenClaims.NONE);
+    }
+
+    @Test
+    void claimsReadWhenAsked() {
+        introspects(200, "{\"active\":true,\"sub\":\"u1\",\"iss\":\"https://auth.example/realms/demo\","
+                + "\"azp\":\"web\",\"tenant_id\":\"acme\",\"tenant_mode\":\"organization\","
+                + "\"organization\":{\"acme\":{\"id\":\"o-1\"}}}");
+        KeycloakEndpoints endpoints = KeycloakEndpoints.of(
+                URI.create("https://auth.example/realms/demo"), URI.create(server.baseUrl()));
+        var client = KeycloakAuthConfig.introspectionClient(new AuthProperties.Introspection(
+                Duration.ofMillis(300), Duration.ofSeconds(1), 200, Duration.ofMillis(500), 1000));
+        Rfc7662TokenCheck reading = new Rfc7662TokenCheck(client, endpoints, "demo-gateway", "s3cret",
+                KeycloakAuthConfig.preCheck(endpoints, client), true);
+
+        TokenVerdict.Active active = (TokenVerdict.Active) reading.check(token).block(Duration.ofSeconds(5));
+
+        assertThat(active.sub()).isEqualTo("u1");
+        assertThat(active.claims()).isEqualTo(new TokenClaims("https://auth.example/realms/demo", "web", "acme",
+                "organization", java.util.Set.of("o-1")));
     }
 
     @Test

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.elioo.gateway.auth.keycloak.KnownRealms;
+
 class AuthHostAllowlistTest {
 
     @ParameterizedTest
@@ -48,6 +50,35 @@ class AuthHostAllowlistTest {
     })
     void allowlistRefusesEncodedAndDotSegmentPaths(String path) {
         assertThat(AuthHostAllowlist.allowed(path, "demo")).isFalse();
+    }
+
+    private static final KnownRealms DEMO_AND_ACME = realm -> realm.equals("demo") || realm.equals("t-acme");
+
+    @Test
+    void knownTenantRealmAllowed() {
+        assertThat(AuthHostAllowlist.allowed("/realms/t-acme/protocol/openid-connect/auth", DEMO_AND_ACME)).isTrue();
+        assertThat(AuthHostAllowlist.allowed("/realms/t-acme/login-actions/authenticate", DEMO_AND_ACME)).isTrue();
+        assertThat(AuthHostAllowlist.allowed("/realms/demo/.well-known/openid-configuration", DEMO_AND_ACME)).isTrue();
+        assertThat(AuthHostAllowlist.allowed("/realms/t-acme/protocol/openid-connect/token/introspect",
+                DEMO_AND_ACME)).isFalse();
+    }
+
+    @Test
+    void unknownRealmRefused() {
+        assertThat(AuthHostAllowlist.allowed("/realms/t-other/protocol/openid-connect/auth", DEMO_AND_ACME)).isFalse();
+        assertThat(AuthHostAllowlist.allowed("/realms/master/protocol/openid-connect/token", DEMO_AND_ACME)).isFalse();
+        assertThat(AuthHostAllowlist.allowed("/realms//protocol/openid-connect/auth", DEMO_AND_ACME)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "/realms/t%2Facme/protocol/openid-connect/auth",
+        "/realms/t%2facme/protocol/openid-connect/auth",
+        "/realms/demo%2F..%2Ft-acme/protocol/openid-connect/auth",
+        "/realms/../t-acme/protocol/openid-connect/auth"
+    })
+    void realmWithEncodedSlashRefused(String path) {
+        assertThat(AuthHostAllowlist.allowed(path, DEMO_AND_ACME)).isFalse();
     }
 
     @Test
