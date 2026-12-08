@@ -48,8 +48,10 @@ import reactor.util.context.Context;
  * correlation, always with the same value, so neither can contradict the other.
  *
  * <p>A token that names a tenant (P51) adds {@code tenantId} the same two ways (the MDC key and the
- * baggage) and the span attribute {@code tenant.id}; tenancy off never produces a tenant. This
- * filter only logs the tenant: the tenant admission binds {@code TenantContext}.
+ * baggage) and the span attribute {@code tenant.id}; tenancy off never produces a tenant. A service
+ * token (it holds {@code elioo.security.service-role}) carries no tenant (R5): whatever its claims name is
+ * dropped from the {@link Caller}, the logs, the baggage and the span. This filter only logs the tenant:
+ * the tenant admission binds {@code TenantContext}.
  *
  * <p>The recorded {@link Caller} is the one {@link CallerArgumentResolver} hands out, with
  * {@code X-Subject-Ref} applied (P51, R16), only with tenancy on: an {@code api-client} token's valid
@@ -94,6 +96,11 @@ public class CallerContextFilter implements WebFilter {
                 && !(authentication instanceof AnonymousAuthenticationToken))
             .flatMap(authentication -> {
                 Caller caller = CallerArgumentResolver.toCaller(authentication);
+                boolean service = isServiceToken(authentication);
+                if (service && caller.hasTenant()) {
+                    // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
+                    caller = new Caller(caller.userId(), caller.roles(), null);
+                }
                 // getOrEmpty keeps each header value raw: getValuesAsList splits on commas and drops empty tokens,
                 // so an empty or comma-only header would read as absent and let a malformed one through (R16)
                 List<String> subjectRefs = exchange.getRequest().getHeaders().getOrEmpty(HeaderNames.SUBJECT_REF);
@@ -113,7 +120,6 @@ public class CallerContextFilter implements WebFilter {
                 exchange.getAttributes().put(CALLER_ATTRIBUTE, effective);
                 String subject = caller.userId();
                 Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
-                boolean service = isServiceToken(authentication);
                 String userId = service ? claimed.orElse(subject) : subject;
                 String tenantId = caller.tenantId();
                 Map<String, String> baggage = tenantId == null

@@ -474,6 +474,7 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/SecurityChainCustomizer.java
 src/main/java/{{rootPath}}/core/security/TenantContext.java
 src/test/java/{{rootPath}}/core/security/TenantContextTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
@@ -537,6 +538,7 @@ src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/security/CallerBaggageFilter.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/SecurityChainCustomizer.java
 src/main/java/{{rootPath}}/core/security/TenantContext.java
 src/test/java/{{rootPath}}/core/security/TenantContextTest.java
 src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
@@ -731,6 +733,8 @@ src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/FileTenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectoryHealth.java
 src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmission.java
+src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/integrationTest/resources/tenancy/test-tenants.json
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
@@ -738,15 +742,26 @@ src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
-src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java'
+src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
 
 KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
-src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java'
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

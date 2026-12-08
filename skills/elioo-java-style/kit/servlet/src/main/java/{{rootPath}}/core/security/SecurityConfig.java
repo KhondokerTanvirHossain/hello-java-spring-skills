@@ -97,6 +97,7 @@ public class SecurityConfig {
                                                    SecurityErrorWriter errorWriter,
                                                    ObjectProvider<TokenRevocationCheck> revocationCheck,
                                                    ObjectProvider<JwtDecoder> jwtDecoder,
+                                                   ObjectProvider<SecurityChainCustomizer> customizers,
                                                    Environment environment) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, ex) ->
             errorWriter.write(request, response, ErrorCode.AUTH_REQUIRED);
@@ -147,6 +148,10 @@ public class SecurityConfig {
                     "elioo.security.mode=strict needs a TokenRevocationCheck bean: provide one, or use mode standard");
             }
             http.addFilterAfter(new RevocationFilter(check, entryPoint, errorWriter), CallerContextFilter.class);
+        }
+        // A layer's filters (the tenant admission, P51) come last: they see the caller, and a revoked token is already refused.
+        for (SecurityChainCustomizer customizer : customizers.orderedStream().toList()) {
+            customizer.customize(http);
         }
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();

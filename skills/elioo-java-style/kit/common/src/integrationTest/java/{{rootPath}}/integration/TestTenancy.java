@@ -1,5 +1,7 @@
 package {{root}}.integration;
 
+import java.util.Optional;
+
 import org.springframework.test.context.DynamicPropertyRegistry;
 
 /**
@@ -10,6 +12,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 public final class TestTenancy {
 
     private TestTenancy() {
+    }
+
+    /**
+     * The tenant the test tokens name when a test does not say ({@code TestJwts.token}); empty without tenancy, so a
+     * service without it sends no tenant claim.
+     */
+    public static Optional<String> defaultTenant() {
+        return Optional.empty();
     }
 
     /** Called by {@code AbstractIntegrationTest}'s dynamic properties; registers nothing without tenancy. */

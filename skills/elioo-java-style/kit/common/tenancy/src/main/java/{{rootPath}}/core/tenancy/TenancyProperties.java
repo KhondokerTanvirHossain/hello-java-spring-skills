@@ -22,6 +22,8 @@ import org.springframework.web.util.pattern.PathPatternParser;
  * @param tenantRoutes   route patterns whose callers must carry a tenant; default {@code /api/**} (R4)
  * @param platformRoutes route patterns that never bind a tenant; default none (R4)
  * @param directory      where the tenant directory is read from (R2)
+ * @param tenantTaggedMetrics the observations (meters) that carry the low-cardinality {@code tenant} tag, by name;
+ *                       default {@code http.server.requests}. No other meter carries it.
  */
 @ConfigurationProperties("elioo.tenancy")
 @Validated
@@ -30,12 +32,14 @@ public record TenancyProperties(
         @NotNull @Pattern(regexp = "^[a-z][a-z0-9_]{0,24}$") String context,
         @DefaultValue("/api/**") List<String> tenantRoutes,
         @DefaultValue List<String> platformRoutes,
-        @DefaultValue @Valid Directory directory) {
+        @DefaultValue @Valid Directory directory,
+        @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics) {
 
     public TenancyProperties {
         tenantRoutes = tenantRoutes == null ? List.of("/api/**") : List.copyOf(tenantRoutes);
         platformRoutes = platformRoutes == null ? List.of() : List.copyOf(platformRoutes);
         directory = directory == null ? new Directory(null, null, null) : directory;
+        tenantTaggedMetrics = tenantTaggedMetrics == null ? List.of("http.server.requests") : List.copyOf(tenantTaggedMetrics);
     }
 
     /**

@@ -15,7 +15,8 @@ import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 
 /**
  * Integration tests verify tokens with {@link TestJwts}' public key instead of fetching an issuer's
- * keys: signature, expiry, issuer and audience are checked as in production. The production path,
+ * keys: signature, expiry, issuer and audience are checked as in production. The issuer is
+ * {@link TestJwts#ISSUER} or one of its realms ({@link TestJwts#tenantToken}, P51). The production path,
  * Boot's own decoder, is proved by {@code JwtValidationIntegrationTest}. A test that needs the real
  * issuer-based decoder sets {@code elioo.test.real-decoder=true}.
  */
@@ -28,7 +29,8 @@ public class TestSecurityConfig {
     public ReactiveJwtDecoder testJwtDecoder() {
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withPublicKey(TestJwts.publicKey()).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(TestJwts.ISSUER),
+                JwtValidators.createDefault(),
+                new JwtClaimValidator<Object>(JwtClaimNames.ISS, issuer -> TestJwts.isTestIssuer(issuer)),
                 new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
                         audiences -> audiences != null && audiences.contains(TestJwts.AUDIENCE))));
         return decoder;

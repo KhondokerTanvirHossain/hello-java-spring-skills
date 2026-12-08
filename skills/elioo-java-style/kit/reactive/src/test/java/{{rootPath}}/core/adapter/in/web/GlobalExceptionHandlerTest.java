@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -60,6 +62,20 @@ class GlobalExceptionHandlerTest {
                         assertThat(problem.getTimestamp()).isEqualTo(NOW);
                     })
                     .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("a code that says when to retry sends Retry-After with it; every other code sends none")
+        void retryAfterComesFromTheCode() {
+            assertThat(Arrays.stream(ErrorCode.values()).filter(code -> code.getRetryAfterSeconds() > 0))
+                    .as("codes that carry a retry-after (none would pass for nothing)").isNotEmpty();
+            for (ErrorCode code : ErrorCode.values()) {
+                StepVerifier.create(handler.handleAppException(new AppException(code), request))
+                        .assertNext(response -> assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER))
+                                .as("Retry-After of %s", code)
+                                .isEqualTo(code.getRetryAfterSeconds() > 0 ? String.valueOf(code.getRetryAfterSeconds()) : null))
+                        .verifyComplete();
+            }
         }
     }
 

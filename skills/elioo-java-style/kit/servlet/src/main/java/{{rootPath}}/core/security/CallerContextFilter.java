@@ -51,6 +51,10 @@ import lombok.extern.slf4j.Slf4j;
  * header makes {@code userId} {@code ref:<value>} (roles and tenant stay the token's), its malformed
  * one is 400 {@code FIELD_INVALID}, and any other token's header is ignored with one WARN
  * ({@link SubjectRef#WARNING}). The value is never logged.
+ *
+ * <p>A token that names a tenant (P51) puts {@code tenantId} in the MDC, the baggage and the span attribute
+ * {@code tenant.id}, except a service token's: it carries no tenant (R5), so whatever its claims name is
+ * dropped from the {@link Caller}, the logs, the baggage and the span.
  */
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
@@ -80,13 +84,14 @@ public class CallerContextFilter extends OncePerRequestFilter {
     }
 
     /**
-     * The tenant the verified token names, or null: none, an anonymous caller, or tenancy off (the
-     * converter that reads the claims is only registered with tenancy on). Never read from a header
-     * or from baggage.
+     * The tenant the verified token names, or null: none, an anonymous caller, a service token (R5: it
+     * carries no tenant, so it never logs one) or tenancy off (the converter that reads the claims is
+     * only registered with tenancy on). Never read from a header or from baggage.
      */
-    static String tenantIdOf() {
+    static String tenantIdOf(String serviceAuthority) {
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
         return authentication instanceof TenantJwtAuthenticationToken tenant && authentication.isAuthenticated()
+                && !isServiceToken(authentication, serviceAuthority)
                 ? tenant.tenantId()
                 : null;
     }
@@ -126,6 +131,10 @@ public class CallerContextFilter extends OncePerRequestFilter {
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
         if (!subject.isBlank()) {
             Caller caller = CallerArgumentResolver.toCaller(authentication);
+            if (caller.hasTenant() && isServiceToken(authentication, serviceAuthority)) {
+                // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
+                caller = new Caller(caller.userId(), caller.roles(), null);
+            }
             List<String> subjectRefs = Collections.list(request.getHeaders(HeaderNames.SUBJECT_REF));
             if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
                 if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
@@ -143,7 +152,7 @@ public class CallerContextFilter extends OncePerRequestFilter {
         }
         String userId = userIdOf(request, serviceAuthority);
         MDC.put(MDCKeys.USER_ID, userId);
-        String tenantId = tenantIdOf();
+        String tenantId = tenantIdOf(serviceAuthority);
         if (tenantId != null) {
             MDC.put(MDCKeys.TENANT_ID, tenantId);
             // The server span carries the tenant (P51); a high-cardinality key never becomes a metric tag.

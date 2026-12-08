@@ -253,7 +253,8 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
         String traceId = TestTraceparents.newTraceId();
         String marker = "m-service-" + RUN;
 
-        call(OUTBOUND, "svc-1", new String[] {"KIT-A", "internal-service"}, traceId, true, marker, HttpStatus.OK,
+        // a service token carries no tenant (P51, R5): it reaches platform routes only, so the route is the public one
+        call(PUBLIC_OUTBOUND, "svc-1", new String[] {"internal-service"}, traceId, true, marker, HttpStatus.OK,
                 headers -> headers.set(HeaderNames.BAGGAGE, "userId=u-1"));
 
         assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).singleElement()

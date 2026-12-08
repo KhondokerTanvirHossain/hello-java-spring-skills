@@ -70,6 +70,7 @@ public class SecurityConfig {
     public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, SecurityProperties properties,
                                                          SecurityErrorWriter errorWriter,
                                                          ObjectProvider<TokenRevocationCheck> revocationCheck,
+                                                         ObjectProvider<SecurityChainCustomizer> customizers,
                                                          Environment environment) {
         ServerAuthenticationEntryPoint entryPoint = (exchange, ex) -> errorWriter.write(exchange, ErrorCode.AUTH_REQUIRED);
         http.csrf(ServerHttpSecurity.CsrfSpec::disable)
@@ -112,6 +113,8 @@ public class SecurityConfig {
             http.addFilterAfter(revocationFilter(check, entryPoint, errorWriter), SecurityWebFiltersOrder.AUTHENTICATION);
         }
         http.addFilterAfter(new CallerContextFilter(properties, errorWriter), SecurityWebFiltersOrder.AUTHENTICATION);
+        // A layer's filters (the tenant admission, P51) come last: they see the caller, and a revoked token is already refused.
+        customizers.orderedStream().forEach(customizer -> customizer.customize(http));
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
     }

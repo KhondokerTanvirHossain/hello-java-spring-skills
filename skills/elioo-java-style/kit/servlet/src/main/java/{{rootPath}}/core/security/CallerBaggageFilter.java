@@ -51,7 +51,7 @@ public class CallerBaggageFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        String tenantId = CallerContextFilter.tenantIdOf();
+        String tenantId = CallerContextFilter.tenantIdOf(serviceAuthority);
         try (BaggageInScope baggage = current.createBaggageInScope(MDCKeys.USER_ID, userId);
              BaggageInScope tenant = tenantId == null ? null : current.createBaggageInScope(MDCKeys.TENANT_ID, tenantId)) {
             chain.doFilter(request, response);

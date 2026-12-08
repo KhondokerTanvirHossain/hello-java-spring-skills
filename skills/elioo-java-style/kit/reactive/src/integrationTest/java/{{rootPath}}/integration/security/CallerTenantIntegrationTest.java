@@ -138,13 +138,14 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("a token that names no tenant, or a malformed one, makes a caller with none")
     void noTenantClaimIsNoTenant() {
-        webTestClient.get().uri(WhoAmIRoute.PATH)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("user-a", "KIT-A")))
+        // the public route: a tenant route refuses a caller with no tenant (P51), and this test is about the caller
+        webTestClient.get().uri(WhoAmIRoute.PUBLIC_WHOAMI_PATH)
+                .headers(headers -> headers.setBearerAuth(TestJwts.untenanted("user-a", "KIT-A")))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.tenantId").doesNotExist();
-        webTestClient.get().uri(WhoAmIRoute.PATH)
+        webTestClient.get().uri(WhoAmIRoute.PUBLIC_WHOAMI_PATH)
                 .headers(headers -> headers.setBearerAuth(TestJwts.forTenant("user-a", "../x", "KIT-A")))
                 .exchange()
                 .expectStatus().isOk()
@@ -240,14 +241,16 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("a caller's tenant baggage or header is dropped when the token names no tenant: on no line, and not sent downstream")
     void callerTenantIsDroppedWhenTheTokenNamesNone(CapturedOutput output) {
         String forged = "beta";
-        for (String path : new String[] {OUTBOUND, PUBLIC_OUTBOUND}) {
+        // the public route, with a token that names no tenant and with none: a tenant route refuses a caller with no tenant (P51)
+        for (boolean withToken : new boolean[] {true, false}) {
+            String path = PUBLIC_OUTBOUND + (withToken ? "?token=yes" : "?token=no");
             DOWNSTREAM.resetRequests();
             String traceId = TestTraceparents.newTraceId();
 
-            webTestClient.get().uri(path + "?marker=m-none-" + RUN)
+            webTestClient.get().uri(path + "&marker=m-none-" + RUN)
                     .headers(headers -> {
-                        if (OUTBOUND.equals(path)) {
-                            headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
+                        if (withToken) {
+                            headers.setBearerAuth(TestJwts.untenanted("user-a", "KIT-A"));
                         }
                         headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                         headers.set(HeaderNames.BAGGAGE, "tenantId=" + forged);

@@ -25,6 +25,18 @@ public class TenancyConfig {
         return new TenantDirectory();
     }
 
+    /** What a service decides about a caller's tenant; the stack's admission filter asks it on every tenant route. */
+    @Bean
+    TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties) {
+        return new TenantAdmission(directory, properties);
+    }
+
+    /** The {@code tenant} tag on the meters {@code elioo.tenancy.tenant-tagged-metrics} lists; Boot registers every {@code ObservationFilter} bean. */
+    @Bean
+    TenantObservationFilter tenantObservationFilter(TenantDirectory directory, TenancyProperties properties) {
+        return new TenantObservationFilter(directory, properties);
+    }
+
     /**
      * Fills the directory: the topic by default, or a JSON file ({@code elioo.tenancy.directory.source=file}). The
      * Kafka settings are the service's own ({@code spring.kafka.*}, security included), taken only for the topic.

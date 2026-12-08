@@ -21,6 +21,9 @@ public enum ErrorCode {
     // Access
     AUTH_REQUIRED(401, "Authentication required"),
     AUTH_FORBIDDEN(403, "Access denied"),
+    // A service that serves tenants (P51): the caller's tenant is suspended or leaving, or uses another access mode
+    TENANT_SUSPENDED(403, "Tenant is suspended"),
+    TENANT_MODE_MISMATCH(403, "This tenant does not use this access mode"),
 
     // Generic lookups; prefer a domain-prefixed code such as PATIENT_NOT_FOUND
     NOT_FOUND(404, "Resource not found"),
@@ -36,14 +39,23 @@ public enum ErrorCode {
     // A released route switched off by its feature flag (P41); an unreleased one answers HTTP_404
     FEATURE_DISABLED(503, "Temporarily unavailable"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+    // The tenant is not read, provisioned or placed here yet (P51); the answer carries Retry-After
+    TENANT_NOT_READY(503, "Tenant is not ready yet; retry shortly", 5),
     DATABASE_ERROR(500, "Database operation failed"),
     INTERNAL_ERROR(500, "Unexpected error");
 
     private final int httpStatus;
     private final String message;
+    /** Seconds a client should wait before it retries, sent as {@code Retry-After}; 0 means the code carries none. */
+    private final int retryAfterSeconds;
 
     ErrorCode(int httpStatus, String message) {
+        this(httpStatus, message, 0);
+    }
+
+    ErrorCode(int httpStatus, String message, int retryAfterSeconds) {
         this.httpStatus = httpStatus;
         this.message = message;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 }

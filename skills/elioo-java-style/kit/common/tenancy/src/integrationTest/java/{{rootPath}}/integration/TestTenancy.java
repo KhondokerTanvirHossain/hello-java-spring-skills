@@ -1,5 +1,7 @@
 package {{root}}.integration;
 
+import java.util.Optional;
+
 import org.springframework.test.context.DynamicPropertyRegistry;
 
 /**
@@ -11,6 +13,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 public final class TestTenancy {
 
     private TestTenancy() {
+    }
+
+    /**
+     * The tenant {@code TestJwts.token} names when a test does not say: alpha, mode {@code organization}. Every existing
+     * slice and kit test thereby reaches its tenant routes as an alpha caller (P51).
+     */
+    public static Optional<String> defaultTenant() {
+        return Optional.of("alpha");
     }
 
     /** Called by {@code AbstractIntegrationTest}'s dynamic properties. */

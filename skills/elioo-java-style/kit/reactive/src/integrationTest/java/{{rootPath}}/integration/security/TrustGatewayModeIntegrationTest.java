@@ -10,7 +10,13 @@ import {{root}}.integration.AbstractIntegrationTest;
 /** trust-gateway mode (demos, PoCs): identity is read from a header the gateway sets (decided: D4). */
 @DisplayName("Security, trust-gateway mode")
 @Import(WhoAmIRoute.class)
-@TestPropertySource(properties = "elioo.security.mode=trust-gateway")
+// The gateway's header names no tenant, so a service that serves tenants (P51) has no caller for its tenant routes in
+// this mode: tenancy is off here, as in CallerTenantOffIntegrationTest.
+@TestPropertySource(properties = {
+    "elioo.security.mode=trust-gateway",
+    "elioo.tenancy.enabled=false",
+    "management.endpoint.health.group.readiness.include=readinessState"
+})
 class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
 
     @Test

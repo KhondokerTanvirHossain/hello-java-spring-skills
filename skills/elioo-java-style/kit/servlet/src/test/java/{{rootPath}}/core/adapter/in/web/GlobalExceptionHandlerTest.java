@@ -6,6 +6,7 @@ import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
@@ -66,6 +67,19 @@ class GlobalExceptionHandlerTest {
             assertThat(problem.getType()).isEqualTo(BASE_URI + "not-found");
             assertThat(problem.getInstance()).isEqualTo("/api/v1/things/1");
             assertThat(problem.getTimestamp()).isEqualTo(NOW);
+        }
+
+        @Test
+        @DisplayName("a code that says when to retry sends Retry-After with it; every other code sends none")
+        void retryAfterComesFromTheCode() {
+            assertThat(Arrays.stream(ErrorCode.values()).filter(code -> code.getRetryAfterSeconds() > 0))
+                    .as("codes that carry a retry-after (none would pass for nothing)").isNotEmpty();
+            for (ErrorCode code : ErrorCode.values()) {
+                HttpHeaders headers = handler.handleAppException(new AppException(code), request).getHeaders();
+
+                assertThat(headers.getFirst(HttpHeaders.RETRY_AFTER)).as("Retry-After of %s", code)
+                        .isEqualTo(code.getRetryAfterSeconds() > 0 ? String.valueOf(code.getRetryAfterSeconds()) : null);
+            }
         }
     }
 

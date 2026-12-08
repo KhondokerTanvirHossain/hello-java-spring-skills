@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -50,12 +51,21 @@ public class SecurityErrorWriter {
     public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode, String detail)
             throws IOException {
         log.warn("Request refused at {}: {} {}", request.getRequestURI(), errorCode.getHttpStatus(), errorCode.name());
+        retryAfter(response, errorCode);
         send(response, ProblemDetail.of(errorCode, detail, request.getRequestURI(), problemBaseUri, Instant.now(clock)));
     }
 
     /** Writes the envelope only: for a caller that has logged the error itself. */
     public void respond(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode) throws IOException {
+        retryAfter(response, errorCode);
         send(response, ProblemDetail.of(errorCode, null, request.getRequestURI(), problemBaseUri, Instant.now(clock)));
+    }
+
+    /** A code that says when to try again ({@link ErrorCode#getRetryAfterSeconds()}) puts it in {@code Retry-After}. */
+    private static void retryAfter(HttpServletResponse response, ErrorCode errorCode) {
+        if (errorCode.getRetryAfterSeconds() > 0) {
+            response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+        }
     }
 
     /** Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1). */
