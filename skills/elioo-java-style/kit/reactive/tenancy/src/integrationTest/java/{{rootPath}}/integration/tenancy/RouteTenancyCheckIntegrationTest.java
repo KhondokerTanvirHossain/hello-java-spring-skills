@@ -97,7 +97,8 @@ class RouteTenancyCheckIntegrationTest extends AbstractIntegrationTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(TenancyConfig.class, Routes.class)
-            .withPropertyValues("elioo.tenancy.enabled=true", "elioo.tenancy.context=meds");
+            .withPropertyValues("elioo.tenancy.enabled=true", "elioo.tenancy.context=meds",
+                    "elioo.tenancy.directory.source=file", "elioo.tenancy.directory.file=classpath:tenancy/test-tenants.json");
 
     @Test
     @DisplayName("refuses start when a route is neither: the cause names the pattern and (neither)")

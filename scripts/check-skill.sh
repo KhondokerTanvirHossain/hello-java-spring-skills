@@ -440,6 +440,7 @@ src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LogLines.java
 src/integrationTest/java/{{rootPath}}/integration/telemetry/RecordingSpans.java
 src/integrationTest/java/{{rootPath}}/integration/TestTraceparents.java
+src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/test/java/{{rootPath}}/core/filters/UserIdBaggageTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
@@ -709,6 +710,7 @@ src/test/resources/tenancy/platform.tenant.v1.schema.json
 src/test/resources/tenancy/platform.tenant-migration.v1.schema.json
 src/test/resources/tenancy/platform.tenant-command.v1.schema.json
 src/test/resources/tenancy/platform.tenant-command-result.v1.schema.json
+src/test/resources/tenancy/no-tenants.json
 src/test/resources/tenancy/examples/tenant-active.json
 src/test/resources/tenancy/examples/tenant-removed.json
 src/test/resources/tenancy/examples/migration-succeeded.json
@@ -719,12 +721,32 @@ src/test/resources/tenancy/examples/result-export-failed.json
 src/main/java/{{rootPath}}/core/tenancy/TenancyProperties.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutes.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRecord.java
+src/main/java/{{rootPath}}/core/tenancy/TenantStatus.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMode.java
+src/main/java/{{rootPath}}/core/tenancy/InvalidTenantRecordException.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDirectory.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/FileTenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDirectoryHealth.java
+src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
+src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
+src/integrationTest/resources/tenancy/test-tenants.json
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
+src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java'
 
-KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java'
+KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java'
 
-KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java'
+KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

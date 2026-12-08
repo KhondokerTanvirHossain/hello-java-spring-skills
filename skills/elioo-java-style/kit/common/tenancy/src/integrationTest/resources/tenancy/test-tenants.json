@@ -1,0 +1,199 @@
+[
+  {
+    "id": "alpha",
+    "status": "active",
+    "modes": [
+      "realm",
+      "organization",
+      "api-client"
+    ],
+    "identity": {
+      "realm": "t-alpha",
+      "organizationId": "11111111-1111-4111-8111-111111111111",
+      "clientIds": [
+        "alpha-integration"
+      ]
+    },
+    "hosts": [
+      "alpha.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "shared-1",
+        "schema": "t_alpha"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  },
+  {
+    "id": "beta",
+    "status": "active",
+    "modes": [
+      "realm",
+      "organization"
+    ],
+    "identity": {
+      "realm": "t-beta",
+      "organizationId": "22222222-2222-4222-8222-222222222222",
+      "clientIds": []
+    },
+    "hosts": [
+      "beta.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "shared-1",
+        "schema": "t_beta"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  },
+  {
+    "id": "north-clinic",
+    "status": "active",
+    "modes": [
+      "organization"
+    ],
+    "identity": {
+      "realm": null,
+      "organizationId": "33333333-3333-4333-8333-333333333333",
+      "clientIds": []
+    },
+    "hosts": [
+      "north-clinic.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "shared-1",
+        "schema": "t_north_clinic"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  },
+  {
+    "id": "delta",
+    "status": "active",
+    "modes": [
+      "organization"
+    ],
+    "identity": {
+      "realm": null,
+      "organizationId": "44444444-4444-4444-8444-444444444444",
+      "clientIds": []
+    },
+    "hosts": [
+      "delta.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "own-1",
+        "schema": "t_delta"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  },
+  {
+    "id": "gamma",
+    "status": "suspended",
+    "modes": [
+      "realm"
+    ],
+    "identity": {
+      "realm": "t-gamma",
+      "organizationId": null,
+      "clientIds": []
+    },
+    "hosts": [
+      "gamma.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "shared-1",
+        "schema": "t_gamma"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  },
+  {
+    "id": "omega",
+    "status": "provisioning",
+    "modes": [
+      "realm"
+    ],
+    "identity": {
+      "realm": "t-omega",
+      "organizationId": null,
+      "clientIds": []
+    },
+    "hosts": [
+      "omega.example.test"
+    ],
+    "placements": {
+      "{{schema}}": {
+        "database": "shared-1",
+        "schema": "t_omega"
+      }
+    },
+    "offboarding": {
+      "exportRequired": false,
+      "graceDays": 30,
+      "dataRetentionDays": 90,
+      "auditRetention": "P7Y"
+    },
+    "plan": "standard",
+    "limits": {
+      "requestsPerSecond": 50
+    },
+    "updatedAt": "2026-12-08T09:00:00Z"
+  }
+]

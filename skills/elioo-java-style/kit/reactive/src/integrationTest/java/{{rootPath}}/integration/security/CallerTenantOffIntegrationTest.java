@@ -23,11 +23,15 @@ import tools.jackson.databind.JsonNode;
  * Tenancy off (P51, Review Focus 4): a token that names a tenant is an ordinary token. The caller
  * has none and no log line carries a {@code tenantId}, so a service without the tenancy layer
  * behaves as it always did whatever its issuer puts in the token. The property is set to
- * {@code false} here because a tenancy render imports the layer's {@code true}.
+ * {@code false} here because a tenancy render imports the layer's {@code true}; the readiness group is set back to
+ * the probes alone, as there is no {@code tenantRegistry} indicator without tenancy.
  */
 @DisplayName("Caller tenant, tenancy off")
 @ExtendWith(OutputCaptureExtension.class)
-@TestPropertySource(properties = "elioo.tenancy.enabled=false")
+@TestPropertySource(properties = {
+    "elioo.tenancy.enabled=false",
+    "management.endpoint.health.group.readiness.include=readinessState"
+})
 @Import(WhoAmIRoute.class)
 class CallerTenantOffIntegrationTest extends AbstractIntegrationTest {
 

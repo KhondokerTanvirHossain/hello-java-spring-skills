@@ -1,9 +1,13 @@
 package {{root}}.core.tenancy;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.util.Assert;
 
 /** The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Later tasks add beans here. */
 @Configuration
@@ -14,5 +18,31 @@ public class TenancyConfig {
     @Bean
     TenantRoutes tenantRoutes(TenancyProperties properties) {
         return new TenantRoutes(properties);
+    }
+
+    @Bean
+    TenantDirectory tenantDirectory() {
+        return new TenantDirectory();
+    }
+
+    /**
+     * Fills the directory: the topic by default, or a JSON file ({@code elioo.tenancy.directory.source=file}). The
+     * Kafka settings are the service's own ({@code spring.kafka.*}, security included), taken only for the topic.
+     */
+    @Bean
+    TenantSource tenantSource(TenancyProperties properties, TenantDirectory directory,
+            ObjectProvider<KafkaProperties> kafka, ResourceLoader resources) {
+        TenancyProperties.Directory source = properties.directory();
+        if ("file".equals(source.source())) {
+            Assert.hasText(source.file(), "elioo.tenancy.directory.file is required with source=file");
+            return new FileTenantSource(resources.getResource(source.file()), directory);
+        }
+        return new KafkaTenantSource(kafka.getObject().buildConsumerProperties(), source.topic(), directory);
+    }
+
+    /** The readiness indicator {@code tenantRegistry}: the bean's name is the indicator's. */
+    @Bean("tenantRegistry")
+    TenantDirectoryHealth tenantRegistry(TenantDirectory directory) {
+        return new TenantDirectoryHealth(directory);
     }
 }

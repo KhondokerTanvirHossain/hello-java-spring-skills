@@ -100,6 +100,8 @@ public abstract class AbstractIntegrationTest {
         // The service's own roles, from application.properties, plus two roles only the kit's own
         // tests use: a slice route under a role the service forgot to list still fails to start here.
         registry.add("elioo.security.roles", () -> String.join(",", serviceRoles()) + "," + String.join(",", KIT_TEST_ROLES));
+        // The tenancy layer points the tenant directory at a file here; without tenancy this registers nothing (P51, R14).
+        TestTenancy.properties(registry);
     }
 
     /**

@@ -2,6 +2,7 @@ package {{root}}.core.tenancy;
 
 import java.util.List;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -20,6 +21,7 @@ import org.springframework.web.util.pattern.PathPatternParser;
  *                       characters so the longest role name fits Postgres' 63 (R15)
  * @param tenantRoutes   route patterns whose callers must carry a tenant; default {@code /api/**} (R4)
  * @param platformRoutes route patterns that never bind a tenant; default none (R4)
+ * @param directory      where the tenant directory is read from (R2)
  */
 @ConfigurationProperties("elioo.tenancy")
 @Validated
@@ -27,11 +29,32 @@ public record TenancyProperties(
         boolean enabled,
         @NotNull @Pattern(regexp = "^[a-z][a-z0-9_]{0,24}$") String context,
         @DefaultValue("/api/**") List<String> tenantRoutes,
-        @DefaultValue List<String> platformRoutes) {
+        @DefaultValue List<String> platformRoutes,
+        @DefaultValue @Valid Directory directory) {
 
     public TenancyProperties {
         tenantRoutes = tenantRoutes == null ? List.of("/api/**") : List.copyOf(tenantRoutes);
         platformRoutes = platformRoutes == null ? List.of() : List.copyOf(platformRoutes);
+        directory = directory == null ? new Directory(null, null, null) : directory;
+    }
+
+    /**
+     * {@code elioo.tenancy.directory.*}: the tenant directory's source (R2).
+     *
+     * @param source {@code kafka} (default): the topic, read by every instance from its start; {@code file}: a JSON
+     *               array of the same records, for tests and local runs
+     * @param topic  the topic of the {@code kafka} source; default {@code platform.tenant.v1}
+     * @param file   the JSON array of the {@code file} source, a Spring resource location ({@code classpath:...})
+     */
+    public record Directory(
+            @NotNull @Pattern(regexp = "^(kafka|file)$") String source,
+            @NotNull String topic,
+            String file) {
+
+        public Directory {
+            source = source == null ? "kafka" : source;
+            topic = topic == null ? "platform.tenant.v1" : topic;
+        }
     }
 
     /** Whether the route (a request path, or a mapped route pattern) is a tenant route. Both lists matching is refused at start. */

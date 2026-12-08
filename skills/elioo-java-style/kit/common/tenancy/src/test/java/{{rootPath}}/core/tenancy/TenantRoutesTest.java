@@ -20,13 +20,13 @@ class TenantRoutesTest {
             "/api/v1/meds/patient/readings", "/api/v1/meds/doctor/readings/{id}", "/api/v1/meds/internal/tenants");
 
     private static TenantRoutes routes(List<String> tenantRoutes, List<String> platformRoutes) {
-        return new TenantRoutes(new TenancyProperties(true, "meds", tenantRoutes, platformRoutes));
+        return new TenantRoutes(new TenancyProperties(true, "meds", tenantRoutes, platformRoutes, null));
     }
 
     @Test
     @DisplayName("the default makes every /api route a tenant route and no platform route exists")
     void defaultMakesEveryApiRouteATenantRoute() {
-        TenancyProperties defaults = new TenancyProperties(true, "meds", null, null);
+        TenancyProperties defaults = new TenancyProperties(true, "meds", null, null, null);
 
         assertThat(defaults.tenantRoutes()).containsExactly("/api/**");
         assertThat(defaults.platformRoutes()).isEmpty();
@@ -76,7 +76,8 @@ class TenantRoutesTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(TenancyConfig.class)
-            .withPropertyValues("elioo.tenancy.enabled=true");
+            .withPropertyValues("elioo.tenancy.enabled=true", "elioo.tenancy.directory.source=file",
+                    "elioo.tenancy.directory.file=classpath:tenancy/no-tenants.json");
 
     @Test
     @DisplayName("a context of 26 characters is refused: the role name t_<slug>__<context>_rw must fit 63")
