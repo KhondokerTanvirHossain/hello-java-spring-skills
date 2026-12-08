@@ -1,6 +1,6 @@
 # Analytics through change data capture (P52) — design
 
-Status: draft for Tanvir's approval, 2026-12-08
+Status: approved by Tanvir, 2026-12-08
 Part of: the second platform round (tenancy P51 → analytics P52; several databases per context is
 parked for later).
 Depends on: messaging P50 (Kafka, Strimzi, topic conventions), gateway P49, auth P48, tenancy P51
