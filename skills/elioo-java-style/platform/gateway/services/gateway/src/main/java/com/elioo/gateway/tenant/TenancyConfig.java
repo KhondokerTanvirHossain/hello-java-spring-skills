@@ -16,6 +16,10 @@ import com.elioo.gateway.auth.keycloak.KeycloakProperties;
 import com.elioo.gateway.auth.keycloak.KnownRealms;
 import com.elioo.gateway.auth.keycloak.RealmTokenCheck;
 import com.elioo.gateway.auth.keycloak.Rfc7662TokenCheck;
+import com.elioo.gateway.error.Refusals;
+import com.elioo.gateway.limit.LimitProperties;
+import com.elioo.gateway.limit.RateLayers;
+import com.elioo.gateway.limit.TenantRateLimitFilter;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -91,5 +95,11 @@ public class TenancyConfig {
     @Bean
     TenantRouteFilter tenantRouteFilter(TenantDirectory directory, RouteGroups groups) {
         return new TenantRouteFilter(directory, groups);
+    }
+
+    /** The tenant rate layer, between the IP layers and the user layer. */
+    @Bean
+    TenantRateLimitFilter tenantRateLimitFilter(RateLayers layers, Refusals refusals, LimitProperties limits) {
+        return new TenantRateLimitFilter(layers, refusals, limits);
     }
 }
