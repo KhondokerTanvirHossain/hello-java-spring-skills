@@ -1428,8 +1428,27 @@ check_platform_gateway() {
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
+# A platform service's ErrorCode.java may differ from the kit's in its codes, never in the fields
+# and constructor the kit's copied files call (e.g. getRetryAfterSeconds). Every field the kit's
+# enum declares must be declared in each platform copy.
+check_platform_error_codes() {
+  local before=$FAILS kit f field
+  kit=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+  for f in "$S"/platform/flags-server/src/main/java/com/elioo/flags/core/validation/ErrorCode.java \
+           "$S"/platform/audit/src/main/java/com/elioo/audit/core/validation/ErrorCode.java \
+           "$S"/platform/gateway/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java; do
+    [ -f "$f" ] || { fail platform "missing $f"; continue; }
+    while IFS= read -r field; do
+      grep -qE "^[[:space:]]+private final [A-Za-z]+ $field;" "$f" \
+        || fail platform "${f#"$S"/} lacks the field '$field' the kit's ErrorCode declares"
+    done < <(sed -nE 's/^[[:space:]]+private final [A-Za-z]+ ([A-Za-z]+);.*/\1/p' "$kit")
+  done
+  [ $FAILS -eq $before ] && ok platform_error_codes
+}
+
 check_platform() {
   local before=$FAILS
+  check_platform_error_codes
   check_platform_kafka
   check_platform_auth
   check_platform_audit
