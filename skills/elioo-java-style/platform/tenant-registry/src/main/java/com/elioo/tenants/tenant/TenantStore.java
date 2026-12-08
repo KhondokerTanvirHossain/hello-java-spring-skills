@@ -119,7 +119,9 @@ public class TenantStore {
      */
     public List<Tenant> listLive() {
         return tx.execute(status -> jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant WHERE status <> 'removed'"
-                + " ORDER BY id FOR SHARE").query(this::row).list());
+                + " AND (status <> 'provisioning' OR EXISTS (SELECT 1 FROM registry.tenant_step s WHERE s.tenant_id = tenant.id"
+                + " AND s.process = 'provision' AND s.step = 'database' AND s.state = 'done'))"
+                + " ORDER BY id FOR SHARE OF tenant").query(this::row).list());
     }
 
     /**

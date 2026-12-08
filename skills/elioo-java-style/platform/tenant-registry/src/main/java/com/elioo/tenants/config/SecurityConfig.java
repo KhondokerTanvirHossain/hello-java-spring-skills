@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -21,6 +22,8 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderInitializationException;
 import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -41,7 +44,7 @@ import com.elioo.tenants.core.validation.ErrorCode;
  * platform realm, guards everything; only {@code /actuator/health} is open.
  *
  * <ul>
- *   <li>{@code /api/**}: a bearer token, verified as a resource server against {@code REGISTRY_JWT_ISSUER_URI}; every
+ *   <li>{@code /api/**}: a bearer token, verified as a resource server (issuer {@code REGISTRY_JWT_ISSUER_URI}, audience {@code REGISTRY_JWT_AUDIENCE}); every
  *       path needs {@code ROLE_PLATFORM-ADMIN}. Stateless, CSRF off (no cookie authenticates a call). 401
  *       {@code AUTH_REQUIRED}, 403 {@code AUTH_FORBIDDEN}, and 503 while the issuer cannot be reached, all in the
  *       envelope.</li>
@@ -57,6 +60,8 @@ class SecurityConfig {
 
     static final String ROLE = "PLATFORM-ADMIN";
     static final String HEALTH = "/actuator/health";
+    static final String ISSUER = "spring.security.oauth2.resourceserver.jwt.issuer-uri";
+    static final String AUDIENCES = "spring.security.oauth2.resourceserver.jwt.audiences";
 
     @Bean
     @Order(1)
@@ -73,11 +78,7 @@ class SecurityConfig {
                 entryPoint.commence(request, response, exception);
             }
         };
-        JwtDecoder decoder = jwtDecoder.getIfAvailable();
-        if (decoder == null) {
-            throw new IllegalStateException("REGISTRY_JWT_ISSUER_URI is required: the issuer of the platform realm, whose"
-                    + " tokens the API verifies");
-        }
+        JwtDecoder decoder = jwtDecoder.getObject();
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(new RealmRolesMapper());
         http.securityMatcher("/api/**")
@@ -120,6 +121,30 @@ class SecurityConfig {
                         .accessDeniedHandler((request, response, ex) -> errorWriter.write(request, response, ErrorCode.AUTH_FORBIDDEN)))
                 .addFilterBefore(new OnlyHealthOfActuator(errorWriter), AuthorizationFilter.class);
         return http.build();
+    }
+
+    /**
+     * The decoder of the platform realm's tokens: signature by the issuer's cached keys, expiry, issuer and audience
+     * (GUIDE §6). Both settings are required, so a service without an issuer or an audience does not start: without
+     * an audience, a token the same issuer minted for another service would pass. The issuer is looked up on first use.
+     */
+    @Bean
+    JwtDecoder registryJwtDecoder(Environment environment) {
+        String issuer = environment.getProperty(ISSUER);
+        if (issuer == null || issuer.isBlank()) {
+            throw new IllegalStateException("REGISTRY_JWT_ISSUER_URI is required: the issuer of the platform realm, whose"
+                    + " tokens the API verifies");
+        }
+        String audience = environment.getProperty(AUDIENCES);
+        if (audience == null || audience.isBlank()) {
+            throw new IllegalStateException("REGISTRY_JWT_AUDIENCE is required: the audience the platform realm's tokens"
+                    + " carry for this service (" + AUDIENCES + ")");
+        }
+        return new SupplierJwtDecoder(() -> {
+            NimbusJwtDecoder decoder = NimbusJwtDecoder.withIssuerLocation(issuer).build();
+            decoder.setJwtValidator(TokenValidators.of(issuer, audience));
+            return decoder;
+        });
     }
 
     /** A request the firewall refuses (a path that is not normalised) is 400 in the envelope. */

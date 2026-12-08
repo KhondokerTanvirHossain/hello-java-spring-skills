@@ -382,19 +382,25 @@ class TenantApiIntegrationTest extends ApiTestBase {
     }
 
     @Test
-    @DisplayName("republish writes every tenant that is not removed, and answers the count")
+    @DisplayName("republish writes the tenants that are not removed, and the provisioning ones only once their database step is done")
     void republishWritesEveryNonRemovedTenant() throws Exception {
         String active = activeTenant();
         String provisioning = create(slug());
+        String provisioned = create(slug());
+        setStep(provisioned, "database", "done");
         String removed = activeTenant();
         jdbc.sql("UPDATE registry.tenant SET status = 'removed' WHERE id = :id").param("id", removed).update();
-        int expected = jdbc.sql("SELECT count(*) FROM registry.tenant WHERE status <> 'removed'").query(Integer.class).single();
+        int expected = jdbc.sql("SELECT count(*) FROM registry.tenant t WHERE t.status NOT IN ('removed', 'provisioning')"
+                + " OR (t.status = 'provisioning' AND EXISTS (SELECT 1 FROM registry.tenant_step s WHERE s.tenant_id = t.id"
+                + " AND s.process = 'provision' AND s.step = 'database' AND s.state = 'done'))").query(Integer.class).single();
 
         send(post("/api/tenants/republish"), admin("bob"), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.count").value(expected));
 
         assertThat(outboxTypes(active)).containsExactly("platform.tenant.active");
-        assertThat(outboxTypes(provisioning)).containsExactly("platform.tenant.provisioning");
+        // R2: a provisioning tenant is first published by the migrate step, after its schemas and roles exist.
+        assertThat(outboxTypes(provisioning)).isEmpty();
+        assertThat(outboxTypes(provisioned)).containsExactly("platform.tenant.provisioning");
         assertThat(outboxTypes(removed)).isEmpty();
     }
 
