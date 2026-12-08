@@ -93,8 +93,12 @@ class IdentityIntegrationTest {
     private static int firstOverlayChanges;
 
     private static Keycloak keycloak(String adminPassword) {
-        return new Keycloak(KeycloakContainer.url(), "master", KeycloakContainer.ADMIN_USER, adminPassword, SHARED, "t-",
-                "tenants.internal", OVERLAY_ENV.toString(), "overlay", KeycloakContainer.kcadm(), GATEWAY_SECRET, AUDIT_SECRET,
+        return keycloak(KeycloakContainer.url(), adminPassword, GATEWAY_SECRET);
+    }
+
+    private static Keycloak keycloak(String url, String adminPassword, String gatewaySecret) {
+        return new Keycloak(url, "master", KeycloakContainer.ADMIN_USER, adminPassword, SHARED, "t-",
+                "tenants.internal", OVERLAY_ENV.toString(), "overlay", KeycloakContainer.kcadm(), gatewaySecret, AUDIT_SECRET,
                 "admin", List.of("doctor"), "https://{host}");
     }
 
@@ -438,6 +442,88 @@ class IdentityIntegrationTest {
         assertThat(everythingTheRegistryKeeps()).doesNotContain(wrong);
         // The rendered env file is gone after a failed run too.
         assertThat(new File(System.getProperty("java.io.tmpdir")).list((dir, name) -> name.startsWith("registry-overlay-"))).isEmpty();
+    }
+
+    @Test
+    @Order(13)
+    @DisplayName("aFirstAdminNeverTakesOverAnotherTenantsUserWithTheSameUsername")
+    void aFirstAdminNeverTakesOverAnotherTenantsUserWithTheSameUsername() {
+        // gamma's first admin is owner/owner@example.org. Epsilon's is owner/boss@epsilon.example.org: another person.
+        String epsilon = slug();
+        insert(epsilon, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner", "boss@epsilon.example.org"), null);
+        runStep(identity, epsilon);
+        String epsilonOrg = tenants.get(epsilon).identity().organizationId();
+        String ownerId = KeycloakProbe.user(SHARED, "owner").get("id").asString();
+        int organizationsBefore = admin.organizationsOf(SHARED, ownerId);
+
+        assertThatThrownBy(() -> seedAdmin.run(tenants.get(epsilon), stub("seed-admin")))
+                .isInstanceOf(StepFailedException.class)
+                .hasMessage("seed-admin: username owner belongs to another user in the shared realm");
+        assertThat(admin.organizationMembers(SHARED, epsilonOrg)).isEmpty();
+        assertThat(admin.organizationsOf(SHARED, ownerId)).isEqualTo(organizationsBefore);
+        // The same person with the email written in other letters is the same person.
+        String sameEmail = slug();
+        insert(sameEmail, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner", "OWNER@Example.org"), null);
+        runStep(identity, sameEmail);
+        assertThat(detail(runStep(seedAdmin, sameEmail)).get("userId").asString()).isEqualTo(ownerId);
+        deleteIdentity.run(tenants.get(sameEmail), stub("delete-identity"));
+        deleteIdentity.run(tenants.get(epsilon), stub("delete-identity"));
+    }
+
+    @Test
+    @Order(14)
+    @DisplayName("resetFirstAdminPasswordIsRefusedForAPersonInAnotherTenantsOrganization")
+    void resetFirstAdminPasswordIsRefusedForAPersonInAnotherTenantsOrganization() {
+        // owner is the first admin of beta and gamma: neither may hand out a password for them.
+        assertThatThrownBy(() -> credentials.resetFirstAdminPassword(gamma, "tester")).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(history.of(gamma)).extracting(TenantHistory.HistoryRow::action).doesNotContain("FIRST_ADMIN_PASSWORD_RESET");
+    }
+
+    @Test
+    @Order(15)
+    @DisplayName("anUnreachableKeycloakIsADownstreamFailureWithoutDetails")
+    void anUnreachableKeycloakIsADownstreamFailureWithoutDetails() {
+        RegistryProperties down = properties(keycloak("http://127.0.0.1:1", KeycloakContainer.ADMIN_PASSWORD, GATEWAY_SECRET));
+        Credentials unreachable = new Credentials(tenants, steps, history, new KeycloakAdmin(down.keycloak(), Clock.systemUTC()), down);
+
+        assertThatThrownBy(() -> unreachable.issueApiClientSecret(acme, "tester")).isInstanceOfSatisfying(AppException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE);
+            assertThat(e.getMessage()).contains("could not be reached").doesNotContain(KeycloakContainer.ADMIN_PASSWORD);
+        });
+        assertThatThrownBy(() -> unreachable.resetFirstAdminPassword(acme, "tester")).isInstanceOfSatisfying(AppException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE));
+    }
+
+    @Test
+    @Order(16)
+    @DisplayName("deleteIdentityFindsWhatAFailedIdentityStepLeftBehind")
+    void deleteIdentityFindsWhatAFailedIdentityStepLeftBehind() {
+        // No gateway secret is configured, so the realm is made and then the step fails before it writes the record.
+        RegistryProperties noSecret = properties(keycloak(KeycloakContainer.url(), KeycloakContainer.ADMIN_PASSWORD, ""));
+        IdentityStep failing = new IdentityStep(new OverlayRunner(noSecret.keycloak(), Duration.ofMinutes(5)), admin, tenants, noSecret);
+        String half = slug();
+        insert(half, List.of("realm"), List.of("half.example.org"), new Tenant.FirstAdmin("admin", "admin@half.example.org"), null);
+        assertThatThrownBy(() -> failing.run(tenants.get(half), stub("identity"))).isInstanceOf(StepFailedException.class)
+                .hasMessage("the gateway client secret is not configured");
+        assertThat(tenants.get(half).identity().realm()).isNull();
+        assertThat(admin.realmExists(realmOf(half))).isTrue();
+
+        deleteIdentity.run(tenants.get(half), stub("delete-identity"));
+        assertThat(admin.realmExists(realmOf(half))).isFalse();
+
+        // An organization and an API client made before the record was written.
+        String orphan = slug();
+        insert(orphan, List.of("organization", "api-client"), List.of(), new Tenant.FirstAdmin("admin", "admin@orphan.example.org"),
+                new Tenant.ApiClient("client-secret", null));
+        String orgId = admin.ensureOrganization(SHARED, orphan, "Tenant " + orphan, orphan + ".tenants.internal");
+        overlay.run(new OverlayRequest(SHARED, "shared-realm", orphan, false, orphan, List.of("doctor"), "client-secret", null, List.of()));
+        assertThat(KeycloakProbe.adminGet("/" + SHARED + "/clients?clientId=api-" + orphan)).isNotEmpty();
+        assertThat(tenants.get(orphan).identity().organizationId()).isNull();
+
+        deleteIdentity.run(tenants.get(orphan), stub("delete-identity"));
+        assertThat(KeycloakProbe.admin("GET", "/" + SHARED + "/organizations/" + orgId, null).status()).isEqualTo(404);
+        assertThat(KeycloakProbe.adminGet("/" + SHARED + "/clients?clientId=api-" + orphan)).isEmpty();
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.elioo.tenants.api;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 
 import java.time.Instant;
@@ -15,6 +17,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -22,6 +25,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.elioo.tenants.TenantRegistryApplication;
 import com.elioo.tenants.console.RealmRolesMapper;
+import com.elioo.tenants.identity.OverlayResult;
+import com.elioo.tenants.identity.OverlayRunner;
 import com.elioo.tenants.support.RegistryDatabase;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -49,10 +54,15 @@ abstract class ApiTestBase {
     @Autowired
     protected JdbcClient jdbc;
 
+    /** No overlay runs under these tests (no Keycloak): a change of hosts reaches the real sync, which gets this one. */
+    @MockitoBean
+    protected OverlayRunner overlay;
+
     protected MockMvc mvc;
 
     @BeforeEach
     void buildMvc() {
+        when(overlay.run(any())).thenReturn(new OverlayResult(0, List.of()));
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 

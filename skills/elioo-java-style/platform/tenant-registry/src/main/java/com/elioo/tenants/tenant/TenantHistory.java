@@ -77,6 +77,13 @@ public class TenantHistory {
                 .list();
     }
 
+    /** Whether the tenant's latest attempt to send its hosts to the identity provider failed. */
+    public boolean lastSyncFailed(String tenantId) {
+        return jdbc.sql("SELECT action FROM registry.tenant_history WHERE tenant_id = :tenant"
+                        + " AND action IN ('hosts-synced', 'hosts-sync-failed') ORDER BY at DESC, id DESC LIMIT 1")
+                .param("tenant", tenantId).query(String.class).optional().map("hosts-sync-failed"::equals).orElse(false);
+    }
+
     private Map<String, Object> readDetail(String json) {
         return json == null ? Map.of() : new LinkedHashMap<>(mapper.readValue(json, DETAIL));
     }

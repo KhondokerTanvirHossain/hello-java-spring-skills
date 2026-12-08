@@ -1,17 +1,20 @@
 package com.elioo.tenants.identity;
 
+import java.util.Optional;
+
 import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.lifecycle.LifecycleStep;
 import com.elioo.tenants.lifecycle.Process;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.tenant.Tenant;
+import com.elioo.tenants.tenant.TenantMode;
 
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Removes the tenant's identity (offboarding). A realm goes whole, with its users and its API client. An organization
+ * Removes the tenant's identity (offboarding), found by the tenant's slug and modes, whatever the record holds. A realm goes whole, with its users and its API client. An organization
  * goes, and then every former member who belongs to no other organization, because a person belongs to the tenant (R14).
  * An API client in the shared realm goes too. Every call is idempotent, so a crash or a retry finishes the work.
  *
@@ -42,23 +45,28 @@ public class DeleteIdentityStep implements LifecycleStep {
 
     @Override
     public StepResult run(Tenant tenant, StepRun run) {
+        // The targets come from the slug and the modes, not from the record: the identity step writes the record last, so a
+        // step that failed halfway left a realm, an organization or a client the record does not name.
         String shared = settings.keycloak().sharedRealm();
         int usersDeleted = 0;
-        if (tenant.identity().realm() != null) {
-            admin.deleteRealm(tenant.identity().realm());
+        if (tenant.modes().contains(TenantMode.REALM)) {
+            admin.deleteRealm(settings.keycloak().realmPrefix() + tenant.id());
         } else {
-            String organizationId = tenant.identity().organizationId();
-            if (organizationId != null) {
-                for (String member : admin.organizationMembers(shared, organizationId)) {
-                    if (admin.organizationsOf(shared, member) <= 1) {
-                        admin.deleteUser(shared, member);
-                        usersDeleted++;
+            if (tenant.modes().contains(TenantMode.ORGANIZATION)) {
+                String recorded = tenant.identity().organizationId();
+                Optional<String> organizationId = recorded != null ? Optional.of(recorded) : admin.organizationByAlias(shared, tenant.id());
+                if (organizationId.isPresent()) {
+                    for (String member : admin.organizationMembers(shared, organizationId.get())) {
+                        if (admin.organizationsOf(shared, member) <= 1) {
+                            admin.deleteUser(shared, member);
+                            usersDeleted++;
+                        }
                     }
+                    admin.deleteOrganization(shared, organizationId.get());
                 }
-                admin.deleteOrganization(shared, organizationId);
             }
-            if (!tenant.identity().clientIds().isEmpty()) {
-                tenant.identity().clientIds().forEach(clientId -> admin.deleteClient(shared, clientId));
+            if (tenant.modes().contains(TenantMode.API_CLIENT)) {
+                admin.deleteClient(shared, "api-" + tenant.id());
             }
         }
         ObjectNode detail = mapper.createObjectNode().put("usersDeleted", usersDeleted);

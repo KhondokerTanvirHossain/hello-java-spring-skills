@@ -39,7 +39,7 @@ public class TenantChange {
 
     public TenantChange(TenantStore store, TenantHistory history, TenantEvents events, StepStore steps,
             RegistryProperties settings, TransactionTemplate tx, Clock clock) {
-        this(store, history, events, steps, settings, tx, clock, tenant -> { });
+        this(store, history, events, steps, settings, tx, clock, tenant -> null);
     }
 
     /** As above, and {@code hostsChanged} runs after a change of a realm tenant's hosts has been stored. */
@@ -154,11 +154,12 @@ public class TenantChange {
      * Changes the plain settings and the custom hosts, and publishes the result (not while provisioning, R2). A removed
      * tenant cannot change, and once offboarding has begun its policy cannot. When the hosts of a realm tenant whose
      * identity exists change, the identity provider is told after the change is stored ({@link HostsChanged}); before the
-     * identity step is done it is not, because that step uses the hosts as they are then.
+     * identity step is done it is not, because that step uses the hosts as they are then. A change also tells it again
+     * while the last attempt failed, so sending the same hosts once more recovers a failed sync.
      *
      * @throws AppException {@code FIELD_INVALID}, {@code NOT_FOUND}, {@code CONFLICT}
      */
-    public Tenant update(String id, TenantPatch patch, String actor) {
+    public Updated update(String id, TenantPatch patch, String actor) {
         List<String> violations = patch.violations();
         if (!violations.isEmpty()) {
             throw new AppException(ErrorCode.FIELD_INVALID, String.join("; ", violations));
@@ -180,10 +181,20 @@ public class TenantChange {
             return changed;
         });
         boolean leaving = stored.status() == TenantStatus.OFFBOARDING || stored.status() == TenantStatus.REMOVED;
-        if (!leaving && stored.identity().realm() != null && !stored.hosts().equals(before[0].hosts())) {
-            hostsChanged.run(stored);
+        if (!leaving && stored.identity().realm() != null
+                && (!stored.hosts().equals(before[0].hosts()) || history.lastSyncFailed(id))) {
+            return new Updated(stored, hostsChanged.run(stored));
         }
-        return stored;
+        return new Updated(stored, null);
+    }
+
+    /**
+     * A stored change and what the identity provider did about it.
+     *
+     * @param tenant  the tenant as stored
+     * @param warning null, or why the identity provider was not given the hosts (they are stored all the same)
+     */
+    public record Updated(Tenant tenant, String warning) {
     }
 
     /**

@@ -66,8 +66,8 @@ public class Credentials {
      * Gives the first admin a new temporary password and returns it; the admin must change it at the next sign-in.
      *
      * @param actor who asked, for the history
-     * @throws AppException {@code NOT_FOUND}; {@code CONFLICT} when the seed-admin step is not done, or the tenant is
-     *                      leaving; {@code DOWNSTREAM_UNAVAILABLE} when Keycloak fails
+     * @throws AppException {@code NOT_FOUND}; {@code CONFLICT} when the seed-admin step is not done, the tenant is
+     *                      leaving, or the first admin is a member of another tenant's organization too; {@code DOWNSTREAM_UNAVAILABLE} when Keycloak fails
      */
     public String resetFirstAdminPassword(String tenantId, String actor) {
         Tenant tenant = tenants.get(tenantId);
@@ -75,6 +75,10 @@ public class Credentials {
         StepRow seed = seedAdmin(tenantId);
         String realm = seed.detail().get("realm").asString();
         String userId = seed.detail().get("userId").asString();
+        if (!tenant.modes().contains(TenantMode.REALM) && viaKeycloak(() -> admin.organizationsOf(realm, userId)) > 1) {
+            // A person in another tenant's organization too holds credentials for it already; this tenant may not reset them.
+            throw conflict(tenantId, "first admin belongs to another tenant's organization as well; their password is not reset here");
+        }
         String password = viaKeycloak(() -> admin.resetTemporaryPassword(realm, userId));
         history.record(tenantId, actor, "FIRST_ADMIN_PASSWORD_RESET", Map.of("username", tenant.firstAdmin().username()));
         return password;

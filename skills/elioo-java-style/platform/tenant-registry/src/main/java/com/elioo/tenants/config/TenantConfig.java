@@ -50,7 +50,7 @@ class TenantConfig {
             RegistryProperties settings, TransactionTemplate transactionTemplate, Clock clock,
             ObjectProvider<HostsChanged> hostsChanged) {
         return new TenantChange(tenantStore, tenantHistory, tenantEvents, stepStore, settings, transactionTemplate, clock,
-                hostsChanged.getIfAvailable(() -> tenant -> { }));
+                hostsChanged.getIfAvailable(() -> tenant -> null));
     }
 
     @Bean

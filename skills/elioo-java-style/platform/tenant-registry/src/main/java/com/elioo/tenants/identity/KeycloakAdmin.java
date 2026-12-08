@@ -15,10 +15,12 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ReactorClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.lifecycle.StepFailedException;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -126,7 +128,8 @@ public class KeycloakAdmin {
 
     // --- organizations -------------------------------------------------------------------------
 
-    private Optional<String> organizationByAlias(String realm, String alias) {
+    /** The id of the organization with this alias, if there is one. */
+    public Optional<String> organizationByAlias(String realm, String alias) {
         Reply search = call(HttpMethod.GET, "/" + enc(realm) + "/organizations?search=" + enc(alias) + "&first=0&max=" + PAGE, null);
         expect("search organizations", search, 200);
         Optional<String> found = aliasIn(search.body(), alias);
@@ -227,33 +230,45 @@ public class KeycloakAdmin {
 
     // --- users ---------------------------------------------------------------------------------
 
-    private Optional<String> userId(String realm, String username) {
+    private Optional<JsonNode> userNamed(String realm, String username) {
         Reply reply = call(HttpMethod.GET, "/" + enc(realm) + "/users?username=" + enc(username) + "&exact=true", null);
         expect("find user", reply, 200);
         for (JsonNode user : reply.body()) {
             if (username.equalsIgnoreCase(user.path("username").asString())) {
-                return Optional.of(user.get("id").asString());
+                return Optional.of(user);
             }
         }
         return Optional.empty();
     }
 
+    /** The user is the first admin's only when the email is the same: a username alone is not an identity across tenants. */
+    private static String idOfSamePerson(JsonNode user, String username, String email) {
+        if (!email.equalsIgnoreCase(user.path("email").asString(""))) {
+            throw new StepFailedException("seed-admin: username " + username + " belongs to another user in the shared realm");
+        }
+        return user.get("id").asString();
+    }
+
     /**
      * The id of the user with this username, created with the required action UPDATE_PASSWORD when it is not there. It
-     * has the realm role either way.
+     * has the realm role either way. A user that exists already is the one only when its email is this email (ignoring
+     * case), because one username can belong to different people in different tenants of the shared realm.
+     *
+     * @throws StepFailedException when the username belongs to a user with another email; nothing is changed then
      */
     public String ensureUser(String realm, String username, String email, String realmRole) {
-        Optional<String> existing = userId(realm, username);
+        Optional<JsonNode> existing = userNamed(realm, username);
         String id;
         if (existing.isPresent()) {
-            id = existing.get();
+            id = idOfSamePerson(existing.get(), username, email);
         } else {
             ObjectNode body = mapper.createObjectNode().put("username", username).put("email", email).put("enabled", true)
                     .put("emailVerified", false);
             body.putArray("requiredActions").add("UPDATE_PASSWORD");
             Reply reply = call(HttpMethod.POST, "/" + enc(realm) + "/users", body);
             if (reply.status() == 409) {
-                id = userId(realm, username).orElseThrow(() -> new StepFailedException("user could not be created: conflict"));
+                JsonNode raced = userNamed(realm, username).orElseThrow(() -> new StepFailedException("user could not be created: conflict"));
+                id = idOfSamePerson(raced, username, email);
             } else {
                 expect("create user", reply, 201);
                 id = lastSegment(reply.location());
@@ -304,18 +319,27 @@ public class KeycloakAdmin {
         }
     }
 
+    /** A transport or parse failure: the call and the exception's class only, never a body, a URL with a query or a credential. */
+    private static StepFailedException unreachable(String what, Exception cause) {
+        return new StepFailedException("keycloak " + what + " could not be reached: " + cause.getClass().getSimpleName());
+    }
+
     private Reply call(HttpMethod method, String path, JsonNode body) {
         RestClient.RequestBodySpec spec = client.method(method).uri(URI.create(settings.url() + "/admin/realms" + path))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token());
         if (body != null) {
             spec.contentType(MediaType.APPLICATION_JSON).body(mapper.writeValueAsString(body));
         }
-        return spec.exchange((request, response) -> {
-            String text = response.bodyTo(String.class);
-            JsonNode parsed = text == null || text.isBlank() ? mapper.createObjectNode() : mapper.readTree(text);
-            URI location = response.getHeaders().getLocation();
-            return new Reply(response.getStatusCode().value(), parsed, location == null ? null : location.toString());
-        });
+        try {
+            return spec.exchange((request, response) -> {
+                String text = response.bodyTo(String.class);
+                JsonNode parsed = text == null || text.isBlank() ? mapper.createObjectNode() : mapper.readTree(text);
+                URI location = response.getHeaders().getLocation();
+                return new Reply(response.getStatusCode().value(), parsed, location == null ? null : location.toString());
+            });
+        } catch (RestClientException | JacksonException e) {
+            throw unreachable("admin call", e);
+        }
     }
 
     private synchronized String token() {
@@ -327,11 +351,16 @@ public class KeycloakAdmin {
         }
         String form = "grant_type=password&client_id=admin-cli&username=" + enc(settings.adminUser())
                 + "&password=" + enc(settings.adminPassword());
-        Reply reply = client.post().uri(URI.create(settings.url() + "/realms/" + enc(settings.adminRealm()) + "/protocol/openid-connect/token"))
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).exchange((request, response) -> {
-                    String text = response.bodyTo(String.class);
-                    return new Reply(response.getStatusCode().value(), text == null || text.isBlank() ? mapper.createObjectNode() : mapper.readTree(text), null);
-                });
+        Reply reply;
+        try {
+            reply = client.post().uri(URI.create(settings.url() + "/realms/" + enc(settings.adminRealm()) + "/protocol/openid-connect/token"))
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).exchange((request, response) -> {
+                        String text = response.bodyTo(String.class);
+                        return new Reply(response.getStatusCode().value(), text == null || text.isBlank() ? mapper.createObjectNode() : mapper.readTree(text), null);
+                    });
+        } catch (RestClientException | JacksonException e) {
+            throw unreachable("admin sign-in", e);
+        }
         if (reply.status() != 200) {
             throw new StepFailedException("keycloak admin sign-in answered " + reply.status());
         }

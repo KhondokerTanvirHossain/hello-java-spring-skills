@@ -7,6 +7,10 @@ package com.elioo.tenants.tenant;
 @FunctionalInterface
 public interface HostsChanged {
 
-    /** The tenant as stored, with its new hosts. */
-    void run(Tenant tenant);
+    /**
+     * The tenant as stored, with its new hosts.
+     *
+     * @return null when the identity provider has the hosts, else what went wrong (described, without credentials)
+     */
+    String run(Tenant tenant);
 }

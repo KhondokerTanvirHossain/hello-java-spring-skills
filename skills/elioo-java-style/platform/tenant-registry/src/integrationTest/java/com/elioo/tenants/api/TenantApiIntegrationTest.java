@@ -7,6 +7,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -26,8 +32,10 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.elioo.tenants.core.util.exception.AppException;
 import com.elioo.tenants.core.validation.ErrorCode;
+import com.elioo.tenants.identity.OverlayResult;
 import com.elioo.tenants.lifecycle.Process;
 import com.elioo.tenants.lifecycle.Processes;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepRow;
 import com.elioo.tenants.lifecycle.StepState;
 import com.elioo.tenants.lifecycle.StepStore;
@@ -450,5 +458,31 @@ class TenantApiIntegrationTest extends ApiTestBase {
                 .andExpect(jsonPath("$.data[?(@.id == '" + id + "')]").isEmpty());
         send(get("/api/tenants"), admin("bob"), null).andExpect(jsonPath("$.data[?(@.id == '" + id + "')]").isNotEmpty());
         send(get("/api/tenants?status=nonsense"), admin("bob"), null).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("a failed hosts sync still stores the hosts, says so in the answer and the history, and sending the hosts again recovers it")
+    void failedHostsSyncIsToldAndRecoverable() throws Exception {
+        String id = activeTenant();
+        String host = "second-" + id + ".example.org";
+        when(overlay.run(any())).thenThrow(new StepFailedException("overlay exited 1: FAIL overlay: cannot sign in"));
+
+        send(patch("/api/tenants/" + id), admin("bob"), "{\"addHosts\":[\"" + host + "\"]}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("hosts stored; the identity provider was not updated: ")))
+                .andExpect(jsonPath("$.message").value(containsString("cannot sign in")))
+                .andExpect(jsonPath("$.data.hosts[1]").value(host));
+        assertThat(history.of(id)).extracting(HistoryRow::action).contains("hosts-sync-failed").doesNotContain("hosts-synced");
+
+        // The same hosts again: nothing changes in the record, but the failed sync is tried again.
+        doReturn(new OverlayResult(3, List.of())).when(overlay).run(any());
+        send(patch("/api/tenants/" + id), admin("bob"), "{\"addHosts\":[\"" + host + "\"]}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.message").value("Tenant changed"));
+        assertThat(history.of(id)).extracting(HistoryRow::action).containsSubsequence("hosts-sync-failed", "updated", "hosts-synced");
+
+        // Once it is recovered, a patch that leaves the hosts alone does not run the overlay.
+        clearInvocations(overlay);
+        send(patch("/api/tenants/" + id), admin("bob"), "{\"name\":\"Other name\"}").andExpect(status().isOk());
+        verify(overlay, never()).run(any());
     }
 }

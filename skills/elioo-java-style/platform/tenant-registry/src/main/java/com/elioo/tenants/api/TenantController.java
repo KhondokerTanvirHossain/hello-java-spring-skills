@@ -83,7 +83,10 @@ class TenantController {
 
     @PatchMapping("/{id}")
     ApiResponse<TenantView> update(@PathVariable String id, @RequestBody TenantPatch patch, @AuthenticationPrincipal Jwt who) {
-        return ApiResponse.ok(TenantView.of(change.update(id, patch, Actors.of(who))), "Tenant changed");
+        TenantChange.Updated updated = change.update(id, patch, Actors.of(who));
+        String message = updated.warning() == null ? "Tenant changed"
+                : "Tenant changed; hosts stored; the identity provider was not updated: " + updated.warning();
+        return ApiResponse.ok(TenantView.of(updated.tenant()), message);
     }
 
     @PutMapping("/{id}/placements/{context}")
