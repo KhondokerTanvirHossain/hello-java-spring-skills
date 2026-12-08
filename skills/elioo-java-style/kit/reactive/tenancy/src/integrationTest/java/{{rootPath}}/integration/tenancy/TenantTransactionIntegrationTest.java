@@ -6,7 +6,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -37,6 +38,7 @@ import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.R2dbcException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
@@ -225,6 +227,33 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
                 .verifyComplete();
     }
 
+    /**
+     * A transaction on {@code db} that is cancelled once its first statement has run: the statement runs, the flag is
+     * set, and only then is the chain cancelled, so what is under test is always rollback-on-cancel, never a cancel that
+     * beat the connection. Completes empty with whether the statement ran.
+     */
+    private static Mono<Boolean> cancelledAfterFirstStatement(DatabaseClient db, TransactionalOperator operator, String tenant) {
+        AtomicBoolean ran = new AtomicBoolean();
+        Sinks.Empty<Void> firstStatementDone = Sinks.empty();
+        Mono<String> chain = db.sql("SELECT current_user AS role").map(row -> row.get("role", String.class)).one()
+                .doOnNext(role -> {
+                    ran.set(true);
+                    firstStatementDone.tryEmitEmpty();
+                })
+                .delayElement(Duration.ofSeconds(30));
+        return as(tenant, operator.transactional(chain))
+                .takeUntilOther(firstStatementDone.asMono())
+                .then(Mono.fromSupplier(ran::get));
+    }
+
+    /** What the next acquisition from the pool sees: search_path, role, and the tenant setting. */
+    private static Mono<List<String>> nextAcquisition(DatabaseClient db) {
+        return db.inConnection(connection -> value(connection, "SHOW search_path")
+                .zipWith(value(connection, "SELECT current_user"), List::of)
+                .zipWith(value(connection, "SELECT coalesce(current_setting('app.tenant', true), '')"),
+                        (two, tenant) -> List.of(two.get(0), two.get(1), tenant)));
+    }
+
     /** What one request saw: inside its transaction, then on the same connection once it had committed. */
     private record Seen(String tenant, String roleInside, String rowInside, String pathAfter, String roleAfter) { }
 
@@ -254,17 +283,36 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         as("alpha", probe.insert("a1")).then(as("beta", probe.insert("b1"))).block();
         TransactionalOperator operator = TransactionalOperator.create(transactions);
 
+        // every 8th request is a cancelled chain: its first statement runs, then it is cancelled mid-transaction
+        AtomicInteger cancelledAfterStatement = new AtomicInteger();
         List<Seen> seen = Flux.range(0, 64)
-                .flatMap(i -> request(operator, i % 2 == 0 ? "alpha" : "beta"), 16)
+                .flatMap(i -> {
+                    String tenant = i % 2 == 0 ? "alpha" : "beta";
+                    if (i % 8 != 7) {
+                        return request(operator, tenant);
+                    }
+                    return cancelledAfterFirstStatement(databaseClient, operator, tenant)
+                            .doOnNext(ran -> {
+                                if (ran) {
+                                    cancelledAfterStatement.incrementAndGet();
+                                }
+                            })
+                            .then(Mono.<Seen>empty());
+                }, 16)
                 .collectList()
                 .block(Duration.ofSeconds(60));
 
-        assertThat(seen).hasSize(64).allSatisfy(one -> {
+        assertThat(cancelledAfterStatement).as("cancelled chains whose first statement ran").hasValue(8);
+        assertThat(seen).hasSize(56).allSatisfy(one -> {
             assertThat(one.roleInside()).isEqualTo("t_" + one.tenant() + "__" + CONTEXT + "_rw");
             assertThat(one.rowInside()).isEqualTo(one.tenant().equals("alpha") ? "a1" : "b1");
             assertThat(one.pathAfter()).isEqualTo("no_tenant");
             assertThat(one.roleAfter()).isEqualTo(TenancySql.APP_LOGIN);
         });
+        // and every later acquisition on the pool, the cancelled chains' connections included, carries no tenant
+        List<List<String>> later = Flux.range(0, 16).flatMap(i -> nextAcquisition(databaseClient), 4)
+                .collectList().block(Duration.ofSeconds(30));
+        assertThat(later).hasSize(16).allSatisfy(one -> assertThat(one).containsExactly("no_tenant", TenancySql.APP_LOGIN, ""));
     }
 
     @Test
@@ -348,20 +396,13 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         @DisplayName("a cancelled chain leaves no tenant on the connection")
         void cancelledChainLeavesNoTenantOnTheConnection() {
             TransactionalOperator operator = TransactionalOperator.create(onePoolTransactions);
-            Mono<String> currentUser = onePool.sql("SELECT current_user AS role").map(row -> row.get("role", String.class)).one();
             for (int i = 0; i < 20; i++) {
-                // one statement, then a wait the timeout cancels
-                Mono<String> cancelled = as("alpha", operator.transactional(currentUser.delayElement(Duration.ofSeconds(5))))
-                        .timeout(Duration.ofMillis(200))
-                        .onErrorResume(TimeoutException.class, timeout -> Mono.empty());
-                StepVerifier.create(cancelled).verifyComplete();
+                // the first statement runs before the cancel, on every iteration
+                assertThat(cancelledAfterFirstStatement(onePool, operator, "alpha").block(Duration.ofSeconds(10)))
+                        .as("first statement ran before the cancel %d", i).isTrue();
 
                 // the next acquisition: no tenant, no transaction
-                List<String> next = onePool.inConnection(connection -> value(connection, "SHOW search_path")
-                        .zipWith(value(connection, "SELECT current_user"), List::of)
-                        .zipWith(value(connection, "SELECT coalesce(current_setting('app.tenant', true), '')"),
-                                (two, tenant) -> List.of(two.get(0), two.get(1), tenant)))
-                        .block(Duration.ofSeconds(10));
+                List<String> next = nextAcquisition(onePool).block(Duration.ofSeconds(10));
 
                 assertThat(next).as("acquisition after cancel %d", i)
                         .containsExactly("no_tenant", TenancySql.APP_LOGIN, "");
