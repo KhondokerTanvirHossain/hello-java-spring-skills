@@ -243,6 +243,10 @@ the original) and run the changelog as the migrator.
 
 A raw table is written by the sink through `raw_owner`, so the migrator hands each table over inside its changeset:
 Postgres lets a role take a table only when it has `CREATE` on the schema, so the changeset grants that, changes the
-owner and takes it back. The kit's own `LiquibaseMigrationTest` is not part of a rendered analytics service: it
-runs the changelog as a superuser on a database without the roles, and `AnalyticsSchemaIntegrationTest` runs it
-as the migrator instead, with a rollback of every changeset.
+owner and takes it back.
+
+The kit's tests need two changes in a rendered analytics service, because they would run the changelog as a
+superuser on a database without the roles:
+
+1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset.
+2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
