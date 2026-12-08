@@ -1,3 +1,6 @@
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
+    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
 #!/usr/bin/env bash
 # Content check for the elioo-java-style skill. Acts as the test suite for a
 # repository that holds text, not a program.
@@ -1413,6 +1416,9 @@ check_platform_gateway() {
   cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
     "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
     || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
+    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
   # The image, the manifests and the README (the rest of the gateway's delivery).
   for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
     [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
