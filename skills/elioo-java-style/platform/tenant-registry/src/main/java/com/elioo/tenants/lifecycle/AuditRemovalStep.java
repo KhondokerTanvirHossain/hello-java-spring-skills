@@ -15,7 +15,9 @@ import com.elioo.tenants.tenant.Tenant;
 
 /**
  * Offboarding steps "delete-audit-with-data" and "delete-audit-after-retention" (R4, R6): ask the audit service to remove the
- * tenant's streams, and wait for its answer. One of the two applies to a tenant, by its {@code auditRetention}, and the other
+ * tenant's streams, and wait for its answer. The command is always sent, even for a tenant that was never published: the
+ * audit service cannot be seen from here, its removal succeeds when there is nothing to remove, and its record of the removal
+ * is what makes it drop later records for the slug. One of the two applies to a tenant, by its {@code auditRetention}, and the other
  * is skipped; with the audit service off, both are.
  *
  * <ul>
@@ -61,9 +63,6 @@ public class AuditRemovalStep extends CommandStep {
         }
         if (withData != WITH_DATA.equals(name)) {
             return new StepResult.Skipped(withData ? "audit goes with the data" : "audit is kept for a period");
-        }
-        if (neverReachedItsServices(tenant)) {
-            return new StepResult.Skipped("no audit stream: the tenant was never published");
         }
         if (!withData) {
             Instant removedAt = tenant.removedAt() == null ? clock().instant() : tenant.removedAt();

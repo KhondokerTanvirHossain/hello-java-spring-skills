@@ -584,15 +584,35 @@ class OffboardingFlowIntegrationTest {
 
         change.offboard(id, "admin");
         run(id, 9);
+        assertThat(state(id, "delete-audit-with-data")).isEqualTo(StepState.WAITING);
+        answer(commandOf(id, "delete-audit-with-data"), id, "remove-audit", AUDIT, AUDIT, "succeeded", null);
+        poll(id);
+        run(id, 1);
 
         assertThat(state(id, "export")).isEqualTo(StepState.SKIPPED);
         assertThat(state(id, "handover")).isEqualTo(StepState.SKIPPED);
         assertThat(state(id, "grace")).isEqualTo(StepState.DONE);
         assertThat(state(id, "drop-database")).isEqualTo(StepState.DONE);
         assertThat(state(id, "delete-identity")).isEqualTo(StepState.DONE);
-        assertThat(state(id, "delete-audit-with-data")).isEqualTo(StepState.SKIPPED);
+        assertThat(state(id, "delete-audit-with-data")).isEqualTo(StepState.DONE);
         assertThat(tenantStatus(id)).isEqualTo(TenantStatus.REMOVED);
-        assertThat(commands(id)).isEmpty();
+        assertThat(commands(id)).hasSize(1);
+        assertThat(header(commands(id).getFirst(), "ce_type")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("a tenant offboarded from provisioning after migrate began is exported: a migrator may hold its data")
+    void offboardingAfterMigrateBeganExports() {
+        String id = create(policy(true, 90, 0, "with-data"));
+        run(id, 2);
+        jdbc.sql("UPDATE registry.tenant_step SET attempt = 1, attempt_started_at = now() WHERE tenant_id = :id"
+                + " AND process = 'provision' AND step = 'migrate'").param("id", id).update();
+        change.offboard(id, "admin");
+
+        run(id, 1);
+
+        assertThat(state(id, "export")).isEqualTo(StepState.WAITING);
+        awaitCommands(id, 1);
     }
 
     @Test

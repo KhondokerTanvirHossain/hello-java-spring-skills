@@ -60,11 +60,12 @@ abstract class CommandStep implements LifecycleStep {
     }
 
     /**
-     * True when no service ever heard of the tenant: it was offboarded before its first publication (the migrate step never
-     * began), so there is no data to export and nothing for the audit service to remove.
+     * True when the migrate step is known never to have begun: the tenant was offboarded before its first publication, so no
+     * service holds data to export. A missing step row is not proof; it counts as reached. The audit service is not covered:
+     * it may hold records and must always be asked to remove them.
      */
     protected final boolean neverReachedItsServices(Tenant tenant) {
-        return steps.find(tenant.id(), Process.PROVISION, "migrate").map(row -> row.attempt() == 0).orElse(true);
+        return steps.find(tenant.id(), Process.PROVISION, "migrate").map(row -> row.attempt() == 0).orElse(false);
     }
 
     /**
