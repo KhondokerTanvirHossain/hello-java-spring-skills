@@ -93,6 +93,12 @@ public class TenantStore {
                 .query(this::row).optional();
     }
 
+    /** The tenant, if there is one, with its row locked until the transaction ends (call inside one). */
+    public Optional<Tenant> findLocked(String id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant WHERE id = :id FOR UPDATE").param("id", id)
+                .query(this::row).optional();
+    }
+
     /**
      * The tenant.
      *

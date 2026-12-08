@@ -93,6 +93,23 @@ public class TenantChange {
         return move(id, TenantStatus.SUSPENDED, reason, actor, null);
     }
 
+    /**
+     * Suspends the tenant when it is active, deciding under the tenant's row lock, held from the check to the move; does
+     * nothing, and never throws, when the tenant is in any other status or does not exist. A caller that is in a
+     * transaction of its own is never rolled back by a tenant that moved on.
+     *
+     * @return true when the tenant was suspended
+     */
+    public boolean suspendIfActive(String id, String reason, String actor) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            if (store.findLocked(id).filter(tenant -> tenant.status() == TenantStatus.ACTIVE).isEmpty()) {
+                return false;
+            }
+            move(id, TenantStatus.SUSPENDED, reason, actor, null);
+            return true;
+        }));
+    }
+
     /** Resumes a suspended tenant (a provisioning tenant is activated by its last step, not by an admin). */
     public Tenant resume(String id, String actor) {
         return move(id, TenantStatus.ACTIVE, null, actor, TenantStatus.SUSPENDED);

@@ -6,10 +6,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.elioo.tenants.core.util.exception.AppException;
-import com.elioo.tenants.tenant.Tenant;
 import com.elioo.tenants.tenant.TenantChange;
-import com.elioo.tenants.tenant.TenantStatus;
 import com.elioo.tenants.tenant.TenantStore;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -19,7 +16,7 @@ import lombok.extern.slf4j.Slf4j;
  * Reads the migrators' reports from {@code platform.tenant-migration.v1}, one at a time, in the group {@code tenant-registry}
  * (R3). Each report is kept when it is newer than the stored one ({@link MigrationReports}); the {@code migrate} step reads
  * them from there. A {@code failed} report that is kept suspends an {@code active} tenant, with the reason
- * {@code migration failed: <service>/<context>}, in the same transaction. Nothing resumes a tenant: a success after it
+ * {@code migration failed: <service>/<context>}, in the same transaction ({@link TenantChange#suspendIfActive}). Nothing resumes a tenant: a success after it
  * changes the stored report only.
  *
  * <ul>
@@ -68,23 +65,19 @@ public class MigrationReportListener {
             meters.counter(INVALID).increment();
             return;
         }
-        try {
-            tx.executeWithoutResult(status -> keep(report));
-        } catch (AppException e) {
-            // The tenant moved on between the read and the change (for example, it is being offboarded): nothing to suspend.
-            log.warn("Migration report of tenant {} kept no change: {}", report.tenantId(), e.getMessage());
-        }
+        tx.executeWithoutResult(status -> keep(report));
     }
 
     private void keep(MigrationReport report) {
-        Tenant tenant = tenants.find(report.tenantId()).orElse(null);
-        if (tenant == null) {
+        if (tenants.find(report.tenantId()).isEmpty()) {
             log.debug("Migration report skipped, the tenant is unknown: tenant={}", report.tenantId());
             return;
         }
         boolean kept = reports.upsert(report, clock.instant());
-        if (kept && report.failed() && tenant.status() == TenantStatus.ACTIVE) {
-            change.moveTo(tenant.id(), TenantStatus.SUSPENDED, "migration failed: " + report.service() + "/" + report.context(), ACTOR);
+        if (kept && report.failed()) {
+            // Decided under the tenant's row lock, and never an error: an active tenant is suspended; any other is left as it is
+            // (a provisioning one is stopped by the activate step, which reads the stored report).
+            change.suspendIfActive(report.tenantId(), "migration failed: " + report.service() + "/" + report.context(), ACTOR);
         }
     }
 }

@@ -53,7 +53,8 @@ class LifecycleConfig {
     }
 
     @Bean
-    ActivateStep activateStep(TenantChange tenantChange) {
-        return new ActivateStep(tenantChange);
+    ActivateStep activateStep(TenantChange tenantChange, StepStore stepStore, MigrationReports migrationReports,
+            RegistryProperties settings) {
+        return new ActivateStep(tenantChange, stepStore, migrationReports, settings);
     }
 }

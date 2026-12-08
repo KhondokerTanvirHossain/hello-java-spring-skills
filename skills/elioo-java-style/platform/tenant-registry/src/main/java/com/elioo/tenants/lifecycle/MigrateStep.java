@@ -69,7 +69,7 @@ public class MigrateStep implements LifecycleStep {
         List<MigrationReport> counted = reports.of(tenant.id()).stream()
                 .filter(report -> !report.at().isBefore(run.attemptStartedAt())).toList();
         List<String> missing = new ArrayList<>();
-        for (String expected : expected(tenant)) {
+        for (String expected : expected(tenant, settings)) {
             String[] parts = expected.split("/", 2);
             MigrationReport report = counted.stream()
                     .filter(r -> r.service().equals(parts[0]) && r.context().equals(parts[1])).findFirst().orElse(null);
@@ -91,7 +91,7 @@ public class MigrateStep implements LifecycleStep {
     }
 
     /** Each service of each context the tenant has a schema in, as {@code service/context}. */
-    private List<String> expected(Tenant tenant) {
+    static List<String> expected(Tenant tenant, RegistryProperties settings) {
         List<String> expected = new ArrayList<>();
         for (Map.Entry<String, Placement> placement : tenant.placements().entrySet()) {
             RegistryProperties.Context context = settings.contexts().get(placement.getKey());

@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.tenants.TenantRegistryApplication;
 import com.elioo.tenants.config.RegistryProperties;
@@ -113,6 +114,8 @@ class ProvisioningFlowIntegrationTest {
     private KafkaTemplate<String, String> kafka;
     @Autowired
     private MeterRegistry meters;
+    @Autowired
+    private TransactionTemplate tx;
     @Autowired
     private JsonMapper mapper;
 
@@ -351,7 +354,7 @@ class ProvisioningFlowIntegrationTest {
     void failedReportForActiveTenantSuspendsIt() {
         String id = activeTenant();
 
-        send(id, BILLING, "failed", "SQLException", Instant.now().plusSeconds(5));
+        send(id, BILLING, "failed", "SQLException", Instant.now());
 
         await().atMost(WAIT).untilAsserted(() -> assertThat(status(id)).isEqualTo(TenantStatus.SUSPENDED));
         assertThat(tenants.get(id).statusReason()).isEqualTo("migration failed: billing/clinic");
@@ -364,7 +367,7 @@ class ProvisioningFlowIntegrationTest {
     @DisplayName("a repeated or later success never resumes a suspended tenant")
     void duplicateSuccessDoesNotResumeASuspendedTenant() {
         String id = activeTenant();
-        Instant failedAt = Instant.now().plusSeconds(5);
+        Instant failedAt = Instant.now();
         send(id, BILLING, "failed", "SQLException", failedAt);
         await().atMost(WAIT).untilAsserted(() -> assertThat(status(id)).isEqualTo(TenantStatus.SUSPENDED));
 
@@ -373,7 +376,7 @@ class ProvisioningFlowIntegrationTest {
         post(id, report(id, BILLING, "succeeded", null, failedAt.minusSeconds(1).truncatedTo(ChronoUnit.MILLIS)));
         awaitRead(id);
         // A newer success replaces the stored report and still resumes nothing.
-        Instant laterAt = failedAt.plusSeconds(10);
+        Instant laterAt = Instant.now();
         send(id, BILLING, "succeeded", null, laterAt);
         send(id, BILLING, "succeeded", null, laterAt);
         assertThat(stored(id, BILLING)).isEqualTo(laterAt.truncatedTo(ChronoUnit.MILLIS));
@@ -383,6 +386,75 @@ class ProvisioningFlowIntegrationTest {
         assertThat(status(id)).isEqualTo(TenantStatus.SUSPENDED);
         assertThat(jdbc.sql("SELECT count(*) FROM registry.tenant_history WHERE tenant_id = :id AND action IN ('suspended', 'resumed')")
                 .param("id", id).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a report stamped in the future is stored as received, so later reports and attempts are not blocked by it")
+    void futureReportIsClampedAndLaterReportsStillWin() {
+        String id = waitingForMigrators();
+        Instant tomorrow = Instant.now().plus(1, ChronoUnit.DAYS);
+
+        send(id, APPOINTMENT, "succeeded", null, tomorrow);
+        assertThat(stored(id, APPOINTMENT)).isBeforeOrEqualTo(Instant.now());
+
+        // A real report after it replaces it.
+        send(id, APPOINTMENT, "failed", "SQLException", Instant.now());
+        assertThat(jdbc.sql("SELECT status FROM registry.migration_report WHERE tenant_id = :id AND service = 'appointment'")
+                .param("id", id).query(String.class).single()).isEqualTo("failed");
+        poll(id);
+        assertThat(step(id, "migrate").state()).isEqualTo(StepState.FAILED);
+
+        // The next attempt still waits for a fresh report from each service.
+        change.retry(id, "test");
+        run(id, 1);
+        poll(id);
+        assertThat(step(id, "migrate").attempt()).isEqualTo(2);
+        assertThat(step(id, "migrate").state()).isEqualTo(StepState.WAITING);
+        assertThat(step(id, "migrate").waitingReason()).isEqualTo("waiting for: appointment/clinic, billing/clinic");
+    }
+
+    @Test
+    @DisplayName("a failed report that lands after migrate is done stops the activation")
+    void failedReportBetweenMigrateAndActivateFailsActivate() {
+        String id = waitingForMigrators();
+        sendBoth(id, Instant.now());
+        poll(id);
+        assertThat(step(id, "migrate").state()).isEqualTo(StepState.DONE);
+
+        send(id, BILLING, "failed", "SQLException", Instant.now());
+        run(id, 3);
+
+        StepRow activate = step(id, "activate");
+        assertThat(activate.state()).isEqualTo(StepState.FAILED);
+        assertThat(activate.error()).contains("migration failed: billing/clinic: SQLException");
+        assertThat(status(id)).isEqualTo(TenantStatus.PROVISIONING);
+    }
+
+    @Test
+    @DisplayName("a failed report is kept, without an error, when the tenant was suspended meanwhile")
+    void failedReportIsKeptWhenTheTenantIsSuspendedConcurrently() throws Exception {
+        String id = activeTenant();
+
+        tx.executeWithoutResult(status -> {
+            jdbc.sql("SELECT id FROM registry.tenant WHERE id = :id FOR UPDATE").param("id", id).query(String.class).single();
+            post(id, report(id, BILLING, "failed", "SQLException", Instant.now().truncatedTo(ChronoUnit.MILLIS)));
+            sleep(2000); // the listener has read the tenant as active and waits for the lock
+            change.suspend(id, "maintenance", "admin");
+        });
+        awaitRead(id);
+
+        assertThat(status(id)).isEqualTo(TenantStatus.SUSPENDED);
+        assertThat(tenants.get(id).statusReason()).isEqualTo("maintenance");
+        assertThat(jdbc.sql("SELECT status FROM registry.migration_report WHERE tenant_id = :id AND service = 'billing'")
+                .param("id", id).query(String.class).single()).isEqualTo("failed");
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
