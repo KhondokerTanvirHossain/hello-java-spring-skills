@@ -35,5 +35,6 @@ public class ConsoleScopeAdvice {
                 : "Tenant: " + (AuditSearch.NO_TENANT.equals(scope.tenantId()) ? "none" : scope.tenantId());
         model.addAttribute("scopeLabel", label);
         model.addAttribute("tenantPicker", scope.platform());
+        model.addAttribute("platformPages", scope.platform());
     }
 }

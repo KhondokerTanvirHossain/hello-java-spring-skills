@@ -87,6 +87,8 @@ public class ChainVerifier {
     private static final Period RETENTION_SLACK = Period.ofDays(31);
     /** Rows fetched per round trip: the cursor's window. */
     private static final int FETCH_SIZE = 500;
+    /** The {@code tenant} of {@link #verifyEntity(String, UUID, String)} that stands for no tenant. */
+    public static final String NO_TENANT = "-";
     /** A tenant's slug: the prefix of its streams, up to the first slash. */
     private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
     /**
@@ -165,12 +167,33 @@ public class ChainVerifier {
 
     /** Every stream holding a row about that entity, each verified whole. */
     public VerificationReport verifyEntity(String entityType, UUID entityId) {
+        return verifyEntity(entityType, entityId, null);
+    }
+
+    /**
+     * As {@link #verifyEntity(String, UUID)}, only the streams whose rows about the entity name {@code tenant}: a
+     * slug, {@value #NO_TENANT} for rows with no tenant, or null for any (what a user reading across tenants gets).
+     */
+    public VerificationReport verifyEntity(String entityType, UUID entityId, String tenant) {
         Objects.requireNonNull(entityType, "entityType");
         Objects.requireNonNull(entityId, "entityId");
         Digests digests = readDigests();
+        String scope = tenant == null ? "" : NO_TENANT.equals(tenant) ? " AND tenant_id IS NULL" : " AND tenant_id = ?";
+        Object[] args = tenant == null || NO_TENANT.equals(tenant) ? new Object[] {entityType, entityId}
+                : new Object[] {entityType, entityId, tenant};
         SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(
-                "SELECT DISTINCT stream FROM audit.audit_event WHERE entity_type = ? AND entity_id = ?", String.class,
-                entityType, entityId)));
+                "SELECT DISTINCT stream FROM audit.audit_event WHERE entity_type = ? AND entity_id = ?" + scope,
+                String.class, args)));
+        return report(verify(streams, digests));
+    }
+
+    /** Every stream of no tenant (no {@code /} in its name): those with a head, an anchor, a row, or a head in a digest. */
+    public VerificationReport verifyUntenanted() {
+        Digests digests = readDigests();
+        SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(
+                "SELECT stream FROM (" + STREAMS + ") s WHERE position('/' in stream) = 0", String.class)));
+        digests.heads().keySet().stream().filter(stream -> !stream.contains("/")).forEach(streams::add);
+        digests.invalid().keySet().stream().filter(stream -> !stream.contains("/")).forEach(streams::add);
         return report(verify(streams, digests));
     }
 
@@ -181,6 +204,16 @@ public class ChainVerifier {
      * @throws IllegalArgumentException {@code tenantId} is not a tenant slug
      */
     public VerificationReport verifyTenant(String tenantId) {
+        return verifyTenantSnapshot(tenantId).report();
+    }
+
+    /**
+     * As {@link #verifyTenant}, with each stream's highest seq in the snapshot it was verified in (see
+     * {@link TenantVerification}): what a tenant export reads its rows up to, so that what it ships is what was verified.
+     *
+     * @throws IllegalArgumentException {@code tenantId} is not a tenant slug
+     */
+    public TenantVerification verifyTenantSnapshot(String tenantId) {
         if (tenantId == null || !SLUG.matcher(tenantId).matches()) {
             throw new IllegalArgumentException("tenantId: not a tenant slug");
         }
@@ -192,7 +225,17 @@ public class ChainVerifier {
                 tenantId)));
         digests.heads().keySet().stream().filter(stream -> stream.startsWith(prefix)).forEach(streams::add);
         digests.invalid().keySet().stream().filter(stream -> stream.startsWith(prefix)).forEach(streams::add);
-        return report(verify(streams, digests));
+        Map<String, Long> lastSeq = new HashMap<>();
+        List<StreamResult> results = streams.stream().map(stream -> inSnapshot(() -> {
+            StreamResult result = verifyStream(stream, digests);
+            // The same transaction, so the same snapshot as the walk: no row the walk could not see.
+            Long last = jdbc.queryForObject("SELECT max(seq) FROM audit.audit_event WHERE stream = ?", Long.class, stream);
+            if (last != null) {
+                lastSeq.put(stream, last);
+            }
+            return result;
+        })).toList();
+        return new TenantVerification(report(results), lastSeq);
     }
 
     private VerificationReport report(List<StreamResult> results) {

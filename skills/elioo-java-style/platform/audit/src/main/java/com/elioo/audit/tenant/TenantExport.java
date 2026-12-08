@@ -27,9 +27,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import com.elioo.audit.chain.ChainVerifier;
+import com.elioo.audit.chain.TenantVerification;
 import com.elioo.audit.chain.VerificationReport;
 import com.elioo.audit.console.ActivitySearch;
-import com.elioo.audit.console.AuditSearch;
 import com.elioo.audit.console.ConsoleAuditor;
 import com.elioo.audit.console.CsvExport;
 import com.elioo.audit.core.util.Ids;
@@ -44,8 +44,12 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * A tenant's audit data, handed over (T§5.6 step 2, T§5.7, R5): one zip of {@code audit-events.csv} and
  * {@code activity-records.csv} (every row of the tenant, oldest first), {@code verification.json} (the tenant's chains
- * checked as of the export, {@link ChainVerifier#verifyTenant}) and {@code manifest.json} (the tenant, the service
+ * checked as of the export, {@link ChainVerifier#verifyTenantSnapshot}) and {@code manifest.json} (the tenant, the service
  * {@code audit}, the context {@code audit}, the command, the time, and each file's row count and SHA-256).
+ *
+ * <p>The chains are verified first, and each stream's events are read only up to the seq its verification saw, so
+ * {@code verification.json} certifies the events CSV it ships with, whatever arrives during the export. The activity
+ * records are not chained: they are read as they are.
  *
  * <p>A chain that does not verify is exported as it is, with {@code intact: false}: the hand-over is what the service
  * holds, and its verdict is part of it. The export never reads another tenant's rows (every query names the tenant) and
@@ -168,10 +172,12 @@ public class TenantExport {
         Instant createdAt = Instant.now(clock);
         List<Part> parts = new ArrayList<>();
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+            // Verify first, then read each stream only up to the seq the verification saw: the CSV is what was verified.
+            TenantVerification verified = verifier.verifyTenantSnapshot(tenantId);
             parts.add(entry(zip, "audit-events.csv", writer -> {
                 writer.write(CsvExport.columnRow());
                 AtomicLong rows = new AtomicLong();
-                events.stream(new AuditSearch(null, null, null, null, null, Instant.EPOCH, null, 0, tenantId), row -> {
+                events.streamVerified(tenantId, verified.lastSeq(), row -> {
                     try {
                         writer.write(CsvExport.row(row));
                         rows.incrementAndGet();
@@ -194,7 +200,7 @@ public class TenantExport {
                 });
                 return rows.get();
             }));
-            VerificationReport report = verifier.verifyTenant(tenantId);
+            VerificationReport report = verified.report();
             parts.add(entry(zip, "verification.json", writer -> {
                 writer.write(mapper.writeValueAsString(verification(report)));
                 return report.streams().size();

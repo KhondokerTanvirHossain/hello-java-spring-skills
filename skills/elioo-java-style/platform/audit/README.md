@@ -106,7 +106,12 @@ service and its console are exactly what they were.
     tenant.
   - The realm role `platform-auditor` (the platform's realm, no `tenant_id`) reads one tenant at a time: the
     `tenant` field is required, a slug, or `-` for the rows with no tenant.
-  - An `auditor` without a `tenant_id` reads the rows with no tenant only.
+  - An `auditor` without a `tenant_id` reads the rows with no tenant only. A `tenant_id` claim that is present but is
+    not a tenant slug (blank, a list, `-`) is refused, never read as no tenant.
+  - The platform-auditor role is read from the sign-in's mapped authorities (`realm_access.roles`), and is admitted
+    only with tenancy on; with it off the console admits `auditor` alone, as before.
+  - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
+    (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
 - **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
   head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`).
 
@@ -124,6 +129,8 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 | `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem"}], "verifiedAt"}` |
 | `manifest.json` | `{"tenantId", "service", "context", "commandId", "createdAt", "files": [{"name", "rows", "sha256"}]}` |
 
+The chains are verified first and each stream's audit rows are read only up to the seq its verification saw, so
+`verification.json` certifies the `audit-events.csv` it ships with; the unchained activity records are read as they are.
 A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. Each export is
 an `EXPORT` row of the `console` stream, written first. Without the registry, `--elioo.audit.tenant-export=<slug>`
 writes the same zip to `--elioo.audit.out` (default `./audit-tenant-<slug>-<time>.zip`; an existing file is never

@@ -29,16 +29,21 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.AuditDatabase;
 import com.elioo.audit.adapter.in.messaging.TenantCommandListener;
+import com.elioo.audit.chain.ChainVerifier;
+import com.elioo.audit.console.ConsoleAuditor;
 import com.elioo.audit.core.messaging.ResultSender;
 import com.elioo.audit.ingest.ActivityRecord;
 import com.elioo.audit.ingest.IncomingAuditEvent;
+import com.elioo.audit.store.ActivityQueries;
 import com.elioo.audit.store.ActivityStore;
 import com.elioo.audit.store.AuditEventStore;
+import com.elioo.audit.store.AuditQueries;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
@@ -58,6 +63,7 @@ class TenantExportIntegrationTest {
     private static final String ACME = "texp-acme";
     private static final String BETA = "texp-beta";
     private static final String BROKEN = "texp-broken";
+    private static final String SNAP = "texp-snap";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private static ConfigurableApplicationContext context;
@@ -253,6 +259,43 @@ class TenantExportIntegrationTest {
         try (var files = Files.list(zipOf(ACME, command).getParent())) {
             assertThat(files.map(file -> file.getFileName().toString())).containsExactly("audit-audit.zip");
         }
+    }
+
+    @Test
+    @DisplayName("verification.json certifies the CSVs it ships with: each stream's rows equal its CSV rows although a row is appended during the export")
+    void verificationCertifiesTheExportedRows() throws Exception {
+        seed(SNAP, 2, 1);
+        ChainVerifier verifier = Mockito.spy(context.getBean(ChainVerifier.class));
+        Mockito.doAnswer(call -> {
+            Object verified = call.callRealMethod();
+            appendTo(SNAP, 99);
+            return verified;
+        }).when(verifier).verifyTenantSnapshot(SNAP);
+        TenantExport racing = new TenantExport(context.getBean(AuditQueries.class), context.getBean(ActivityQueries.class),
+                verifier, context.getBean(ConsoleAuditor.class), context.getBean(ExportDestination.class), JSON,
+                context.getBean(Clock.class));
+        Path target = exports.resolve("snap-" + UUID.randomUUID() + ".zip");
+
+        racing.exportTo(SNAP, target);
+
+        Map<String, byte[]> zip = entries(target);
+        long csvRows = new String(zip.get("audit-events.csv"), StandardCharsets.UTF_8).split("\r\n").length - 1L;
+        JsonNode verification = JSON.readTree(zip.get("verification.json"));
+        long verifiedRows = 0;
+        for (JsonNode stream : verification.get("streams")) {
+            verifiedRows += stream.get("rows").longValue();
+        }
+        assertThat(verification.get("intact").booleanValue()).isTrue();
+        assertThat(csvRows).isEqualTo(verifiedRows).isEqualTo(2);
+        assertThat(new String(zip.get("audit-events.csv"), StandardCharsets.UTF_8)).doesNotContain("OF-late-99");
+    }
+
+    private static void appendTo(String tenant, int n) {
+        context.getBean(AuditEventStore.class).append(tenant + "/appointment.audit.v1:0", tenant,
+                new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", "Booking", UUID.randomUUID(),
+                        UUID.randomUUID(), "UPDATED", "user-" + tenant, "USER", List.of("patient"), Instant.now(), null,
+                        null, JSON.readTree("{\"status\": {\"before\": null, \"after\": \"OF-late-" + n + "\"}}"),
+                        null));
     }
 
     @Test

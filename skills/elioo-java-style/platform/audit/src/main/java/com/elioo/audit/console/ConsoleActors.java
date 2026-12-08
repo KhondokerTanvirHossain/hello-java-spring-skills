@@ -37,8 +37,17 @@ public final class ConsoleActors {
                 .toList();
     }
 
+    /** Whether the user holds {@code ROLE_AUDITOR}: the console's one role with tenancy off. */
     public static boolean isAuditor(Authentication authentication) {
+        return isAuditor(authentication, false);
+    }
+
+    /**
+     * Whether the user may use the console: {@code ROLE_AUDITOR}, and with {@code tenancy} on also the platform realm's
+     * {@code ROLE_PLATFORM-AUDITOR}. With tenancy off the platform-auditor role means nothing, as before tenancy.
+     */
+    public static boolean isAuditor(Authentication authentication, boolean tenancy) {
         return authentication.getAuthorities().stream().anyMatch(authority -> AUDITOR.equals(authority.getAuthority())
-                || PLATFORM_AUDITOR.equals(authority.getAuthority()));
+                || (tenancy && PLATFORM_AUDITOR.equals(authority.getAuthority())));
     }
 }

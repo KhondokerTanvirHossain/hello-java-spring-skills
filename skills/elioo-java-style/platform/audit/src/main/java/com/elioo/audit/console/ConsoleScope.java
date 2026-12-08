@@ -1,6 +1,7 @@
 package com.elioo.audit.console;
 
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.springframework.security.access.AccessDeniedException;
@@ -27,29 +28,34 @@ public record ConsoleScope(String tenantId, boolean platform) {
     private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
 
     /**
-     * The scope of a signed-in user.
+     * The scope of a signed-in user. The tenant is the {@code tenant_id} claim of the ID token (the principal's); the
+     * roles are the {@code authentication}'s own authorities, where {@link RealmRolesMapper} puts them: Spring Security's
+     * OIDC login leaves the principal with its {@code OidcUserAuthority} and scopes only.
      *
      * @param tenancy whether {@code elioo.audit.tenancy.enabled}: off gives {@code (null, true)} to everyone
+     * @throws AccessDeniedException the {@code tenant_id} claim is present but is not a tenant slug (a blank or a list,
+     *                               {@value AuditSearch#NO_TENANT}): a claim that cannot be used is no tenant to fall
+     *                               back from, and never reads as no claim
      */
-    public static ConsoleScope of(OidcUser user, boolean tenancy) {
+    public static ConsoleScope of(Authentication authentication, boolean tenancy) {
         if (!tenancy) {
             return new ConsoleScope(null, true);
         }
-        if (user.getClaims().get(TENANT_CLAIM) instanceof String claim && !claim.isBlank()) {
-            return new ConsoleScope(claim, false);
+        if (authentication == null || !(authentication.getPrincipal() instanceof OidcUser user)) {
+            return new ConsoleScope(AuditSearch.NO_TENANT, false);
         }
-        if (user.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(ConsoleActors.PLATFORM_AUDITOR::equals)) {
+        Map<String, Object> claims = user.getClaims();
+        if (claims.containsKey(TENANT_CLAIM)) {
+            if (claims.get(TENANT_CLAIM) instanceof String claim && SLUG.matcher(claim).matches()) {
+                return new ConsoleScope(claim, false);
+            }
+            throw new AccessDeniedException("an unusable tenant claim");
+        }
+        if (authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority)
+                .anyMatch(ConsoleActors.PLATFORM_AUDITOR::equals)) {
             return new ConsoleScope(null, true);
         }
         return new ConsoleScope(AuditSearch.NO_TENANT, false);
-    }
-
-    /** As {@link #of(OidcUser, boolean)} for the signed-in {@code authentication}; anything but an OIDC user has no tenant. */
-    public static ConsoleScope of(Authentication authentication, boolean tenancy) {
-        if (authentication != null && authentication.getPrincipal() instanceof OidcUser user) {
-            return of(user, tenancy);
-        }
-        return tenancy ? new ConsoleScope(AuditSearch.NO_TENANT, false) : new ConsoleScope(null, true);
     }
 
     /**
@@ -79,5 +85,17 @@ public record ConsoleScope(String tenantId, boolean platform) {
      */
     public static String tenantFor(Authentication authentication, boolean tenancy, String requested) {
         return tenancy ? of(authentication, true).effectiveTenant(requested) : null;
+    }
+
+    /**
+     * The platform's own pages (digests, quarantine): with tenancy on, only the platform-auditor reads them, for they
+     * hold every tenant's heads and records. With it off nothing is asked.
+     *
+     * @throws AccessDeniedException tenancy is on and the user is not platform-wide
+     */
+    public static void requirePlatform(Authentication authentication, boolean tenancy) {
+        if (tenancy && !of(authentication, true).platform()) {
+            throw new AccessDeniedException("a platform page");
+        }
     }
 }

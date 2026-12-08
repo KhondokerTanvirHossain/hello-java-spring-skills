@@ -2,10 +2,13 @@ package com.elioo.audit.console;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
@@ -34,6 +38,7 @@ import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUserAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -218,13 +223,13 @@ class TenantConsoleIntegrationTest {
         store.append("tcon-off.audit.v1:0", event("OffPlainThing"));
 
         MvcResult audit = fetch(plainMvc, "/audit", AUDITOR, "acme");
-        MvcResult asPlatform = fetch(plainMvc, "/audit", PLATFORM_AUDITOR, null);
 
-        for (MvcResult result : List.of(audit, asPlatform)) {
-            assertThat(result.getResponse().getStatus()).isEqualTo(200);
-            assertThat(body(result)).contains("OffAcmeThing").contains("OffPlainThing").doesNotContain("Tenant: ")
-                    .doesNotContain("name=\"tenant\"");
-        }
+        assertThat(audit.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(audit)).contains("OffAcmeThing").contains("OffPlainThing").doesNotContain("Tenant: ")
+                .doesNotContain("name=\"tenant\"");
+        // The platform-auditor role means nothing with tenancy off: only AUDITOR is admitted, as before tenancy.
+        assertThat(fetch(plainMvc, "/audit", PLATFORM_AUDITOR, null).getResponse().getStatus()).isEqualTo(403);
+        assertThat(fetch(plainMvc, "/digests", PLATFORM_AUDITOR, null).getResponse().getStatus()).isEqualTo(403);
         assertThat(fetch(plainMvc, "/audit", AUDITOR, null, "tenant", "anything").getResponse().getStatus())
                 .isEqualTo(200);
     }
@@ -243,6 +248,93 @@ class TenantConsoleIntegrationTest {
         assertThat(csv.split("\r\n")[0]).contains("tenant=" + ACME);
         assertThat(platformCsv).contains(BETA_ENTITY).doesNotContain(ACME_ENTITY);
         assertThat(queryOfExportBy(auditor)).contains("\"tenant\": \"" + ACME + "\"");
+    }
+
+    @Test
+    @DisplayName("the platform-auditor role as the login really delivers it (on the token, not the principal) is a platform scope")
+    void platformAuditorFromMappedRolesOnTheToken() throws Exception {
+        MvcResult result = tenancyMvc.perform(get("/audit").param("tenant", ACME).with(authentication(mappedLogin(
+                Map.of("realm_access", Map.of("roles", List.of("platform-auditor")))))))
+                .andReturn();
+        MvcResult noPick = tenancyMvc.perform(get("/audit").with(authentication(mappedLogin(
+                Map.of("realm_access", Map.of("roles", List.of("platform-auditor")))))))
+                .andReturn();
+        MvcResult tenantUser = tenancyMvc.perform(get("/audit").with(authentication(mappedLogin(
+                Map.of("realm_access", Map.of("roles", List.of("auditor")), "tenant_id", ACME))))).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result)).contains(ACME_ENTITY).doesNotContain(BETA_ENTITY).contains("Platform auditor");
+        assertThat(noPick.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(tenantUser)).contains(ACME_ENTITY).contains("Tenant: " + ACME);
+    }
+
+    private static OAuth2AuthenticationToken mappedLogin(Map<String, Object> claims) {
+        Map<String, Object> all = new java.util.HashMap<>(claims);
+        all.put("sub", "mapped-" + UUID.randomUUID());
+        OidcIdToken token = new OidcIdToken("token", Instant.now(), Instant.now().plusSeconds(300), all);
+        OidcUserAuthority authority = new OidcUserAuthority(token, null);
+        return new OAuth2AuthenticationToken(new DefaultOidcUser(List.of(authority), token),
+                new RealmRolesMapper().mapAuthorities(List.of(authority)), "keycloak");
+    }
+
+    @Test
+    @DisplayName("a tenant_id claim that is present but unusable is refused, not read as no tenant: 403 and the refused page")
+    void unusableTenantClaimIsRefused() throws Exception {
+        for (String claim : List.of("-", " ", "Acme Co")) {
+            for (SimpleGrantedAuthority role : List.of(AUDITOR, PLATFORM_AUDITOR)) {
+                MvcResult result = fetch(tenancyMvc, "/audit", role, claim, "tenant", "-");
+                assertThat(result.getResponse().getStatus()).as(claim).isEqualTo(403);
+                assertThat(body(result)).as(claim).contains("You are signed in").doesNotContain(PLAIN_ENTITY);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a tenant auditor is refused the platform's pages: digests (list, download, write) and quarantine; the platform-auditor is not")
+    void tenantAuditorCannotReachPlatformPages() throws Exception {
+        String digest = "/digests/audit-heads-20260101T000000Z.json";
+        for (String path : List.of("/digests", digest, "/quarantine")) {
+            assertThat(fetch(tenancyMvc, path, AUDITOR, ACME).getResponse().getStatus()).as(path).isEqualTo(403);
+            assertThat(fetch(tenancyMvc, path, AUDITOR, null).getResponse().getStatus()).as(path).isEqualTo(403);
+        }
+        MvcResult write = tenancyMvc.perform(as(post("/digests").with(csrf()), "w-" + UUID.randomUUID(), AUDITOR, ACME))
+                .andReturn();
+        assertThat(write.getResponse().getStatus()).isEqualTo(403);
+        assertThat(body(write)).contains("You are signed in");
+
+        assertThat(fetch(tenancyMvc, "/digests", PLATFORM_AUDITOR, null).getResponse().getStatus()).isEqualTo(200);
+        assertThat(fetch(tenancyMvc, "/quarantine", PLATFORM_AUDITOR, null).getResponse().getStatus()).isEqualTo(200);
+        MvcResult nav = fetch(tenancyMvc, "/audit", AUDITOR, ACME);
+        assertThat(body(nav)).doesNotContain("/digests").doesNotContain("/quarantine");
+        assertThat(body(fetch(tenancyMvc, "/audit", PLATFORM_AUDITOR, null, "tenant", ACME))).contains("/digests")
+                .contains("/quarantine");
+    }
+
+    @Test
+    @DisplayName("a tenant auditor's verify names only its own streams, and an entity of another tenant is not found")
+    void tenantAuditorVerifiesOnlyItsOwnStreams() throws Exception {
+        UUID betaEntity = UUID.randomUUID();
+        tenancy.getBean(AuditEventStore.class).append(BETA + "/appointment.audit.v1:0", BETA,
+                new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", "BetaVerified", betaEntity,
+                        UUID.randomUUID(), "UPDATED", "user-1", "USER", List.of("patient"), Instant.now(), null, null,
+                        JSON.readTree("{}"), null));
+
+        String all = body(tenancyMvc.perform(as(post("/verify").with(csrf()), "v-" + UUID.randomUUID(), AUDITOR, ACME))
+                .andReturn());
+        String untenanted = body(tenancyMvc.perform(as(post("/verify").with(csrf()), "v-" + UUID.randomUUID(), AUDITOR,
+                null)).andReturn());
+        MvcResult otherEntity = tenancyMvc.perform(as(post("/verify").with(csrf())
+                .param("entityType", "BetaVerified").param("entityId", betaEntity.toString()),
+                "v-" + UUID.randomUUID(), AUDITOR, ACME)).andReturn();
+        MvcResult ownEntity = tenancyMvc.perform(as(post("/verify").with(csrf())
+                .param("entityType", "BetaVerified").param("entityId", betaEntity.toString()),
+                "v-" + UUID.randomUUID(), AUDITOR, BETA)).andReturn();
+
+        assertThat(all).contains(ACME + "/appointment.audit.v1:0").doesNotContain(BETA + "/").doesNotContain("tcon-plain")
+                .doesNotContain("<td>console</td>");
+        assertThat(untenanted).contains("tcon-plain.audit.v1:0").doesNotContain(ACME + "/").doesNotContain(BETA + "/");
+        assertThat(body(otherEntity)).contains("NO ROWS FOUND").doesNotContain(BETA + "/");
+        assertThat(body(ownEntity)).contains(BETA + "/appointment.audit.v1:0");
     }
 
     @Test
