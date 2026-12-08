@@ -64,6 +64,20 @@ class ShippedConfigMapTest {
     }
 
     @Test
+    void tenancyExampleIsCommentedOut() throws IOException {
+        String yml = applicationK8sYml();
+
+        for (String example : new String[] {"enabled: true", "tenant-hosts: true", "mode: realm", "mode: organization",
+                "mode: api-client", "app.example", "api.example"}) {
+            assertThat(yml.lines().filter(line -> line.contains(example)).toList())
+                    .as(example).isNotEmpty().allMatch(line -> line.stripLeading().startsWith("#"));
+        }
+        Map<String, Object> keys = keysOf(yml);
+        assertThat(keys.keySet()).noneMatch(key -> key.contains("tenancy"));
+        assertThat(bindAll(keys).gateway().services()).containsKeys("appointment", "health-record");
+    }
+
+    @Test
     void validKeysUnderTheOtherPrefixesBind() throws IOException {
         Bound bound = bindAll(keysOf("""
                 elioo:

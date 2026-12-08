@@ -1,5 +1,7 @@
 # The reporting service: reads appointment.appointment.v1 as group "reporting" and writes its own
 # dead letters (prefix reporting.dlt.).
+# With tenancy on it also reads platform.tenant.v1 (no group) and platform.tenant-command.v1 (group
+# reporting-tenant-commands), and writes platform.tenant-migration.v1 and platform.tenant-command-result.v1.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -26,4 +28,29 @@ spec:
           type: topic
           name: reporting.dlt.
           patternType: prefix
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: reporting-tenant-commands
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: topic
+          name: platform.tenant-migration.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command-result.v1
+          patternType: literal
         operations: [Write, Describe]

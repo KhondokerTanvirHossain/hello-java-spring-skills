@@ -115,7 +115,7 @@ elioo:
 | 3 | per `sub` | 20/s, burst 40 |
 | 4 | per route where configured, keyed by `sub` (by IP on a public route) | as configured |
 
-Layers 1 to 3 are `elioo.gateway.rate-limits.{ip,sign-in,user}.{replenish-rate,burst-capacity,requested-tokens}`. A refusal
+With tenancy on, a tenant layer sits between layers 2 and 3 (see Tenancy). Layers 1 to 3 are `elioo.gateway.rate-limits.{ip,sign-in,user}.{replenish-rate,burst-capacity,requested-tokens}`. A refusal
 is 429 `RATE_LIMITED` with `Retry-After`. If Redis fails or is slow, the request goes through and is counted
 (`gateway.ratelimit.failopen`); with Redis **paused** (hanging, not down) each layer waits up to 200 ms before it gives
 up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise carries on.
@@ -194,6 +194,136 @@ up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise c
   per service, version and slow route: `resilience4j.circuitbreaker.*` (tag `name`, one of the route ids above; the
   `auth-host` and `auth-server` breakers are separate and not part of the per-service list); `gateway.ratelimit.refused` and
   `gateway.ratelimit.failopen` (tag `layer`); `gateway.tokencheck` (tag `verdict`); `activity.sent` and `activity.dropped`.
+
+## Tenancy
+
+Opt-in. With `ELIOO_TENANCY_ENABLED=false` (the default) the gateway is the one described above, byte for byte: same
+beans, headers, access line and activity JSON. With it `true` the gateway tells tenants apart at the door, from a copy of
+the tenant registry it keeps in memory. It still holds no database and mints no token: it relays the caller's own token
+and **never adds a tenant header**; each service finds the tenant in the token itself.
+
+- Tenancy needs the Keycloak provider. The gateway refuses to start when: `elioo.gateway.tenancy.groups` is set with the
+  switch off; the switch is on with the Firebase provider; the switch is on with no groups; or the feed is on and
+  `KAFKA_BOOTSTRAP_SERVERS` is blank. A group with a bad name, mode, host side or path is refused too, naming the group and
+  the setting.
+- The registry's contract (topic `platform.tenant.v1`, compacted, key = slug) is in the tenancy contract; the gateway reads
+  `id`, `modes`, `identity`, `hosts`, `status` and `limits.requestsPerSecond`.
+
+### Route groups
+
+A group says which paths are tenant routes, on which hosts, and how its callers name their tenant. They live in
+`elioo.gateway.tenancy.groups` (`k8s/configmap.yaml` has a commented example):
+
+| Setting | Meaning |
+|---|---|
+| `name` | lower-kebab-case, unique |
+| `mode` | `realm`, `organization` or `api-client`; absent exactly when `platform: true` |
+| `platform` | a platform route: no tenant is resolved or bound, and the tenant rate layer is skipped |
+| `tenant-hosts` | `true`: the hosts the registry lists for the tenants |
+| `hosts` | host names (compared without case or port), or `"*"` for any host; a group needs `tenant-hosts` or `hosts` |
+| `paths` | path patterns, each starting `/api/` |
+
+- A request belongs to the **first group, in the order written**, whose host side and path side both match.
+- **Unknown host** (no tenant's host, no group's host, not the base URL's host) is 404 with no token check. A **non-public
+  route in no group** is 404 too, with no token check. Public routes need no group.
+- **The auth host serves the shared realm plus every directory realm that is not removed**; any other realm is 404 as before.
+
+### How each mode finds the tenant
+
+The token is introspected on every request as before. The answer must carry `tenant_id` (the slug) and `tenant_mode`; the
+gateway then looks the tenant up by the group's mode:
+
+| Mode | Looked up by |
+|---|---|
+| `realm` | the realm of the token's issuer |
+| `organization` | the one `organization` alias in the token, which must come from the shared realm |
+| `api-client` | the client id (shared realm), or the client id inside the tenant's own realm |
+
+Also checked: the record's id equals `tenant_id`, the tenant's host (if the request is on one) is the same tenant, the
+tenant has the group's mode, and its status allows the call.
+
+**An identity claimed twice resolves to nobody.** If two tenant records claim the same realm, host, organization id or
+client id, nobody resolves through it: 401, one ERROR log per conflict, counted in `gateway.tenant.conflicts`. It is never
+"the last record wins".
+
+### Refusals
+
+| Answer | When |
+|---|---|
+| 503 `TENANT_NOT_READY`, `Retry-After: 5` | the copy has not caught up, or the tenant is `provisioning` |
+| 403 `TENANT_SUSPENDED` | the tenant is `suspended` or `offboarding` |
+| 403 `TENANT_MODE_MISMATCH` | the token's mode, or the tenant's modes, do not fit the group's mode |
+| 401 `AUTH_REQUIRED` | no or invalid claims, unknown tenant, tenant mismatch, tenant `removed`, host mismatch, identity claimed twice |
+| 400 `FIELD_INVALID` | `X-Subject-Ref` twice or malformed on an `api-client` group with a client token |
+
+A `removed` tenant's realm that Keycloak still serves is 401 before any introspection call. **A gate refusal never ends
+the web session**: the user is not signed out, the call is only refused. Refusals are counted in `gateway.tenant.refused`
+(tag `reason`).
+
+### Headers
+
+- **Removed from every request**, compared without regard to case: `X-Tenant`, `X-Tenant-Id`, `Tenant-Id`, `tenantId`,
+  `X-Tenant-Code`, `X-Organization`, `X-Organization-Id`, `X-Org-Id` and `X-Subject-Ref`.
+- `X-Subject-Ref` (`[A-Za-z0-9._-]{1,128}`, the opaque id of a client's own end user, `ref:<id>`) is relayed **only** for a
+  client token on an `api-client` group, and then exactly once and valid. With a user token, or on another group, it is
+  dropped and counted (`gateway.subjectref.dropped`).
+
+### Feed and readiness
+
+- The gateway reads `platform.tenant.v1` (`TENANT_TOPIC`) from the start on every pod: no consumer group, no offsets
+  kept. It never blocks start.
+- **Not ready** until the topic has been read to the end once: the health indicator `tenantRegistry` is in the readiness
+  group. Until then tenant routes answer 503 `TENANT_NOT_READY`; it never serves a tenant from an empty copy.
+- A Kafka outage **after** it has caught up keeps the copy and keeps readiness; changes resume when Kafka returns.
+- SASL for the feed goes in `ELIOO_GATEWAY_TENANCY_KAFKA_<CONSUMER_PROPERTY>` (as for activity). Its user may only
+  `Read` and `Describe` `platform.tenant.v1`, with no group ACL (`kafka/strimzi/users/gateway.yaml`).
+
+### Rate limits
+
+Five layers now, in this order: `ip`, `signin`, `tenant`, `user`, `route`. The tenant layer counts every request of a
+tenant against one bucket, whoever the user, keyed on the tenant. A tenant whose record has `limits.requestsPerSecond: n`
+gets replenish `n` and burst `2n`; otherwise `RATE_LIMIT_TENANT_RPS` and `RATE_LIMIT_TENANT_BURST`. Platform routes and
+requests with no tenant skip it. Redis down fails open, as for the others (`gateway.ratelimit.failopen`, tag `layer`).
+
+### Web sign-in
+
+- On a **realm tenant's host**, `/oauth2/authorization/keycloak` goes to that tenant's realm (registration
+  `tenant-<slug>`, redirect `/login/oauth2/code/tenant-<slug>`).
+- On any other host it goes to the shared realm, with scope `openid organization` when some group is in organization mode,
+  so that Keycloak asks which organization.
+- **Tenant-code page** (`TENANT_CODE_PAGE=true`, for systems with no host per tenant): `GET /sign-in` asks for the tenant
+  code (the slug). An active realm tenant is sent to its sign-in; anything else gets the same page with one alert, so the
+  page cannot be used to find tenants.
+- A sign-in start on a **non-active tenant's host** is refused: `provisioning` 503 `TENANT_NOT_READY`, `suspended` or
+  `offboarding` 403 `TENANT_SUSPENDED`, `removed` 404. The callback and logout are never refused here: a suspended
+  tenant's sessions still refresh and sign out.
+
+### What the tenant registry's provisioning must give the gateway
+
+- **The gateway client in every tenant realm**: client id `GATEWAY_CLIENT_ID`, with the same secret
+  `GATEWAY_CLIENT_SECRET` as in the shared realm.
+- On it, for **each of the tenant's hosts**: the redirect URI `<scheme>://<host>/login/oauth2/code/tenant-<slug>` and the
+  post-logout URI `<scheme>://<host>/`, registered **exactly, never with wildcards**. The gateway builds them from the
+  request host, so Keycloak's exact match is a guard, above all when a group lists `"*"` as a host.
+- **Introspection answers** that carry `tenant_id`, `tenant_mode` and, in the shared realm, `organization` (alias to
+  `{"id": "<organization id>"}`).
+
+### Activity
+
+With a tenant resolved, the activity record has the field `tenantId` (the slug; absent without a tenant, so tenancy off
+changes nothing), the Kafka header `tenant-id`, and the key `<tenant>:<user or IP>`.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ELIOO_TENANCY_ENABLED` | `false` | the switch |
+| `TENANT_TOPIC` | `platform.tenant.v1` | the registry topic |
+| `TENANT_CODE_PAGE` | `false` | the tenant-code page (`GET /sign-in`) |
+| `RATE_LIMIT_TENANT_RPS` | `100` | the tenant layer's replenish rate for a tenant with no limit of its own |
+| `RATE_LIMIT_TENANT_BURST` | `200` | its burst |
+
+`KAFKA_BOOTSTRAP_SERVERS` is required while the switch is on. The groups are in `application-<env>.yml`.
 
 ## Redis
 
