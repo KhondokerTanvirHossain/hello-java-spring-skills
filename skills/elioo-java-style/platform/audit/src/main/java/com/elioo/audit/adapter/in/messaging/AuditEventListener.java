@@ -12,6 +12,7 @@ import com.elioo.audit.ingest.IncomingAuditEvent;
 import com.elioo.audit.ingest.InvalidAuditRecordException;
 import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.AuditEventStore.Outcome;
+import com.elioo.audit.store.RemovedTenants;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -32,13 +33,16 @@ import lombok.extern.slf4j.Slf4j;
  * retried in place without limit; anything else, an {@code InvalidAuditRecordException} included, is
  * tried 3 times and then put in {@code audit_quarantine}, and the partition moves on.
  *
- * <p>Counts {@code audit.ingest.stored} and {@code audit.ingest.duplicates}. Logs carry ids only.
+ * <p>A record of a tenant removed whole ({@link RemovedTenants}) is dropped, not stored and not quarantined: either
+ * would hold the removed tenant's value again. Counts {@code audit.ingest.stored}, {@code audit.ingest.duplicates} and
+ * {@code audit.removed-tenant.dropped}. Logs carry ids only.
  */
 @Slf4j
 public class AuditEventListener {
 
     static final String STORED = "audit.ingest.stored";
     static final String DUPLICATES = "audit.ingest.duplicates";
+    static final String REMOVED_TENANT_DROPPED = "audit.removed-tenant.dropped";
     /** A service's audit topic is {@code <service>.audit.v1} (the kit's {@code elioo.audit.topic}). */
     private static final String TOPIC_SUFFIX = ".audit.v1";
 
@@ -47,12 +51,24 @@ public class AuditEventListener {
     private final AuditEventStore store;
     private final Counter stored;
     private final Counter duplicates;
+    private final Counter removedTenantDropped;
+    private final RemovedTenants removedTenants;
 
     /**
      * @param topics the audit topics to consume, at least one
      */
     public AuditEventListener(List<String> topics, AuditRecordReader reader, AuditEventStore store,
             MeterRegistry registry) {
+        this(topics, reader, store, registry, RemovedTenants.none());
+    }
+
+    /**
+     * @param topics the audit topics to consume, at least one
+     * @param removedTenants the tenants removed whole: a record of one is dropped
+     */
+    public AuditEventListener(List<String> topics, AuditRecordReader reader, AuditEventStore store,
+            MeterRegistry registry, RemovedTenants removedTenants) {
+        this.removedTenants = Objects.requireNonNull(removedTenants, "removedTenants");
         this.topics = List.copyOf(topics);
         if (this.topics.isEmpty()) {
             throw new IllegalArgumentException("an audit listener needs at least one topic");
@@ -62,6 +78,9 @@ public class AuditEventListener {
         this.stored = Counter.builder(STORED).description("Audit events stored").register(registry);
         this.duplicates = Counter.builder(DUPLICATES)
                 .description("Audit events received again after they were stored, and not stored twice")
+                .register(registry);
+        this.removedTenantDropped = Counter.builder(REMOVED_TENANT_DROPPED)
+                .description("Records dropped because their tenant was removed whole")
                 .register(registry);
     }
 
@@ -78,6 +97,12 @@ public class AuditEventListener {
             throw new InvalidAuditRecordException("service: not the service of the topic the event came on");
         }
         Optional<String> tenant = TenantHeader.of(record);
+        if (tenant.isPresent() && removedTenants.contains(tenant.get())) {
+            removedTenantDropped.increment();
+            log.warn("Audit event dropped, its tenant was removed: topic={} partition={} offset={}", record.topic(),
+                    record.partition(), record.offset());
+            return;
+        }
         String stream = TenantHeader.stream(record.topic() + ":" + record.partition(), tenant);
         Outcome outcome = tenant.isPresent() ? store.append(stream, tenant.get(), event) : store.append(stream, event);
         if (outcome == Outcome.STORED) {

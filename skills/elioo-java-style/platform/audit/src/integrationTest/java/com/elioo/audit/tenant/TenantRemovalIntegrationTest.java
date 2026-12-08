@@ -59,6 +59,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -362,6 +363,32 @@ class TenantRemovalIntegrationTest {
             assertThat(off.getBeanNamesForType(ResultSender.class)).isEmpty();
         }
         assertThat(context.getBeanNamesForType(TenantCommandListener.class)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("an audit event and an activity record for a removed tenant are dropped: nothing stored, nothing"
+            + " quarantined, counted, and verifyAll stays intact")
+    void recordForARemovedTenantIsNotStored() throws Exception {
+        MeterRegistry meters = context.getBean(MeterRegistry.class);
+        awaitResult(command("remove-audit", "acme"));
+        double before = meters.counter("audit.removed-tenant.dropped").count();
+
+        send(APPOINTMENT, "acme", event());
+        send(ACTIVITY, "acme", activity());
+        // Records on a partition are handled in order: once the later beta record is stored, the acme one was handled.
+        send(APPOINTMENT, "beta", event());
+        send(ACTIVITY, "beta", activity());
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'beta'") == 3
+                && count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'beta'") == 2);
+
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme' OR stream LIKE 'acme/%'"))
+                .isZero();
+        assertThat(count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'acme'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream LIKE 'acme/%'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'acme'")).isZero();
+        assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isGreaterThanOrEqualTo(2);
+        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
+        assertThat(report.intact()).as(report.toString()).isTrue();
     }
 
     private static UUID command(String kind, String tenant) throws Exception {
