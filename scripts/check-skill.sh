@@ -431,6 +431,7 @@ src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
+src/main/java/{{rootPath}}/core/security/RouteTenancy.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
 src/main/java/{{rootPath}}/core/base/PublishedEntity.java
@@ -703,6 +704,7 @@ KIT_COMMON_TENANCY_FILES='REMOVES
 REPLACES
 gradle/tenancy.gradle
 src/main/resources/tenancy.properties
+src/integrationTest/resources/application-integration.properties
 src/test/resources/tenancy/platform.tenant.v1.schema.json
 src/test/resources/tenancy/platform.tenant-migration.v1.schema.json
 src/test/resources/tenancy/platform.tenant-command.v1.schema.json
@@ -714,11 +716,15 @@ src/test/resources/tenancy/examples/migration-failed.json
 src/test/resources/tenancy/examples/command-export.json
 src/test/resources/tenancy/examples/result-export-succeeded.json
 src/test/resources/tenancy/examples/result-export-failed.json
-src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java'
+src/main/java/{{rootPath}}/core/tenancy/TenancyProperties.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutes.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyConfig.java
+src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java'
 
-KIT_REACTIVE_TENANCY_FILES=''
+KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java'
 
-KIT_SERVLET_TENANCY_FILES=''
+KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

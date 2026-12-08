@@ -24,6 +24,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import {{root}}.integration.security.TestJwts;
+import {{root}}.integration.security.TestPublicRoute;
 import {{root}}.integration.security.TestSecurityConfig;
 
 /**
@@ -44,7 +45,7 @@ import {{root}}.integration.security.TestSecurityConfig;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient(timeout = "30000")
 @ActiveProfiles({"test", "integration"})
-@Import(TestSecurityConfig.class)
+@Import({TestSecurityConfig.class, TestPublicRoute.class})
 @AutoConfigureTracing
 @TestPropertySource(properties = {
     "management.tracing.export.otlp.enabled=false",

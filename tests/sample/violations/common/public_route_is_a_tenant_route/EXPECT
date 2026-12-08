@@ -1,0 +1,2 @@
+Routes that are neither tenant nor platform routes
+/api/v1/meds/public/ping (public tenant route)

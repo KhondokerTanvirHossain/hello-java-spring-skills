@@ -22,7 +22,7 @@ public class WhoAmIRoute {
     public static final String PATH = "/api/v1/test/kit-a/whoami";
     /** A route for the kit-test role kit-b. */
     public static final String DOCTOR_PATH = "/api/v1/test/kit-b/whoami";
-    /** A public route: no token needed (accepted: P20). */
+    /** A public route: no token needed (accepted: P20). Served by {@link TestPublicRoute}, which every integration test has. */
     public static final String PUBLIC_PATH = "/api/v1/test/public/ping";
 
     @GetMapping({PATH, DOCTOR_PATH})
@@ -34,10 +34,5 @@ public class WhoAmIRoute {
             answer.put("tenantId", caller.tenantId());
         }
         return answer;
-    }
-
-    @GetMapping(PUBLIC_PATH)
-    public String ping() {
-        return "pong";
     }
 }

@@ -23,14 +23,13 @@ public class WhoAmIRoute {
     public static final String PATH = "/api/v1/test/kit-a/whoami";
     /** A route for the kit-test role kit-b. */
     public static final String DOCTOR_PATH = "/api/v1/test/kit-b/whoami";
-    /** A public route: no token needed (accepted: P20). */
+    /** A public route: no token needed (accepted: P20). Served by {@link TestPublicRoute}, which every integration test has. */
     public static final String PUBLIC_PATH = "/api/v1/test/public/ping";
 
     @Bean
     public RouterFunction<ServerResponse> whoAmI() {
         return route().GET(PATH, WhoAmIRoute::whoAmI)
                 .GET(DOCTOR_PATH, WhoAmIRoute::whoAmI)
-                .GET(PUBLIC_PATH, request -> ServerResponse.ok().bodyValue("pong"))
                 .build();
     }
 
