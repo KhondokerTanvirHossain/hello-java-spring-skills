@@ -70,6 +70,8 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
     /** The captured output spans the class's earlier tests too: markers keep each test to its own lines. */
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String OUTBOUND = "/api/v1/test/kit-a/tenant-outbound";
+    /** The same handler on a public route: no token, so nothing replaces a caller's tenantId. */
+    private static final String PUBLIC_OUTBOUND = "/api/v1/test/public/tenant-outbound";
     private static final String DOWNSTREAM_PATH = "/downstream";
 
     /** The stand-in downstream service. Never stopped: the cached context's client points at it. */
@@ -90,7 +92,7 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
                     .doOnNext(marker -> log.info("outbound marker={}", marker))
                     .flatMap(marker -> downstream.get().uri(DOWNSTREAM_PATH).retrieve().toBodilessEntity()
                             .then(ServerResponse.ok().bodyValue(marker)));
-            return route().GET(OUTBOUND, outbound).build();
+            return route().GET(OUTBOUND, outbound).GET(PUBLIC_OUTBOUND, outbound).build();
         }
     }
 
@@ -224,5 +226,38 @@ class CallerTenantIntegrationTest extends AbstractIntegrationTest {
         LoggedRequest sent = downstreamCall();
         assertThat(sent.getHeader(HeaderNames.BAGGAGE)).contains("tenantId=alpha").doesNotContain("beta");
         assertThat(sent.getHeader(MDCKeys.TENANT_ID)).as("the downstream tenantId header").isEqualTo("alpha");
+    }
+
+    @Test
+    @DisplayName("a caller's tenant baggage or header is dropped when the token names no tenant: on no line, and not sent downstream")
+    void callerTenantIsDroppedWhenTheTokenNamesNone(CapturedOutput output) {
+        String forged = "beta";
+        for (String path : new String[] {OUTBOUND, PUBLIC_OUTBOUND}) {
+            DOWNSTREAM.resetRequests();
+            String traceId = TestTraceparents.newTraceId();
+
+            webTestClient.get().uri(path + "?marker=m-none-" + RUN)
+                    .headers(headers -> {
+                        if (OUTBOUND.equals(path)) {
+                            headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
+                        }
+                        headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
+                        headers.set(HeaderNames.BAGGAGE, "tenantId=" + forged);
+                        headers.set(MDCKeys.TENANT_ID, forged);
+                    })
+                    .exchange()
+                    .expectStatus().isOk();
+
+            List<JsonNode> lines = LogLines.withTraceId(output, traceId);
+            // the response line is written after the client has its answer, so it may not be captured yet
+            assertThat(lines).as("%s: request and handler lines (an empty list would pass for the wrong reason)", path)
+                    .hasSizeGreaterThanOrEqualTo(2);
+            assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.TENANT_ID).isMissingNode())
+                    .as("tenantId on %s", line.path("message").asString()).isTrue());
+            LoggedRequest sent = downstreamCall();
+            assertThat(sent.containsHeader(MDCKeys.TENANT_ID)).as("%s: a tenantId header downstream", path).isFalse();
+            assertThat(sent.containsHeader(HeaderNames.BAGGAGE) ? sent.getHeader(HeaderNames.BAGGAGE) : "")
+                    .as("%s: the downstream baggage", path).doesNotContain(MDCKeys.TENANT_ID);
+        }
     }
 }
