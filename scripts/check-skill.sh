@@ -772,7 +772,14 @@ src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
 
-KIT_REACTIVE_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/AbstractTenancyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantTransactionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantPoolsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java

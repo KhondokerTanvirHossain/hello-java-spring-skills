@@ -65,7 +65,7 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         }
 
         @Transactional(readOnly = true)
-        public List<String> findAll() {
+        public List<String> labels() {
             return jdbc.sql("SELECT label FROM tenant_probe ORDER BY label").query(String.class).list();
         }
 
@@ -107,7 +107,7 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
 
         @GetMapping(PROBE_ROUTE)
         List<String> probe() {
-            return probe.findAll();
+            return probe.labels();
         }
     }
 
@@ -151,8 +151,8 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
             return null;
         });
 
-        assertThat(as("alpha", probe::findAll)).containsExactly("a1");
-        assertThat(as("beta", probe::findAll)).containsExactly("b1");
+        assertThat(as("alpha", probe::labels)).containsExactly("a1");
+        assertThat(as("beta", probe::labels)).containsExactly("b1");
     }
 
     @Test
@@ -176,7 +176,7 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         // the role's rights (42501); either way nothing is written. The role's own rights are the database roles' test.
         assertThat(failure).isNotNull();
         assertThat(sqlState(failure)).isIn("42501", "25006");
-        assertThat(as("alpha", probe::findAll)).isEmpty();
+        assertThat(as("alpha", probe::labels)).isEmpty();
     }
 
     @Test
@@ -297,18 +297,18 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         TransactionTemplate template = new TransactionTemplate(transactions);
 
         Throwable failure = as("alpha", () -> catchThrowable(() -> template.executeWithoutResult(status -> {
-            probe.findAll();
-            as("beta", probe::findAll);
+            probe.labels();
+            as("beta", probe::labels);
         })));
 
         assertThat(failure).isInstanceOf(IllegalTransactionStateException.class);
         // no tenant appearing in, or leaving, a tenant transaction either
         assertThat(as("alpha", () -> catchThrowable(() -> template.executeWithoutResult(
-                status -> as(null, probe::findAll))))).isInstanceOf(IllegalTransactionStateException.class);
+                status -> as(null, probe::labels))))).isInstanceOf(IllegalTransactionStateException.class);
         assertThat(catchThrowable(() -> template.executeWithoutResult(
-                status -> as("alpha", probe::findAll)))).isInstanceOf(IllegalTransactionStateException.class);
+                status -> as("alpha", probe::labels)))).isInstanceOf(IllegalTransactionStateException.class);
         // the same tenant joins as before
-        List<String> joined = as("alpha", () -> template.execute(status -> probe.findAll()));
+        List<String> joined = as("alpha", () -> template.execute(status -> probe.labels()));
         assertThat(joined).isEmpty();
     }
 }
