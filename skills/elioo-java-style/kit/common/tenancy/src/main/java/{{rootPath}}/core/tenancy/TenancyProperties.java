@@ -1,6 +1,9 @@
 package {{root}}.core.tenancy;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -39,13 +42,16 @@ public record TenancyProperties(
         @DefaultValue List<String> platformRoutes,
         @DefaultValue @Valid Directory directory,
         @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics,
-        String issuerBase) {
+        String issuerBase,
+        String platformDatabase,
+        @DefaultValue Map<String, @Valid TenantDatabase> databases) {
 
     public TenancyProperties {
         tenantRoutes = tenantRoutes == null ? List.of("/api/**") : List.copyOf(tenantRoutes);
         platformRoutes = platformRoutes == null ? List.of() : List.copyOf(platformRoutes);
         directory = directory == null ? new Directory(null, null, null) : directory;
         tenantTaggedMetrics = tenantTaggedMetrics == null ? List.of("http.server.requests") : List.copyOf(tenantTaggedMetrics);
+        databases = databases == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(databases));
     }
 
     /**

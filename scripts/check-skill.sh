@@ -755,6 +755,8 @@ src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmission.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
 src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSql.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/integrationTest/resources/tenancy/test-tenants.json
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
@@ -765,6 +767,7 @@ src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantSqlTest.java
 src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
@@ -782,7 +785,14 @@ src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
-KIT_SERVLET_TENANCY_FILES='src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutingDataSource.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/AbstractTenancyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantTransactionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantPoolsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
@@ -841,7 +851,7 @@ check_kit() {
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
-           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null)
+           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null | grep -v 'TenantDatabase.java.*r2dbcUrl')   # the alias record names both stacks' URLs (P51)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
   for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
     [ -d "$base" ] || continue

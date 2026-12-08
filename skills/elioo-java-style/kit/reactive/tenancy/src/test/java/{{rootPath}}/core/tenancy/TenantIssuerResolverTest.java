@@ -51,7 +51,7 @@ class TenantIssuerResolverTest {
         return token -> Mono.just(Jwt.withTokenValue(token).header("alg", "none").issuer(issuer).subject("user-a").build());
     };
     private final TenantIssuerResolver resolver = new TenantIssuerResolver(
-            new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, BASE), SHARED),
+            new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null), SHARED),
             factory, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
 
     private void realm(String id, String status, String realm) {
@@ -132,7 +132,7 @@ class TenantIssuerResolverTest {
             return NimbusReactiveJwtDecoder.withIssuerLocation(issuer).build();
         };
         TenantIssuerResolver real = new TenantIssuerResolver(
-                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/"), SHARED),
+                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/", null, null), SHARED),
                 unreachable, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
         String token = signedToken("http://127.0.0.1:1/realms/t-alpha");
 

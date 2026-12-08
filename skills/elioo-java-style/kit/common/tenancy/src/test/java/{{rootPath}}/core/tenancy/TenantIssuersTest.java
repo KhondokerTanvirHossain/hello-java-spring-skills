@@ -17,7 +17,7 @@ class TenantIssuersTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantIssuers issuers = new TenantIssuers(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, BASE), SHARED);
+            new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null), SHARED);
 
     private void tenant(String id, String status, String modes, String realm) {
         directory.apply(id, """
@@ -106,7 +106,7 @@ class TenantIssuersTest {
     @DisplayName("with no issuer base no realm issuer is trusted or pending; with no shared issuer none is trusted")
     void noBaseNoRealms() {
         tenant("alpha", "active", "\"realm\"", "t-alpha");
-        TenantIssuers none = new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, null), null);
+        TenantIssuers none = new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, null, null, null), null);
 
         assertThat(none.trusted(BASE + "t-alpha")).isFalse();
         assertThat(none.pending(BASE + "t-alpha")).isFalse();
@@ -118,7 +118,7 @@ class TenantIssuersTest {
     @DisplayName("a shared issuer that lives under the base is trusted and never pending")
     void sharedIssuerUnderTheBaseIsNotPending() {
         TenantIssuers underBase = new TenantIssuers(directory,
-                new TenancyProperties(true, "meds", null, null, null, null, BASE), BASE + "shared");
+                new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null), BASE + "shared");
 
         assertThat(underBase.trusted(BASE + "shared")).isTrue();
         assertThat(underBase.pending(BASE + "shared")).isFalse();

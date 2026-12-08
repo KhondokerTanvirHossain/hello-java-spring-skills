@@ -23,7 +23,7 @@ class TenantAdmissionTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantAdmission admission = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, null));
+            new TenancyProperties(true, "meds", null, null, null, null, null, null, null));
 
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
         directory.apply(id, """
