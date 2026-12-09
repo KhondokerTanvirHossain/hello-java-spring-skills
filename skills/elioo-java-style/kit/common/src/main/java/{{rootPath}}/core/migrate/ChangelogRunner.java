@@ -19,6 +19,7 @@ import liquibase.changelog.visitor.AbstractChangeExecListener;
 import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
+import liquibase.exception.CommandExecutionException;
 import liquibase.resource.ClassLoaderResourceAccessor;
 
 /**
@@ -88,9 +89,17 @@ public final class ChangelogRunner {
         }
     }
 
-    /** What a log line may say about a failure: the error's class, the cause's when this wrapped it. */
+    /**
+     * What a log line or a migration report may say about a failure: the error's class, under this runner's wrapper and
+     * Liquibase's command wrapper ({@code CommandExecutionException}), so a held changelog lock reads
+     * {@code LockException}.
+     */
     public static String errorOf(Throwable e) {
-        Throwable named = e instanceof ChangelogFailedException && e.getCause() != null ? e.getCause() : e;
+        Throwable named = e;
+        while ((named instanceof ChangelogFailedException || named instanceof CommandExecutionException)
+                && named.getCause() != null) {
+            named = named.getCause();
+        }
         return ErrorCodes.of(named);
     }
 

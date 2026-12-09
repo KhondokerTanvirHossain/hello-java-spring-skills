@@ -24,11 +24,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.TypeExcludeFilter;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.type.classreading.MetadataReader;
@@ -45,6 +46,7 @@ import {{root}}.core.tenancy.TenantDirectory;
 import {{root}}.core.tenancy.TenantSchemaMigrator;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.TestTenancy;
+import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 import {{root}}.integration.security.TestJwts;
 import {{root}}.integration.security.TestPublicRoute;
 import {{root}}.integration.security.TestSecurityConfig;
@@ -60,12 +62,13 @@ import ch.qos.logback.core.read.ListAppender;
  * Each test runs the real application ({@link SpringApplication}, the migrate run's lazy context included) against two
  * databases of its own on the shared Postgres: {@code shared-1} holds alpha, beta, north-clinic, gamma (suspended) and
  * omega (provisioning), {@code own-1} holds delta, as {@code tenancy/test-tenants.json} places them. A run that exits 0
- * proves the directory's source was started in the migrate run. The tenant changelog is the kit's test one
+ * proves the directory's source was started in the migrate run, and that every schema's result was reported on
+ * {@code platform.tenant-migration.v1}, on the messaging test base's broker. The tenant changelog is the kit's test one
  * ({@link TenancySql#TEST_TENANT_CHANGELOG}: the service's, then {@code migrate_probe}). The exit is recorded, never
  * {@code System.exit}. The servlet stack's test of the same name asks the same questions.
  */
 @DisplayName("Migrate deploy across tenant schemas")
-class MigrateTenantsIntegrationTest {
+class MigrateTenantsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String CONTEXT = TenancySql.CONTEXT;
     private static final String SHARED = TenancySql.SHARED_ALIAS;
@@ -74,6 +77,8 @@ class MigrateTenantsIntegrationTest {
     private static final Map<String, List<String>> PLACED = Map.of(
             SHARED, List.of("alpha", "beta", "north-clinic", "gamma", "omega"),
             OWN, List.of("delta"));
+    /** Where every run reports each schema's result (tenancy.properties). */
+    private static final String REPORTS = "platform.tenant-migration.v1";
     private static final Pattern TENANT_LINE = Pattern.compile("Migrated: tenant=([a-z0-9-]+), context=" + CONTEXT
             + ", database=([a-z0-9-]+), status=(succeeded|failed), changesets=(\\d+), ms=\\d+(, error=([A-Za-z0-9_$]+))?");
 
@@ -81,6 +86,9 @@ class MigrateTenantsIntegrationTest {
     private static final List<String> STEPS = new CopyOnWriteArrayList<>();
     private static final AtomicInteger RUNNING = new AtomicInteger();
     private static final AtomicInteger MOST_AT_ONCE = new AtomicInteger();
+
+    @Autowired
+    private KafkaProperties kafkaProperties;
 
     private final Logger planLog = (Logger) LoggerFactory.getLogger("{{root}}.core.tenancy.TenantMigrationPlan");
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
@@ -93,6 +101,7 @@ class MigrateTenantsIntegrationTest {
         databases.put(OWN, TenancySql.freshDatabase("migrate_own"));
         TenancySql.provision(databases.get(SHARED), PLACED.get(SHARED).toArray(String[]::new));
         TenancySql.provision(databases.get(OWN), PLACED.get(OWN).toArray(String[]::new));
+        ensureTopic(REPORTS, false);
         EXITS.clear();
         STEPS.clear();
         RUNNING.set(0);
@@ -148,6 +157,7 @@ class MigrateTenantsIntegrationTest {
         args.put("elioo.migrate.username", TenancySql.MIGRATOR_LOGIN);
         args.put("elioo.migrate.password", TenancySql.MIGRATOR_PASSWORD);
         args.put("elioo.tenancy.platform-database", SHARED);
+        args.put("spring.kafka.bootstrap-servers", String.join(",", kafkaProperties.getBootstrapServers()));
         databases.forEach((alias, database) -> {
             String prefix = "elioo.tenancy.databases." + alias + ".";
             args.put(prefix + "jdbc-url", TenancySql.jdbcUrl(database));
@@ -193,8 +203,10 @@ class MigrateTenantsIntegrationTest {
         }
     }
 
+    // The run's own bean classes below carry no @Configuration (their @Bean methods work as they are): this class is a
+    // Spring test, which would take a nested @Configuration class for its own context.
+
     /** The exit goes to {@link #EXITS}; the service's own runner would end the JVM. */
-    @Configuration(proxyBeanMethods = false)
     static class RecordedExit {
         @Bean
         MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan,
@@ -204,7 +216,6 @@ class MigrateTenantsIntegrationTest {
     }
 
     /** The kit's test tenant changelog instead of the service's (which has no changeset in the kit alone). */
-    @Configuration(proxyBeanMethods = false)
     static class TestChangelog {
         @Bean
         @Primary
@@ -216,7 +227,6 @@ class MigrateTenantsIntegrationTest {
     }
 
     /** Records what each step saw: the login, and whether the tables of its database or schema were there. */
-    @Configuration(proxyBeanMethods = false)
     static class RecordingSteps {
         @Bean
         MigrationStep recording() {
@@ -243,7 +253,6 @@ class MigrateTenantsIntegrationTest {
     }
 
     /** Counts the schemas being migrated at once: each holds its place for a while. */
-    @Configuration(proxyBeanMethods = false)
     static class CountingSteps {
         @Bean
         MigrationStep counting() {
@@ -267,7 +276,6 @@ class MigrateTenantsIntegrationTest {
         }
     }
 
-    @Configuration(proxyBeanMethods = false)
     static class FailingForBeta {
         @Bean
         MigrationStep failingForBeta() {
@@ -287,7 +295,6 @@ class MigrateTenantsIntegrationTest {
     }
 
     /** omega's newer record says removed: the file's provisioning record is older and loses. */
-    @Configuration(proxyBeanMethods = false)
     static class OmegaRemoved {
         @Bean
         @Lazy(false)

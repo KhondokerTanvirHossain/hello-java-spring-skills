@@ -7,6 +7,7 @@ def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs
 
 dependencies {
     testImplementation catalog.findLibrary('json-schema-validator').get()   // the tenant event schemas are tested
+    integrationTestImplementation catalog.findLibrary('json-schema-validator').get()   // migrate watch checks its reports against them
 }
 
 // The suite reads the reference SQL (tenancy/provision-tenant.sql) from src/test/resources, where plan 2's
