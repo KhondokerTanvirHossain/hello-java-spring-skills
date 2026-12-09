@@ -454,6 +454,7 @@ src/main/java/{{rootPath}}/core/flags/FlagDocument.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
+src/main/java/{{rootPath}}/core/flags/TenantFlagProperty.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
@@ -865,6 +866,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
