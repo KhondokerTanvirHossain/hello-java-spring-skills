@@ -5,18 +5,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import {{root}}.core.config.DatabaseAliases;
+
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.PoolMetrics;
 import io.r2dbc.spi.ConnectionFactory;
+import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 
 /**
  * The pools of the service's databases, one per alias, each named {@code elioo-db-<alias>} (P51, P36). It owns them and
  * closes them with the application. Kit jobs that work on the platform tables with no tenant (the outbox relay, the
- * idempotency purge) run once per alias, with {@link #on} in their Reactor context.
+ * idempotency purge) run once per alias, with {@link #on} in their Reactor context; the base kit's code reaches it as
+ * {@link DatabaseAliases}.
  */
-public final class TenantDatabases implements AutoCloseable {
+public final class TenantDatabases implements DatabaseAliases, AutoCloseable {
 
     /** The Reactor context key of the alias {@link #on} names. */
     static final String KEY = "elioo.tenancy.database";
@@ -28,8 +32,15 @@ public final class TenantDatabases implements AutoCloseable {
     }
 
     /** The aliases of the databases the service connects to. */
+    @Override
     public List<String> aliases() {
         return List.copyOf(pools.keySet());
+    }
+
+    /** {@code work} with {@link #on} in its context, for the base kit's code. */
+    @Override
+    public <T> Mono<T> runOn(String alias, Mono<T> work) {
+        return work.contextWrite(on(alias));
     }
 
     /**

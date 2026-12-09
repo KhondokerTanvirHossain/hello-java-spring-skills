@@ -17,6 +17,7 @@ import {{root}}.core.security.Caller;
 import {{root}}.core.util.Ids;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
+import {{root}}.integration.TestTenancy;
 import {{root}}.integration.idempotency.IdempotencyProbeRoute.ProbeCommand;
 
 import lombok.RequiredArgsConstructor;
@@ -37,8 +38,11 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class IdempotencyProbeService {
 
-    /** The test's own table, created and dropped by the test. */
-    public static final String TABLE = "{{schema}}.idem_probe";
+    /**
+     * The test's own table, created and dropped by the test: in the service's schema; with tenants in schemas of their
+     * own (P51), in the tenant's, found through the tenant transaction's search path.
+     */
+    public static final String TABLE = TestTenancy.placesTenants() ? "idem_probe" : "{{schema}}.idem_probe";
     public static final String RESULT_TYPE = "probe";
 
     private final IdempotencyPort idempotency;

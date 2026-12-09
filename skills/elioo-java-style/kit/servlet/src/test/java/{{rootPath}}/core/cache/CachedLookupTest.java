@@ -13,6 +13,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -23,6 +24,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
+import {{root}}.core.security.TenantContext;
+
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -30,7 +33,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 /**
  * The cached client (GUIDE §9, accepted: P45): fresh for {@code expire-after-write}, then loaded
  * again; a stale value only for a transient failure within {@code serve-stale-for}, and counted;
- * errors, not-found and empty results never cached.
+ * errors, not-found and empty results never cached. With a tenant bound, an entry is that tenant's (P51).
  */
 @DisplayName("CachedLookup")
 class CachedLookupTest {
@@ -211,5 +214,36 @@ class CachedLookupTest {
         assertThat(registry.find("cache.size").tag("cache", NAME).gauge()).isNotNull();
         assertThat(registry.find("cache.evictions").tag("cache", NAME).functionCounter()).isNotNull();
         assertThat(registry.find("cache.stale.served").tag("cache", NAME).counter()).isNotNull();
+    }
+
+    @Nested
+    @DisplayName("TenantScope: an entry belongs to the tenant it was loaded for (P51)")
+    class TenantScope {
+
+        @Test
+        @DisplayName("the same key under alpha, then beta, loads twice; under alpha twice, once")
+        void cacheKeyIsTenantScoped() {
+            try (TenantContext.Scope alpha = TenantContext.open("alpha")) {
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+            }
+            try (TenantContext.Scope beta = TenantContext.open("beta")) {
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#2");
+            }
+
+            assertThat(loads).hasValue(2);
+        }
+
+        @Test
+        @DisplayName("with no tenant the key is shared as before, and never answered to a tenant")
+        void noTenantKeepsTodaysCache() {
+            assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+            assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+            try (TenantContext.Scope alpha = TenantContext.open("alpha")) {
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#2");
+            }
+
+            assertThat(loads).hasValue(2);
+        }
     }
 }

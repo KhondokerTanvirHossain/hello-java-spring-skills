@@ -538,6 +538,7 @@ src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegr
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageableConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/CappedPageableArgumentResolver.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -607,6 +608,7 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageSizeConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/PageSizeInterceptor.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -856,6 +858,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegratio
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -884,6 +887,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
