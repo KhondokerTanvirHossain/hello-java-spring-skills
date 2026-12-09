@@ -1,0 +1,5 @@
+src/main/resources/db/changelog/db.changelog-master.yaml
+src/main/resources/db/changelog/create-schema.sql
+src/main/resources/db/changelog/create-idempotency-key-table.sql
+src/main/resources/db/changelog/create-outbox-event-table.sql
+src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java

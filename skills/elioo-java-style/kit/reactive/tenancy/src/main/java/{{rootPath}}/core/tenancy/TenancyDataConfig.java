@@ -22,12 +22,12 @@ import io.r2dbc.spi.ConnectionFactoryOptions;
 
 /**
  * The tenant data path (P51): a pool per database, one routing {@code ConnectionFactory} the code sees, and the
- * transaction manager that opens a tenant transaction. Present only with {@code elioo.tenancy.platform-database};
- * without it the service keeps its one {@code spring.r2dbc} pool and Boot's own. With these beans Boot's pool and
- * transaction manager back off.
+ * transaction manager that opens a tenant transaction. Present only with tenancy on and
+ * {@code elioo.tenancy.platform-database} set; without them the service keeps its one {@code spring.r2dbc} pool and
+ * Boot's own. With these beans Boot's pool and transaction manager back off.
  */
 @Configuration
-@ConditionalOnProperty("elioo.tenancy.platform-database")
+@ConditionalOnProperty({"elioo.tenancy.enabled", "elioo.tenancy.platform-database"})
 public class TenancyDataConfig {
 
     /**

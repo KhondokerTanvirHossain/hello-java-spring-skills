@@ -4,4 +4,4 @@ set -e
 P=services/meds/src/integrationTest/resources/application-integration.properties
 grep -q '^elioo\.tenancy\.platform-routes=' "$P"
 perl -ni -e 'print unless /^elioo\.tenancy\.(tenant|platform)-routes=/' "$P"
-! grep -q '^elioo\.tenancy\.' "$P"
+! grep -qE '^elioo\.tenancy\.(tenant|platform)-routes=' "$P"

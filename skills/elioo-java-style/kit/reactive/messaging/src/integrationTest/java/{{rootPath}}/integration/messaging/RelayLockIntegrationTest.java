@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.reactivestreams.Publisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -38,6 +39,8 @@ import reactor.core.scheduler.Schedulers;
  * servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("RelayLock on the reactive stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the app's ConnectionFactory routes over a pool per database, not this one pool (P51)")
 class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** Not the service's own lock id, so a running relay never competes with these tests. */

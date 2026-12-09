@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -244,6 +245,8 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("every live row is written once, as UPDATED at its current version; a soft-deleted row is not")
+    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishWritesEveryLiveEntityOnce() {
         UUID first = insert("first", 1, null);
         UUID second = insert("second", 4, null);
@@ -264,6 +267,8 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a page larger than the driver's prefetch is read to its end before its events are written")
+    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishDrainsAPageLargerThanTheDriverPrefetch() {
         insertLive(LARGE_ROWS);
         PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(jdbcClient, transaction, writer,
@@ -278,6 +283,8 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a row an uncommitted update holds is republished after that update's event, at its newer version")
+    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishWaitsForAnUncommittedUpdate() throws Exception {
         UUID id = insert("older", 1, null);
         CountDownLatch updated = new CountDownLatch(1);

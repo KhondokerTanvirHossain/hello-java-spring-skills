@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.logging.LogLevel;
@@ -75,6 +76,8 @@ import tools.jackson.databind.JsonNode;
 @DisplayName("Tracing from request to consumer on the reactive stack")
 @Import(ProbeViewListener.Wiring.class)
 @ExtendWith(OutputCaptureExtension.class)
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class MessagingTracingIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String TOPIC = ProbeViewListener.TOPIC;

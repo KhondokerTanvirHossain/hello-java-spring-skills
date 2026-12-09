@@ -14,6 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,6 +29,8 @@ import {{root}}.core.util.Ids;
  * same questions and expects the same answers.
  */
 @DisplayName("OutboxStore on the servlet stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class OutboxStoreIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String OUTBOX = SCHEMA + ".outbox_event";
