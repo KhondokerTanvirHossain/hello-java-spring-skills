@@ -23,13 +23,18 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 import {{root}}.core.security.TenantContext;
+import {{root}}.core.tenancy.TenantDirectory;
+import {{root}}.integration.security.TestJwts;
 
 /**
  * The tenant transaction (P51, R1): the contract's three first statements, the schema and the role they pick, and a
@@ -37,7 +42,7 @@ import {{root}}.core.security.TenantContext;
  * same questions and expects the same answers.
  */
 @DisplayName("Tenant transaction")
-@Import(TenantTransactionIntegrationTest.ProbeService.class)
+@Import({TenantTransactionIntegrationTest.ProbeService.class, TenantTransactionIntegrationTest.ProbeRoute.class})
 @TestPropertySource(properties = "elioo.tenancy.databases.shared-1.max-pool-size=2")
 class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
 
@@ -60,7 +65,7 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         }
 
         @Transactional(readOnly = true)
-        public List<String> findAll() {
+        public List<String> labels() {
             return jdbc.sql("SELECT label FROM tenant_probe ORDER BY label").query(String.class).list();
         }
 
@@ -89,6 +94,27 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         }
     }
 
+    /** A tenant route that reads through the probe service. */
+    @TestComponent
+    @RestController
+    static class ProbeRoute {
+
+        private final ProbeService probe;
+
+        ProbeRoute(ProbeService probe) {
+            this.probe = probe;
+        }
+
+        @GetMapping(PROBE_ROUTE)
+        List<String> probe() {
+            return probe.labels();
+        }
+    }
+
+    private static final String PROBE_ROUTE = "/api/v1/test/kit-a/tenant-transaction-probe";
+
+    @Autowired
+    private TenantDirectory directory;
     @Autowired
     private ProbeService probe;
     @Autowired
@@ -125,8 +151,8 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
             return null;
         });
 
-        assertThat(as("alpha", probe::findAll)).containsExactly("a1");
-        assertThat(as("beta", probe::findAll)).containsExactly("b1");
+        assertThat(as("alpha", probe::labels)).containsExactly("a1");
+        assertThat(as("beta", probe::labels)).containsExactly("b1");
     }
 
     @Test
@@ -150,7 +176,7 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
         // the role's rights (42501); either way nothing is written. The role's own rights are the database roles' test.
         assertThat(failure).isNotNull();
         assertThat(sqlState(failure)).isIn("42501", "25006");
-        assertThat(as("alpha", probe::findAll)).isEmpty();
+        assertThat(as("alpha", probe::labels)).isEmpty();
     }
 
     @Test
@@ -239,5 +265,50 @@ class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {
             assertThat(one.pathAfter()).isEqualTo("no_tenant");
             assertThat(one.roleAfter()).isEqualTo(TenancySql.APP_LOGIN);
         });
+    }
+
+    @Test
+    @DisplayName("a tenant placed on a database this service does not hold answers 503 TENANT_NOT_READY with Retry-After")
+    void unknownAliasIsNotReady() {
+        directory.apply("stray", """
+                {"id": "stray", "status": "active", "modes": ["organization"],
+                 "identity": {"realm": null, "organizationId": null, "clientIds": []},
+                 "hosts": [], "placements": {"%s": {"database": "shared-2", "schema": "t_stray"}},
+                 "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0, "auditRetention": "with-data"},
+                 "plan": "standard", "limits": {"requestsPerSecond": 10}, "updatedAt": "2026-12-08T09:00:00Z"}
+                """.formatted(CONTEXT));
+
+        restTestClient.get().uri(PROBE_ROUTE)
+                .headers(headers -> headers.setBearerAuth(TestJwts.tenantToken("user-a", "stray", "organization", "KIT-A")))
+                .exchange()
+                .expectStatus().isEqualTo(503)
+                .expectHeader().valueEquals("Retry-After", "5")
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("TENANT_NOT_READY");
+    }
+
+    @Test
+    @DisplayName("changing the tenant inside a transaction is refused, never served from the first tenant's session")
+    void tenantChangeInsideTransactionIsRefused() {
+        as("beta", () -> {
+            probe.insert("b1");
+            return null;
+        });
+        TransactionTemplate template = new TransactionTemplate(transactions);
+
+        Throwable failure = as("alpha", () -> catchThrowable(() -> template.executeWithoutResult(status -> {
+            probe.labels();
+            as("beta", probe::labels);
+        })));
+
+        assertThat(failure).isInstanceOf(IllegalTransactionStateException.class);
+        // no tenant appearing in, or leaving, a tenant transaction either
+        assertThat(as("alpha", () -> catchThrowable(() -> template.executeWithoutResult(
+                status -> as(null, probe::labels))))).isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(catchThrowable(() -> template.executeWithoutResult(
+                status -> as("alpha", probe::labels)))).isInstanceOf(IllegalTransactionStateException.class);
+        // the same tenant joins as before
+        List<String> joined = as("alpha", () -> template.execute(status -> probe.labels()));
+        assertThat(joined).isEmpty();
     }
 }

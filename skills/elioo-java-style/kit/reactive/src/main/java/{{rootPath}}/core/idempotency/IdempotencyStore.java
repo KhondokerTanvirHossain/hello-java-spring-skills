@@ -2,6 +2,7 @@ package {{root}}.core.idempotency;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,12 +17,13 @@ import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 
 import io.r2dbc.spi.R2dbcException;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 /**
- * The kit's {@link IdempotencyPort} on {@code {{schema}}.idempotency_key} (P44), through R2DBC's
+ * The kit's {@link IdempotencyPort} on the table {@code elioo.idempotency.table} names (P44): the
+ * service's {@code {{schema}}.idempotency_key}, or {@code platform.idempotency_key} with tenancy (P51),
+ * whose key holds the tenant, filled from the transaction's {@code app.tenant}; through R2DBC's
  * {@link DatabaseClient}. Only {@code core.idempotency} uses this class; a use case holds the port.
  * Nothing here blocks: every statement joins the use case's reactive transaction.
  *
@@ -41,7 +43,6 @@ import reactor.core.publisher.Mono;
  * </ul>
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class IdempotencyStore implements IdempotencyPort {
 
@@ -53,6 +54,45 @@ public class IdempotencyStore implements IdempotencyPort {
 
     private final DatabaseClient databaseClient;
     private final IdempotencyProperties properties;
+    private final String insert;
+    private final String update;
+    private final String purge;
+    private final String select;
+
+    public IdempotencyStore(DatabaseClient databaseClient, IdempotencyProperties properties) {
+        this.databaseClient = Objects.requireNonNull(databaseClient, "databaseClient");
+        this.properties = Objects.requireNonNull(properties, "properties");
+        // The table name is validated (IdempotencyProperties: <schema>.idempotency_key), never a value. The
+        // conflict names no columns: it matches the key of either table, (scope, idem_key) or
+        // (tenant_id, scope, idem_key). The purge deletes the rows it locked by their ctid, so a key of
+        // another tenant with the same scope and key is never touched.
+        String table = properties.table();
+        this.insert = """
+                INSERT INTO %s (scope, idem_key, fingerprint)
+                VALUES (:scope, :key, :fingerprint)
+                ON CONFLICT DO NOTHING
+                RETURNING scope
+                """.formatted(table);
+        this.update = """
+                UPDATE %s
+                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+        this.purge = """
+                DELETE FROM %1$s
+                WHERE ctid IN (
+                    SELECT ctid FROM %1$s
+                    WHERE created_at < now() - make_interval(secs => :ttl)
+                    ORDER BY created_at
+                    LIMIT 1000
+                    FOR UPDATE SKIP LOCKED)
+                """.formatted(table);
+        this.select = """
+                SELECT fingerprint, result_type, result_id, status_code
+                FROM %s
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+    }
 
     @Override
     public Mono<Claim> claim(IdempotencyKey key) {
@@ -77,11 +117,7 @@ public class IdempotencyStore implements IdempotencyPort {
                 .mapNotNull(transaction -> (ClaimedKeys) transaction.getResource(CLAIMED_KEYS))
                 .filter(keys -> keys.holds(key))
                 .switchIfEmpty(Mono.error(IdempotencyStore::notClaimed))
-                .flatMap(keys -> databaseClient.sql("""
-                                UPDATE {{schema}}.idempotency_key
-                                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
-                                WHERE scope = :scope AND idem_key = :key
-                                """)
+                .flatMap(keys -> databaseClient.sql(update)
                         .bind("resultType", resultType)
                         .bind("resultId", resultId)
                         .bind("statusCode", statusCode)
@@ -108,15 +144,7 @@ public class IdempotencyStore implements IdempotencyPort {
     }
 
     private Mono<Integer> deleteBatch(double ttlSeconds) {
-        return databaseClient.sql("""
-                        DELETE FROM {{schema}}.idempotency_key
-                        WHERE (scope, idem_key) IN (
-                            SELECT scope, idem_key FROM {{schema}}.idempotency_key
-                            WHERE created_at < now() - make_interval(secs => :ttl)
-                            ORDER BY created_at
-                            LIMIT 1000
-                            FOR UPDATE SKIP LOCKED)
-                        """)
+        return databaseClient.sql(purge)
                 .bind("ttl", ttlSeconds)
                 .fetch()
                 .rowsUpdated()
@@ -126,12 +154,7 @@ public class IdempotencyStore implements IdempotencyPort {
     /** Whether this request's insert took the key; a lock wait past {@value #LOCK_TIMEOUT} is {@code IDEMPOTENCY_IN_PROGRESS}. */
     private Mono<Boolean> insert(IdempotencyKey key) {
         return databaseClient.sql("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT + "'").then()
-                .then(Mono.defer(() -> databaseClient.sql("""
-                                INSERT INTO {{schema}}.idempotency_key (scope, idem_key, fingerprint)
-                                VALUES (:scope, :key, :fingerprint)
-                                ON CONFLICT (scope, idem_key) DO NOTHING
-                                RETURNING scope
-                                """)
+                .then(Mono.defer(() -> databaseClient.sql(insert)
                         .bind("scope", key.scope())
                         .bind("key", key.key())
                         .bind("fingerprint", key.fingerprint())
@@ -156,11 +179,7 @@ public class IdempotencyStore implements IdempotencyPort {
      * claim is waited for, and commits only with its result): claiming it again is refused.
      */
     private Mono<Claim> stored(IdempotencyKey key) {
-        return databaseClient.sql("""
-                        SELECT fingerprint, result_type, result_id, status_code
-                        FROM {{schema}}.idempotency_key
-                        WHERE scope = :scope AND idem_key = :key
-                        """)
+        return databaseClient.sql(select)
                 .bind("scope", key.scope())
                 .bind("key", key.key())
                 .map(row -> new StoredKey(row.get("fingerprint", String.class), row.get("result_type", String.class),

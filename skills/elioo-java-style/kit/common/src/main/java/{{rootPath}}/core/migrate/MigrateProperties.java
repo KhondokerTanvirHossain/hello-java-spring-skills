@@ -31,4 +31,11 @@ public record MigrateProperties(String mode, String username, String password,
     public Optional<MigrateMode> migrateMode() {
         return MigrateMode.of(mode);
     }
+
+    /** Never the password (D17, P32). */
+    @Override
+    public String toString() {
+        return "MigrateProperties[mode=" + mode + ", username=" + username + ", parallelism=" + parallelism
+                + ", lockWait=" + lockWait + ", directoryTimeout=" + directoryTimeout + "]";
+    }
 }

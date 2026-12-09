@@ -89,7 +89,7 @@ public final class ChangelogRunner {
     }
 
     /** What a log line may say about a failure: the error's class, the cause's when this wrapped it. */
-    static String errorOf(Throwable e) {
+    public static String errorOf(Throwable e) {
         Throwable named = e instanceof ChangelogFailedException && e.getCause() != null ? e.getCause() : e;
         return ErrorCodes.of(named);
     }
