@@ -1,5 +1,7 @@
 package {{root}}.core.tenancy;
 
+import java.time.Clock;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -7,15 +9,22 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.util.Assert;
+
+import {{root}}.core.migrate.MigrateProperties;
+import {{root}}.core.migrate.MigrationSteps;
 
 /** The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Later tasks add beans here. */
 @Configuration
 @ConditionalOnProperty("elioo.tenancy.enabled")
 @EnableConfigurationProperties(TenancyProperties.class)
 public class TenancyConfig {
+
+    /** A run with {@code --elioo.migrate=deploy|watch}. */
+    private static final String MIGRATE_RUN = "'${elioo.migrate:}' != ''";
 
     @Bean
     TenantRoutes tenantRoutes(TenancyProperties properties) {
@@ -63,6 +72,33 @@ public class TenancyConfig {
             return new FileTenantSource(resources.getResource(source.file()), directory);
         }
         return new KafkaTenantSource(kafka.getObject().buildConsumerProperties(), source.topic(), directory);
+    }
+
+    /**
+     * The migrator of the split changelogs (P51): only in a migrate run ({@code --elioo.migrate}) of a service with the
+     * tenant data path ({@code elioo.tenancy.platform-database}), as the login of {@code elioo.migrate.*}.
+     */
+    @Bean
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    TenantSchemaMigrator tenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate, MigrationSteps steps,
+            Clock clock, Environment environment) {
+        return new TenantSchemaMigrator(tenancy, migrate, environment.getRequiredProperty("spring.application.name"), clock,
+                steps, TenantSchemaMigrator.TENANT_CHANGELOG);
+    }
+
+    /**
+     * The migrate plan across tenant schemas, in place of the one-schema plan. A migrate run makes its beans lazily, so the
+     * plan takes the directory's source: the source is then made, and started with the context, before the plan waits
+     * for the directory to catch up.
+     */
+    @Bean
+    @Primary
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenantSource source,
+            TenancyProperties tenancy, MigrateProperties migrate) {
+        return new TenantMigrationPlan(migrator, directory, tenancy, migrate);
     }
 
     /** The readiness indicator {@code tenantRegistry}: the bean's name is the indicator's. */

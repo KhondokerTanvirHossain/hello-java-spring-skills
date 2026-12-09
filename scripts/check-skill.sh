@@ -412,6 +412,8 @@ src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
+src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -757,7 +759,18 @@ src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
 src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSql.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSchemaMigrator.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMigrationPlan.java
+src/main/java/{{rootPath}}/core/tenancy/MigrationResult.java
+src/main/resources/db/changelog/tenant/db.changelog-tenant.yaml
+src/main/resources/db/changelog/ref/db.changelog-ref.yaml
+src/main/resources/db/changelog/platform/db.changelog-platform.yaml
+src/main/resources/db/changelog/platform/create-outbox-event-table.sql
+src/main/resources/db/changelog/platform/create-idempotency-key-table.sql
 src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
+src/integrationTest/java/{{rootPath}}/integration/TenantChangelogMigrationTest.java
+src/integrationTest/resources/db/changelog/tenant-test/db.changelog-tenant-test.yaml
+src/integrationTest/resources/db/changelog/tenant-test/create-migrate-probe-table.sql
 src/integrationTest/resources/tenancy/test-tenants.json
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
 src/main/resources/db/tenancy/bootstrap.sql
@@ -770,7 +783,8 @@ src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantSqlTest.java
 src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java
+src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
@@ -787,6 +801,8 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegra
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -807,6 +823,8 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegra
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java

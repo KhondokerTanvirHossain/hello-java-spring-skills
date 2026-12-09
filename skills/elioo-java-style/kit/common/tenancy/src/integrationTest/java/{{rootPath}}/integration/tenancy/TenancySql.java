@@ -10,10 +10,27 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+
+import {{root}}.core.migrate.MigrateProperties;
+import {{root}}.core.migrate.MigrationStep;
+import {{root}}.core.migrate.MigrationSteps;
+import {{root}}.core.tenancy.TenancyProperties;
+import {{root}}.core.tenancy.TenantDatabase;
+import {{root}}.core.tenancy.TenantMode;
 import {{root}}.core.tenancy.TenantNames;
+import {{root}}.core.tenancy.TenantRecord;
+import {{root}}.core.tenancy.TenantSchemaMigrator;
+import {{root}}.core.tenancy.TenantStatus;
 import {{root}}.integration.AbstractIntegrationTest;
 
 /**
@@ -38,6 +55,14 @@ public final class TenancySql {
     public static final String APP_LOGIN = "app_{{service}}";
     /** Logins are cluster-wide: the same password as {@code DatabaseRolesIntegrationTest} sets, so neither undoes the other. */
     public static final String APP_PASSWORD = "secret";
+    /** The migrator's login, and the password every test gives it (cluster-wide, like the app login's). */
+    public static final String MIGRATOR_LOGIN = "migrator_{{service}}";
+    public static final String MIGRATOR_PASSWORD = "secret";
+    /**
+     * The kit's own tests' tenant changelog: the service's tenant changelog, then {@code migrate_probe(id uuid, label text)},
+     * so a migrate test has a changeset to apply and roll back while the service's tenant changelog has none.
+     */
+    public static final String TEST_TENANT_CHANGELOG = "db/changelog/tenant-test/db.changelog-tenant-test.yaml";
 
     /** Which tenants each test database holds: {@code alpha}, {@code beta}, {@code north-clinic}, and {@code delta} on its own. */
     private static final Map<String, List<String>> TENANTS = Map.of(
@@ -94,6 +119,7 @@ public final class TenancySql {
             try (Connection superuser = superuser(databaseOf(entry.getKey())); Statement statement = superuser.createStatement()) {
                 bootstrap(superuser);
                 statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
+                statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
                 for (String slug : entry.getValue()) {
                     provision(superuser, slug, CONTEXT, SERVICE);
                     statement.execute("SET ROLE tenant_owner");
@@ -114,6 +140,64 @@ public final class TenancySql {
                 }
             }
         }
+    }
+
+    /** A database of its own for one test, {@code <prefix>_<random>}, bootstrapped; the migrator's password is set. */
+    public static String freshDatabase(String prefix) throws SQLException {
+        String name = createDatabase(prefix + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+        try (Connection superuser = superuser(name); Statement statement = superuser.createStatement()) {
+            bootstrap(superuser);
+            statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+            statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
+        }
+        return name;
+    }
+
+    /** Provisions tenants for the service's context in a database, as the registry does. */
+    public static void provision(String database, String... slugs) throws SQLException {
+        try (Connection superuser = superuser(database)) {
+            for (String slug : slugs) {
+                provision(superuser, slug, CONTEXT, SERVICE);
+            }
+        }
+    }
+
+    /** The tenancy settings of a migrate run: each alias names a database on the container, reached as the app login. */
+    public static TenancyProperties tenancy(Map<String, String> databaseByAlias) {
+        Map<String, TenantDatabase> databases = new LinkedHashMap<>();
+        databaseByAlias.forEach((alias, database) ->
+                databases.put(alias, new TenantDatabase(jdbcUrl(database), null, APP_LOGIN, APP_PASSWORD, 2)));
+        return new TenancyProperties(true, CONTEXT, null, null, null, null, null,
+                databaseByAlias.keySet().iterator().next(), databases);
+    }
+
+    /** The migrate settings of a test run: the migrator's login, {@code parallelism} schemas at once. */
+    public static MigrateProperties migrate(int parallelism) {
+        return new MigrateProperties("deploy", MIGRATOR_LOGIN, MIGRATOR_PASSWORD, parallelism, Duration.ofMinutes(1),
+                Duration.ofSeconds(5));
+    }
+
+    /** A migrator over those databases with the test tenant changelog ({@link #TEST_TENANT_CHANGELOG}) and no steps. */
+    public static TenantSchemaMigrator migrator(Map<String, String> databaseByAlias) {
+        return new TenantSchemaMigrator(tenancy(databaseByAlias), migrate(2), SERVICE, Clock.systemUTC(),
+                new MigrationSteps(new DefaultListableBeanFactory().getBeanProvider(MigrationStep.class)),
+                TEST_TENANT_CHANGELOG);
+    }
+
+    /** An active tenant placed, for the service's context, on {@code alias}. */
+    public static TenantRecord tenant(String slug, String alias) {
+        return new TenantRecord(slug, null, Set.of(TenantMode.ORGANIZATION), new TenantRecord.Identity(null, null, List.of()),
+                List.of(), Map.of(CONTEXT, new TenantRecord.Placement(alias, TenantNames.schema(slug))), TenantStatus.ACTIVE,
+                null, null, null, Instant.parse("2026-12-08T09:00:00Z"));
+    }
+
+    /**
+     * Applies {@code ref/} and {@code platform/} to {@code shared-1} (the container's own database) once, however often it
+     * is asked: the platform tables the kit's tests write through tenant transactions.
+     */
+    public static synchronized void migratePlatform() throws SQLException {
+        prepareTestTenants();
+        migrator(Map.of(SHARED_ALIAS, databaseOf(SHARED_ALIAS))).migrateShared(SHARED_ALIAS);
     }
 
     /** Empties {@code tenant_probe} of every test tenant. */
