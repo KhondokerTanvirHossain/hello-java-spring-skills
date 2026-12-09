@@ -49,6 +49,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_TENANCY_ENABLED` | `false` | `true` for a multi-tenant system: the console is per tenant, and the service answers the registry's `remove-audit` and `export` commands (needs the next two) |
 | `AUDIT_TENANT_ISSUER_BASE_URI` | empty | the base of the tenant realms' issuers, ending in `/`: tenant `acme`'s is `<base>t-acme` (`t-` is the realm prefix) |
 | `AUDIT_TENANT_EXPORT_DESTINATION` | empty | where a tenant's export goes: `s3://bucket/prefix` (the digests' S3 endpoint, region and credential chain) or `file:/dir` |
+| `AUDIT_TENANT_ORGANIZATION_SCOPE` | `true` | with tenancy on, the platform sign-in asks for `openid organization`, so an organization tenant's auditor gets its `tenant_id`; `false` only for a platform realm without organizations |
 | `MESSAGING_ENABLED` | `false` | `true` where the service consumes |
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
 | `SERVER_PORT` | `8080` | HTTP port |
@@ -98,12 +99,19 @@ service and its console are exactly what they were.
   whatever the switch says.
 - **The console shows one tenant at a time.** The tenant is the `tenant_id` claim of the ID token (a plain string).
   - A tenant's auditor signs in on the registration `tenant-<slug>` (`/oauth2/authorization/tenant-<slug>`): the
-    same client id, secret and scope as the realm's, against `AUDIT_TENANT_ISSUER_BASE_URI` + `t-` + the slug. The
+    same client id and secret as the realm's, with the scope `openid`, against `AUDIT_TENANT_ISSUER_BASE_URI` + `t-` + the slug. The
     ID token's `tenant_id` must be that slug, or the sign-in is refused (`tenant_mismatch`) and recorded as
     `SIGN_IN_REFUSED`. At most 1000 registrations are kept in memory.
   - A user with a `tenant_id` reads that tenant's audit rows and activity records, search and CSV alike. Asking
     for another tenant with the `tenant` parameter is 403 with the refused page, and a search is recorded with its
     tenant.
+  - An organization tenant's auditor (an organization member with the realm role `auditor` in the platform realm,
+    which is the shared realm) signs in on the platform console itself (`/oauth2/authorization/keycloak`). With
+    tenancy on that registration asks for `openid organization`, so Keycloak lets the member pick the organization
+    (when they belong to more than one), and the console's tenant is the ID token's `tenant_id`: that organization's
+    slug. It needs the overlay's `TENANCY=shared-realm` run on the platform realm, which makes `organization` an
+    optional scope of the audit console's client. `AUDIT_TENANT_ORGANIZATION_SCOPE=false` keeps the scope `openid` (only
+    for a platform realm without organizations, where Keycloak would refuse it); tenancy off is `openid` whatever it says.
   - The realm role `platform-auditor` (the platform's realm, no `tenant_id`) reads one tenant at a time: the
     `tenant` field is required, a slug, or `-` for the rows with no tenant.
   - An `auditor` without a `tenant_id` reads the rows with no tenant only. A `tenant_id` claim that is present but is
@@ -113,7 +121,11 @@ service and its console are exactly what they were.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
     (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
 - **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
-  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`).
+  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). Every removal also writes the tenant
+  to `audit.removed_tenant`, whether it had streams or only activity records or nothing, and a later record of that
+  tenant is dropped and counted (`audit.removed-tenant.dropped`). The removal and a tenanted record's append take the same
+  per-tenant lock (`pg_advisory_xact_lock(hashtext('audit-tenant:<slug>'))`), so a record is either stored before the
+  removal and removed with the rest, or dropped; none slips in between. A record of no tenant takes no lock.
 
 ## Tenant export
 

@@ -7,12 +7,16 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.elioo.audit.core.util.Ids;
@@ -33,10 +37,12 @@ public class ActivityStore {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS inet), ?, ?, ?, ?)""";
 
     private final JdbcTemplate db;
+    private final JdbcClient client;
     private final Clock clock;
 
     public ActivityStore(JdbcTemplate db, Clock clock) {
         this.db = Objects.requireNonNull(db, "db");
+        this.client = JdbcClient.create(db);
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -51,13 +57,39 @@ public class ActivityStore {
 
     /**
      * As {@link #insertAll(List)}, each record with its tenant: {@code tenants.get(i)} is the slug of
-     * {@code records.get(i)}, or null for a record of no tenant.
+     * {@code records.get(i)}, or null for a record of no tenant. Each tenant of the batch takes its lock first, in slug
+     * order ({@link TenantLock}); a record of a tenant removed whole is not stored. Records of no tenant take no lock.
+     *
+     * @return how many records were not stored because their tenant was removed
      */
     @Transactional
-    public void insertAll(List<ActivityRecord> records, List<String> tenants) {
+    public int insertAll(List<ActivityRecord> records, List<String> tenants) {
         if (records.size() != tenants.size()) {
             throw new IllegalArgumentException("one tenant (or null) per record");
         }
+        if (records.isEmpty()) {
+            return 0;
+        }
+        Map<String, Boolean> removed = new TreeMap<>();
+        tenants.stream().filter(Objects::nonNull).forEach(tenant -> removed.put(tenant, false));
+        removed.replaceAll((tenant, unused) -> TenantLock.lockAndCheckRemoved(client, tenant));
+        if (removed.containsValue(true)) {
+            List<ActivityRecord> keptRecords = new ArrayList<>(records.size());
+            List<String> keptTenants = new ArrayList<>(records.size());
+            for (int i = 0; i < records.size(); i++) {
+                if (tenants.get(i) == null || !removed.get(tenants.get(i))) {
+                    keptRecords.add(records.get(i));
+                    keptTenants.add(tenants.get(i));
+                }
+            }
+            insertBatch(keptRecords, keptTenants);
+            return records.size() - keptRecords.size();
+        }
+        insertBatch(records, tenants);
+        return 0;
+    }
+
+    private void insertBatch(List<ActivityRecord> records, List<String> tenants) {
         if (records.isEmpty()) {
             return;
         }

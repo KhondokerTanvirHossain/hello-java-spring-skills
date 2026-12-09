@@ -30,8 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class AuditEventStore {
 
-    /** What an append did. */
-    public enum Outcome { STORED, DUPLICATE }
+    /** What an append did: stored, already stored, or nothing because its tenant was removed whole. */
+    public enum Outcome { STORED, DUPLICATE, TENANT_REMOVED }
 
     private final JdbcClient db;
     private final JsonMapper mapper;
@@ -56,7 +56,9 @@ public class AuditEventStore {
 
     /**
      * Stores {@code event} as the next row of a tenant's {@code stream}, or nothing when its audit id is already
-     * stored.
+     * stored. A tenant's event first takes the tenant's lock ({@link TenantLock}) and is not stored when the tenant was
+     * removed whole ({@link Outcome#TENANT_REMOVED}, nothing written, not even the dedupe row). An event of no tenant takes
+     * no lock and reads no marker, as before.
      *
      * @param stream   {@code <tenantId>/<topic>:<partition>} for a tenant's event, else as {@link #append(String, IncomingAuditEvent)}
      * @param tenantId the tenant's slug, which the stream must start with; null is no tenant
@@ -66,6 +68,9 @@ public class AuditEventStore {
     public Outcome append(String stream, String tenantId, IncomingAuditEvent event) {
         if (tenantId != null && !stream.startsWith(tenantId + "/")) {
             throw new IllegalArgumentException("a tenant's stream starts with its slug");
+        }
+        if (tenantId != null && TenantLock.lockAndCheckRemoved(db, tenantId)) {
+            return Outcome.TENANT_REMOVED;
         }
         // timestamptz keeps microseconds: a time is truncated before it is hashed and stored, or the
         // row read back would hash differently (Postgres rounds the nanoseconds away).

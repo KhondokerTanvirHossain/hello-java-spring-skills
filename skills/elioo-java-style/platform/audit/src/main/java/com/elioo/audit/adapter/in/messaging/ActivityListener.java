@@ -124,8 +124,14 @@ public class ActivityListener {
                         record.partition(), record.offset());
             }
         }
-        store.insertAll(readable, tenants);
-        stored.increment(readable.size());
+        int removed = store.insertAll(readable, tenants);
+        if (removed > 0) {
+            // Removed while the batch was read: the store looked again under the tenant's lock.
+            removedTenantDropped.increment(removed);
+            log.warn("Activity records dropped, their tenant was removed: count={} topic={} partition={}", removed,
+                    records.get(0).topic(), records.get(0).partition());
+        }
+        stored.increment(readable.size() - removed);
         sanitised.increment(routesSanitised);
         if (dropped > 0) {
             poisonDropped.increment(dropped);

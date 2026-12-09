@@ -103,6 +103,24 @@ class KeycloakRegistrationsTest {
     }
 
     @Test
+    @DisplayName("the platform registration asks for openid organization with tenancy on, and exactly openid with it off")
+    void platformScopesFollowTenancy() {
+        MockEnvironment off = explicit().withProperty(PROVIDER + "issuer-uri", ISSUER)
+                .withProperty(TENANCY + "organization-scope", "true");
+        assertThat(new KeycloakRegistrations(off).findByRegistrationId("keycloak").getScopes()).containsExactly("openid");
+
+        List<String> asked = new ArrayList<>();
+        KeycloakRegistrations on = new KeycloakRegistrations(tenancyOn().withProperty(TENANCY + "organization-scope", "true"),
+                discovery(asked));
+        assertThat(on.findByRegistrationId("keycloak").getScopes()).containsExactly("openid", "organization");
+        // A tenant realm has no organizations: its registration asks for openid alone.
+        assertThat(on.findByRegistrationId("tenant-acme").getScopes()).containsExactly("openid");
+
+        KeycloakRegistrations without = new KeycloakRegistrations(tenancyOn().withProperty(TENANCY + "organization-scope", "false"));
+        assertThat(without.findByRegistrationId("keycloak").getScopes()).containsExactly("openid");
+    }
+
+    @Test
     @DisplayName("a registration id whose slug is not a slug has none, and discovery is never asked")
     void badSlugHasNoRegistration() {
         List<String> asked = new ArrayList<>();

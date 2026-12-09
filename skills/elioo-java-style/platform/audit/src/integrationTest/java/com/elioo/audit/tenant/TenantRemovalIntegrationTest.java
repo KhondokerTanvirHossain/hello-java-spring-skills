@@ -391,6 +391,81 @@ class TenantRemovalIntegrationTest {
         assertThat(report.intact()).as(report.toString()).isTrue();
     }
 
+    @Test
+    @DisplayName("a tenant with only activity records, or with nothing, is removed too: a later audit event and activity"
+            + " record of it are dropped, counted, and verifyAll stays intact")
+    void tenantWithoutStreamsIsRemovedToo() throws Exception {
+        MeterRegistry meters = context.getBean(MeterRegistry.class);
+        send(ACTIVITY, "gamma", activity());
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'gamma'") == 1);
+        UUID gamma = command("remove-audit", "gamma");
+        awaitResult(gamma);
+        UUID delta = command("remove-audit", "delta");
+        awaitResult(delta);
+        assertThat(count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'gamma'")).isZero();
+        assertThat(text("SELECT string_agg(tenant_id || '|' || command_id, ',' ORDER BY tenant_id) FROM audit.removed_tenant"))
+                .isEqualTo("delta|" + delta + ",gamma|" + gamma);
+        double before = meters.counter("audit.removed-tenant.dropped").count();
+
+        for (String tenant : List.of("gamma", "delta")) {
+            send(APPOINTMENT, tenant, event());
+            send(ACTIVITY, tenant, activity());
+        }
+        send(APPOINTMENT, "beta", event());
+        send(ACTIVITY, "beta", activity());
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'beta'") == 3
+                && count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'beta'") == 2);
+
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE tenant_id IN ('gamma', 'delta')"
+                + " OR stream LIKE 'gamma/%' OR stream LIKE 'delta/%'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.activity_record WHERE tenant_id IN ('gamma', 'delta')")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream LIKE 'gamma/%' OR stream LIKE 'delta/%'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id IN ('gamma', 'delta')")).isZero();
+        assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isGreaterThanOrEqualTo(4);
+        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
+        assertThat(report.intact()).as(report.toString()).isTrue();
+    }
+
+    @Test
+    @DisplayName("the runtime user reads the removed-tenant markers but cannot write or delete one: SQLSTATE 42501")
+    void runtimeUserCannotWriteAMarker() throws Exception {
+        try (Connection runtime = AuditDatabase.asRuntime(); Statement statement = runtime.createStatement()) {
+            statement.executeQuery("SELECT count(*) FROM audit.removed_tenant").close();
+            assertThatThrownBy(() -> statement.executeUpdate("INSERT INTO audit.removed_tenant VALUES ('acme', now(), gen_random_uuid())"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+            assertThatThrownBy(() -> statement.executeUpdate("DELETE FROM audit.removed_tenant"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    @Test
+    @DisplayName("the removal and the tenant's appends take one lock: neither runs while the other holds it")
+    void removalAndAppendShareThePerTenantLock() throws Exception {
+        try (Connection holder = AuditDatabase.asRuntime()) {
+            holder.setAutoCommit(false);
+            try (Statement statement = holder.createStatement()) {
+                statement.execute("SELECT pg_advisory_xact_lock(hashtext('audit-tenant:acme'))");
+            }
+            // The removal waits for the lock: cut off after a second, it has removed nothing. Another tenant's does not wait.
+            try (Connection runtime = AuditDatabase.asRuntime(); Statement statement = runtime.createStatement()) {
+                statement.execute("SET statement_timeout = '1s'");
+                assertThatThrownBy(() -> statement.executeQuery("SELECT * FROM audit.remove_tenant_streams('acme', gen_random_uuid())"))
+                        .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("57014"));
+                statement.executeQuery("SELECT * FROM audit.remove_tenant_streams('zeta', gen_random_uuid())").close();
+            }
+            // An append of the same tenant waits too.
+            send(APPOINTMENT, "acme", event());
+            send(ACTIVITY, "acme", activity());
+            Thread.sleep(2000);
+            assertThat(count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'")).isEqualTo(3);
+            assertThat(count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'acme'")).isEqualTo(1);
+            holder.rollback();
+        }
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'") == 4
+                && count("SELECT count(*) FROM audit.activity_record WHERE tenant_id = 'acme'") == 2);
+        assertThat(text("SELECT string_agg(tenant_id, ',') FROM audit.removed_tenant")).isEqualTo("zeta");
+    }
+
     private static UUID command(String kind, String tenant) throws Exception {
         UUID id = UUID.randomUUID();
         String value = """

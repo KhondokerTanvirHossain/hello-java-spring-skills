@@ -107,6 +107,12 @@ public class AuditEventListener {
         Outcome outcome = tenant.isPresent() ? store.append(stream, tenant.get(), event) : store.append(stream, event);
         if (outcome == Outcome.STORED) {
             stored.increment();
+        } else if (outcome == Outcome.TENANT_REMOVED) {
+            // Removed after the look above: the store looked again under the tenant's lock.
+            removedTenantDropped.increment();
+            log.warn("Audit event dropped, its tenant was removed: topic={} partition={} offset={}", record.topic(),
+                    record.partition(), record.offset());
+            return;
         } else {
             duplicates.increment();
         }

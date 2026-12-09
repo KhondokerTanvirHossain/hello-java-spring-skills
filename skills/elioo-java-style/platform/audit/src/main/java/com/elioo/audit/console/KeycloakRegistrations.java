@@ -1,5 +1,6 @@
 package com.elioo.audit.console;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -26,8 +27,15 @@ import lombok.extern.slf4j.Slf4j;
  * against it. A failed
  * discovery is not remembered: the next sign-in asks again.
  *
+ * <p>The {@code keycloak} registration asks for the scope {@code openid}. With {@code elioo.audit.tenancy.enabled} and
+ * {@code elioo.audit.tenancy.organization-scope} (on in application.properties) it asks for {@code openid organization}:
+ * the platform realm is the shared realm, where an organization-mode auditor's ID token carries the organization's
+ * {@code tenant_id} only when the scope {@code organization} is asked for (the overlay makes it an optional scope of the
+ * audit console's client). With tenancy off it is {@code openid}, exactly as before.
+ *
  * <p>With {@code elioo.audit.tenancy.enabled}, also {@code tenant-<slug>} (R8) for a valid slug: the
- * {@code keycloak} registration's client id, secret and scope, against the issuer {@code issuer-base-uri + realm-prefix
+ * {@code keycloak} registration's client id and secret, with the scope {@code openid} (a tenant realm has no
+ * organizations, and Keycloak refuses a scope the client does not have), against the issuer {@code issuer-base-uri + realm-prefix
  * + slug}, whose endpoints are discovered there on first use. No slug is looked up before it is a slug, and at most
  * {@value #TENANT_REGISTRATIONS} are kept (the least recently used leaves first), so a client cannot make the service
  * hold one per string it can send.
@@ -40,6 +48,7 @@ final class KeycloakRegistrations implements ClientRegistrationRepository {
     static final int TENANT_REGISTRATIONS = 1000;
     private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
     private static final String TENANCY = "elioo.audit.tenancy.";
+    private static final List<String> OPENID = List.of("openid");
 
     private static final String REGISTRATION = "spring.security.oauth2.client.registration.keycloak.";
     private static final String PROVIDER = "spring.security.oauth2.client.provider.keycloak.";
@@ -96,7 +105,7 @@ final class KeycloakRegistrations implements ClientRegistrationRepository {
                 log.warn("A tenant realm's discovery document could not be read, {}", e.getClass().getSimpleName());
                 throw e;
             }
-            return withClient(builder.registrationId(TENANT_PREFIX + key)).build();
+            return withClient(builder.registrationId(TENANT_PREFIX + key), OPENID).build();
         });
     }
 
@@ -126,16 +135,23 @@ final class KeycloakRegistrations implements ClientRegistrationRepository {
             throw new IllegalStateException("The console needs AUDIT_OIDC_ISSUER_URI, or " + PROVIDER
                     + "authorization-uri, token-uri and jwk-set-uri");
         }
-        return withClient(builder).build();
+        return withClient(builder, platformScopes()).build();
+    }
+
+    /** The platform registration's scopes: {@code openid}, and {@code organization} with tenancy on (see the class). */
+    List<String> platformScopes() {
+        boolean organizations = "true".equalsIgnoreCase(property(TENANCY + "enabled"))
+                && "true".equalsIgnoreCase(property(TENANCY + "organization-scope"));
+        return organizations ? List.of("openid", "organization") : OPENID;
     }
 
     /** The one confidential client, whichever realm's issuer it is registered against. */
-    private ClientRegistration.Builder withClient(ClientRegistration.Builder builder) {
+    private ClientRegistration.Builder withClient(ClientRegistration.Builder builder, List<String> scopes) {
         return builder.clientId(required(REGISTRATION + "client-id"))
                 .clientSecret(property(REGISTRATION + "client-secret"))
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
                 .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
-                .scope("openid");
+                .scope(scopes);
     }
 
     private String property(String name) {
