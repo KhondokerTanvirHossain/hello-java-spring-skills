@@ -1134,7 +1134,8 @@ Rulings:
   identity only (`elioo.tenancy.isolation=rls`): no placements, no tenant transactions, its own
   `SET LOCAL app.tenant`.
 - R19 tenant removal: on a `removed` tenant event, the delete runs under `SET LOCAL app.tenant =
-  '<slug>'`, so RLS itself bounds it to that tenant.- R-M1 adding a column: source migrator, analytics migrator, connector update, then an incremental snapshot of
+  '<slug>'`, so RLS itself bounds it to that tenant.
+- R-M1 adding a column: source migrator, analytics migrator, connector update, then an incremental snapshot of
   that table (Kafka signal). Values written before the connector update are restored by that snapshot, so
   the spec's "never lost" is corrected; the runbook "Add a table or a column" ends with it.
 - R-M2 slot alert: `AnalyticsSlotWalRetained` matches both `pg_replication_slots_pg_wal_lsn_diff`
