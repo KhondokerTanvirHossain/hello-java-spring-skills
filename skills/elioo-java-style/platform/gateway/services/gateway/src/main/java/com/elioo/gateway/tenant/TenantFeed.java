@@ -37,7 +37,12 @@ public final class TenantFeed implements SmartLifecycle {
     private static final Logger LOG = LoggerFactory.getLogger(TenantFeed.class);
     private static final Duration POLL = Duration.ofMillis(500);
     private static final long RETRY_MS = 1000;
+    /** How often, after catch-up, the broker is asked a cheap question to notice an outage. */
+    private static final Duration CHECK_INTERVAL = Duration.ofSeconds(5);
+    /** How long that question may take; wakeup() cuts it short on stop. */
+    private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(2);
 
+    private final Duration checkInterval;
     private final TenancyProperties properties;
     private final TenantDirectory directory;
     private final AtomicLong lag = new AtomicLong();
@@ -47,6 +52,12 @@ public final class TenantFeed implements SmartLifecycle {
     private volatile boolean running;
 
     public TenantFeed(TenancyProperties properties, TenantDirectory directory, MeterRegistry meters) {
+        this(properties, directory, meters, CHECK_INTERVAL);
+    }
+
+    /** The check interval is injected only so a test need not wait seconds for an outage to be noticed. */
+    TenantFeed(TenancyProperties properties, TenantDirectory directory, MeterRegistry meters, Duration checkInterval) {
+        this.checkInterval = checkInterval;
         this.properties = properties;
         this.directory = directory;
         Gauge.builder("gateway.tenant.records", directory, TenantDirectory::size).register(meters);
@@ -160,20 +171,32 @@ public final class TenantFeed implements SmartLifecycle {
         return true;
     }
 
+    /**
+     * Follows the topic. {@code poll} does not throw when the broker is unreachable (it returns nothing), so an
+     * outage is noticed by asking the broker for the end offsets every {@code checkInterval} (every pass while
+     * one is on): a failure starts the outage (one WARN), the next success ends it (one INFO). The copy and the
+     * readiness are kept throughout, and the lag gauge keeps its last value.
+     */
     private void follow() {
         boolean outage = false;
+        long lastCheck = System.nanoTime();
         while (running) {
             try {
                 KafkaConsumer<String, byte[]> c = consumer;
                 drain(c.poll(POLL));
-                updateLag(c, c.assignment());
-                if (outage) {
-                    LOG.info("tenant registry {} is readable again", properties.topic());
-                    outage = false;
+                if (outage || System.nanoTime() - lastCheck >= checkInterval.toNanos()) {
+                    c.endOffsets(c.assignment(), CHECK_TIMEOUT);
+                    lastCheck = System.nanoTime();
+                    if (outage) {
+                        LOG.info("tenant registry {} is readable again", properties.topic());
+                        outage = false;
+                    }
                 }
+                updateLag(c, c.assignment());
             } catch (WakeupException e) {
                 return;
             } catch (RuntimeException e) {
+                lastCheck = System.nanoTime();
                 if (!outage) {
                     LOG.warn("tenant registry {} cannot be read, serving the copy held: {}", properties.topic(),
                             e.toString());
