@@ -1,11 +1,5 @@
 --liquibase formatted sql
 
---changeset elioo:2026-12-09-create-platform-schema
---comment: The platform schema, which holds what belongs to the database rather than to a context. The one place CREATE SCHEMA IF NOT EXISTS is allowed (GUIDE §10).
-CREATE SCHEMA IF NOT EXISTS platform;
-
---rollback DROP SCHEMA IF EXISTS platform;
-
 --changeset elioo:2026-12-09-create-cdc-heartbeat-table
 --comment: CDC heartbeat (P52). One row per database; Debezium updates beat_at every 30 s so an idle table never pins the slot's WAL, and the row's replication lag is the pipeline's freshness.
 -- A stated exception to the table rules (GUIDE §10): no UUID id and no audit columns. The id is the database alias,

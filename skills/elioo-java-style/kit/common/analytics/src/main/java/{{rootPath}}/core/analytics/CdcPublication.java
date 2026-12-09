@@ -21,6 +21,16 @@ import java.util.regex.Pattern;
  * <p>Every call runs in one transaction on the connection it is given (the migrator's), and is idempotent. A name
  * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password goes through {@code format(... %L)}
  * on the server. No SQL is built from an unchecked string.
+ *
+ * <p>Connection contract (the one {@code MigrationStep} hands over): a fresh migrator connection with auto-commit on
+ * and no open transaction. A call turns auto-commit off for its own transaction, commits or rolls it back, and turns
+ * auto-commit on again. A connection that is already inside a transaction is refused, never committed or rolled back
+ * for its owner.
+ *
+ * <p>Concurrency: {@code afterTenantSchema} runs for many schemas at once, each on its own connection, and the
+ * publication is one object they all change. Every call therefore takes {@code pg_advisory_xact_lock} keyed on the
+ * publication name as its first statement, so changes to the publication happen one at a time, and a
+ * {@link #applyDatabase} {@code SET TABLE} never overwrites a tenant added between its listing and its statement.
  */
 public final class CdcPublication {
 
@@ -57,13 +67,21 @@ public final class CdcPublication {
      *                               replica identity other than the default, named in the message
      */
     public void applyDatabase(Connection c) throws SQLException {
+        applyDatabase(c, settings.databaseAlias());
+    }
+
+    /**
+     * As {@link #applyDatabase(Connection)}, with the heartbeat row's id given: {@code main} for the service's own
+     * database, the alias for a tenant's own database (R8).
+     */
+    public void applyDatabase(Connection c, String heartbeatId) throws SQLException {
         if (settings.cdcPassword() == null || settings.cdcPassword().isBlank()) {
             throw new IllegalStateException("set ANALYTICS_CDC_PASSWORD");
         }
         inTransaction(c, () -> {
             String login = quote(loginName(settings.service()));
             ensureLogin(c, login);
-            ensureHeartbeat(c, login);
+            ensureHeartbeat(c, login, heartbeatId);
             List<Source> sources = sources(c);
             revokeStale(c, login, sources);
             for (Source source : sources) {
@@ -122,10 +140,10 @@ public final class CdcPublication {
         }
     }
 
-    private void ensureHeartbeat(Connection c, String login) throws SQLException {
+    private void ensureHeartbeat(Connection c, String login, String heartbeatId) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO " + HEARTBEAT + " (id, beat_at) VALUES (?, now()) ON CONFLICT (id) DO NOTHING")) {
-            ps.setString(1, settings.databaseAlias());
+            ps.setString(1, heartbeatId);
             ps.executeUpdate();
         }
         execute(c, "GRANT USAGE ON SCHEMA platform TO " + login);
@@ -308,17 +326,41 @@ public final class CdcPublication {
         return "\"" + name + "\"";
     }
 
-    private static void inTransaction(Connection c, SqlWork work) throws SQLException {
-        boolean autoCommit = c.getAutoCommit();
+    private void inTransaction(Connection c, SqlWork work) throws SQLException {
+        if (!c.getAutoCommit()) {
+            throw new IllegalStateException("CdcPublication needs a connection with auto-commit on and no open transaction:"
+                    + " it would commit or roll back the caller's work");
+        }
         c.setAutoCommit(false);
         try {
+            lock(c);
             work.run();
             c.commit();
         } catch (SQLException | RuntimeException e) {
-            c.rollback();
+            try {
+                c.rollback();
+            } catch (SQLException rollback) {
+                e.addSuppressed(rollback);
+            }
+            restoreAutoCommit(c, e);
             throw e;
-        } finally {
-            c.setAutoCommit(autoCommit);
+        }
+        c.setAutoCommit(true);
+    }
+
+    private static void restoreAutoCommit(Connection c, Exception failure) {
+        try {
+            c.setAutoCommit(true);
+        } catch (SQLException e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    /** Serialises every change to this service's publication, across connections, until the transaction ends. */
+    private void lock(Connection c) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+            ps.setString(1, publicationName(settings.service()));
+            ps.execute();
         }
     }
 

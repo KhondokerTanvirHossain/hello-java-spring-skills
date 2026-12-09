@@ -59,6 +59,8 @@
 #                    and puts tests/sample/analytics/allowlist.yaml and allowlist.lock into
 #                    src/main/resources/analytics/. Without it every analytics/ path is skipped, and no plain render
 #                    holds an Analytics class. A violation fixture holding a file named ANALYTICS turns it on by itself.
+#                    The heartbeat table is included from the service's master changelog; with --tenancy, from plan 1's
+#                    platform master instead, followed by its row-level-security changeset.
 #   --analytics-service  renders the analytics service kind (P52) instead of the slice: the kit, then
 #                    templates/{common,<stack>}/analytics/ (the analytics/ prefix stripped) with
 #                    tests/sample/analytics/service.env laid over values.env. No plain slice, no fixtures, no kit
@@ -389,9 +391,18 @@ if [ "$ANALYTICS" = 1 ]; then
   else
     printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
   fi
-  # Single-tenant: no platform/ master, so the heartbeat table is included from the service's own master. The
-  # tenancy-only row-level-security changeset (platform/enable-cdc-heartbeat-row-level-security.sql) is not.
-  [ "$TENANCY" = 1 ] || printf '  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n' >> "$MASTER"
+  # With tenancy (schema isolation) the heartbeat table is included from plan 1's platform master, laid down above, then
+  # its row-level-security changeset: the platform schema is the DBA's there (the migrator holds no CREATE on the
+  # database), so no schema changeset. Without tenancy, and with identity-only tenancy (rls: the service's own master
+  # stays), there is no platform/ master: the service's own master creates the schema, then the table, and nothing
+  # enables row-level security.
+  if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
+    PLATFORM_MASTER=$SVC/src/main/resources/db/changelog/platform/db.changelog-platform.yaml
+    [ -f "$PLATFORM_MASTER" ] || fail "no platform/db.changelog-platform.yaml to include the CDC heartbeat in"
+    printf '  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n  - include:\n      file: db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql\n' >> "$PLATFORM_MASTER"
+  else
+    printf '  - include:\n      file: db/changelog/platform/create-platform-schema.sql\n  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n' >> "$MASTER"
+  fi
 fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE

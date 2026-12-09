@@ -1,6 +1,6 @@
 --liquibase formatted sql
 
---changeset elioo:2026-12-09-enable-cdc-heartbeat-row-level-security context:tenancy
+--changeset elioo:2026-12-09-enable-cdc-heartbeat-row-level-security
 --comment: Row-level security on the heartbeat of a tenancy service (P52, R7, R11). Included from the tenancy platform master only; a single-tenant service never enables it, or the CDC login's update would find no row.
 ALTER TABLE platform.cdc_heartbeat ENABLE ROW LEVEL SECURITY;
 

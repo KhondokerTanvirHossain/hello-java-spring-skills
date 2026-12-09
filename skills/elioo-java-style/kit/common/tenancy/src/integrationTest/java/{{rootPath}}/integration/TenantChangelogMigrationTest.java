@@ -171,21 +171,38 @@ class TenantChangelogMigrationTest {
         migrate("delta", SECOND);
 
         assertThat(first).isEqualTo(second).isPositive();
+        // A service that publishes to analytics (P52) has the CDC heartbeat in platform, with row-level security.
+        boolean analytics = getClass().getClassLoader()
+                .getResource("db/changelog/platform/create-cdc-heartbeat-table.sql") != null;
+        List<String> platformTables = new ArrayList<>(List.of("databasechangelog", "databasechangeloglock",
+                "idempotency_key", "outbox_event"));
+        List<String> platformFiles = new ArrayList<>(List.of("db/changelog/platform/create-outbox-event-table.sql",
+                "db/changelog/platform/create-idempotency-key-table.sql"));
+        List<String> secured = new ArrayList<>(List.of("idempotency_key", "outbox_event"));
+        List<String> policies = new ArrayList<>(List.of("idempotency_key:service_jobs", "idempotency_key:tenant_rows",
+                "outbox_event:service_jobs", "outbox_event:tenant_rows"));
+        if (analytics) {
+            platformTables.add("cdc_heartbeat");
+            platformFiles.addAll(List.of("db/changelog/platform/create-cdc-heartbeat-table.sql",
+                    "db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql"));
+            secured.add("cdc_heartbeat");
+            policies.add("cdc_heartbeat:cdc_heartbeat_tenant");
+        }
+        platformTables.sort(null);
+        secured.sort(null);
+        policies.sort(null);
         for (String alias : List.of(FIRST, SECOND)) {
-            assertThat(tables(alias, "platform")).as(alias)
-                    .containsExactly("databasechangelog", "databasechangeloglock", "idempotency_key", "outbox_event");
+            assertThat(tables(alias, "platform")).as(alias).containsExactlyElementsOf(platformTables);
             assertThat(strings(alias, "SELECT filename FROM platform.databasechangelog ORDER BY orderexecuted")).as(alias)
-                    .containsExactly("db/changelog/platform/create-outbox-event-table.sql",
-                            "db/changelog/platform/create-idempotency-key-table.sql");
+                    .containsExactlyElementsOf(platformFiles);
             // The service's own ref tables may be there (the ref template's), but none of platform's.
             assertThat(tables(alias, "ref")).as(alias).contains("databasechangelog", "databasechangeloglock")
                     .doesNotContain("outbox_event", "idempotency_key");
-            // Row-level security on both platform tables, with R9's two policies.
+            // Row-level security on the platform tables, with R9's two policies (the heartbeat's one tenant policy).
             assertThat(strings(alias, "SELECT relname FROM pg_class WHERE relnamespace = 'platform'::regnamespace"
-                    + " AND relrowsecurity ORDER BY relname")).as(alias).containsExactly("idempotency_key", "outbox_event");
+                    + " AND relrowsecurity ORDER BY relname")).as(alias).containsExactlyElementsOf(secured);
             assertThat(strings(alias, "SELECT tablename || ':' || policyname FROM pg_policies WHERE schemaname = 'platform'"
-                    + " ORDER BY 1")).as(alias).containsExactly("idempotency_key:service_jobs", "idempotency_key:tenant_rows",
-                            "outbox_event:service_jobs", "outbox_event:tenant_rows");
+                    + " ORDER BY 1")).as(alias).containsExactlyElementsOf(policies);
             // Liquibase's own tables in ref are no tenant's to read, nor the import jobs' to write.
             assertThat(strings(alias, "SELECT has_table_privilege('ref_reader', 'ref.databasechangelog', 'SELECT')::text"
                     + " || has_table_privilege('ref_writer', 'ref.databasechangelog', 'INSERT')::text"))

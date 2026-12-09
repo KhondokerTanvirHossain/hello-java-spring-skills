@@ -914,10 +914,14 @@ identifying-columns.txt
 src/main/java/{{rootPath}}/core/analytics/Allowlist.java
 src/main/java/{{rootPath}}/core/analytics/CdcSettings.java
 src/main/java/{{rootPath}}/core/analytics/CdcPublication.java
+src/main/java/{{rootPath}}/core/analytics/CdcMigrationStep.java
+src/main/java/{{rootPath}}/core/analytics/CdcConfig.java
 src/main/resources/analytics.properties
+src/main/resources/db/changelog/platform/create-platform-schema.sql
 src/main/resources/db/changelog/platform/create-cdc-heartbeat-table.sql
 src/main/resources/db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql
 src/integrationTest/java/{{rootPath}}/integration/analytics/CdcPublicationIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/analytics/CdcMigrationStepIntegrationTest.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
 src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
@@ -960,6 +964,10 @@ check_kit() {
   while IFS= read -r rel; do
     [ -z "$rel" ] || [ -f "$c/analytics/$rel" ] || fail kit "missing common/analytics/$rel"
   done <<< "$KIT_COMMON_ANALYTICS_FILES"
+  for stack_dir in "$r" "$sv"; do
+    [ -f "$stack_dir/analytics/src/integrationTest/java/{{rootPath}}/integration/analytics/MigrateAnalyticsIntegrationTest.java" ] \
+      || fail kit "missing ${stack_dir##*/}/analytics/.../MigrateAnalyticsIntegrationTest.java"
+  done
   # A path in REMOVES or REPLACES is a kit file the layer deletes or overwrites: it must exist (a stale
   # entry would delete or overwrite nothing, and the layer would think it had). Tenancy implies messaging,
   # so a messaging layer file counts (the outbox changeset).

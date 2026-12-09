@@ -11,6 +11,12 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +39,9 @@ class CdcPublicationIntegrationTest {
 
     private static final String PASSWORD = "cdc-secret";
     private static final String PUBLICATION = "analytics_clinic";
+    private static final int PARALLEL = 8;
+    private static final int PER_THREAD = 6;
+    private static final int ROUNDS = 40;
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
@@ -43,6 +52,9 @@ class CdcPublicationIntegrationTest {
         try (Connection c = superuser(); Statement s = c.createStatement()) {
             s.execute("DROP PUBLICATION IF EXISTS " + PUBLICATION);
             for (String schema : List.of("clinic", "platform", "t_acme", "t_north_east", "t_new")) {
+                s.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            }
+            for (String schema : schemas(c, "t_par%")) {
                 s.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
             }
             if (exists(c, "SELECT 1 FROM pg_roles WHERE rolname = 'cdc_clinic'")) {
@@ -225,6 +237,156 @@ class CdcPublicationIntegrationTest {
 
             assertThat(exists(c, "SELECT 1 FROM pg_publication_tables WHERE tablename IN ('outbox_event', 'idempotency_key')"))
                     .isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("tenant schemas applied in parallel are all published, with no error")
+    void tenantSchemasAppliedInParallelAreAllPublished() throws Exception {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            publication(true, "id", "doctor_id", "starts_at").applyDatabase(c);
+            for (int i = 0; i < PARALLEL; i++) {
+                s.execute("CREATE SCHEMA t_par" + i);
+                appointmentTable(s, "t_par" + i);
+            }
+        }
+        CyclicBarrier together = new CyclicBarrier(PARALLEL);
+        List<Callable<Void>> work = new ArrayList<>();
+        for (int i = 0; i < PARALLEL; i++) {
+            String schema = "t_par" + i;
+            work.add(() -> {
+                try (Connection c = superuser()) {
+                    together.await(30, TimeUnit.SECONDS);
+                    publication(true, "id", "doctor_id", "starts_at").applyTenantSchema(c, schema, schema);
+                }
+                return null;
+            });
+        }
+        runAll(work);
+
+        try (Connection c = superuser()) {
+            for (int i = 0; i < PARALLEL; i++) {
+                assertThat(publishedColumns(c, "t_par" + i, "appointment")).containsExactly("id", "doctor_id", "starts_at");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a database apply racing tenant schemas never drops a tenant's table")
+    void databaseApplyRacingTenantSchemasKeepsEveryTable() throws Exception {
+        try (Connection c = superuser()) {
+            publication(true, "id", "doctor_id", "starts_at").applyDatabase(c);
+        }
+        CyclicBarrier together = new CyclicBarrier(PARALLEL + 1);
+        List<Callable<Void>> work = new ArrayList<>();
+        for (int i = 0; i < PARALLEL; i++) {
+            int thread = i;
+            work.add(() -> {
+                try (Connection c = superuser(); Statement s = c.createStatement()) {
+                    together.await(30, TimeUnit.SECONDS);
+                    for (int j = 0; j < PER_THREAD; j++) {
+                        String schema = "t_par" + thread + "_" + j;
+                        s.execute("CREATE SCHEMA " + schema);
+                        appointmentTable(s, schema);
+                        publication(true, "id", "doctor_id", "starts_at").applyTenantSchema(c, schema, schema);
+                    }
+                }
+                return null;
+            });
+        }
+        work.add(() -> {
+            try (Connection c = superuser()) {
+                together.await(30, TimeUnit.SECONDS);
+                for (int round = 0; round < ROUNDS; round++) {
+                    publication(true, "id", "doctor_id", "starts_at").applyDatabase(c);
+                }
+            }
+            return null;
+        });
+        runAll(work);
+
+        try (Connection c = superuser()) {
+            for (int i = 0; i < PARALLEL; i++) {
+                for (int j = 0; j < PER_THREAD; j++) {
+                    assertThat(publishedColumns(c, "t_par" + i + "_" + j, "appointment"))
+                            .containsExactly("id", "doctor_id", "starts_at");
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a connection in a transaction of its own is refused, and left as it was")
+    void connectionInATransactionIsRefusedAndLeftAlone() throws SQLException {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE clinic.scratch (id int)");
+            c.setAutoCommit(false);
+            s.execute("INSERT INTO clinic.scratch VALUES (1)");
+
+            assertThatThrownBy(() -> publication(false, "id", "doctor_id", "starts_at").applyDatabase(c))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("auto-commit");
+
+            assertThat(c.getAutoCommit()).isFalse();
+            try (ResultSet rs = s.executeQuery("SELECT count(*) FROM clinic.scratch")) {
+                rs.next();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
+            c.rollback();
+            try (ResultSet rs = s.executeQuery("SELECT count(*) FROM clinic.scratch")) {
+                rs.next();
+                assertThat(rs.getInt(1)).isZero();
+            }
+            assertThat(exists(c, "SELECT 1 FROM pg_roles WHERE rolname = 'cdc_clinic'")).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("a rollback that throws keeps the original error, with the rollback's error suppressed")
+    void failedRollbackKeepsTheOriginalError() throws SQLException {
+        Allowlist allowlist = new Allowlist(1, Map.of("nokey", new Allowlist.Table(List.of("id"), List.of(), Map.of())));
+        try (Connection real = superuser()) {
+            Connection broken = (Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                        if ("rollback".equals(method.getName())) {
+                            throw new SQLException("rollback failed");
+                        }
+                        try {
+                            return method.invoke(real, args);
+                        } catch (java.lang.reflect.InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+
+            assertThatThrownBy(() -> new CdcPublication(allowlist, settings(PASSWORD), false).applyDatabase(broken))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("clinic.nokey")
+                    .hasSuppressedException(new SQLException("rollback failed"));
+        }
+    }
+
+    private static List<String> schemas(Connection c, String like) throws SQLException {
+        List<String> names = new ArrayList<>();
+        try (var ps = c.prepareStatement("SELECT nspname FROM pg_namespace WHERE nspname LIKE ?")) {
+            ps.setString(1, like);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    names.add(rs.getString(1));
+                }
+            }
+        }
+        return names;
+    }
+
+    private static void runAll(List<Callable<Void>> work) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(work.size());
+        try {
+            List<Future<Void>> futures = pool.invokeAll(work);
+            for (Future<Void> future : futures) {
+                future.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
         }
     }
 
