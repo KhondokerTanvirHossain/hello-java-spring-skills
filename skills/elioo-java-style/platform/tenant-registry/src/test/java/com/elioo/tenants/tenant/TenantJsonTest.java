@@ -21,6 +21,7 @@ import com.networknt.schema.SpecificationVersion;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @DisplayName("TenantJson")
 class TenantJsonTest {
@@ -36,10 +37,14 @@ class TenantJsonTest {
     }
 
     private static Tenant tenant(TenantStatus status, boolean identity, AuditRetention retention) {
+        return tenant("Acme Clinics", status, identity, retention);
+    }
+
+    private static Tenant tenant(String name, TenantStatus status, boolean identity, AuditRetention retention) {
         Map<String, Placement> placements = new LinkedHashMap<>();
         placements.put("clinic", new Placement("main", "t_acme"));
         placements.put("billing", new Placement("ledger", "t_acme"));
-        return new Tenant("acme", "Acme Clinics", EnumSet.of(TenantMode.REALM, TenantMode.API_CLIENT),
+        return new Tenant("acme", name, EnumSet.of(TenantMode.REALM, TenantMode.API_CLIENT),
                 identity ? new Identity("t-acme", null, List.of("api-acme")) : new Identity(null, null, List.of()),
                 List.of("acme.example.org", "portal.acme.example.org"), placements, status, null, "standard",
                 new OffboardingPolicy(true, 90, 0, retention), new Limits(50),
@@ -70,16 +75,32 @@ class TenantJsonTest {
     }
 
     @Test
+    @DisplayName("the schema refuses an event without name: the check would catch the field going missing")
+    void schemaRefusesAnEventWithoutName() throws Exception {
+        JsonNode event = MAPPER.readTree(TenantJson.event(tenant(TenantStatus.ACTIVE, true, AuditRetention.parse("with-data")), MAPPER));
+        ((ObjectNode) event).remove("name");
+        assertThat(schema().validate(event.toString(), InputFormat.JSON)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("a name with a quote and a non-ASCII letter round-trips and still validates")
+    void nameNeedingEscapesRoundTrips() throws Exception {
+        String name = "Cl\u00ednica \"Acme\" \\ Ltd";
+        String json = TenantJson.event(tenant(name, TenantStatus.ACTIVE, true, AuditRetention.parse("with-data")), MAPPER);
+        assertThat(MAPPER.readTree(json).get("name").asString()).isEqualTo(name);
+        assertThat(schema().validate(json, InputFormat.JSON)).isEmpty();
+    }
+
+    @Test
     @DisplayName("the event has exactly the contract's fields in the contract's order, and nothing secret")
     void eventHasExactlyTheContractFields() {
         JsonNode event = MAPPER.readTree(TenantJson.event(tenant(TenantStatus.ACTIVE, true, AuditRetention.parse("P2Y")), MAPPER));
         List<String> keys = new ArrayList<>();
         event.propertyNames().forEach(keys::add);
-        // The contract's list; the schema's name is not among its properties (additionalProperties false), so the
-        // display name is not on the topic.
-        assertThat(keys).containsExactly("id", "modes", "identity", "hosts", "placements", "status", "plan",
+        assertThat(keys).containsExactly("id", "name", "modes", "identity", "hosts", "placements", "status", "plan",
                 "offboarding", "limits", "updatedAt");
         assertThat(event.get("id").asString()).isEqualTo("acme");
+        assertThat(event.get("name").asString()).isEqualTo("Acme Clinics");
         assertThat(event.get("status").asString()).isEqualTo("active");
         assertThat(event.get("modes").toString()).isEqualTo("[\"realm\",\"api-client\"]");
         assertThat(names(event.get("identity"))).containsExactly("realm", "organizationId", "clientIds");

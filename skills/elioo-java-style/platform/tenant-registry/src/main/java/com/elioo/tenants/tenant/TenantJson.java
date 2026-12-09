@@ -8,8 +8,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The value of {@code platform.tenant.v1} (R1): the contract's JSON itself, in the contract's field order, not wrapped
- * in an envelope. Only what the consumers need: the first admin, the API client's settings, the status reason and the
- * display name stay in the registry (the event's schema allows no other field).
+ * in an envelope. Only what the consumers need: the first admin, the API client's settings and the status reason stay
+ * in the registry (the event's schema allows no other field).
  */
 public final class TenantJson {
 
@@ -22,6 +22,7 @@ public final class TenantJson {
     public static String event(Tenant tenant, JsonMapper mapper) {
         ObjectNode event = mapper.createObjectNode();
         event.put("id", tenant.id());
+        event.put("name", tenant.name());
         ArrayNode modes = event.putArray("modes");
         tenant.modes().forEach(mode -> modes.add(mode.json()));
         ObjectNode identity = event.putObject("identity");

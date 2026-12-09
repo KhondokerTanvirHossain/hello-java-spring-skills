@@ -121,6 +121,8 @@ class TenantEventsIntegrationTest {
         assertThat(header(record, "content-type")).isEqualTo("application/json");
         // The outbox column is jsonb, so the keys come back in jsonb's order; the value is the contract's JSON all the same.
         assertThat(JsonMapper.builder().build().readTree(record.value()).get("id").asString()).isEqualTo(slug);
+        assertThat(JsonMapper.builder().build().readTree(record.value()).get("name").asString()).isEqualTo(tenant.name());
+        assertThat(tenant.name()).isEqualTo("Tenant " + slug);
         assertThat(schema.validate(record.value(), InputFormat.JSON)).isEmpty();
 
         // The relay marked the row published, as the runtime user.
