@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -87,6 +88,8 @@ import tools.jackson.databind.json.JsonMapper;
  * servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("OutboxRelay on the reactive stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String OUTBOX = SCHEMA + ".outbox_event";

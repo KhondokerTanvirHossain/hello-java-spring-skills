@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +51,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @DisplayName("Idempotency-Key on the servlet stack")
 @Import({IdempotencyProbeRoute.class, IdempotencyProbeService.class})
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the keys are platform.idempotency_key, claimed in a tenant transaction only (R9)")
 class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
     private static final String PROBES = SCHEMA + ".idem_probe";

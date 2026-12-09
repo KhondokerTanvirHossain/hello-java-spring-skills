@@ -64,9 +64,13 @@ public final class TenancySql {
      */
     public static final String TEST_TENANT_CHANGELOG = "db/changelog/tenant-test/db.changelog-tenant-test.yaml";
 
-    /** Which tenants each test database holds: {@code alpha}, {@code beta}, {@code north-clinic}, and {@code delta} on its own. */
+    /**
+     * Which tenants each test database holds, as {@code tenancy/test-tenants.json} places them: {@code alpha}, {@code beta},
+     * {@code north-clinic}, {@code gamma} (suspended) and {@code omega} (provisioning) in {@code shared-1}, and
+     * {@code delta} on its own.
+     */
     private static final Map<String, List<String>> TENANTS = Map.of(
-            SHARED_ALIAS, List.of("alpha", "beta", "north-clinic"),
+            SHARED_ALIAS, List.of("alpha", "beta", "north-clinic", "gamma", "omega"),
             OWN_ALIAS, List.of("delta"));
 
     private TenancySql() {
@@ -99,6 +103,17 @@ public final class TenancySql {
         return SHARED_ALIAS.equals(alias) ? AbstractIntegrationTest.POSTGRES.getDatabaseName() : OWN_DATABASE;
     }
 
+    /** The test tenants a database holds. */
+    public static List<String> tenantsOf(String alias) {
+        return TENANTS.getOrDefault(alias, List.of());
+    }
+
+    /** The R2DBC URL of a database on the container (the reactive stack's pools). */
+    public static String r2dbcUrl(String database) {
+        return "r2dbc:postgresql://" + AbstractIntegrationTest.POSTGRES.getHost() + ":"
+                + AbstractIntegrationTest.POSTGRES.getMappedPort(5432) + "/" + database;
+    }
+
     /** The JDBC URL of a database on the container. */
     public static String jdbcUrl(String database) {
         return "jdbc:postgresql://" + AbstractIntegrationTest.POSTGRES.getHost() + ":"
@@ -108,10 +123,10 @@ public final class TenancySql {
     /**
      * Makes the two test databases ready for the tenancy tests, however often and from whichever class it is asked
      * (idempotent, shared: the tenancy test bases and the layer's {@code TestTenancy} call it). Each database is
-     * bootstrapped; {@code alpha}, {@code beta} and {@code north-clinic} are provisioned in {@code shared-1} and
-     * {@code delta} in {@code own-1}; each tenant schema gets {@code tenant_probe(id uuid, label text)}, created as
-     * {@code tenant_owner}; the app login gets its password and the right to use the service's own schema in
-     * {@code shared-1} (where the kit's own tables still live until they move to {@code platform}).
+     * bootstrapped; every test tenant is provisioned where {@link #TENANTS} places it; each tenant schema gets
+     * {@code tenant_probe(id uuid, label text)}, created as {@code tenant_owner}; the app login gets its password and,
+     * in {@code shared-1}, the service's own schema, where the kit's own tests create their probe tables (test-only: a
+     * service with tenancy has no such schema).
      */
     public static synchronized void prepareTestTenants() throws SQLException {
         createDatabase(OWN_DATABASE);
@@ -130,7 +145,7 @@ public final class TenancySql {
                 if (SHARED_ALIAS.equals(entry.getKey())) {
                     String owner = AbstractIntegrationTest.POSTGRES.getUsername();
                     statement.execute("CREATE SCHEMA IF NOT EXISTS " + CONTEXT);
-                    statement.execute("GRANT USAGE ON SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
+                    statement.execute("GRANT USAGE, CREATE ON SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
                     statement.execute("GRANT ALL ON ALL TABLES IN SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
                     statement.execute("GRANT ALL ON ALL SEQUENCES IN SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
                     statement.execute("ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA " + CONTEXT

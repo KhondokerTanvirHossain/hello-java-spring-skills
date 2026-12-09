@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -50,6 +51,8 @@ import tools.jackson.databind.json.JsonMapper;
  * the same answers.
  */
 @DisplayName("OutboxRelay through a Kafka outage, on the reactive stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class KafkaOutageIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The same image as every other Kafka here (P50 Versions), a broker of its own. */

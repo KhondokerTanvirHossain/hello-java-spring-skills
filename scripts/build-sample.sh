@@ -39,9 +39,10 @@
 #                    kit/<stack>/tenancy/ (the tenancy/ prefix stripped), applies gradle/tenancy.gradle and
 #                    imports tenancy.properties beside messaging.properties. A layer path listed in its REPLACES
 #                    may overwrite a kit file; any other existing path is an error; every path in its REMOVES is
-#                    deleted; neither list is copied. After messaging's and audit's apply.sh it runs
-#                    tests/sample/tenancy/apply.sh when present. Without it every tenancy/ path is skipped. A
-#                    violation fixture holding a file named TENANCY turns it on by itself.
+#                    deleted (the master changelog among them); neither list is copied. After messaging's and
+#                    audit's apply.sh it runs tests/sample/tenancy/apply.sh, which moves the slice's tables to the
+#                    tenant changelog and puts the slice's use cases in tenant transactions. Without it every
+#                    tenancy/ path is skipped. A violation fixture holding a file named TENANCY turns it on by itself.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -337,17 +338,22 @@ if [ "$MODE" != kit-only ]; then
 
   # Changelog: the kit's tables (the outbox among them, with --messaging) are already in the master;
   # then the owner's table (the slice's FK points at it), the slice's, and last the messaging
-  # templates' (the view of the source the slice consumes).
-  INCLUDE=resources/db/changelog/master-include.yaml
-  grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
-  for layer in common "$STACK"; do
-    [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
-  done
-  if [ "$MESSAGING" = 1 ]; then
+  # templates' (the view of the source the slice consumes). The tenancy layer removes the master
+  # (its REMOVES): tests/sample/tenancy/apply.sh includes the same files in the tenant changelog.
+  if [ -f "$MASTER" ]; then
+    INCLUDE=resources/db/changelog/master-include.yaml
+    grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
     for layer in common "$STACK"; do
-      [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
-        && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+      [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
     done
+    if [ "$MESSAGING" = 1 ]; then
+      for layer in common "$STACK"; do
+        [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
+          && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+      done
+    fi
+  elif [ "$TENANCY" = 0 ]; then
+    fail "no master changelog $MASTER"
   fi
 
   # The error codes templates/README.md says to add to ErrorCode.
@@ -396,9 +402,8 @@ if [ "$MODE" != kit-only ] && [ "$AUDIT" = 1 ]; then
   }
 fi
 
-# The tenant slice (P51): edits the audited or published slice, so it runs after both. Absent until the
-# kit's tenancy tests need it.
-if [ "$MODE" != kit-only ] && [ "$TENANCY" = 1 ] && [ -f "$SAMPLE_SRC/tenancy/apply.sh" ]; then
+# The tenant slice (P51): edits the audited or published slice, so it runs after both.
+if [ "$MODE" != kit-only ] && [ "$TENANCY" = 1 ]; then
   (cd "$OUT" && bash "$SAMPLE_SRC/tenancy/apply.sh") >>"$LOG" 2>&1 || {
     tail -n 3 "$LOG"
     fail "tests/sample/tenancy/apply.sh failed"

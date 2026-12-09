@@ -762,6 +762,7 @@ src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSchemaMigrator.java
 src/main/java/{{rootPath}}/core/tenancy/TenantMigrationPlan.java
 src/main/java/{{rootPath}}/core/tenancy/MigrationResult.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyStartupCheck.java
 src/main/resources/db/changelog/tenant/db.changelog-tenant.yaml
 src/main/resources/db/changelog/ref/db.changelog-ref.yaml
 src/main/resources/db/changelog/platform/db.changelog-platform.yaml
@@ -784,7 +785,8 @@ src/test/java/{{rootPath}}/core/tenancy/TenantSqlTest.java
 src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java
-src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java'
+src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
@@ -806,6 +808,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegration
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/TenancyArchitectureTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
@@ -828,6 +831,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegration
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/TenancyArchitectureTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
@@ -865,18 +869,21 @@ check_kit() {
     [ -z "$rel" ] || [ -f "$sv/tenancy/$rel" ] || fail kit "missing servlet/tenancy/$rel"
   done <<< "$KIT_SERVLET_TENANCY_FILES"
   # A path in REMOVES or REPLACES is a kit file the layer deletes or overwrites: it must exist (a stale
-  # entry would delete or overwrite nothing, and the layer would think it had).
+  # entry would delete or overwrite nothing, and the layer would think it had). Tenancy implies messaging,
+  # so a messaging layer file counts (the outbox changeset).
   for list in REMOVES REPLACES; do
     [ -f "$c/tenancy/$list" ] || continue
     while IFS= read -r rel; do
       case $rel in ''|\#*) continue ;; esac
-      [ -f "$c/$rel" ] || [ -f "$r/$rel" ] || [ -f "$sv/$rel" ] || fail kit "tenancy/$list names $rel, which is no kit file"
+      [ -f "$c/$rel" ] || [ -f "$r/$rel" ] || [ -f "$sv/$rel" ] || [ -f "$c/messaging/$rel" ] \
+        || [ -f "$r/messaging/$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "tenancy/$list names $rel, which is no kit file"
     done < "$c/tenancy/$list"
   done
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
-           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null | grep -v 'TenantDatabase.java.*r2dbcUrl')   # the alias record names both stacks' URLs (P51)
+           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null \
+           | grep -vE '/(TenantDatabase|TestTenancy|TenancySql)\.java:[0-9]+:.*r2dbc|/tenancy\.properties:[0-9]+:.*r2dbc-url')   # a database alias names both stacks' URLs (P51)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
   for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
     [ -d "$base" ] || continue

@@ -162,11 +162,12 @@ class MigrateTenantsIntegrationTest {
         args.put("spring.profiles.active", "test,integration");
         args.put("management.tracing.export.otlp.enabled", "false");
         args.put("management.otlp.metrics.export.enabled", "false");
-        // The tenancy layer points the tenant directory at tenancy/test-tenants.json.
+        // The tenancy layer points the tenant directory at tenancy/test-tenants.json; this run's own databases and
+        // logins, set above, win over the shared ones it registers for every other test.
         TestTenancy.properties(new DynamicPropertyRegistry() {
             @Override
             public void add(String name, Supplier<Object> valueSupplier) {
-                args.put(name, String.valueOf(valueSupplier.get()));
+                args.putIfAbsent(name, String.valueOf(valueSupplier.get()));
             }
         });
         args.putAll(more);
@@ -400,7 +401,9 @@ class MigrateTenantsIntegrationTest {
                     expected.add(schema + "." + table + ":tenant_owner");
                 }
             }
-            assertThat(owners).as(placed.getKey()).containsExactlyInAnyOrderElementsOf(expected);
+            // Every table the schemas hold, the service's tenant tables among them, is the owner's.
+            assertThat(owners).as(placed.getKey()).containsAll(expected)
+                    .allSatisfy(owner -> assertThat(owner).endsWith(":tenant_owner"));
         }
     }
 

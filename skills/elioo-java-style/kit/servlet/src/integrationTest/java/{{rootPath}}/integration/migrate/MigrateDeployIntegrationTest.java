@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
@@ -57,6 +58,8 @@ import ch.qos.logback.core.read.ListAppender;
  * {@code System.exit}. The reactive stack's test of the same name asks the same questions.
  */
 @DisplayName("Migrate deploy on the servlet stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy there is no master changelog: MigrateTenantsIntegrationTest covers deploy (P51)")
 class MigrateDeployIntegrationTest {
 
     private static final String SCHEMA = "{{schema}}";

@@ -39,11 +39,20 @@ class ViewSqlTest {
     }
 
     @Test
-    @DisplayName("a table or column with quotes, spaces or capitals, an unqualified table or a reserved column is refused")
+    @DisplayName("an unqualified table is a tenant's under tenancy, found through the transaction's search_path (P51)")
+    void unqualifiedTableIsTheTenants() {
+        assertThat(ViewSql.removeTombstoned("v")).isEqualTo("DELETE FROM v WHERE id = :id AND deleted = true");
+        assertThat(ViewSql.upsert("v", COLUMNS)).startsWith("INSERT INTO v AS v (id, a, b, source_version, deleted)");
+    }
+
+    @Test
+    @DisplayName("a table or column with quotes, spaces or capitals, an empty part or a reserved column is refused")
     void refusesAnIdentifierWithQuotesOrSpaces() {
         assertThatThrownBy(() -> ViewSql.upsert("s.v; DROP TABLE s.v", COLUMNS)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ViewSql.upsert("\"s\".v", COLUMNS)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ViewSql.removeTombstoned("v")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ViewSql.removeTombstoned("s.")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ViewSql.removeTombstoned(".v")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ViewSql.removeTombstoned("a.b.v")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ViewSql.upsert("s.v", List.of("a b"))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ViewSql.markDeleted("s.v", List.of("a\""))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ViewSql.upsert("s.v", List.of("Given_name"))).isInstanceOf(IllegalArgumentException.class);
