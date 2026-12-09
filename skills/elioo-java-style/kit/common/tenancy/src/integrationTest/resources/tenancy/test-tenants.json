@@ -1,6 +1,7 @@
 [
   {
     "id": "alpha",
+    "name": "Alpha",
     "status": "active",
     "modes": [
       "realm",
@@ -37,6 +38,7 @@
   },
   {
     "id": "beta",
+    "name": "Beta",
     "status": "active",
     "modes": [
       "realm",
@@ -70,6 +72,7 @@
   },
   {
     "id": "north-clinic",
+    "name": "North Clinic",
     "status": "active",
     "modes": [
       "organization"
@@ -102,6 +105,7 @@
   },
   {
     "id": "delta",
+    "name": "Delta",
     "status": "active",
     "modes": [
       "organization"
@@ -134,6 +138,7 @@
   },
   {
     "id": "gamma",
+    "name": "Gamma",
     "status": "suspended",
     "modes": [
       "realm"
@@ -166,6 +171,7 @@
   },
   {
     "id": "omega",
+    "name": "Omega",
     "status": "provisioning",
     "modes": [
       "realm"

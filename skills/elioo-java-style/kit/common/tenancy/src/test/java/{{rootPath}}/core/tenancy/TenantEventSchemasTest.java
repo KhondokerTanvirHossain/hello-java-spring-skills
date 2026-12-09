@@ -51,6 +51,15 @@ class TenantEventSchemasTest {
     }
 
     @Test
+    @DisplayName("a tenant without a name is refused")
+    void missingNameIsRefused() {
+        String json = example("tenant-active").replaceFirst("\\s*\"name\": \"[^\"]*\",", "");
+
+        assertThat(json).doesNotContain("\"name\"");
+        assertThat(errors(TENANT, json)).isNotEmpty();
+    }
+
+    @Test
     @DisplayName("a mode outside realm, organization and api-client is refused")
     void unknownModeIsRefused() {
         String json = example("tenant-active").replace("\"realm\",", "\"sso\",");

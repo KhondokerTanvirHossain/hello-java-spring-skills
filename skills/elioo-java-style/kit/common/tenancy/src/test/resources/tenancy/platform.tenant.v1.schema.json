@@ -4,9 +4,10 @@
   "title": "platform.tenant.v1 value: one tenant's record",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "status", "modes", "identity", "hosts", "placements", "offboarding", "plan", "limits", "updatedAt"],
+  "required": ["id", "name", "status", "modes", "identity", "hosts", "placements", "offboarding", "plan", "limits", "updatedAt"],
   "properties": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+    "name": { "type": "string", "minLength": 1 },
     "status": { "enum": ["provisioning", "active", "suspended", "offboarding", "removed"] },
     "modes": {
       "type": "array",

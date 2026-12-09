@@ -56,12 +56,12 @@ class KafkaTenantSourceIntegrationTest extends AbstractMessagingIntegrationTest 
 
     private static String tenant(String id) {
         return """
-                {"id": "%s", "status": "active", "modes": ["realm"],
+                {"id": "%s", "name": "%s", "status": "active", "modes": ["realm"],
                  "identity": {"realm": "t-%s", "organizationId": null, "clientIds": []},
                  "hosts": [], "placements": {"meds": {"database": "shared-1", "schema": "t_%s"}},
                  "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0, "auditRetention": "with-data"},
                  "plan": "standard", "limits": {"requestsPerSecond": 10}, "updatedAt": "2026-12-08T10:00:00Z"}
-                """.formatted(id, id, id);
+                """.formatted(id, id, id, id);
     }
 
     private void send(String topic, String id) throws Exception {

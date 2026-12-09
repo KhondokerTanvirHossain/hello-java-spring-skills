@@ -1,5 +1,6 @@
 {
   "id": "north-clinic",
+  "name": "North Clinic",
   "status": "removed",
   "modes": ["organization"],
   "identity": {
