@@ -20,8 +20,8 @@
 # <SYSTEM_AUDIENCE>-tenant with a hardcoded tenant_id claim, a hardcoded tenant_mode=realm claim on
 # the gateway, mobile, audit console and test clients, and the gateway's per-tenant redirect URIs; in a
 # shared realm (TENANCY=shared-realm) organizations, the client scope organization with the tenant_id,
-# tenant_mode and organization mappers, and that scope as an optional scope of the gateway and mobile
-# clients. With REGISTRY_CONSOLE_CLIENT_ID and REGISTRY_CONSOLE_BASE_URL both set: the realm role
+# tenant_mode and organization mappers, and that scope as an optional scope of the gateway, mobile and
+# audit console clients. With REGISTRY_CONSOLE_CLIENT_ID and REGISTRY_CONSOLE_BASE_URL both set: the realm role
 # platform-admin and the registry console's client, as for the audit console. With --api-client SLUG:
 # the client api-SLUG (client credentials only) with its tenant claims and service-account roles.
 # With --test-client (dev and staging only), it then ensures the conformance test client
@@ -958,7 +958,7 @@ AUDIT_UUID=""
 if [ "$AUDIT_CONSOLE" = 1 ]; then
   ensure_console_client "$AUDIT_CONSOLE_CLIENT_ID" "$AUDIT_CONSOLE_BASE_URL" auditor
   AUDIT_UUID=$CONSOLE_UUID
-  tenancy_client_extras "$AUDIT_UUID" "$AUDIT_CONSOLE_CLIENT_ID"
+  tenancy_client_extras "$AUDIT_UUID" "$AUDIT_CONSOLE_CLIENT_ID" organization
 fi
 REGISTRY_UUID=""
 if [ "$REGISTRY_CONSOLE" = 1 ]; then

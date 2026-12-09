@@ -101,9 +101,11 @@ slug). Organizations themselves are made through the admin API, not by the overl
   `tenant_id` (`oidc-organization-membership-mapper`, `claim.name=tenant_id`, `multivalued=false`),
   `tenant_mode=organization` (hardcoded) and `organization` (`oidc-organization-membership-mapper`,
   `claim.name=organization`, `multivalued=true`, `addOrganizationId=true`).
-- `organization` is an optional scope of the gateway and mobile clients (and of the test client). A token
-  carries the tenant claims only when its request asks for `organization:<alias>`; without that scope it
-  has none of the three claims.
+- `organization` is an optional scope of the gateway and mobile clients (and of the test client), and of the
+  audit console's client when it is configured, so an organization tenant's auditor signs in on the platform
+  console with `openid organization` and gets that organization's `tenant_id`. Added, never removed. A token
+  carries the tenant claims only when its request asks for `organization` (or `organization:<alias>`); without
+  that scope it has none of the three claims.
 - With the audit console configured, the realm role `platform-auditor` too (across tenants).
 - The shapes Keycloak 26.8.2 gives, the same in the access token and in the introspection answer:
 

@@ -716,6 +716,12 @@ for client in demo-gateway demo-mobile; do
   expect_admin "/admin/realms/demo/clients/$uuid/optional-client-scopes" 'any(.[]; .name == "organization")' \
     "$client has no optional client scope organization"
 done
+# The audit console's client too: an organization tenant's auditor signs in on the platform console with
+# "openid organization" (P51 T§5.7), reported like the gateway's.
+expect_line shared-realm '^added client demo-audit: optional scope organization$'
+uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-audit" | jq -r '.[0].id')
+expect_admin "/admin/realms/demo/clients/$uuid/optional-client-scopes" 'any(.[]; .name == "organization")' \
+  "demo-audit has no optional client scope organization"
 run_overlay shared-realm-again 0 -- --env "$TENANT_ENV" --test-client
 expect_line shared-realm-again '^overlay: 0 changes$'
 run_conformance shared-realm-conformance 0 -- --env "$TENANT_ENV"
