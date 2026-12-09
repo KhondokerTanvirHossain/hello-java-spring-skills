@@ -41,7 +41,8 @@ import {{root}}.integration.security.TestSecurityConfig;
  * {@code ANALYTICS_ENABLED=true} and a CDC password leaves the publication {@code analytics_<service>} on the
  * service's allowlisted table and the login {@code cdc_<service>} behind, and without the setting it leaves neither. The
  * run is the real application against a database of its own, the app as {@code test} and Liquibase as a migrator
- * that may create the login (as a deploy's migrator must); the exit is recorded, never {@code System.exit}.
+ * the DBA's analytics addendum ({@code db/analytics/bootstrap-analytics.sql}) has widened, as a deploy's migrator is;
+ * the exit is recorded, never {@code System.exit}.
  */
 @DisplayName("Migrate deploy with analytics on the servlet stack")
 @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
@@ -49,19 +50,24 @@ import {{root}}.integration.security.TestSecurityConfig;
 class MigrateAnalyticsIntegrationTest {
 
     private static final String SCHEMA = "{{schema}}";
-    private static final String MIGRATOR = "migrator_cdc_it";
+    private static final String MIGRATOR = "migrator_{{service}}";
+    private static final String ADDENDUM = "db/analytics/bootstrap-analytics.sql";
     private static final String MIGRATOR_PASSWORD = "migrator-secret";
     private static final String SERVICE = "wiring-test";
     private static final List<Integer> EXITS = new CopyOnWriteArrayList<>();
 
     private String database;
 
+    /**
+     * The migrator as a deploy has it: a plain login (what the tenancy bootstrap makes) that the DBA's analytics addendum
+     * then widens, and nothing more. The addendum is the file the kit ships, run as the container's superuser.
+     */
     @BeforeAll
     static void migratorLogin() throws SQLException {
         try (Connection admin = admin(null); Statement statement = admin.createStatement()) {
             statement.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + MIGRATOR
-                    + "') THEN CREATE ROLE " + MIGRATOR + " LOGIN CREATEROLE REPLICATION PASSWORD '"
-                    + MIGRATOR_PASSWORD + "'; END IF; END $$");
+                    + "') THEN CREATE ROLE " + MIGRATOR + " LOGIN; END IF; END $$");
+            statement.execute("ALTER ROLE " + MIGRATOR + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
         }
     }
 
@@ -71,7 +77,19 @@ class MigrateAnalyticsIntegrationTest {
         try (Connection admin = admin(null); Statement statement = admin.createStatement()) {
             statement.execute("CREATE DATABASE " + database + " OWNER " + MIGRATOR);
         }
+        try (Connection admin = admin(database); Statement statement = admin.createStatement()) {
+            statement.execute(addendum());
+        }
         EXITS.clear();
+    }
+
+    private static String addendum() {
+        try (java.io.InputStream in = MigrateAnalyticsIntegrationTest.class.getClassLoader().getResourceAsStream(ADDENDUM)) {
+            assertThat(in).as(ADDENDUM + " is on the classpath").isNotNull();
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     private static String url(String database) {

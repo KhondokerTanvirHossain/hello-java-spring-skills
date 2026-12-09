@@ -22,6 +22,13 @@ import java.util.regex.Pattern;
  * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password goes through {@code format(... %L)}
  * on the server. No SQL is built from an unchecked string.
  *
+ * <p>Privileges: the migrator that runs this needs what a plain login lacks, and the DBA grants it once with
+ * {@code db/analytics/bootstrap-analytics.sql}, after plan 1's tenancy bootstrap: {@code CREATE} on the database
+ * ({@code CREATE PUBLICATION}), {@code CREATEROLE} (creating {@code cdc_<service>} and setting its password) and
+ * {@code REPLICATION}, or the replication role with {@code ADMIN OPTION}. Column grants and {@code ALTER PUBLICATION}
+ * on a tenant's tables need nothing more: {@code tenant_owner} is the migrator's. The cost is a wider deploy-time
+ * credential.
+ *
  * <p>Connection contract (the one {@code MigrationStep} hands over): a fresh migrator connection with auto-commit on
  * and no open transaction. A call turns auto-commit off for its own transaction, commits or rolls it back, and turns
  * auto-commit on again. A connection that is already inside a transaction is refused, never committed or rolled back

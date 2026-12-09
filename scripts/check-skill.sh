@@ -917,6 +917,7 @@ src/main/java/{{rootPath}}/core/analytics/CdcPublication.java
 src/main/java/{{rootPath}}/core/analytics/CdcMigrationStep.java
 src/main/java/{{rootPath}}/core/analytics/CdcConfig.java
 src/main/resources/analytics.properties
+src/main/resources/db/analytics/bootstrap-analytics.sql
 src/main/resources/db/changelog/platform/create-platform-schema.sql
 src/main/resources/db/changelog/platform/create-cdc-heartbeat-table.sql
 src/main/resources/db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql
@@ -925,7 +926,8 @@ src/integrationTest/java/{{rootPath}}/integration/analytics/CdcMigrationStepInte
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
 src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
-src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java'
+src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java
+tenancy/src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateAnalyticsTenancyIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -313,6 +314,92 @@ class CdcPublicationIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test
+    @DisplayName("applyTenantSchema waits for the publication's lock and publishes once it is released")
+    void applyTenantSchemaWaitsForThePublicationLock() throws Exception {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            publication(true, "id", "doctor_id", "starts_at").applyDatabase(c);
+            s.execute("CREATE SCHEMA t_new");
+            appointmentTable(s, "t_new");
+        }
+
+        assertWaitsForTheLock(c -> publication(true, "id", "doctor_id", "starts_at").applyTenantSchema(c, "new", "t_new"),
+                observer -> assertThat(exists(observer, "SELECT 1 FROM pg_publication_tables WHERE pubname = '"
+                        + PUBLICATION + "' AND schemaname = 't_new'")).as("published while the lock is held").isFalse());
+
+        try (Connection c = superuser()) {
+            assertThat(publishedColumns(c, "t_new", "appointment")).containsExactly("id", "doctor_id", "starts_at");
+        }
+    }
+
+    @Test
+    @DisplayName("applyDatabase waits for the publication's lock and publishes once it is released")
+    void applyDatabaseWaitsForThePublicationLock() throws Exception {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("CREATE SCHEMA t_new");
+            appointmentTable(s, "t_new");
+        }
+
+        assertWaitsForTheLock(c -> publication(true, "id", "doctor_id", "starts_at").applyDatabase(c),
+                observer -> assertThat(exists(observer, "SELECT 1 FROM pg_publication WHERE pubname = '" + PUBLICATION + "'"))
+                        .as("publication made while the lock is held").isFalse());
+
+        try (Connection c = superuser()) {
+            assertThat(publishedColumns(c, "t_new", "appointment")).containsExactly("id", "doctor_id", "starts_at");
+        }
+    }
+
+    /**
+     * One connection holds the publication's advisory lock in an open transaction. The call runs on another connection:
+     * it must show up in {@code pg_locks} waiting for an advisory lock and not finish, while {@code whileHeld} sees none of
+     * its work; after the holder commits, it must finish. With no {@code lock()} in the call there is no waiting, and
+     * the wait is never seen.
+     */
+    private static void assertWaitsForTheLock(SqlCall call, SqlCheck whileHeld) throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (Connection holder = superuser(); Connection observer = superuser()) {
+            holder.setAutoCommit(false);
+            try (Statement s = holder.createStatement()) {
+                s.execute("SELECT pg_advisory_xact_lock(hashtextextended('" + PUBLICATION + "', 0))");
+            }
+            CompletableFuture<Integer> pid = new CompletableFuture<>();
+            Future<Void> running = pool.submit(() -> {
+                try (Connection c = superuser(); Statement s = c.createStatement()) {
+                    try (ResultSet rs = s.executeQuery("SELECT pg_backend_pid()")) {
+                        rs.next();
+                        pid.complete(rs.getInt(1));
+                    }
+                    call.run(c);
+                }
+                return null;
+            });
+            int backend = pid.get(30, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!exists(observer, "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid = " + backend)) {
+                assertThat(running.isDone()).as("the call finished without waiting for the lock").isFalse();
+                assertThat(System.nanoTime()).as("the call never waited for the advisory lock").isLessThan(deadline);
+                Thread.sleep(20);
+            }
+            assertThat(running.isDone()).isFalse();
+            whileHeld.run(observer);
+
+            holder.commit();
+            running.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlCall {
+        void run(Connection c) throws SQLException;
+    }
+
+    @FunctionalInterface
+    private interface SqlCheck {
+        void run(Connection c) throws SQLException;
     }
 
     @Test

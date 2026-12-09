@@ -14,6 +14,9 @@ import lombok.extern.slf4j.Slf4j;
  * {@link CdcPublication#applyDatabase}, and after each tenant schema's changelog, before that schema's result is
  * reported, {@link CdcPublication#applyTenantSchema}. A service with no allowlist publishes nothing.
  *
+ * <p>The migrator must hold the privileges of {@code db/analytics/bootstrap-analytics.sql} (the DBA's addendum to plan 1's
+ * bootstrap): without them the first {@code afterDatabase} fails and the database is reported failed.
+ *
  * <p>With tenancy, the database alias equal to {@code elioo.tenancy.platform-database} is the service's {@code main}
  * database (heartbeat id {@code main}); every other alias is a tenant's own database (R8), whose heartbeat id is the
  * alias. {@code afterTenantSchema} is called concurrently; {@link CdcPublication} serialises itself.

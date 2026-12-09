@@ -1,0 +1,49 @@
+-- Analytics bootstrap addendum (P52, R-3b). A DBA runs it once per database, as a superuser, AFTER the tenancy
+-- bootstrap (db/tenancy/bootstrap.sql) when the service has tenancy, or after creating the service's migrator login
+-- when it has none; the compose files and the kit's tests run it too. It is idempotent: a second run changes nothing.
+--
+-- Why: the migrate step (CdcPublication) creates the CDC login, the column grants and the publication as the
+-- migrator, and a plain migrator login (all the tenancy bootstrap makes) may do none of that. Each grant below is one
+-- thing the step does:
+--
+--   CREATE ON DATABASE    CREATE PUBLICATION needs CREATE on the current database, and so does the first run's
+--                         CREATE SCHEMA platform when the service has no tenancy bootstrap.
+--   CREATEROLE            the step creates cdc_{{service}} when it is missing and sets its password on every run
+--                         (a rotation). On PostgreSQL 16 and later CREATEROLE manages only the roles it created or
+--                         holds ADMIN on, so the migrator can never touch another role with it.
+--   REPLICATION           the CDC login is created with REPLICATION (elioo.analytics.replication-grant=attribute,
+--                         the default), and a role can only give an attribute it holds itself. Pick ONE of the
+--                         two alternatives below.
+--
+-- The cost: the deploy-time credential is wider. A leaked migrator password can now create logins, make logical
+-- replication slots of its own, and create objects in the database. It is still one service's migrator, in one
+-- database, and it already owns that service's schemas. The stricter option, for later: the DBA creates
+-- cdc_{{service}} (LOGIN, REPLICATION, a password) and the publication analytics_{{service}} once, and the migrator
+-- keeps neither right; the step would then only grant columns and ALTER the publication it was given.
+--
+-- The migrator login is the one the tenancy bootstrap makes, migrator_{{service}}. Roles are cluster-wide, the
+-- database grant belongs to the database this script runs in.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'migrator_{{service}}') THEN
+        CREATE ROLE migrator_{{service}} LOGIN;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    EXECUTE format('GRANT CREATE ON DATABASE %I TO migrator_{{service}}', current_database());
+END
+$$;
+
+ALTER ROLE migrator_{{service}} CREATEROLE;
+
+-- Alternative A (the default, elioo.analytics.replication-grant=attribute): the migrator holds REPLICATION itself.
+-- Not available where the platform withholds the attribute (a managed service): use alternative B there.
+ALTER ROLE migrator_{{service}} REPLICATION;
+
+-- Alternative B (elioo.analytics.replication-grant=<role>, for example rds_replication): the migrator may hand out that
+-- role, so it needs ADMIN OPTION on it. Comment out alternative A, and the line below goes live.
+-- GRANT rds_replication TO migrator_{{service}} WITH ADMIN OPTION;

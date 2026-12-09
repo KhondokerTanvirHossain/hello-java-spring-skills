@@ -59,8 +59,9 @@
 #                    and puts tests/sample/analytics/allowlist.yaml and allowlist.lock into
 #                    src/main/resources/analytics/. Without it every analytics/ path is skipped, and no plain render
 #                    holds an Analytics class. A violation fixture holding a file named ANALYTICS turns it on by itself.
-#                    The heartbeat table is included from the service's master changelog; with --tenancy, from plan 1's
-#                    platform master instead, followed by its row-level-security changeset.
+#                    analytics/tenancy/ paths (what needs both layers) are laid down, without that folder, only with
+#                    --tenancy (schema isolation). The heartbeat table is included from the service's master changelog;
+#                    with --tenancy, from plan 1's platform master instead, followed by its row-level-security changeset.
 #   --analytics-service  renders the analytics service kind (P52) instead of the slice: the kit, then
 #                    templates/{common,<stack>}/analytics/ (the analytics/ prefix stripped) with
 #                    tests/sample/analytics/service.env laid over values.env. No plain slice, no fixtures, no kit
@@ -368,6 +369,15 @@ if [ "$ANALYTICS" = 1 ]; then
   for layer in common "$STACK"; do
     [ -d "$KIT/$layer/analytics" ] || continue
     while IFS= read -r rel; do
+      # analytics/tenancy/ holds what needs both layers (a test that deploys analytics over tenant schemas): it is laid
+      # down, without that folder, only with schema-isolated tenancy.
+      from=$KIT/$layer/analytics
+      case $rel in
+        tenancy/*)
+          { [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; } || continue
+          from=$from/tenancy
+          rel=${rel#tenancy/} ;;
+      esac
       case $rel in
         identifying-columns.txt) dest=$SVC/src/test/resources/analytics/$rel ;;
         src/*) dest=$SVC/$(render_str "$rel") ;;
@@ -375,8 +385,8 @@ if [ "$ANALYTICS" = 1 ]; then
       esac
       [ ! -e "$dest" ] || fail "kit $layer/analytics/$rel would replace a kit file"
       case $rel in
-        identifying-columns.txt) put "$KIT/$layer/analytics/$rel" "$dest" ;;
-        *) place_kit_file "$KIT/$layer/analytics" "$rel" ;;
+        identifying-columns.txt) put "$from/$rel" "$dest" ;;
+        *) place_kit_file "$from" "$rel" ;;
       esac
     done < <(files_in "$KIT/$layer/analytics")
   done

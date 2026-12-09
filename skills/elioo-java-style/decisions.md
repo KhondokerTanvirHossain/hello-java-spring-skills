@@ -1141,6 +1141,12 @@ Rulings:
 - R-M2 slot alert: `AnalyticsSlotWalRetained` matches both `pg_replication_slots_pg_wal_lsn_diff`
   (postgres_exporter) and `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG) in one expression;
   `check-skill.sh` tests both names.
+- R-3b migrator privileges: plan 1's bootstrap makes `migrator_<service>` a plain login, which can neither create
+  a publication nor a login. The analytics layer ships its own DBA addendum, `db/analytics/bootstrap-analytics.sql`,
+  run after plan 1's bootstrap (plan 1's file is not edited): `CREATE` on the database, `CREATEROLE`, and
+  `REPLICATION` or `rds_replication WITH ADMIN OPTION` (two marked alternatives). Cost: a wider deploy-time
+  credential; the stricter option (the DBA creates `cdc_<service>` and the publication) stays in the addendum's
+  header. Proved by a real tenancy deploy test with and without the addendum.
 Proved (`platform/analytics/tests/pipeline.sh`, 12 checks, 14 with `--tenancy`, against Debezium 3.7.1, Kafka 4.2.2
 and Postgres 17):
 - R3 holds as written: an incremental snapshot runs through the Kafka signal channel with `read.only=true` and
