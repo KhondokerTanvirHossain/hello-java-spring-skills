@@ -32,6 +32,16 @@ class TransientFailuresTest {
     }
 
     @Test
+    @DisplayName("a tenant the service cannot serve yet (TENANT_NOT_READY, P51) is transient: the partition waits for the directory")
+    void tenantNotReadyIsTransient() {
+        assertThat(TransientFailures.isTransient(new AppException(ErrorCode.TENANT_NOT_READY))).isTrue();
+        assertThat(TransientFailures.isTransient(new ListenerExecutionFailedException("Listener failed",
+                new IllegalStateException(new AppException(ErrorCode.TENANT_NOT_READY))))).isTrue();
+        assertThat(TransientFailures.isTransient(new AppException(ErrorCode.TENANT_SUSPENDED))).isFalse();
+        assertThat(TransientFailures.isTransient(new MissingTenantException())).isFalse();
+    }
+
+    @Test
     @DisplayName("anything else is not: a bad event, a conflict, a constraint, a bug, null")
     void everythingElseIsPoison() {
         assertThat(TransientFailures.isTransient(new InvalidEventException("version"))).isFalse();

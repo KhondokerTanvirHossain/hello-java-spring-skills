@@ -6,7 +6,18 @@
 def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
 
 dependencies {
+    // The tenant export to s3://bucket/prefix (R21). The SDK's default Apache and Netty HTTP clients are excluded: on the
+    // classpath httpclient5 makes Spring's test clients pick Apache and change connection reuse and retries for every
+    // suite; the JDK-only url-connection client leaves the service's HTTP stack as it was.
+    implementation(catalog.findLibrary('awssdk-s3').get()) {
+        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        exclude group: 'software.amazon.awssdk', module: 'apache5-client'
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    runtimeOnly catalog.findLibrary('awssdk-url-connection-client').get()
+    implementation 'org.postgresql:postgresql'               // the tenant export's COPY ... TO STDOUT (CopyManager)
     testImplementation catalog.findLibrary('json-schema-validator').get()   // the tenant event schemas are tested
+    integrationTestImplementation catalog.findLibrary('json-schema-validator').get()   // migrate watch checks its reports against them
 }
 
 // The suite reads the reference SQL (tenancy/provision-tenant.sql) from src/test/resources, where plan 2's
@@ -14,5 +25,33 @@ dependencies {
 sourceSets {
     integrationTest {
         resources.srcDir 'src/test/resources'
+    }
+}
+
+// The scale test (T§6a, Task 22) measures the migrate time across many tenant schemas: slow, and a measurement, not a
+// check, so `integrationTest` (and so `build`) never runs it. `./gradlew migrateScale` does, on its own:
+//     -Pschemas=300 (default) tenant schemas, migrated once per value of -Pparallelism=1,4,8,16 (default, a comma list).
+// It prints one `scale: schemas=<n> parallelism=<p> ms=<total> p50=<ms> p95=<ms>` line per value. Only the servlet stack
+// carries the test (the migrator is plain JDBC); on the reactive stack the task finds no test and ends.
+tasks.named('integrationTest') {
+    useJUnitPlatform {
+        excludeTags 'scale'
+    }
+}
+
+tasks.register('migrateScale', Test) {
+    group = 'verification'
+    description = 'Measures the migrate time across tenant schemas (-Pschemas=300 -Pparallelism=1,4,8,16)'
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'scale'
+    }
+    systemProperty 'scale.schemas', providers.gradleProperty('schemas').getOrElse('300')
+    systemProperty 'scale.parallelism', providers.gradleProperty('parallelism').getOrElse('1,4,8,16')
+    outputs.upToDateWhen { false }
+    // Only the result lines: the Liquibase and Spring output of 300 schemas would drown them.
+    addTestOutputListener { descriptor, event ->
+        event.message.readLines().findAll { it.startsWith('scale: ') }.each { println it }
     }
 }

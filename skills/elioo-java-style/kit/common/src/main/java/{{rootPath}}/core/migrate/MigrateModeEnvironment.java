@@ -14,9 +14,10 @@ import org.springframework.core.env.MapPropertySource;
  * source of highest precedence, so nothing the service sets can undo it: no web server, no Liquibase at
  * start-up (the migrator runs it itself), no Kafka, no flags server, no audit. Beans are made lazily,
  * too: a migrate run needs the migrator and nothing else, and a bean that needs what the switches above
- * turned off (an audit adapter needs {@code AuditOutbox}) must not stop the run from starting. Registered
- * in {@code META-INF/spring.factories}; it runs after the configuration files are read, so a value in
- * {@code application.properties} counts as much as a command-line one.
+ * turned off (an audit adapter needs {@code AuditOutbox}) must not stop the run from starting. A tenant
+ * export run ({@code elioo.export}, R21) is the same kind of run and gets the same seven properties.
+ * Registered in {@code META-INF/spring.factories}; it runs after the configuration files are read, so a
+ * value in {@code application.properties} counts as much as a command-line one.
  */
 public final class MigrateModeEnvironment implements EnvironmentPostProcessor, Ordered {
 
@@ -25,8 +26,7 @@ public final class MigrateModeEnvironment implements EnvironmentPostProcessor, O
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        String mode = environment.getProperty("elioo.migrate");
-        if (mode == null || mode.isBlank()) {
+        if (!isSet(environment, "elioo.migrate") && !isSet(environment, "elioo.export")) {
             return;
         }
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -38,6 +38,11 @@ public final class MigrateModeEnvironment implements EnvironmentPostProcessor, O
         properties.put("elioo.audit.enabled", "false");
         properties.put("spring.main.lazy-initialization", "true");
         environment.getPropertySources().addFirst(new MapPropertySource(SOURCE, properties));
+    }
+
+    private static boolean isSet(ConfigurableEnvironment environment, String key) {
+        String value = environment.getProperty(key);
+        return value != null && !value.isBlank();
     }
 
     @Override

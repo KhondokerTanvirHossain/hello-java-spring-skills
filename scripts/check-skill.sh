@@ -85,7 +85,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 14. Decisions
 ## 15. Feature flags
 ## 16. Messaging
-## 17. Audit and activity'
+## 17. Audit and activity
+## 18. Tenancy'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -105,7 +106,8 @@ guide_phrases() {
     13) echo 'TDD|Postgres Testcontainers' ;;
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
-    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
+    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit|<slug>/<topic>:<partition>' ;;
+    18) echo 'TenantContext|SET LOCAL search_path|WITH INHERIT FALSE|no_tenant|platform.tenant.v1|platform.tenant-migration.v1|platform.tenant-command.v1|--elioo.migrate=deploy|--elioo.export|MigrationStep|elioo.tenancy.isolation=rls|X-Subject-Ref|TENANT_NOT_READY|tenant_entities_name_no_schema|tenantRegistry|accepted: P51' ;;
   esac
 }
 
@@ -137,11 +139,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 18 (§0–§17), in order:"
+    fail guide "level-2 headings differ from the required 19 (§0–§18), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15 16 17; do
+  for n in $(seq 1 13) 15 16 17 18; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -304,6 +306,24 @@ TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.jav
 main/adapter/out/messaging/{{Feature}}AuditAdapter.java
 integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
 
+# The tenancy set (GUIDE §10, accepted: P51), relative to templates/common/tenancy,
+# templates/reactive/tenancy and templates/servlet/tenancy: the ref read example, copied only by a service that serves
+# tenants, to the same paths without tenancy/.
+TEMPLATE_COMMON_TENANCY_FILES='main/adapter/out/persistence/entity/{{Ref}}Entity.java
+main/application/port/out/dto/{{Ref}}View.java
+resources/db/changelog/ref/create-{{ref-kebab}}-table.sql
+resources/db/changelog/ref/ref-include.yaml'
+
+TEMPLATE_REACTIVE_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}R2dbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
+TEMPLATE_SERVLET_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}JdbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -335,6 +355,19 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
   done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/tenancy/$rel" ] || fail templates "missing common/tenancy/$rel"
+  done <<< "$TEMPLATE_COMMON_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/tenancy/$rel" ] || fail templates "missing reactive/tenancy/$rel"
+  done <<< "$TEMPLATE_REACTIVE_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/tenancy/$rel" ] || fail templates "missing servlet/tenancy/$rel"
+  done <<< "$TEMPLATE_SERVLET_TENANCY_FILES"
+  # Every placeholder a template carries has a value in the sample's values.env (the render fills them from it).
+  while IFS= read -r key; do
+    grep -q "^$key=" tests/sample/values.env || fail templates "placeholder {{$key}} has no value in tests/sample/values.env"
+  done < <(grep -rhoE '\{\{[A-Za-z_-]+\}\}' "$d" 2>/dev/null | tr -d '{}' | sort -u)
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
@@ -407,6 +440,8 @@ src/main/java/{{rootPath}}/core/migrate/MigrateRunner.java
 src/main/java/{{rootPath}}/core/migrate/MigrationStep.java
 src/main/java/{{rootPath}}/core/migrate/MigrationSteps.java
 src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
 src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
 src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
@@ -414,6 +449,7 @@ src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
+src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -423,6 +459,7 @@ src/main/java/{{rootPath}}/core/flags/FlagDocument.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
+src/main/java/{{rootPath}}/core/flags/TenantFlagProperty.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
@@ -444,6 +481,8 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/TenancyFile.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
@@ -502,6 +541,7 @@ src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegr
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageableConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/CappedPageableArgumentResolver.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -571,6 +611,7 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageSizeConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/PageSizeInterceptor.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -642,6 +683,9 @@ src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
 src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 src/main/java/{{rootPath}}/core/messaging/DeadLetters.java
+src/main/java/{{rootPath}}/core/messaging/EventKey.java
+src/main/java/{{rootPath}}/core/messaging/MissingTenantException.java
+src/main/java/{{rootPath}}/core/messaging/RepublishTenants.java
 src/main/java/{{rootPath}}/core/messaging/MessagingErrorConfig.java
 src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
@@ -653,6 +697,7 @@ src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
 src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java
 src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java
+src/test/java/{{rootPath}}/core/messaging/EventKeyTest.java
 src/main/java/{{rootPath}}/core/audit/AuditSecret.java
 src/main/java/{{rootPath}}/core/audit/AuditSubject.java
 src/main/java/{{rootPath}}/core/audit/AuditAction.java
@@ -672,6 +717,7 @@ src/test/resources/audit/audit-event-v1.json'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -697,6 +743,7 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegr
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -761,8 +808,18 @@ src/main/java/{{rootPath}}/core/tenancy/TenantSql.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSchemaMigrator.java
 src/main/java/{{rootPath}}/core/tenancy/TenantMigrationPlan.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMigrationReporter.java
 src/main/java/{{rootPath}}/core/tenancy/MigrationResult.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyStartupCheck.java
+src/main/java/{{rootPath}}/core/tenancy/ExportDestination.java
+src/main/java/{{rootPath}}/core/tenancy/TenantExporter.java
+src/main/java/{{rootPath}}/core/tenancy/ExportRunner.java
+src/main/java/{{rootPath}}/core/tenancy/TenantCommandListener.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRecordInterceptor.java
+src/main/java/{{rootPath}}/core/tenancy/TenantListenerFactories.java
+src/main/java/{{rootPath}}/core/tenancy/DirectoryRepublishTenants.java
+src/main/java/{{rootPath}}/core/tenancy/TenantCommandResult.java
+src/main/java/{{rootPath}}/core/tenancy/TenantExportConfig.java
 src/main/resources/db/changelog/tenant/db.changelog-tenant.yaml
 src/main/resources/db/changelog/ref/db.changelog-ref.yaml
 src/main/resources/db/changelog/platform/db.changelog-platform.yaml
@@ -786,7 +843,11 @@ src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java
 src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantMigrationReporterTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantMigrationPlanTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java
+src/test/java/{{rootPath}}/core/tenancy/ExportDestinationTest.java
+src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
@@ -800,11 +861,17 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrati
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -823,11 +890,18 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrati
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -1036,7 +1110,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
@@ -1232,7 +1306,7 @@ check_hygiene() {
       function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
         if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
       /^import static / { blank = 0; next }
-      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); g = grp(n)
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); gsub(/\{\{Ref\}\}/, "DeviceModel", n); g = grp(n)
         if (prev != "") {
           if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
           else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n

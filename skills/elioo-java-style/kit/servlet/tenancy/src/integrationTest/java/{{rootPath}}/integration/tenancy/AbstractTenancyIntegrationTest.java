@@ -15,7 +15,9 @@ import {{root}}.integration.AbstractIntegrationTest;
  * {@code tenant_probe(id uuid primary key, label text)} (see {@link TenancySql#prepareTestTenants}); the service
  * connects to both as its app login. This base adds small pools and empties the probe tables.
  *
- * <p>Pool sizes are test properties, so a class may state its own with {@code @TestPropertySource}.
+ * <p>Pool sizes are test properties, so a class may state its own with {@code @TestPropertySource}. Every test on this
+ * base is about the tenant data path, so it is {@code @EnabledIf} {@code TestTenancy#placesTenants}: a service with
+ * identity-only tenancy (R20) skips it.
  */
 @TestPropertySource(properties = {
     "elioo.tenancy.databases.shared-1.max-pool-size=4",

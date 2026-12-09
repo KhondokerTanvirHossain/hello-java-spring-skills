@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
@@ -49,6 +50,8 @@ import reactor.test.StepVerifier;
  * same answers; the reactive-only ones are the read-only switch, the thread hop and the cancelled chain.
  */
 @DisplayName("Tenant transaction")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 @Import({TenantTransactionIntegrationTest.ProbeService.class, TenantTransactionIntegrationTest.ProbeRoute.class})
 @TestPropertySource(properties = "elioo.tenancy.databases.shared-1.max-pool-size=2")
 class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {

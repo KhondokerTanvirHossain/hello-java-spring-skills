@@ -2,7 +2,7 @@ package {{root}}.core.messaging;
 
 /**
  * The headers on every event (spec §5.1): CloudEvents attributes in Kafka binary mode, the content
- * type, and the request's trace context (spec §5.5).
+ * type, the request's trace context (spec §5.5), and with tenancy the tenant (P51).
  */
 public final class CloudEventHeaders {
 
@@ -22,6 +22,11 @@ public final class CloudEventHeaders {
     public static final String TRACEPARENT = "traceparent";
     /** The request's W3C baggage ({@code userId}, P42). */
     public static final String BAGGAGE = "baggage";
+    /**
+     * The tenant whose transaction wrote the event (P51): a consumer with tenancy writes in that tenant, and sends a
+     * record without it to the dead-letter topic. Absent without tenancy.
+     */
+    public static final String TENANT_ID = "tenant-id";
 
     private CloudEventHeaders() {
     }

@@ -11,6 +11,7 @@ import javax.sql.DataSource;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
@@ -34,6 +35,8 @@ import com.zaxxer.hikari.HikariDataSource;
  * database. The reactive stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Tenant pools")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 @Import({TenantPoolsIntegrationTest.DatabaseRoute.class, TenantPoolsIntegrationTest.DatabaseService.class})
 @TestPropertySource(properties = "spring.datasource.hikari.connection-timeout=1000")
 @DirtiesContext

@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +32,10 @@ class OutboxEventFactoryTest {
 
     private static OutboxEventFactory factory(Map<String, String> traceHeaders) {
         return new OutboxEventFactory(MAPPER, CLOCK, "patient", () -> traceHeaders);
+    }
+
+    private static OutboxEventFactory factory(Optional<String> tenant) {
+        return new OutboxEventFactory(MAPPER, CLOCK, "patient", Map::of, () -> tenant);
     }
 
     @Test
@@ -97,5 +102,33 @@ class OutboxEventFactoryTest {
         assertThat(new OutboxEventFactory(MAPPER, CLOCK, "patient", () -> null)
                 .eventsFor(TOPIC, KEY, ChangeType.UPDATED, 2, new PatientChangedV1("Ada", "Lovelace")).getFirst().headers())
                 .doesNotContainKeys(CloudEventHeaders.TRACEPARENT, CloudEventHeaders.BAGGAGE);
+    }
+
+    @Test
+    @DisplayName("with a tenant (P51): the key is <slug>:<id>, the tenant-id header names it, the event carries it; the tombstone too")
+    void tenantStartsTheKeyAndIsAHeader() {
+        List<OutboxEvent> events = factory(Optional.of("north-clinic"))
+                .eventsFor(TOPIC, KEY, ChangeType.DELETED, 3, null);
+
+        assertThat(events).hasSize(2).allSatisfy(event -> {
+            assertThat(event.key()).isEqualTo("north-clinic:" + KEY);
+            assertThat(event.tenantId()).isEqualTo("north-clinic");
+            assertThat(event.headers()).containsEntry(CloudEventHeaders.TENANT_ID, "north-clinic");
+        });
+        assertThat(MAPPER.readTree(events.getFirst().payload()).get("id").asString())
+                .as("the envelope's id stays the entity's id").isEqualTo(KEY.toString());
+    }
+
+    @Test
+    @DisplayName("without a tenant: the key is the id, no tenant-id header, no tenant on the event, as before")
+    void noTenantKeepsTodaysKey() {
+        OutboxEvent event = factory(Optional.empty())
+                .eventsFor(TOPIC, KEY, ChangeType.CREATED, 1, new PatientChangedV1("Ada", "Lovelace")).getFirst();
+
+        assertThat(event.key()).isEqualTo(KEY.toString());
+        assertThat(event.tenantId()).isNull();
+        assertThat(event.headers()).doesNotContainKey(CloudEventHeaders.TENANT_ID);
+        assertThat(factory(Map.of()).eventsFor(TOPIC, KEY, ChangeType.CREATED, 1, new PatientChangedV1("Ada", "Lovelace"))
+                .getFirst().headers()).doesNotContainKey(CloudEventHeaders.TENANT_ID);
     }
 }

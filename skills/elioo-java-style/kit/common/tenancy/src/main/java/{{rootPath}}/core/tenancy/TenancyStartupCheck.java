@@ -2,6 +2,7 @@ package {{root}}.core.tenancy;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -21,11 +22,22 @@ import org.springframework.util.StringUtils;
  *       has none;</li>
  *   <li>{@code spring.liquibase.enabled=true} (Boot's default when unset): Liquibase at start-up would apply a master
  *       changelog to one schema, while the migrator owns the tenant, {@code ref} and {@code platform} changelogs
- *       (R6);</li>
+ *       (R6); with {@code isolation=rls} the migrate run applies the master changelog, as the migrator's login;</li>
+ * </ul>
+ * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
+ * <ul>
  *   <li>{@code elioo.tenancy.platform-database} missing, or naming no alias of {@code elioo.tenancy.databases}: the
  *       platform tables and every piece of work with no tenant need a database;</li>
  *   <li>{@code elioo.messaging.outbox-table} other than {@code platform.outbox_event}: every tenant's events go to the
  *       platform table, whose {@code tenant_id} the column default fills (R9).</li>
+ * </ul>
+ * With {@code isolation=rls} (identity only, R20) the service has no platform database and keeps the kit's tables in
+ * its own schema, so the tenant data path's settings are refused instead: a service laid down for {@code schema} and
+ * switched to {@code rls} would otherwise start on tables an identity-only service neither migrates nor isolates:
+ * <ul>
+ *   <li>{@code elioo.tenancy.platform-database} set;</li>
+ *   <li>{@code elioo.messaging.outbox-table} or {@code elioo.idempotency.table} naming a table of the {@code platform}
+ *       schema.</li>
  * </ul>
  * Every reason is reported at once. The message names settings, never their values (D17).
  */
@@ -35,6 +47,9 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
 
     /** The outbox every service with tenancy writes. */
     public static final String PLATFORM_OUTBOX = "platform.outbox_event";
+
+    /** The kit's own tables a service with identity-only tenancy keeps in its schema, not in {@code platform}. */
+    private static final List<String> OWN_TABLES = List.of("elioo.messaging.outbox-table", "elioo.idempotency.table");
 
     private Environment environment;
 
@@ -52,14 +67,26 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         if (environment.getProperty("spring.liquibase.enabled", Boolean.class, true)) {
             refused.add("spring.liquibase.enabled must be false (the migrator applies the changelogs, R6)");
         }
-        String platform = environment.getProperty("elioo.tenancy.platform-database");
-        if (!StringUtils.hasText(platform)) {
-            refused.add("elioo.tenancy.platform-database is missing");
-        } else if (!isAlias(platform)) {
-            refused.add("elioo.tenancy.platform-database names no alias of elioo.tenancy.databases");
-        }
-        if (!PLATFORM_OUTBOX.equals(environment.getProperty("elioo.messaging.outbox-table"))) {
-            refused.add("elioo.messaging.outbox-table must be " + PLATFORM_OUTBOX + " (R9)");
+        if (TenancyProperties.SCHEMA.equals(environment.getProperty("elioo.tenancy.isolation", TenancyProperties.SCHEMA))) {
+            String platform = environment.getProperty("elioo.tenancy.platform-database");
+            if (!StringUtils.hasText(platform)) {
+                refused.add("elioo.tenancy.platform-database is missing");
+            } else if (!isAlias(platform)) {
+                refused.add("elioo.tenancy.platform-database names no alias of elioo.tenancy.databases");
+            }
+            if (!PLATFORM_OUTBOX.equals(environment.getProperty("elioo.messaging.outbox-table"))) {
+                refused.add("elioo.messaging.outbox-table must be " + PLATFORM_OUTBOX + " (R9)");
+            }
+        } else {
+            if (StringUtils.hasText(environment.getProperty("elioo.tenancy.platform-database"))) {
+                refused.add("elioo.tenancy.platform-database must not be set with isolation=rls (R20)");
+            }
+            for (String table : OWN_TABLES) {
+                String value = environment.getProperty(table, "");
+                if (value.trim().toLowerCase(Locale.ROOT).startsWith("platform.")) {
+                    refused.add(table + " must name a table of the service's own schema with isolation=rls (R20)");
+                }
+            }
         }
         if (!refused.isEmpty()) {
             throw new IllegalStateException("Tenancy cannot start (P51): " + String.join("; ", refused));

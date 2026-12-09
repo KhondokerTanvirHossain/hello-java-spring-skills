@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterAll;
@@ -22,7 +23,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIf;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -47,11 +48,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import {{root}}.core.messaging.ChangeType;
 import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.messaging.OutboxRelay;
+import {{root}}.core.messaging.OutboxRelays;
 import {{root}}.core.messaging.OutboxWriter;
 import {{root}}.core.messaging.RepublishRunner;
 import {{root}}.core.messaging.Republisher;
 import {{root}}.core.util.Ids;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.TestTenancy;
 import {{root}}.integration.base.PublishedProbeRepository;
 
 /**
@@ -71,8 +74,11 @@ import {{root}}.integration.base.PublishedProbeRepository;
 class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     static final String TOPIC = "kit.published-probe.v1";
-    private static final String TABLE = SCHEMA + ".published_probe";
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
+    /**
+     * The probe table, as {@code testData}'s search path finds it: the service's schema, or with tenants in schemas of
+     * their own (P51) the default tenant's, where the republisher reads it in that tenant's transaction.
+     */
+    private static final String TABLE = TestTenancy.placesTenants() ? "published_probe" : SCHEMA + ".published_probe";
     /** Smaller than the live rows: the republisher must page. */
     private static final int PAGE_SIZE = 2;
     /** A page above the R2DBC driver's prefetch (256 rows), and live rows that fill one and start the next. */
@@ -95,11 +101,19 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
     @Autowired
     private TransactionTemplate transaction;
 
-    /** {@code BaseRepositoryIntegrationTest}'s {@code published_probe}, created before the first test, dropped after the last. */
+    @Autowired
+    private MessagingProperties messagingProperties;
+
+    /**
+     * {@code BaseRepositoryIntegrationTest}'s {@code published_probe}, created before the first test through the tests'
+     * own connection, dropped after the last; every role may use it (with tenancy the tenant's role reads and writes it),
+     * as it is a probe table, never a slice's. The autowired parameter loads the context first, so the schema exists.
+     */
     @BeforeAll
-    static void createTable(@Autowired JdbcClient jdbcClient) {
-        jdbcClient.sql("DROP TABLE IF EXISTS " + TABLE).update();
-        jdbcClient.sql("""
+    static void createTable(@Autowired JdbcClient contextLoadedFirst) {
+        JdbcClient testData = testDataClient();
+        testData.sql("DROP TABLE IF EXISTS " + TABLE).update();
+        testData.sql("""
                 CREATE TABLE %s (
                     id          uuid        PRIMARY KEY,
                     owner_id    uuid        NOT NULL,
@@ -115,11 +129,12 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
                     deleted_at  timestamptz
                 )
                 """.formatted(TABLE)).update();
+        testData.sql("GRANT ALL ON " + TABLE + " TO PUBLIC").update();
     }
 
     @AfterAll
-    static void dropTable(@Autowired JdbcClient jdbcClient) {
-        jdbcClient.sql("DROP TABLE IF EXISTS " + TABLE).update();
+    static void dropTable() {
+        testDataClient().sql("DROP TABLE IF EXISTS " + TABLE).update();
     }
 
     /** The probe topic's public view. */
@@ -195,7 +210,7 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private UUID insert(String label, long version, Instant deletedAt) {
         UUID id = Ids.newId();
-        jdbcClient.sql("""
+        testData.sql("""
                 INSERT INTO %s (id, owner_id, label, kind, version, created_by, created_at, updated_by, updated_at,
                                 deleted_at)
                 VALUES (:id, :owner, :label, 'A', :version, 'seeder', :earlier, 'seeder', :earlier, :deletedAt)
@@ -213,31 +228,38 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** {@code rows} live rows at version 1, written in one statement. */
     private void insertLive(int rows) {
-        jdbcClient.sql(BULK_INSERT.formatted(TABLE)).param("rows", rows).update();
+        testData.sql(BULK_INSERT.formatted(TABLE)).param("rows", rows).update();
     }
 
     private long writtenCount() {
-        return jdbcClient.sql("SELECT count(*) FROM " + OUTBOX + " WHERE topic = :topic")
+        return testData.sql("SELECT count(*) FROM " + messagingProperties.outboxTable() + " WHERE topic = :topic")
                 .param("topic", TOPIC)
                 .query(Long.class)
                 .single();
     }
 
     private List<Written> written() {
-        return jdbcClient.sql("""
+        return testData.sql("""
                 SELECT event_key, payload->>'change' AS change, (payload->>'version')::bigint AS version,
                        payload->'data'->>'label' AS label
                 FROM %s WHERE topic = :topic ORDER BY seq
-                """.formatted(OUTBOX))
+                """.formatted(messagingProperties.outboxTable()))
                 .param("topic", TOPIC)
                 .query((rs, n) -> new Written(rs.getString("event_key"), rs.getString("change"),
                         rs.getLong("version"), rs.getString("label")))
                 .list();
     }
 
+    /** {@code work}'s answer, with the default tenant bound on this thread, as the runner binds each tenant (P51). */
+    private static <T> T asDefaultTenant(Supplier<T> work) {
+        try (var tenant = bindDefaultTenant()) {
+            return work.get();
+        }
+    }
+
     /** The sessions of this database waiting for a row lock. */
     private long lockWaiters() {
-        return jdbcClient.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        return testData.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
                         + " AND wait_event_type = 'Lock'")
                 .query(Long.class)
                 .single();
@@ -245,8 +267,6 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("every live row is written once, as UPDATED at its current version; a soft-deleted row is not")
-    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishWritesEveryLiveEntityOnce() {
         UUID first = insert("first", 1, null);
         UUID second = insert("second", 4, null);
@@ -255,26 +275,24 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(jdbcClient, transaction, writer,
                 PAGE_SIZE);
 
-        long count = republisher.republishAll();
+        long count = asDefaultTenant(republisher::republishAll);
 
         assertThat(count).isEqualTo(3);
         assertThat(republisher.pages()).isEqualTo(2);
         assertThat(written()).containsExactlyInAnyOrder(
-                new Written(first.toString(), "UPDATED", 1, "first"),
-                new Written(second.toString(), "UPDATED", 4, "second"),
-                new Written(third.toString(), "UPDATED", 9, "third"));
+                new Written(eventKey(first), "UPDATED", 1, "first"),
+                new Written(eventKey(second), "UPDATED", 4, "second"),
+                new Written(eventKey(third), "UPDATED", 9, "third"));
     }
 
     @Test
     @DisplayName("a page larger than the driver's prefetch is read to its end before its events are written")
-    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishDrainsAPageLargerThanTheDriverPrefetch() {
         insertLive(LARGE_ROWS);
         PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(jdbcClient, transaction, writer,
                 LARGE_PAGE);
 
-        long count = republisher.republishAll();
+        long count = asDefaultTenant(republisher::republishAll);
 
         assertThat(count).isEqualTo(LARGE_ROWS);
         assertThat(republisher.pages()).isEqualTo(2);
@@ -283,31 +301,33 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a row an uncommitted update holds is republished after that update's event, at its newer version")
-    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void republishWaitsForAnUncommittedUpdate() throws Exception {
         UUID id = insert("older", 1, null);
         CountDownLatch updated = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
         // The update and its event, written but not committed until the test says so.
-        CompletableFuture<Void> update = CompletableFuture.runAsync(() -> transaction.executeWithoutResult(status -> {
-            jdbcClient.sql("UPDATE " + TABLE + " SET label = 'newer', version = 2 WHERE id = :id")
-                    .param("id", id)
-                    .update();
-            writer.write(TOPIC, id, ChangeType.UPDATED, 2, new PublishedProbeChangedV1("newer"));
-            updated.countDown();
-            try {
-                assertThat(commit.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(e);
-            }
+        CompletableFuture<Void> update = CompletableFuture.runAsync(() -> asDefaultTenant(() -> {
+            transaction.executeWithoutResult(status -> {
+                jdbcClient.sql("UPDATE " + TABLE + " SET label = 'newer', version = 2 WHERE id = :id")
+                        .param("id", id)
+                        .update();
+                writer.write(TOPIC, id, ChangeType.UPDATED, 2, new PublishedProbeChangedV1("newer"));
+                updated.countDown();
+                try {
+                    assertThat(commit.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            });
+            return null;
         }));
         assertThat(updated.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
         PublishedProbeRepublisher republisher = new PublishedProbeRepublisher(jdbcClient, transaction, writer,
                 PAGE_SIZE);
 
-        CompletableFuture<Long> republish = CompletableFuture.supplyAsync(republisher::republishAll);
+        CompletableFuture<Long> republish = CompletableFuture.supplyAsync(
+                () -> asDefaultTenant(republisher::republishAll));
         // Either it waits for the update's lock, or (reading without a lock) it has already finished.
         await().atMost(WAIT).until(() -> republish.isDone() || lockWaiters() > 0);
         commit.countDown();
@@ -427,7 +447,11 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         private MessagingProperties properties;
 
         @Autowired
-        private OutboxRelay relay;
+        private ObjectProvider<OutboxRelay> relay;
+
+        /** With tenancy, one relay per database (P51). */
+        @Autowired
+        private ObjectProvider<OutboxRelays> relays;
 
         @Autowired
         private KafkaListenerEndpointRegistry listeners;
@@ -437,7 +461,8 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         void relayAndListenersDoNotStartInRepublishMode() {
             assertThat(properties.enabled()).isTrue();
             assertThat(properties.republishing()).isTrue();
-            assertThat(relay.isRunning()).isFalse();
+            OutboxRelays perDatabase = relays.getIfAvailable();
+            assertThat(perDatabase == null ? relay.getObject().isRunning() : perDatabase.isRunning()).isFalse();
             assertThat(listeners.getListenerContainer(ALWAYS_ON)).isNotNull();
             assertThat(listeners.getAllListenerContainers())
                     .anyMatch(container -> HAND_BUILT.equals(container.getGroupId()))
@@ -478,6 +503,7 @@ class RepublishIntegrationTest extends AbstractMessagingIntegrationTest {
         void listenersDoNotStartWhenMessagingIsOff() {
             assertThat(properties.enabled()).isFalse();
             assertThat(context.getBeanProvider(OutboxRelay.class).getIfAvailable()).isNull();
+            assertThat(context.getBeanProvider(OutboxRelays.class).getIfAvailable()).isNull();
             assertThat(listeners.getListenerContainers()).isNotEmpty()
                     .noneMatch(MessageListenerContainer::isRunning);
         }

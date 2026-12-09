@@ -27,12 +27,12 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Import;
@@ -74,7 +74,6 @@ import tools.jackson.databind.json.JsonMapper;
 class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String TOPIC = ProbeViewListener.TOPIC;
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
     /** Not the service's own lock id, nor another relay test's. */
     private static final long LOCK_ID = 5_005_080L;
     private static final Duration WAIT = Duration.ofSeconds(30);
@@ -97,6 +96,9 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Autowired
     private TraceContextCodec traceContextCodec;
+
+    @Autowired
+    private MessagingProperties messagingProperties;
 
     @Value("${spring.application.name}")
     private String groupId;
@@ -140,13 +142,18 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
         return JSON.writeValueAsString(value);
     }
 
+    /** {@code id}'s record as its owner's relay sends it: keyed by {@link #eventKey}, with the tenant's header. */
+    private static ProducerRecord<String, String> record(UUID id, String value) {
+        return withDefaultTenant(new ProducerRecord<>(TOPIC, eventKey(id), value));
+    }
+
     private SendResult<String, String> send(UUID id, long version, ChangeType change, String label) {
-        return kafkaTemplate.send(TOPIC, id.toString(), event(id, version, change, label))
+        return kafkaTemplate.send(record(id, event(id, version, change, label)))
                 .orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join();
     }
 
     private void sendTombstone(UUID id) {
-        kafkaTemplate.send(TOPIC, id.toString(), null).orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join();
+        kafkaTemplate.send(record(id, null)).orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join();
     }
 
     /** Waits until the listener has committed {@code writes} writes of {@code id}. */
@@ -299,8 +306,8 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
     void recordsOfAPartitionAreAppliedInOrder() {
         UUID id = Ids.newId();
         List<SendResult<String, String>> sent = new ArrayList<>();
-        LongStream.rangeClosed(1, 50).mapToObj(version -> kafkaTemplate.send(TOPIC, id.toString(),
-                        event(id, version, version == 1 ? ChangeType.CREATED : ChangeType.UPDATED, "v" + version)))
+        LongStream.rangeClosed(1, 50).mapToObj(version -> kafkaTemplate.send(record(id,
+                        event(id, version, version == 1 ? ChangeType.CREATED : ChangeType.UPDATED, "v" + version))))
                 .toList()
                 .forEach(send -> sent.add(send.orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join()));
 
@@ -354,7 +361,7 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
     private OutboxRelay relay(OutboxStore store) throws SQLException {
         RelayLock lock = new RelayLock(new SimpleDriverDataSource(DriverManager.getDriver(jdbcUrl), jdbcUrl, jdbcUser,
                 jdbcPassword), LOCK_ID, "{{service}}-outbox-relay-lock-listener");
-        MessagingProperties properties = new MessagingProperties(true, OUTBOX, new MessagingProperties.Relay(
+        MessagingProperties properties = new MessagingProperties(true, outbox(), new MessagingProperties.Relay(
                 true, Duration.ofMillis(200), 500, LOCK_ID, Duration.ofDays(7), Duration.ofHours(1)), null);
         OutboxRelay relay = new OutboxRelay(store, lock, new OutboxSender(kafkaTemplate, traceContextCodec),
                 new OutboxMetrics(new SimpleMeterRegistry(), Clock.systemUTC()), properties, Clock.systemUTC());
@@ -362,14 +369,19 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
         return relay;
     }
 
+    /** The outbox table: the service's own, or with tenancy {@code platform.outbox_event} (R9). */
+    private String outbox() {
+        return messagingProperties.outboxTable();
+    }
+
     @Test
     @DisplayName("an event sent again after the relay failed to mark it leaves the view as the first send did")
-    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void resentAfterCrashLeavesTheViewUnchanged() throws SQLException {
         UUID id = Ids.newId();
-        transaction.executeWithoutResult(status -> writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe("one")));
-        OutboxRelay relay = relay(new MarkingFailsOnce(jdbcClient, transaction, OUTBOX, Clock.systemUTC()));
+        try (var tenant = bindDefaultTenant()) {
+            transaction.executeWithoutResult(status -> writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe("one")));
+        }
+        OutboxRelay relay = relay(new MarkingFailsOnce(jdbcClient, transaction, outbox(), Clock.systemUTC()));
 
         assertThatThrownBy(relay::round).hasMessageContaining("before marking");
         awaitApplied(id, 1);
@@ -380,7 +392,7 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
 
         awaitApplied(id, 2);
         List<ConsumerRecord<String, String>> records = consumeAll(TOPIC, READ).stream()
-                .filter(record -> record.key().equals(id.toString())).toList();
+                .filter(record -> record.key().equals(eventKey(id))).toList();
         assertThat(records).as("the topic holds the event twice").hasSize(2);
         assertThat(records.get(1).value()).isEqualTo(records.get(0).value());
         assertThat(row(id)).contains(first);

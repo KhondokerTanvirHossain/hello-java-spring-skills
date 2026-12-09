@@ -57,7 +57,10 @@ used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
 `adapter/out/persistence/entity/{{Feature}}Entity.java`:
 
 - `@Table(schema = "health_record", name = "vital_sign")`: snake_case, singular, schema
-  always named.
+  always named (without tenancy). Under tenancy (§18) a tenant entity names **no** schema,
+  `@Table(name = "vital_sign")`, and is found through the tenant transaction's `search_path`; a
+  shared `ref` entity keeps `@Table(schema = "ref", name = …)` (ArchUnit
+  `tenant_entities_name_no_schema`, `ref_entities_are_read_only`).
 - `implements BaseEntity` (which is `Persistable<UUID>`); `isNew()` is `createdAt == null`,
   with **no side effect**: auditing asks it before the insert, so an `isNew()` that minted the
   id would turn the insert into an update.
@@ -106,8 +109,8 @@ SQL update must set `updated_at` and `updated_by` itself. (decided: D11)
 
 The slice's repository (`{{Feature}}R2dbcRepository` on the reactive stack, `{{Feature}}JdbcRepository`
 on the servlet stack) extends `OwnedRepository<{{Feature}}Entity>`, plus the queries criteria cannot
-express. Every hand-written query filters `deleted_at IS NULL`, names the schema, and takes the
-owner when it serves a caller. No logging in a repository interface.
+express. Every hand-written query filters `deleted_at IS NULL`, names the schema (without tenancy;
+under tenancy it names none, §18), and takes the owner when it serves a caller. No logging in a repository interface.
 
 Spring Data's `findById`, `findAll` and `deleteById` skip the soft-delete filter, so
 `GenericRepository` does not expose them and `ArchitectureTest.no_unfiltered_repository_reads`
@@ -187,6 +190,10 @@ public interface VitalSignResponseMapper {
 (decided: D8). How each stack runs it is under `### Reactive` and `### Servlet` below.
 
 - On the service, never on a controller or an adapter: the use case decides what is one unit.
+- **Under tenancy every repository call runs in a transaction**, reads included: only the tenant
+  transaction sets the tenant's schema and role, and a call outside one runs in `no_tenant` and fails.
+  Every public method of an application service is `@Transactional`, `readOnly = true` for a read
+  (ArchUnit `tenant_use_cases_are_transactional`, R12; §18). The plain templates keep their text.
 
 ### Published entities
 
@@ -276,6 +283,12 @@ outside it depends on `IdempotencyStore` (`ArchitectureTest.idempotency_store_is
 query on the table written elsewhere is not caught, so never write one. It is a stated exception to the table rules
 (§10): a composite primary key `(scope, idem_key)` instead of a UUIDv7 id, no audit columns and no
 `deleted_at`; rows are deleted on expiry.
+
+**Under tenancy** (§18) the kit's tables live in the `platform` schema of each database, one set for
+every tenant there: `platform.idempotency_key` and `platform.outbox_event` (§16). The key is
+`(tenant_id, scope, idem_key)`; `tenant_id` is filled from the transaction's `app.tenant` (no statement
+names it) and row-level security shows a tenant transaction its own keys only, so a key never replays
+across tenants. The purge runs once per database, as the app login.
 
 The templates pin the order (`claimsBeforeAnyWriteAndCompletesLast`), the replay
 (`replayReadsTheStoredIdAndWritesNothing`, `replayOfDeletedResourceIs404`), the refusal that is
@@ -951,11 +964,11 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Enforced (kit)** `findByIdForUpdate`/`findOwnedForUpdate` lock the live row (`SELECT … FOR UPDATE`) until the transaction ends, read it after the lock, and refuse to run outside a transaction (`BaseRepositoryIntegrationTest`).
 - **Convention** A read across owners is called only from a use case behind a non-owner role's route, through a port method whose name says so (`findPendingRefillsAcrossPatients`), with a test that the owner's route cannot reach it. (accepted: P40)
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
-- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
+- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema (without tenancy; §18).
 - **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
 - **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest).
-- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)` (without tenancy; §18), audit columns and `deleted_at`.
 - **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
 - **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `updateOwned`/`update` stamp them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.

@@ -98,7 +98,7 @@ public abstract class AbstractIntegrationTest {
      * requests work ({@code TestTenancy.testDataSettings}): the service's schema without tenancy, the default tenant's
      * schema with it, where the app login reaches tables only inside that tenant's transaction.
      */
-    protected final JdbcClient testData = JdbcClient.create(testDataSource());
+    protected final JdbcClient testData = testDataClient();
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -115,6 +115,11 @@ public abstract class AbstractIntegrationTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** A client on the tests' own connection, as {@link #testData}: for a static {@code @BeforeAll} or {@code @AfterAll}. */
+    protected static JdbcClient testDataClient() {
+        return JdbcClient.create(testDataSource());
     }
 
     private static DriverManagerDataSource testDataSource() {
@@ -150,6 +155,9 @@ public abstract class AbstractIntegrationTest {
                     } catch (InvocationTargetException e) {
                         if (e.getCause() instanceof RuntimeException runtime) {
                             throw runtime;
+                        }
+                        if (e.getCause() instanceof Error error) {
+                            throw error;
                         }
                         throw new IllegalStateException(e.getCause());
                     } catch (IllegalAccessException e) {

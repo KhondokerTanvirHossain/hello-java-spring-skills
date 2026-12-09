@@ -1,9 +1,11 @@
 package {{root}}.integration.messaging;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -14,6 +16,7 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.TopicConfig;
@@ -24,7 +27,17 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.kafka.KafkaContainer;
 
+import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.messaging.EventKey;
+import {{root}}.core.security.TenantContext;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.TestTenancy;
+
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import reactor.util.context.Context;
 
 /**
  * Base for the messaging integration tests (GUIDE §16, accepted: P50): the Postgres of
@@ -37,6 +50,10 @@ import {{root}}.integration.AbstractIntegrationTest;
  * on its own schedule. The relay tests build their relays and run each round themselves; a test
  * class that needs the wired relay turns it back on with its own {@code @TestPropertySource} (a
  * dynamic property here would outrank it).
+ *
+ * <p>With tenancy (P51) a test reaches its records and outbox rows as the default tenant's ({@code TestTenancy}): it
+ * writes in that tenant ({@link #defaultTenant()}), keys its records with {@link #eventKey} and gives them the
+ * tenant's header ({@link #withDefaultTenant}); without tenancy each of these is as it always was.
  */
 @TestPropertySource(properties = "elioo.messaging.relay.enabled=false")
 public abstract class AbstractMessagingIntegrationTest extends AbstractIntegrationTest {
@@ -59,6 +76,45 @@ public abstract class AbstractMessagingIntegrationTest extends AbstractIntegrati
     static void configureMessaging(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("elioo.messaging.enabled", () -> "true");
+    }
+
+    /**
+     * For {@code contextWrite} (P51): the default tenant, so a transaction upstream of it is that tenant's. Without
+     * tenancy it binds none.
+     */
+    protected static Context defaultTenant() {
+        return TenantContext.with(TestTenancy.defaultTenant().orElse(null));
+    }
+
+    /** The record key of {@code id}'s events as the default tenant's change writes it: {@code <tenant>:<id>}, or the id. */
+    protected static String eventKey(UUID id) {
+        return new EventKey(TestTenancy.defaultTenant().orElse(null), id).value();
+    }
+
+    /** {@code record} with the default tenant's {@code tenant-id} header, as its relay sends it; unchanged without tenancy. */
+    protected static <V> ProducerRecord<String, V> withDefaultTenant(ProducerRecord<String, V> record) {
+        TestTenancy.defaultTenant().ifPresent(tenant ->
+                record.headers().add(CloudEventHeaders.TENANT_ID, tenant.getBytes(StandardCharsets.UTF_8)));
+        return record;
+    }
+
+    /**
+     * Connections to the test database outside any pool, for a relay's lock session: the service's pool's own factory,
+     * as the kit takes it; with tenancy (P51), where the service's factory routes over a pool per database, one on the
+     * container's settings.
+     */
+    protected static ConnectionFactory unpooled(ConnectionFactory connectionFactory) {
+        if (connectionFactory instanceof ConnectionPool pool) {
+            return pool.unwrap();
+        }
+        return ConnectionFactories.get(ConnectionFactoryOptions.builder()
+                .option(ConnectionFactoryOptions.DRIVER, "postgresql")
+                .option(ConnectionFactoryOptions.HOST, POSTGRES.getHost())
+                .option(ConnectionFactoryOptions.PORT, POSTGRES.getMappedPort(5432))
+                .option(ConnectionFactoryOptions.DATABASE, POSTGRES.getDatabaseName())
+                .option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
+                .option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword())
+                .build());
     }
 
     /**

@@ -16,11 +16,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.ReactiveTransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 
+import {{root}}.core.config.DatabaseAliases;
 import {{root}}.core.idempotency.IdempotencyProperties;
 import {{root}}.core.idempotency.IdempotencyStore;
 import {{root}}.core.security.TenantContext;
@@ -40,6 +43,8 @@ import reactor.core.publisher.Mono;
  * The servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Platform tables under row-level security")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 class PlatformRlsIntegrationTest extends AbstractTenancyIntegrationTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
@@ -149,7 +154,8 @@ class PlatformRlsIntegrationTest extends AbstractTenancyIntegrationTest {
                 .option(ConnectionFactoryOptions.USER, TenancySql.APP_LOGIN)
                 .option(ConnectionFactoryOptions.PASSWORD, TenancySql.APP_PASSWORD).build());
         IdempotencyStore store = new IdempotencyStore(DatabaseClient.create(appFactory),
-                new IdempotencyProperties(Duration.ofHours(24), Duration.ofMinutes(5), "platform.idempotency_key"));
+                new IdempotencyProperties(Duration.ofHours(24), Duration.ofMinutes(5), "platform.idempotency_key"),
+                new StaticListableBeanFactory().getBeanProvider(DatabaseAliases.class));
 
         Integer purged = store.purgeExpired().block(WAIT);
 

@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import org.springframework.data.relational.core.mapping.Table;
 import org.springframework.transaction.annotation.Transactional;
 
+import {{root}}.core.config.TenancyFile;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
@@ -25,7 +26,9 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
  * The tenancy layer's placement rules (P51, GUIDE §18), beside {@code ArchitectureTest}. A tenant table lives in every
  * tenant's schema and is found through the tenant transaction's {@code search_path}; {@code ref} is the one shared
  * schema an entity names, and only import jobs write it; and every use case runs in a tenant transaction, the one thing
- * that sets the tenant's schema and role.
+ * that sets the tenant's schema and role. They hold for the tenant data path only: a service with identity-only tenancy
+ * ({@code elioo.tenancy.isolation=rls}, R20) keeps its own schema, which its entities name, and its own transactions, so
+ * there every rule selects nothing.
  */
 @AnalyzeClasses(packages = "{{root}}", importOptions = ImportOption.DoNotIncludeTests.class)
 class TenancyArchitectureTest {
@@ -36,6 +39,17 @@ class TenancyArchitectureTest {
     private static final String BASE_ENTITY = ROOT + ".core.base.BaseEntity";
     /** The shared reference schema (P51): the only schema an entity may name. */
     private static final String REF = "ref";
+
+    /**
+     * Whether the service places tenants in schemas: the isolation its {@code tenancy.properties} sets by default is
+     * {@code schema} ({@link TenancyFile}, as the integration tests' {@code TestTenancy} asks).
+     */
+    private static final boolean PLACES_TENANTS = TenancyFile.isolation().filter("schema"::equals).isPresent();
+
+    /** Selects what the rule selects only in a service that places tenants (isolation=schema). */
+    private static <T> DescribedPredicate<T> inAServiceThatPlacesTenants() {
+        return DescribedPredicate.describe("are in a service that places tenants (isolation=schema)", any -> PLACES_TENANTS);
+    }
 
     /** The schema a class's {@code @Table} names, read from the annotation; empty without one. */
     private static String schemaOf(JavaClass type) {
@@ -50,7 +64,7 @@ class TenancyArchitectureTest {
 
     @ArchTest
     static final ArchRule tenant_entities_name_no_schema =
-            classes().that(NAME_A_SCHEMA)
+            classes().that(NAME_A_SCHEMA.and(inAServiceThatPlacesTenants()))
                     .should(new ArchCondition<JavaClass>("name the schema ref") {
                         @Override
                         public void check(JavaClass entity, ConditionEvents events) {
@@ -64,8 +78,9 @@ class TenancyArchitectureTest {
 
     @ArchTest
     static final ArchRule ref_entities_are_read_only = CompositeArchRule
-            .of(classes().that(ARE_REF_ENTITIES).should().notBeAssignableTo(BASE_ENTITY))
+            .of(classes().that(ARE_REF_ENTITIES.and(inAServiceThatPlacesTenants())).should().notBeAssignableTo(BASE_ENTITY))
             .and(classes().that().areInterfaces().and().areAssignableTo(GENERIC_REPOSITORY)
+                    .and(inAServiceThatPlacesTenants())
                     .should(new ArchCondition<JavaClass>("not serve a ref entity") {
                         @Override
                         public void check(JavaClass repository, ConditionEvents events) {
@@ -89,6 +104,7 @@ class TenancyArchitectureTest {
             methods().that().arePublic().and().areNotStatic()
                     .and().doNotHaveModifier(JavaModifier.SYNTHETIC).and().doNotHaveModifier(JavaModifier.BRIDGE)
                     .and().areDeclaredInClassesThat().resideInAPackage("..application.service..")
+                    .and(inAServiceThatPlacesTenants())
                     .should(new ArchCondition<JavaMethod>("be @Transactional, or be declared in a @Transactional class") {
                         @Override
                         public void check(JavaMethod method, ConditionEvents events) {

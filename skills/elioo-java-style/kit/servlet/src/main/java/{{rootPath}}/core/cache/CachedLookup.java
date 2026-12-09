@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.function.Function;
 
+import {{root}}.core.security.TenantContext;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.stats.ConcurrentStatsCounter;
 import com.github.benmanes.caffeine.cache.stats.StatsCounter;
@@ -25,6 +26,8 @@ import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
  *       {@code expire-after-write + serve-stale-for} answers that entry's value and counts it in
  *       {@code cache.stale.served}. Any other failure is rethrown and forgets the entry: a 404 is the
  *       remote's answer, so the value from before it is never served again.</li>
+ *   <li>An entry is the tenant's that loaded it ({@link TenantContext}, P51): another tenant, or a
+ *       call with no tenant, never gets it. Without a tenant the key is shared, as without tenancy.</li>
  * </ul>
  *
  * <p>Metrics, tagged {@code cache=<name>}: Micrometer's Caffeine binder ({@code cache.gets} by
@@ -35,7 +38,7 @@ public final class CachedLookup<K, V> {
     private final CacheSettings settings;
     private final Clock clock;
     private final StatsCounter stats = new ConcurrentStatsCounter();
-    private final Cache<K, CacheEntry<V>> cache;
+    private final Cache<ScopedKey<K>, CacheEntry<V>> cache;
     private final Counter staleServed;
 
     CachedLookup(CacheSettings settings, Clock clock, MeterRegistry meterRegistry) {
@@ -55,8 +58,9 @@ public final class CachedLookup<K, V> {
      * @param load the outbound call; empty means "nothing there", which is never cached
      */
     public Optional<V> get(K key, Function<? super K, Optional<V>> load) {
+        ScopedKey<K> scoped = new ScopedKey<>(TenantContext.current().orElse(null), key);
         // asMap().get records no stats: the hit or miss is counted here, by freshness.
-        CacheEntry<V> entry = cache.asMap().get(key);
+        CacheEntry<V> entry = cache.asMap().get(scoped);
         if (entry != null && settings.isFresh(entry, clock.instant())) {
             stats.recordHits(1);
             return Optional.of(entry.value());
@@ -71,17 +75,20 @@ public final class CachedLookup<K, V> {
                 return Optional.of(entry.value());
             }
             if (entry != null && !TransientErrors.isTransient(failure)) {
-                cache.asMap().remove(key, entry);
+                cache.asMap().remove(scoped, entry);
             }
             throw failure;
         }
         if (loaded.isPresent()) {
-            cache.put(key, new CacheEntry<>(loaded.get(), clock.instant()));
+            cache.put(scoped, new CacheEntry<>(loaded.get(), clock.instant()));
         } else if (entry != null) {
-            cache.asMap().remove(key, entry);
+            cache.asMap().remove(scoped, entry);
         }
         return loaded;
     }
+
+    /** The cache's own key: the caller's key within the tenant it was loaded for ({@code null}: none). */
+    private record ScopedKey<K>(String tenantId, K key) { }
 
     /** Runs Caffeine's pending maintenance (eviction) now: tests. */
     void cleanUp() {

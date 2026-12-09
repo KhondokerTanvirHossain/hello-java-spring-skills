@@ -1,0 +1,73 @@
+package {{root}}.core.tenancy;
+
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
+
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
+import org.springframework.kafka.listener.RecordInterceptor;
+
+import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.messaging.MissingTenantException;
+import {{root}}.core.security.TenantContext;
+
+/**
+ * Every record a listener of a service with tenancy gets is applied in the tenant its {@code tenant-id} header names
+ * (P51, T§5.7): the header's slug is bound ({@link TenantContext#open}) on the container's thread before the listener
+ * runs, so the use case's transaction is that tenant's, and unbound once the record is done ({@link #afterRecord}). On
+ * the reactive stack the listener blocks on its use case, and {@code block()} carries the bound tenant into the Reactor
+ * context. A record with no {@code tenant-id}, or one that is no slug, is refused with
+ * {@link MissingTenantException}: the container hands it to the error handler, which sends it to the dead-letter topic
+ * at once ({@code DeadLetters}).
+ *
+ * <p>The slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's
+ * transaction with {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it.
+ * Registered on every listener container factory by {@code TenancyConfig}, before any interceptor of the service's own.
+ */
+public final class TenantRecordInterceptor implements RecordInterceptor<String, String> {
+
+    private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
+
+    /** The binding of the record in flight on this container thread, closed when the record is done. */
+    private final ThreadLocal<TenantContext.Scope> bound = new ThreadLocal<>();
+
+    /**
+     * Binds the record's tenant.
+     *
+     * @throws MissingTenantException the record has no {@code tenant-id} header, or it is not a slug
+     */
+    @Override
+    public ConsumerRecord<String, String> intercept(ConsumerRecord<String, String> record,
+            Consumer<String, String> consumer) {
+        unbind();
+        Header header = record.headers().lastHeader(CloudEventHeaders.TENANT_ID);
+        String tenant = header == null || header.value() == null ? null
+                : new String(header.value(), StandardCharsets.UTF_8);
+        if (tenant == null || !SLUG.matcher(tenant).matches()) {
+            throw new MissingTenantException();
+        }
+        bound.set(TenantContext.open(tenant));
+        return record;
+    }
+
+    /** The record is done, applied or not: its tenant is unbound. */
+    @Override
+    public void afterRecord(ConsumerRecord<String, String> record, Consumer<String, String> consumer) {
+        unbind();
+    }
+
+    /** The container's thread ends: nothing stays bound on it. */
+    @Override
+    public void clearThreadState(Consumer<?, ?> consumer) {
+        unbind();
+    }
+
+    private void unbind() {
+        TenantContext.Scope scope = bound.get();
+        if (scope != null) {
+            bound.remove();
+            scope.close();
+        }
+    }
+}

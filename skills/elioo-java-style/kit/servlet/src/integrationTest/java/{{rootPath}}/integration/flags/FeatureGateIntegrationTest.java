@@ -14,6 +14,7 @@ import org.ff4j.strategy.WhiteListStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -279,6 +280,23 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(error.path("title").asString()).isEqualTo("Service Unavailable");
         assertThat(error.path("detail").asString()).isEqualTo("Temporarily unavailable");
         assertThat(result.getResponseBody()).doesNotContain("route.");
+    }
+
+    @Test
+    @EnabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "A tenant flag override needs a caller with a tenant: a service without tenancy has none")
+    @DisplayName("a route's flag switched off for one tenant only (tenant.beta.<flag>=false): alpha answers, beta is 503 FEATURE_DISABLED")
+    void routeFlagOffForOneTenantOnly() {
+        flagEngine.replace(new FlagDocument(Map.of(flagOf(RELEASED), new Feature(flagOf(RELEASED), true)),
+                Map.of("tenant.beta." + flagOf(RELEASED), "false")));
+
+        EntityExchangeResult<String> alpha = get(RELEASED, TestJwts.tenantToken("u1", "alpha", "organization", "KIT-A"));
+        EntityExchangeResult<String> beta = get(RELEASED, TestJwts.tenantToken("u1", "beta", "organization", "KIT-A"));
+
+        assertThat(alpha.getStatus().value()).isEqualTo(200);
+        assertThat(alpha.getResponseBody()).isEqualTo("released");
+        assertThat(beta.getStatus().value()).isEqualTo(503);
+        assertThat(error(beta).path("code").asString()).isEqualTo("FEATURE_DISABLED");
     }
 
     @Test

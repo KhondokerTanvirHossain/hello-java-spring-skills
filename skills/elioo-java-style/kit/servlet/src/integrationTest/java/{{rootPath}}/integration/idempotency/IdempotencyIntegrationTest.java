@@ -22,7 +22,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,9 +31,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.idempotency.IdempotencyKey;
+import {{root}}.core.idempotency.IdempotencyProperties;
 import {{root}}.core.idempotency.IdempotencyStore;
 import {{root}}.core.idempotency.RequestFingerprint;
+import {{root}}.core.security.TenantContext;
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.TestTenancy;
 import {{root}}.integration.security.TestJwts;
 
 import tools.jackson.databind.JsonNode;
@@ -48,15 +50,19 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Runs on the kit alone: {@link IdempotencyProbeRoute} and {@link IdempotencyProbeService} are a
  * slice's idempotent create in miniature, on a probe table this test creates and drops.
+ *
+ * <p>With tenancy (P51) the same tests run as the default tenant: the keys are the table
+ * {@code elioo.idempotency.table} names ({@code platform.idempotency_key}, R9), the probe table is in the
+ * default tenant's schema, and every claim runs in that tenant's transaction, under its role and row-level
+ * security. The test reads both tables through {@code testData}, which works where the default caller's
+ * requests do.
  */
 @DisplayName("Idempotency-Key on the servlet stack")
 @Import({IdempotencyProbeRoute.class, IdempotencyProbeService.class})
-@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-        disabledReason = "With tenancy the keys are platform.idempotency_key, claimed in a tenant transaction only (R9)")
 class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
-    private static final String PROBES = SCHEMA + ".idem_probe";
-    private static final String KEYS = SCHEMA + ".idempotency_key";
+    /** The probe table, as {@code testData}'s search path finds it: the service's schema, or the default tenant's. */
+    private static final String PROBES = "idem_probe";
     private static final UUID GROUP = UUID.fromString("00000000-0000-7000-8000-000000000001");
     private static final UUID OTHER_GROUP = UUID.fromString("00000000-0000-7000-8000-000000000002");
     private static final String BODY_A = "{\"label\":\"a\",\"note\":\"n\"}";
@@ -78,6 +84,9 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private TransactionTemplate transaction;
 
+    @Autowired
+    private IdempotencyProperties idempotency;
+
     private final ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor();
 
     /** One answer: its status and envelope. */
@@ -96,15 +105,22 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    /**
+     * Made through the tests' own connection, where the default caller's requests write: with tenancy the default
+     * tenant's role writes it, so every role may (a probe table, never a slice's). The autowired parameter loads the
+     * Spring context first, so Liquibase has made the schema before this table is created (this class run alone, plain).
+     */
     @BeforeAll
-    static void createProbeTable(@Autowired JdbcClient jdbcClient) {
-        jdbcClient.sql("DROP TABLE IF EXISTS " + PROBES).update();
-        jdbcClient.sql("CREATE TABLE " + PROBES + " (id uuid PRIMARY KEY, group_id uuid, label text)").update();
+    static void createProbeTable(@Autowired JdbcClient contextLoadedFirst) {
+        JdbcClient testData = testDataClient();
+        testData.sql("DROP TABLE IF EXISTS " + PROBES).update();
+        testData.sql("CREATE TABLE " + PROBES + " (id uuid PRIMARY KEY, group_id uuid, label text)").update();
+        testData.sql("GRANT ALL ON " + PROBES + " TO PUBLIC").update();
     }
 
     @AfterAll
-    static void dropProbeTable(@Autowired JdbcClient jdbcClient) {
-        jdbcClient.sql("DROP TABLE IF EXISTS " + PROBES).update();
+    static void dropProbeTable() {
+        testDataClient().sql("DROP TABLE IF EXISTS " + PROBES).update();
     }
 
     @BeforeEach
@@ -152,8 +168,20 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         return answer.get(30, TimeUnit.SECONDS);
     }
 
+    /** The idempotency keys' table: {@code elioo.idempotency.table}. */
+    private String keys() {
+        return idempotency.table();
+    }
+
     private long rows(String table) {
-        return jdbcClient.sql("SELECT count(*) FROM " + table).query(Long.class).single();
+        return testData.sql("SELECT count(*) FROM " + table).query(Long.class).single();
+    }
+
+    /** Runs {@code work} in one transaction of the default caller: with tenancy, the default tenant's (P51). */
+    private void inOneTransaction(Runnable work) {
+        try (TenantContext.Scope scope = TenantContext.open(TestTenancy.defaultTenant().orElse(null))) {
+            transaction.executeWithoutResult(status -> work.run());
+        }
     }
 
     private static void assertCreated(Answer answer) {
@@ -184,7 +212,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         post(KEY, BODY_A);
 
         assertThat(rows(PROBES)).isEqualTo(1);
-        assertThat(rows(KEYS)).isEqualTo(1);
+        assertThat(rows(keys())).isEqualTo(1);
     }
 
     @Test
@@ -244,7 +272,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         assertRefused(within(first), 409, "CONFLICT");
         assertCreated(retry);
         assertThat(rows(PROBES)).isEqualTo(1);
-        assertThat(rows(KEYS)).isEqualTo(1);
+        assertThat(rows(keys())).isEqualTo(1);
     }
 
     @Test
@@ -271,7 +299,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
         assertRefused(post(KEY, BODY_A), 409, "CONFLICT");
         assertCreated(post(KEY, BODY_A));
-        assertThat(rows(KEYS)).isEqualTo(1);
+        assertThat(rows(keys())).isEqualTo(1);
     }
 
     @Test
@@ -281,7 +309,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
         assertRefused(post(KEY, BODY_A), 500, "INTERNAL_ERROR");
         assertThat(rows(PROBES)).isZero();
-        assertThat(rows(KEYS)).isZero();
+        assertThat(rows(keys())).isZero();
     }
 
     @Test
@@ -293,7 +321,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         assertCreated(a);
         assertCreated(b);
         assertThat(b.id()).isNotEqualTo(a.id());
-        assertThat(rows(KEYS)).isEqualTo(2);
+        assertThat(rows(keys())).isEqualTo(2);
     }
 
     @Test
@@ -331,10 +359,13 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
     void claimOutsideATransactionIsRefused() {
         IdempotencyKey key = key("user-a");
 
-        assertThatThrownBy(() -> store.claim(key))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("IdempotencyPort.claim needs the use case's transaction");
-        assertThat(rows(KEYS)).isZero();
+        // As the default caller, so with tenancy the tenant is bound: the refusal comes before any statement.
+        try (TenantContext.Scope scope = TenantContext.open(TestTenancy.defaultTenant().orElse(null))) {
+            assertThatThrownBy(() -> store.claim(key))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("IdempotencyPort.claim needs the use case's transaction");
+        }
+        assertThat(rows(keys())).isZero();
     }
 
     @Test
@@ -346,14 +377,13 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         String refused = "IdempotencyPort.complete needs the key claimed in this transaction: call claim(…) first,"
                 + " in the same transaction";
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(
-                status -> store.complete(key, "other", UUID.randomUUID(), 200)))
+        assertThatThrownBy(() -> inOneTransaction(() -> store.complete(key, "other", UUID.randomUUID(), 200)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(refused);
         assertThatThrownBy(() -> store.complete(key, "other", UUID.randomUUID(), 200))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(refused);
-        assertThat(jdbcClient.sql("SELECT result_type || ' ' || result_id || ' ' || status_code FROM " + KEYS)
+        assertThat(testData.sql("SELECT result_type || ' ' || result_id || ' ' || status_code FROM " + keys())
                 .query(String.class).single())
                 .isEqualTo("probe " + first.id() + " 201");
     }
@@ -363,22 +393,22 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
     void claimTwiceInOneTransactionIsRefused() {
         IdempotencyKey key = key("user-a");
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+        assertThatThrownBy(() -> inOneTransaction(() -> {
             store.claim(key);
             store.claim(key);
         }))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("IdempotencyPort.claim met this transaction's own key, not yet completed:"
                         + " claim a key once per transaction");
-        assertThat(rows(KEYS)).isZero();
+        assertThat(rows(keys())).isZero();
     }
 
     private void insertKeys(int count, String prefix, String age) {
-        jdbcClient.sql("""
+        testData.sql("""
                 INSERT INTO %s (scope, idem_key, fingerprint, result_type, result_id, status_code, created_at)
                 SELECT 'user-a', :prefix || g, 'f', 'probe', gen_random_uuid(), 201, now() - CAST(:age AS interval)
                 FROM generate_series(1, :count) g
-                """.formatted(KEYS))
+                """.formatted(keys()))
                 .param("prefix", prefix)
                 .param("age", age)
                 .param("count", count)
@@ -392,8 +422,8 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         insertKeys(3, "fresh-", "0 seconds");
 
         assertThat(store.purgeExpired()).isEqualTo(2500);
-        assertThat(rows(KEYS)).isEqualTo(3);
-        assertThat(jdbcClient.sql("SELECT count(*) FROM " + KEYS + " WHERE idem_key LIKE 'fresh-%'")
+        assertThat(rows(keys())).isEqualTo(3);
+        assertThat(testData.sql("SELECT count(*) FROM " + keys() + " WHERE idem_key LIKE 'fresh-%'")
                 .query(Long.class).single()).isEqualTo(3);
     }
 
@@ -404,7 +434,7 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
         try (Connection holder = dataSource.getConnection()) {
             holder.setAutoCommit(false);
             try (PreparedStatement lock = holder.prepareStatement(
-                    "SELECT idem_key FROM " + KEYS + " WHERE idem_key = 'old-1' FOR UPDATE");
+                    "SELECT idem_key FROM " + keys() + " WHERE idem_key = 'old-1' FOR UPDATE");
                  ResultSet locked = lock.executeQuery()) {
                 assertThat(locked.next()).as("old-1 is locked").isTrue();
             }
@@ -417,6 +447,6 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
             assertThat(deleted).isEqualTo(1);
             holder.rollback();
         }
-        assertThat(jdbcClient.sql("SELECT idem_key FROM " + KEYS).query(String.class).list()).containsExactly("old-1");
+        assertThat(testData.sql("SELECT idem_key FROM " + keys()).query(String.class).list()).containsExactly("old-1");
     }
 }

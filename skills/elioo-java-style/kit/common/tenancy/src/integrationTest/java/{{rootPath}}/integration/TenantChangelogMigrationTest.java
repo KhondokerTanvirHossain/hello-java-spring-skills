@@ -177,7 +177,9 @@ class TenantChangelogMigrationTest {
             assertThat(strings(alias, "SELECT filename FROM platform.databasechangelog ORDER BY orderexecuted")).as(alias)
                     .containsExactly("db/changelog/platform/create-outbox-event-table.sql",
                             "db/changelog/platform/create-idempotency-key-table.sql");
-            assertThat(tables(alias, "ref")).as(alias).containsExactly("databasechangelog", "databasechangeloglock");
+            // The service's own ref tables may be there (the ref template's), but none of platform's.
+            assertThat(tables(alias, "ref")).as(alias).contains("databasechangelog", "databasechangeloglock")
+                    .doesNotContain("outbox_event", "idempotency_key");
             // Row-level security on both platform tables, with R9's two policies.
             assertThat(strings(alias, "SELECT relname FROM pg_class WHERE relnamespace = 'platform'::regnamespace"
                     + " AND relrowsecurity ORDER BY relname")).as(alias).containsExactly("idempotency_key", "outbox_event");

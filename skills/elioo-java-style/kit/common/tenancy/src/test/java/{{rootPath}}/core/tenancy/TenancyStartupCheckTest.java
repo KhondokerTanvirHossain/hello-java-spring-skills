@@ -74,6 +74,58 @@ class TenancyStartupCheckTest {
                 });
     }
 
+    /** An identity-only service's settings (R20): no platform database, its own outbox and idempotency tables. */
+    private final ApplicationContextRunner rls = new ApplicationContextRunner()
+            .withUserConfiguration(TenancyStartupCheck.class)
+            .withPropertyValues(
+                    "elioo.tenancy.enabled=true",
+                    "elioo.tenancy.isolation=rls",
+                    "elioo.security.mode=standard",
+                    "spring.liquibase.enabled=false",
+                    "elioo.messaging.outbox-table=meds.outbox_event",
+                    "elioo.idempotency.table=meds.idempotency_key");
+
+    @Test
+    @DisplayName("isolation=rls starts with no platform database and its own outbox; trust-gateway and Liquibase at start-up are still refused")
+    void rlsChecksOnlyTrustGatewayAndLiquibase() {
+        rls.run(context -> assertThat(context).hasNotFailed());
+        rls.withPropertyValues("elioo.security.mode=trust-gateway")
+                .run(context -> assertRefused(context.getStartupFailure(), "elioo.security.mode=trust-gateway"));
+        rls.withPropertyValues("spring.liquibase.enabled=true")
+                .run(context -> assertRefused(context.getStartupFailure(), "spring.liquibase.enabled"));
+    }
+
+    @Test
+    @DisplayName("isolation=rls with a platform database is refused (a schema render's settings), naming the setting and not its value")
+    void rlsWithPlatformDatabaseRefused() {
+        rls.withPropertyValues("elioo.tenancy.platform-database=shared-7")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.tenancy.platform-database");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("shared-7");
+                });
+        rls.withPropertyValues("elioo.tenancy.platform-database=")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    @DisplayName("isolation=rls writing the platform outbox or idempotency table is refused, naming each setting and not its value")
+    void rlsWithPlatformTablesRefused() {
+        rls.withPropertyValues("elioo.messaging.outbox-table=platform.outbox_event")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.messaging.outbox-table");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("platform.outbox_event");
+                });
+        rls.withPropertyValues("elioo.idempotency.table=platform.idempotency_key")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.idempotency.table");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("platform.idempotency_key");
+                });
+        rls.withPropertyValues("elioo.messaging.outbox-table=platform.outbox_event",
+                        "elioo.idempotency.table=platform.idempotency_key", "elioo.tenancy.platform-database=shared-1")
+                .run(context -> assertRefused(context.getStartupFailure(),
+                        "elioo.tenancy.platform-database", "elioo.messaging.outbox-table", "elioo.idempotency.table"));
+    }
+
     @Test
     @DisplayName("without tenancy there is no check")
     void noCheckWithoutTenancy() {
@@ -83,12 +135,12 @@ class TenancyStartupCheckTest {
                 .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(TenancyStartupCheck.class));
     }
 
-    private static void assertRefused(Throwable failure, String naming) {
+    private static void assertRefused(Throwable failure, String... naming) {
         assertThat(failure).isNotNull();
         assertThat(rootCauseOf(failure))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("Tenancy cannot start (P51)")
-                .hasMessageContaining(naming);
+                .hasMessageContainingAll(naming);
     }
 
     private static Throwable rootCauseOf(Throwable failure) {

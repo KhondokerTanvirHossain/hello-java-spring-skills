@@ -25,6 +25,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import {{root}}.core.messaging.ChangeType;
 import {{root}}.core.messaging.CloudEventHeaders;
 import {{root}}.core.messaging.EventEnvelope;
+import {{root}}.core.messaging.EventKey;
 import {{root}}.core.messaging.ViewSql;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -101,7 +102,7 @@ public class ProbeViewListener {
         recorder.called(record);
         log.debug("Record received: topic={} partition={} offset={} key={} eventId={}", record.topic(),
                 record.partition(), record.offset(), record.key(), eventIdOf(record));
-        UUID id = UUID.fromString(record.key());
+        UUID id = EventKey.parse(record.key()).id();
         EventEnvelope<Probe> event = record.value() == null ? null
                 : EventEnvelope.read(mapper, record.value(), Probe.class);
         recorder.holdIfAsked(id);
@@ -210,7 +211,8 @@ public class ProbeViewListener {
 
         /** The calls for {@code id}'s records, in the order the listener got them. */
         public List<Call> callsFor(UUID id) {
-            return calls.stream().filter(call -> id.toString().equals(call.key())).toList();
+            String key = AbstractMessagingIntegrationTest.eventKey(id);
+            return calls.stream().filter(call -> key.equals(call.key())).toList();
         }
 
         /** The versions applied to {@code id}'s row, in the order they committed; null for a tombstone. */

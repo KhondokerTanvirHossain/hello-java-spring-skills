@@ -23,7 +23,7 @@ class TenantAdmissionTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantAdmission admission = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, null, null, null));
+            new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null));
 
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
         directory.apply(id, """
@@ -111,6 +111,21 @@ class TenantAdmissionTest {
         tenant("alpha", "active", "\"organization\"", null, "other-service");
 
         assertThat(admission.check(caller("alpha"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_NOT_READY);
+    }
+
+    @Test
+    @DisplayName("isolation=rls: no placement is needed, and every other refusal still applies (R20)")
+    void rlsAdmitsTenantWithoutPlacement() {
+        TenantAdmission rls = new TenantAdmission(directory,
+                new TenancyProperties(true, "meds", null, null, null, null, null, null, null, TenancyProperties.RLS));
+        tenant("alpha", "active", "\"organization\"", null, "other-service");
+        tenant("gamma", "suspended", "\"organization\"", null, "other-service");
+
+        assertThat(rls.check(caller("alpha"), "organization", ISSUER, false)).isEmpty();
+        assertThat(rls.check(caller("ghost"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_NOT_READY);
+        assertThat(rls.check(caller("gamma"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_SUSPENDED);
+        assertThat(rls.check(caller("alpha"), "realm", ISSUER, false)).contains(ErrorCode.TENANT_MODE_MISMATCH);
+        assertThat(rls.check(caller("alpha"), "organization", ISSUER, true)).contains(ErrorCode.AUTH_REQUIRED);
     }
 
     @Test
