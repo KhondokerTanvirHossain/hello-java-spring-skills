@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -36,6 +37,8 @@ import {{root}}.integration.AbstractIntegrationTest;
  * The reactive stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Platform tables under row-level security")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 class PlatformRlsIntegrationTest extends AbstractTenancyIntegrationTest {
 
     @Autowired

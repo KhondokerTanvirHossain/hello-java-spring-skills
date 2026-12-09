@@ -9,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -127,6 +128,8 @@ class TenantAdmissionIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+            disabledReason = "Identity-only tenancy (isolation=rls) needs no placement: RlsIsolationIntegrationTest (R20)")
     @DisplayName("an active tenant with no placement for this service is 503 TENANT_NOT_READY")
     void missingPlacementIsNotReady() {
         expectRefused(TestJwts.tenantToken("user-a", "unplaced", "organization", "KIT-A"), 503, "TENANT_NOT_READY");

@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
@@ -46,6 +47,8 @@ import ch.qos.logback.core.read.ListAppender;
  */
 @Tag("scale")
 @DisplayName("Migrate time across tenant schemas")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 class MigrateScaleIntegrationTest {
 
     private static final String SHARED = TenancySql.SHARED_ALIAS;

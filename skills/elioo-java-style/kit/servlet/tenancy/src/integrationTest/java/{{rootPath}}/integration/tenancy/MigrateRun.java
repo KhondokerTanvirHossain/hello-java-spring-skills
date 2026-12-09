@@ -56,6 +56,8 @@ final class MigrateRun {
         args.put("spring.datasource.password", TenancySql.APP_PASSWORD);
         args.put("elioo.migrate.username", TenancySql.MIGRATOR_LOGIN);
         args.put("elioo.migrate.password", TenancySql.MIGRATOR_PASSWORD);
+        // The tenant schemas' migrate, whatever the service's own isolation (R20); a run may ask for rls in `more`.
+        args.put("elioo.tenancy.isolation", "schema");
         args.put("elioo.tenancy.platform-database", TenancySql.SHARED_ALIAS);
         args.put("spring.kafka.bootstrap-servers", String.join(",", bootstrapServers));
         databases.forEach((alias, database) -> {

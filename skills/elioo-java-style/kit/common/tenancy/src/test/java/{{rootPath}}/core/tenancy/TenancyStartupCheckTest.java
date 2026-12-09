@@ -75,6 +75,25 @@ class TenancyStartupCheckTest {
     }
 
     @Test
+    @DisplayName("isolation=rls starts with no platform database and its own outbox; trust-gateway and Liquibase at start-up are still refused")
+    void rlsChecksOnlyTrustGatewayAndLiquibase() {
+        ApplicationContextRunner rls = new ApplicationContextRunner()
+                .withUserConfiguration(TenancyStartupCheck.class)
+                .withPropertyValues(
+                        "elioo.tenancy.enabled=true",
+                        "elioo.tenancy.isolation=rls",
+                        "elioo.security.mode=standard",
+                        "spring.liquibase.enabled=false",
+                        "elioo.messaging.outbox-table=meds.outbox_event");
+
+        rls.run(context -> assertThat(context).hasNotFailed());
+        rls.withPropertyValues("elioo.security.mode=trust-gateway")
+                .run(context -> assertRefused(context.getStartupFailure(), "elioo.security.mode=trust-gateway"));
+        rls.withPropertyValues("spring.liquibase.enabled=true")
+                .run(context -> assertRefused(context.getStartupFailure(), "spring.liquibase.enabled"));
+    }
+
+    @Test
     @DisplayName("without tenancy there is no check")
     void noCheckWithoutTenancy() {
         new ApplicationContextRunner()

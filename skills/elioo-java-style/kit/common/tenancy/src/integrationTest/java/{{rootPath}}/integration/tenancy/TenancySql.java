@@ -183,7 +183,7 @@ public final class TenancySql {
         databaseByAlias.forEach((alias, database) ->
                 databases.put(alias, new TenantDatabase(jdbcUrl(database), null, APP_LOGIN, APP_PASSWORD, 2)));
         return new TenancyProperties(true, CONTEXT, null, null, null, null, null,
-                databaseByAlias.keySet().iterator().next(), databases);
+                databaseByAlias.keySet().iterator().next(), databases, null);
     }
 
     /** The migrate settings of a test run: the migrator's login, {@code parallelism} schemas at once. */

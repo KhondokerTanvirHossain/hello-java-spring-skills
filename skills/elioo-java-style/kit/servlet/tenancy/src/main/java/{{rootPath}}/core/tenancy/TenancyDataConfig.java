@@ -18,12 +18,13 @@ import com.zaxxer.hikari.HikariDataSource;
 
 /**
  * The tenant data path (P51): a pool per database, one routing {@code DataSource} the code sees, and the transaction
- * manager that opens a tenant transaction. Present only with tenancy on and {@code elioo.tenancy.platform-database} set;
- * without them the service keeps its one {@code spring.datasource} pool and Boot's own. With these beans Boot's pool
- * backs off.
+ * manager that opens a tenant transaction. Present only with tenancy on, {@code elioo.tenancy.platform-database} set and
+ * {@code elioo.tenancy.isolation=schema} (R20); without them the service keeps its one {@code spring.datasource} pool
+ * and Boot's own. With these beans Boot's pool backs off.
  */
 @Configuration
 @ConditionalOnProperty({"elioo.tenancy.enabled", "elioo.tenancy.platform-database"})
+@ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
 public class TenancyDataConfig {
 
     /**

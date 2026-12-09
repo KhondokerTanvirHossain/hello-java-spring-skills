@@ -17,6 +17,7 @@ import javax.sql.DataSource;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
@@ -42,6 +43,8 @@ import {{root}}.integration.security.TestJwts;
  * same questions and expects the same answers.
  */
 @DisplayName("Tenant transaction")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 @Import({TenantTransactionIntegrationTest.ProbeService.class, TenantTransactionIntegrationTest.ProbeRoute.class})
 @TestPropertySource(properties = "elioo.tenancy.databases.shared-1.max-pool-size=2")
 class TenantTransactionIntegrationTest extends AbstractTenancyIntegrationTest {

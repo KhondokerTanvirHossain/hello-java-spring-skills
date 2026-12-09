@@ -835,6 +835,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrati
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
@@ -860,6 +861,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrati
 src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java

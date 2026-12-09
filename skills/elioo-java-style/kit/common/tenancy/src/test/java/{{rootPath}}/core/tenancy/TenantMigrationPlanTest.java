@@ -42,7 +42,7 @@ class TenantMigrationPlanTest {
     private final TenantDirectory directory = mock(TenantDirectory.class);
     private final TenantMigrationReporter reporter = mock(TenantMigrationReporter.class);
     private final TenantMigrationPlan plan = new TenantMigrationPlan(migrator, directory,
-            new TenancyProperties(true, "meds", null, null, null, null, null, null, null),
+            new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null),
             new MigrateProperties("watch", "migrator_meds", "secret", 4, Duration.ofSeconds(1), Duration.ofSeconds(1)),
             reporter, null);
     /** Every record the plan migrated, in order. */

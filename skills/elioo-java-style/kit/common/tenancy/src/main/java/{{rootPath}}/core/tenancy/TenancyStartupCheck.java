@@ -21,13 +21,17 @@ import org.springframework.util.StringUtils;
  *       has none;</li>
  *   <li>{@code spring.liquibase.enabled=true} (Boot's default when unset): Liquibase at start-up would apply a master
  *       changelog to one schema, while the migrator owns the tenant, {@code ref} and {@code platform} changelogs
- *       (R6);</li>
+ *       (R6); with {@code isolation=rls} the migrate run applies the master changelog, as the migrator's login;</li>
+ * </ul>
+ * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
+ * <ul>
  *   <li>{@code elioo.tenancy.platform-database} missing, or naming no alias of {@code elioo.tenancy.databases}: the
  *       platform tables and every piece of work with no tenant need a database;</li>
  *   <li>{@code elioo.messaging.outbox-table} other than {@code platform.outbox_event}: every tenant's events go to the
  *       platform table, whose {@code tenant_id} the column default fills (R9).</li>
  * </ul>
- * Every reason is reported at once. The message names settings, never their values (D17).
+ * With {@code isolation=rls} (identity only, R20) the service has no platform tables and writes its own outbox, so only
+ * the first two apply. Every reason is reported at once. The message names settings, never their values (D17).
  */
 @Component
 @ConditionalOnProperty("elioo.tenancy.enabled")
@@ -52,14 +56,16 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         if (environment.getProperty("spring.liquibase.enabled", Boolean.class, true)) {
             refused.add("spring.liquibase.enabled must be false (the migrator applies the changelogs, R6)");
         }
-        String platform = environment.getProperty("elioo.tenancy.platform-database");
-        if (!StringUtils.hasText(platform)) {
-            refused.add("elioo.tenancy.platform-database is missing");
-        } else if (!isAlias(platform)) {
-            refused.add("elioo.tenancy.platform-database names no alias of elioo.tenancy.databases");
-        }
-        if (!PLATFORM_OUTBOX.equals(environment.getProperty("elioo.messaging.outbox-table"))) {
-            refused.add("elioo.messaging.outbox-table must be " + PLATFORM_OUTBOX + " (R9)");
+        if (TenancyProperties.SCHEMA.equals(environment.getProperty("elioo.tenancy.isolation", TenancyProperties.SCHEMA))) {
+            String platform = environment.getProperty("elioo.tenancy.platform-database");
+            if (!StringUtils.hasText(platform)) {
+                refused.add("elioo.tenancy.platform-database is missing");
+            } else if (!isAlias(platform)) {
+                refused.add("elioo.tenancy.platform-database names no alias of elioo.tenancy.databases");
+            }
+            if (!PLATFORM_OUTBOX.equals(environment.getProperty("elioo.messaging.outbox-table"))) {
+                refused.add("elioo.messaging.outbox-table must be " + PLATFORM_OUTBOX + " (R9)");
+            }
         }
         if (!refused.isEmpty()) {
             throw new IllegalStateException("Tenancy cannot start (P51): " + String.join("; ", refused));

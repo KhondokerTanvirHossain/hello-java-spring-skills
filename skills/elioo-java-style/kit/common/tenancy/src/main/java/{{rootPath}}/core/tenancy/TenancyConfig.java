@@ -29,7 +29,11 @@ import {{root}}.core.migrate.MigrationSteps;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Later tasks add beans here. */
+/**
+ * The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Identity (the directory, its
+ * source and readiness, admission, realm issuers, the tenant metric tag) is here whatever the isolation; the migrate
+ * beans across tenant schemas only with {@code elioo.tenancy.isolation=schema} (R20).
+ */
 @Configuration
 @ConditionalOnProperty("elioo.tenancy.enabled")
 @EnableConfigurationProperties(TenancyProperties.class)
@@ -88,11 +92,15 @@ public class TenancyConfig {
 
     /**
      * The migrator of the split changelogs (P51): only in a migrate run ({@code --elioo.migrate}) of a service with the
-     * tenant data path ({@code elioo.tenancy.platform-database}), as the login of {@code elioo.migrate.*}.
+     * tenant data path ({@code elioo.tenancy.platform-database}, {@code isolation=schema}), as the login of
+     * {@code elioo.migrate.*}. It, the migration reports and the plan across tenant schemas (watch included) exist only
+     * with placements: with {@code isolation=rls} (R20) a migrate run keeps the one-schema plan of a service without
+     * tenancy, and reports nothing.
      */
     @Bean
     @ConditionalOnExpression(MIGRATE_RUN)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantSchemaMigrator tenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate, MigrationSteps steps,
             Clock clock, Environment environment) {
         return new TenantSchemaMigrator(tenancy, migrate, environment.getRequiredProperty("spring.application.name"), clock,
@@ -107,6 +115,7 @@ public class TenancyConfig {
     @Bean
     @ConditionalOnExpression(MIGRATE_RUN)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     MigrationReportProducer migrationReportProducer(ObjectProvider<KafkaProperties> kafka) {
         return new MigrationReportProducer(kafka.getObject().buildProducerProperties());
     }
@@ -115,6 +124,7 @@ public class TenancyConfig {
     @Bean
     @ConditionalOnExpression(MIGRATE_RUN)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationReporter tenantMigrationReporter(MigrationReportProducer producer, JsonMapper mapper,
             Environment environment) {
         return new TenantMigrationReporter(producer.template(), mapper,
@@ -131,6 +141,7 @@ public class TenancyConfig {
     @Primary
     @ConditionalOnExpression(MIGRATE_RUN)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,
             TenancyProperties tenancy, MigrateProperties migrate, TenantMigrationReporter reporter,
             Environment environment) {

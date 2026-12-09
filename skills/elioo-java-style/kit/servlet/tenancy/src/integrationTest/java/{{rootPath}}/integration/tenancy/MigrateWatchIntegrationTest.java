@@ -35,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,6 +67,8 @@ import ch.qos.logback.core.AppenderBase;
  * ends when the test closes its context. The reactive stack's test of the same name asks the same questions.
  */
 @DisplayName("Migrate watch")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String CONTEXT = TenancySql.CONTEXT;

@@ -8,6 +8,7 @@ import java.sql.Statement;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
@@ -33,6 +34,8 @@ import reactor.test.StepVerifier;
  * database. The servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Tenant pools")
+@EnabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+        disabledReason = "The tenant data path: identity-only tenancy (isolation=rls) places no tenant (R20)")
 @Import({TenantPoolsIntegrationTest.DatabaseRoute.class, TenantPoolsIntegrationTest.DatabaseService.class})
 @TestPropertySource(properties = "spring.r2dbc.pool.max-acquire-time=1000")
 @DirtiesContext

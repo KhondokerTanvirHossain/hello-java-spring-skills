@@ -116,6 +116,15 @@ public final class TestTenancy {
         return defaultTenant().isPresent();
     }
 
+    /**
+     * Whether tenants are placed in schemas of their own, on the tenant data path ({@code isolation=schema}): true here.
+     * A tenancy test about that path is {@code @EnabledIf} this, so it is skipped by a service with identity-only
+     * tenancy (R20), which keeps the base kit's seam.
+     */
+    public static boolean placesTenants() {
+        return true;
+    }
+
     /** Called by {@code AbstractIntegrationTest}'s dynamic properties. */
     public static void properties(DynamicPropertyRegistry registry) {
         registry.add("elioo.tenancy.directory.source", () -> "file");
