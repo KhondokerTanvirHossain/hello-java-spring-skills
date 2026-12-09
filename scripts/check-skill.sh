@@ -85,7 +85,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 14. Decisions
 ## 15. Feature flags
 ## 16. Messaging
-## 17. Audit and activity'
+## 17. Audit and activity
+## 18. Tenancy'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -105,7 +106,8 @@ guide_phrases() {
     13) echo 'TDD|Postgres Testcontainers' ;;
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
-    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
+    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit|<slug>/<topic>:<partition>' ;;
+    18) echo 'TenantContext|SET LOCAL search_path|WITH INHERIT FALSE|no_tenant|platform.tenant.v1|platform.tenant-migration.v1|platform.tenant-command.v1|--elioo.migrate=deploy|--elioo.export|MigrationStep|elioo.tenancy.isolation=rls|X-Subject-Ref|TENANT_NOT_READY|tenant_entities_name_no_schema|tenantRegistry|accepted: P51' ;;
   esac
 }
 
@@ -137,11 +139,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 18 (§0–§17), in order:"
+    fail guide "level-2 headings differ from the required 19 (§0–§18), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15 16 17; do
+  for n in $(seq 1 13) 15 16 17 18; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -1108,7 +1110,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done

@@ -129,6 +129,23 @@ logs carry the audit id and entity id only (§7). The topic vouches for the serv
 quarantines an event whose `service` is not its topic's `<service>`, so an overridden `elioo.audit.topic`
 is refused there.
 
+### With tenancy
+
+A service that serves tenants (§18, accepted: P51) records each event in its tenant:
+
+- The event carries `tenantId`, the slug of the tenant whose transaction wrote it (null without
+  tenancy). The record has the `tenant-id` header and the key `<slug>:<entityType>:<entityId>`, so one
+  tenant's history of an entity stays on one partition. The outbox row's `tenant_id` is filled by the
+  transaction (§9). A consumer takes the tenant from the header or the payload.
+- **Chains are per (tenant, service).** The audit service chains a record with `tenant-id` in a stream
+  of its own, `<slug>/<topic>:<partition>`; a record without `tenant-id` keeps today's stream (the topic
+  partition). Removing a tenant deletes that tenant's streams whole, which breaks no other chain.
+- **A removal is recorded**: in `audit.tenant_removal`, with each removed stream's last sequence and
+  head hash, and as a `TENANT_STREAMS_REMOVED` row in the `console` stream.
+- **Roles.** The console's `auditor` role is per tenant: it searches within its own tenant.
+  `platform-auditor` spans tenants, for operations.
+- **Activity records** carry the tenant, set at the gateway; services still emit none.
+
 ### Activity records
 
 The gateway emits one record per request after the response completes: the time, `userId` (null on a
@@ -199,3 +216,4 @@ The port is blocking and returns `void`; the use case calls it after the persist
 - **Convention** Every audit view names its data subject with one `@AuditSubject` (a `UUID`), or none when no person is the subject. (accepted: P46)
 - **Convention** Each audited use case copies `auditsChangeInSameTransaction`, `auditsSensitiveRead` or `doesNotAuditFailedRead`. (accepted: P46)
 - **Convention** Audit values are never logged; logs carry the audit id and entity id only. (accepted: P46)
+- **Convention** With tenancy an audit event carries its tenant (`tenantId`, the `tenant-id` header, the key `<slug>:<entityType>:<entityId>`), and the audit service chains it per (tenant, service) in the stream `<slug>/<topic>:<partition>`. (accepted: P51)
