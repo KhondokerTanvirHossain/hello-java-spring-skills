@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -29,10 +32,10 @@ import com.elioo.gateway.tenant.TenantStatus;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
-import reactor.core.publisher.Flux;
+import ch.qos.logback.core.AppenderBase;
 import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 import reactor.util.context.Context;
@@ -48,18 +51,24 @@ class IWebFilterTenantMdcTest {
             OptionalInt.empty(), Instant.parse("2026-12-08T10:00:00Z"));
 
     private final IWebFilter filter = new IWebFilter();
-    /** Takes each event's MDC when it is logged, not when the test reads it (logback reads it lazily otherwise). */
-    private final ListAppender<ILoggingEvent> lines = new ListAppender<>() {
+    /** Every event, each with its MDC taken when it was logged (logback reads it lazily otherwise); safe across threads. */
+    private final List<ILoggingEvent> events = new CopyOnWriteArrayList<>();
+    private final AppenderBase<ILoggingEvent> lines = new AppenderBase<>() {
         @Override
         protected void append(ILoggingEvent event) {
             event.prepareForDeferredProcessing();
-            super.append(event);
+            events.add(event);
         }
     };
+    /** The one thread that runs the chain's hop, so the leak check reads exactly the thread that held the context. */
+    private ExecutorService thread;
+    private Scheduler worker;
     private final Logger logger = (Logger) LoggerFactory.getLogger(IWebFilter.class);
 
     @BeforeEach
     void capture() {
+        thread = Executors.newSingleThreadExecutor(r -> new Thread(r, "f2-worker"));
+        worker = Schedulers.fromExecutorService(thread);
         lines.start();
         logger.addAppender(lines);
         MDC.clear();
@@ -68,6 +77,8 @@ class IWebFilterTenantMdcTest {
     @AfterEach
     void release() {
         logger.detachAppender(lines);
+        worker.dispose();
+        thread.shutdownNow();
         MDC.clear();
         Hooks.disableAutomaticContextPropagation();
     }
@@ -82,7 +93,7 @@ class IWebFilterTenantMdcTest {
     }
 
     private Map<String, String> loggedMdc(int index) {
-        return lines.list.get(index).getMDCPropertyMap();
+        return events.get(index).getMDCPropertyMap();
     }
 
     @Test
@@ -93,10 +104,10 @@ class IWebFilterTenantMdcTest {
 
         filter.filter(exchange(null), e -> e.getResponse().setComplete()).block();
 
-        assertThat(lines.list).hasSize(2);
+        assertThat(events).hasSize(2);
         assertThat(loggedMdc(0)).containsEntry(MDCKeys.TENANT_ID, "acme");
         assertThat(loggedMdc(1)).doesNotContainKey(MDCKeys.TENANT_ID);
-        assertThat(lines.list.get(1).getFormattedMessage()).doesNotContain("tenantId");
+        assertThat(events.get(1).getFormattedMessage()).doesNotContain("tenantId");
         assertThat(MDC.get(MDCKeys.TENANT_ID)).as("what the thread held is put back").isEqualTo("acme");
     }
 
@@ -111,16 +122,14 @@ class IWebFilterTenantMdcTest {
     }
 
     /** True when no thread this test used holds a tenant or user: this one and eight of the scheduler's. */
-    private static void assertNoThreadHoldsTenantOrUser() {
-        // a worker may still be closing the access line's scope for a moment
+    private void assertNoThreadHoldsTenantOrUser() {
+        // the worker may still be closing the access line's scope for a moment
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             assertThat(MDC.get(MDCKeys.TENANT_ID)).as("this thread tenant").isNull();
             assertThat(MDC.get(MDCKeys.USER_ID)).as("this thread user").isNull();
-            List<String> held = Flux.range(0, 8)
-                    .flatMap(i -> Mono.fromCallable(() -> MDC.get(MDCKeys.TENANT_ID) + "/" + MDC.get(MDCKeys.USER_ID))
-                            .subscribeOn(Schedulers.boundedElastic()))
-                    .collectList().block();
-            assertThat(held).as("scheduler threads").containsOnly("null/null");
+            // straight on the executor: a Reactor hop would set the MDC from its own snapshot around the probe
+            String onWorker = thread.submit(() -> MDC.get(MDCKeys.TENANT_ID) + "/" + MDC.get(MDCKeys.USER_ID)).get();
+            assertThat(onWorker).as("the worker that ran the chain").isEqualTo("null/null");
         });
     }
 
@@ -129,7 +138,7 @@ class IWebFilterTenantMdcTest {
         withPropagation();
         MockServerWebExchange exchange = exchange(ACME);
         AtomicReference<String> seenOnWorker = new AtomicReference<>();
-        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(Schedulers.boundedElastic())
+        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(worker)
                 .doOnNext(x -> seenOnWorker.set(MDC.get(MDCKeys.TENANT_ID) + "/" + MDC.get(MDCKeys.USER_ID)))
                 .<Void>flatMap(x -> Mono.error(new IllegalStateException("downstream"))));
 
@@ -137,7 +146,7 @@ class IWebFilterTenantMdcTest {
         filter.finish(exchange.getResponse());
 
         assertThat(seenOnWorker.get()).as("the context was bound on the worker").isEqualTo("acme/u1");
-        assertThat(lines.list).hasSize(1);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(events).hasSize(1));
         assertThat(loggedMdc(0)).containsEntry(MDCKeys.TENANT_ID, "acme").containsEntry(MDCKeys.USER_ID, "u1");
         assertNoThreadHoldsTenantOrUser();
     }
@@ -147,7 +156,7 @@ class IWebFilterTenantMdcTest {
         withPropagation();
         MockServerWebExchange exchange = exchange(ACME);
         AtomicReference<String> seenOnWorker = new AtomicReference<>();
-        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(Schedulers.boundedElastic())
+        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(worker)
                 .doOnNext(x -> seenOnWorker.set(MDC.get(MDCKeys.TENANT_ID)))
                 .then(Mono.defer(() -> {
                     e.getResponse().setStatusCode(HttpStatus.OK);
@@ -159,7 +168,7 @@ class IWebFilterTenantMdcTest {
 
         assertThat(seenOnWorker.get()).isEqualTo("acme");
         // doFinally runs after the error reached the subscriber, on the worker
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(lines.list).hasSize(1));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(events).hasSize(1));
         assertThat(loggedMdc(0)).containsEntry(MDCKeys.TENANT_ID, "acme");
         assertNoThreadHoldsTenantOrUser();
     }
@@ -171,7 +180,7 @@ class IWebFilterTenantMdcTest {
         MockServerWebExchange exchange = exchange(ACME);
         AtomicReference<String> seenOnWorker = new AtomicReference<>();
         AtomicReference<String> seenInCancel = new AtomicReference<>();
-        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(Schedulers.boundedElastic())
+        WebFilterChain chain = e -> asTheTokenFilterBinds(Mono.just(1).publishOn(worker)
                 .doOnNext(x -> seenOnWorker.set(MDC.get(MDCKeys.TENANT_ID) + "/" + MDC.get(MDCKeys.USER_ID)))
                 .then(Mono.<Void>never())
                 .doOnCancel(() -> seenInCancel.set(MDC.get(MDCKeys.TENANT_ID) + "/" + MDC.get(MDCKeys.USER_ID))));
@@ -182,7 +191,7 @@ class IWebFilterTenantMdcTest {
 
         assertThat(seenOnWorker.get()).as("bound on the worker").isEqualTo("acme/u1");
         assertThat(seenInCancel.get()).as("bound while the cancel ran").isEqualTo("acme/u1");
-        assertThat(lines.list).hasSize(1);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(events).hasSize(1));
         assertThat(loggedMdc(0)).containsEntry(MDCKeys.TENANT_ID, "acme");
         assertNoThreadHoldsTenantOrUser();
     }
