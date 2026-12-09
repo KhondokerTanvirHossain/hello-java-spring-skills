@@ -23,7 +23,7 @@ class TenantAdmissionTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantAdmission admission = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null));
+            new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null));
 
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
         directory.apply(id, """
@@ -114,6 +114,21 @@ class TenantAdmissionTest {
     }
 
     @Test
+    @DisplayName("isolation=rls: no placement is needed, and every other refusal still applies (R20)")
+    void rlsAdmitsTenantWithoutPlacement() {
+        TenantAdmission rls = new TenantAdmission(directory,
+                new TenancyProperties(true, "meds", null, null, null, null, null, null, null, TenancyProperties.RLS));
+        tenant("alpha", "active", "\"organization\"", null, "other-service");
+        tenant("gamma", "suspended", "\"organization\"", null, "other-service");
+
+        assertThat(rls.check(caller("alpha"), "organization", ISSUER, false)).isEmpty();
+        assertThat(rls.check(caller("ghost"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_NOT_READY);
+        assertThat(rls.check(caller("gamma"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_SUSPENDED);
+        assertThat(rls.check(caller("alpha"), "realm", ISSUER, false)).contains(ErrorCode.TENANT_MODE_MISMATCH);
+        assertThat(rls.check(caller("alpha"), "organization", ISSUER, true)).contains(ErrorCode.AUTH_REQUIRED);
+    }
+
+    @Test
     @DisplayName("a service token (P42) is 401 on a tenant route, even when it names an admitted tenant (R5)")
     void serviceTokenOnTenantRouteIs401() {
         tenant("alpha", "active", "\"organization\"", null, "meds");
@@ -129,6 +144,16 @@ class TenantAdmissionTest {
         assertThat(admission.check(caller("alpha"), "organization", ISSUER, false)).isEmpty();
         assertThat(admission.check(caller("alpha"), "api-client", ISSUER, false)).isEmpty();
         assertThat(admission.check(caller("alpha"), "realm", ALPHA_REALM_ISSUER, false)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a realm-mode tenant with no realm of its own admits no token, whatever its issuer names")
+    void realmModeWithoutRealmIs401() {
+        tenant("norealm", "active", "\"realm\"", null, "meds");
+
+        assertThat(admission.check(caller("norealm"), "realm", ISSUER, false)).contains(ErrorCode.AUTH_REQUIRED);
+        assertThat(admission.check(caller("norealm"), "realm", ALPHA_REALM_ISSUER, false)).contains(ErrorCode.AUTH_REQUIRED);
+        assertThat(admission.check(caller("norealm"), "realm", null, false)).contains(ErrorCode.AUTH_REQUIRED);
     }
 
     @Test

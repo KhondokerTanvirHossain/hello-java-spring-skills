@@ -1,19 +1,46 @@
 package {{root}}.core.tenancy;
 
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.ProducerListener;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
-/** The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Later tasks add beans here. */
+import {{root}}.core.migrate.MigrateProperties;
+import {{root}}.core.migrate.MigrationSteps;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The tenancy layer's wiring (P51): present only with {@code elioo.tenancy.enabled=true}. Identity (the directory, its
+ * source and readiness, admission, realm issuers, the tenant metric tag) is here whatever the isolation; the migrate
+ * beans across tenant schemas only with {@code elioo.tenancy.isolation=schema} (R20).
+ */
 @Configuration
 @ConditionalOnProperty("elioo.tenancy.enabled")
 @EnableConfigurationProperties(TenancyProperties.class)
 public class TenancyConfig {
+
+    /** A run with {@code --elioo.migrate=deploy|watch}. */
+    private static final String MIGRATE_RUN = "'${elioo.migrate:}' != ''";
 
     @Bean
     TenantRoutes tenantRoutes(TenancyProperties properties) {
@@ -29,6 +56,17 @@ public class TenancyConfig {
     @Bean
     TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties) {
         return new TenantAdmission(directory, properties);
+    }
+
+    /**
+     * The issuers the service believes: the shared realm's ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and
+     * the realm of every directory tenant that uses realm mode. Present only when {@code elioo.tenancy.issuer-base} is set.
+     */
+    @Bean
+    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    TenantIssuers tenantIssuers(TenantDirectory directory, TenancyProperties properties, Environment environment) {
+        return new TenantIssuers(directory, properties,
+                environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"));
     }
 
     /** The {@code tenant} tag on the meters {@code elioo.tenancy.tenant-tagged-metrics} lists; Boot registers every {@code ObservationFilter} bean. */
@@ -52,9 +90,98 @@ public class TenancyConfig {
         return new KafkaTenantSource(kafka.getObject().buildConsumerProperties(), source.topic(), directory);
     }
 
+    /**
+     * The migrator of the split changelogs (P51): only in a migrate run ({@code --elioo.migrate}) of a service with the
+     * tenant data path ({@code elioo.tenancy.platform-database}, {@code isolation=schema}), as the login of
+     * {@code elioo.migrate.*}. It, the migration reports and the plan across tenant schemas (watch included) exist only
+     * with placements: with {@code isolation=rls} (R20) a migrate run keeps the one-schema plan of a service without
+     * tenancy, and reports nothing.
+     */
+    @Bean
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
+    TenantSchemaMigrator tenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate, MigrationSteps steps,
+            Clock clock, Environment environment) {
+        return new TenantSchemaMigrator(tenancy, migrate, environment.getRequiredProperty("spring.application.name"), clock,
+                steps, TenantSchemaMigrator.TENANT_CHANGELOG);
+    }
+
+    /**
+     * The producer the migration reports go out on. A migrate run switches the messaging layer off
+     * ({@code elioo.messaging.enabled=false}), so the reports have a producer of their own, built here from the service's
+     * {@code spring.kafka.*} settings (brokers, security, acks): it never logs a record (D17), and closes with the context.
+     */
+    @Bean
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
+    MigrationReportProducer migrationReportProducer(ObjectProvider<KafkaProperties> kafka) {
+        return new MigrationReportProducer(kafka.getObject().buildProducerProperties());
+    }
+
+    /** Publishes each schema's result on {@code elioo.tenancy.migration-topic} ({@code platform.tenant-migration.v1}). */
+    @Bean
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
+    TenantMigrationReporter tenantMigrationReporter(MigrationReportProducer producer, JsonMapper mapper,
+            Environment environment) {
+        return new TenantMigrationReporter(producer.template(), mapper,
+                environment.getRequiredProperty("elioo.tenancy.migration-topic"));
+    }
+
+    /**
+     * The migrate plan across tenant schemas, in place of the one-schema plan; it reports each schema's result and, in
+     * watch mode, touches {@code elioo.migrate.ready-file}. The directory's source is a lifecycle bean: the context starts
+     * it whether or not anything injects it, so the plan only waits for the directory it fills. The context closes the
+     * plan, which ends a watch.
+     */
+    @Bean
+    @Primary
+    @ConditionalOnExpression(MIGRATE_RUN)
+    @ConditionalOnProperty("elioo.tenancy.platform-database")
+    @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
+    TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,
+            TenancyProperties tenancy, MigrateProperties migrate, TenantMigrationReporter reporter,
+            Environment environment) {
+        String readyFile = environment.getProperty("elioo.migrate.ready-file");
+        return new TenantMigrationPlan(migrator, directory, tenancy, migrate, reporter,
+                StringUtils.hasText(readyFile) ? Path.of(readyFile) : null);
+    }
+
     /** The readiness indicator {@code tenantRegistry}: the bean's name is the indicator's. */
     @Bean("tenantRegistry")
     TenantDirectoryHealth tenantRegistry(TenantDirectory directory) {
         return new TenantDirectoryHealth(directory);
+    }
+
+    /**
+     * A Kafka producer of the tenancy layer's own, for a migrate run: no {@code ProducerFactory} or {@code KafkaTemplate}
+     * bean, so the service's own (Boot's) stay as they are. String keys and values; a failed send is never logged with its
+     * record (the reporter names the failure by class).
+     */
+    static final class MigrationReportProducer implements DisposableBean {
+
+        private final DefaultKafkaProducerFactory<String, String> producers;
+        private final KafkaTemplate<String, String> template;
+
+        MigrationReportProducer(Map<String, Object> producerProperties) {
+            Map<String, Object> properties = new HashMap<>(producerProperties);
+            properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
+            properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
+            this.producers = new DefaultKafkaProducerFactory<>(properties);
+            this.template = new KafkaTemplate<>(producers);
+            this.template.setProducerListener(new ProducerListener<>() { });
+        }
+
+        KafkaTemplate<String, String> template() {
+            return template;
+        }
+
+        @Override
+        public void destroy() {
+            producers.destroy();
+        }
     }
 }

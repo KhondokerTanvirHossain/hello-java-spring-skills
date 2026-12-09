@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -32,6 +33,8 @@ import tools.jackson.databind.json.JsonMapper;
  * questions and expects the same answers.
  */
 @DisplayName("OutboxWriter on the servlet stack")
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String TOPIC = "{{service}}.probe.v1";

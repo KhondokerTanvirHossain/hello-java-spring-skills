@@ -8,8 +8,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -56,12 +59,12 @@ class KafkaTenantSourceIntegrationTest extends AbstractMessagingIntegrationTest 
 
     private static String tenant(String id) {
         return """
-                {"id": "%s", "status": "active", "modes": ["realm"],
+                {"id": "%s", "name": "%s", "status": "active", "modes": ["realm"],
                  "identity": {"realm": "t-%s", "organizationId": null, "clientIds": []},
                  "hosts": [], "placements": {"meds": {"database": "shared-1", "schema": "t_%s"}},
                  "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0, "auditRetention": "with-data"},
                  "plan": "standard", "limits": {"requestsPerSecond": 10}, "updatedAt": "2026-12-08T10:00:00Z"}
-                """.formatted(id, id, id);
+                """.formatted(id, id, id, id);
     }
 
     private void send(String topic, String id) throws Exception {
@@ -171,19 +174,24 @@ class KafkaTenantSourceIntegrationTest extends AbstractMessagingIntegrationTest 
     @Test
     @DisplayName("stop ends the reading thread even while the topic is still missing")
     void stopEndsTheThread() {
+        // Other sources may be reading in this JVM (a cached test context, a migrate run): this source's thread is the
+        // one that was not there before it started.
+        Set<Thread> before = readingThreads();
         TenantDirectory directory = new TenantDirectory();
         KafkaTenantSource source = source(topic(), directory);
         source.start();
-        await().atMost(Duration.ofSeconds(5)).until(() -> threadAlive());
+        Thread reading = await().atMost(Duration.ofSeconds(5)).until(() -> readingThreads().stream()
+                .filter(thread -> !before.contains(thread)).findFirst().orElse(null), Objects::nonNull);
 
         source.stop();
 
         assertThat(source.isRunning()).isFalse();
-        await().atMost(Duration.ofSeconds(3)).until(() -> !threadAlive());
+        await().atMost(Duration.ofSeconds(3)).until(() -> !reading.isAlive());
     }
 
-    private static boolean threadAlive() {
+    private static Set<Thread> readingThreads() {
         return Thread.getAllStackTraces().keySet().stream()
-                .anyMatch(thread -> thread.isAlive() && KafkaTenantSource.THREAD_NAME.equals(thread.getName()));
+                .filter(thread -> thread.isAlive() && KafkaTenantSource.THREAD_NAME.equals(thread.getName()))
+                .collect(Collectors.toSet());
     }
 }

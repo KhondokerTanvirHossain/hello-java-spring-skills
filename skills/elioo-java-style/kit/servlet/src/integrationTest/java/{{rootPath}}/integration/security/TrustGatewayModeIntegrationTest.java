@@ -2,6 +2,7 @@ package {{root}}.integration.security;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 
@@ -17,6 +18,8 @@ import {{root}}.integration.AbstractIntegrationTest;
     "elioo.tenancy.enabled=false",
     "management.endpoint.health.group.readiness.include=readinessState"
 })
+@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+        disabledReason = "With tenancy, start-up refuses trust-gateway mode (TenancyStartupCheck, P51)")
 class TrustGatewayModeIntegrationTest extends AbstractIntegrationTest {
 
     @Test

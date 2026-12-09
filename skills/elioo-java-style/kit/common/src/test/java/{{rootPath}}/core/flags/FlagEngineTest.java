@@ -598,6 +598,113 @@ class FlagEngineTest {
     }
 
     @Nested
+    @DisplayName("tenant override (P51, R11)")
+    class TenantOverride {
+
+        private static final Caller ALPHA = new Caller("u1", Set.of(), "alpha");
+        private static final Caller BETA = new Caller("u2", Set.of(), "beta");
+
+        private FlagDocument with(Map<String, String> properties, Feature... features) {
+            Map<String, Feature> byUid = new LinkedHashMap<>();
+            for (Feature feature : features) {
+                byUid.put(feature.getUid(), feature);
+            }
+            return new FlagDocument(byUid, properties);
+        }
+
+        @Test
+        @DisplayName("tenant.<slug>.<feature>=false switches a feature that is on off for that tenant only")
+        void tenantPropertyOverridesGlobalOn() {
+            engine.replace(with(Map.of("tenant.beta.x", "false"), new Feature("x", true)));
+
+            assertThat(engine.isOn("x", BETA)).contains(false);
+            assertThat(engine.isOn("x", ALPHA)).contains(true);
+        }
+
+        @Test
+        @DisplayName("tenant.<slug>.<feature>=true switches a feature that is off on for that tenant only")
+        void tenantPropertyOverridesGlobalOff() {
+            engine.replace(with(Map.of("tenant.beta.x", "TRUE"), new Feature("x", false)));
+
+            assertThat(engine.isOn("x", BETA)).contains(true);
+            assertThat(engine.isOn("x", ALPHA)).contains(false);
+            assertThat(engine.isOn("x", U1)).as("a caller with no tenant").contains(false);
+        }
+
+        @Test
+        @DisplayName("another tenant keeps the global state")
+        void otherTenantKeepsGlobal() {
+            engine.replace(with(Map.of("tenant.beta.x", "false", "tenant.beta.y", "true"),
+                    new Feature("x", true), new Feature("y", false)));
+
+            assertThat(engine.isOn("x", ALPHA)).contains(true);
+            assertThat(engine.isOn("y", ALPHA)).contains(false);
+        }
+
+        @Test
+        @DisplayName("a caller with no tenant, or an anonymous one, keeps the global state")
+        void noTenantKeepsGlobal() {
+            engine.replace(with(Map.of("tenant.beta.x", "false"), new Feature("x", true)));
+
+            assertThat(engine.isOn("x", U1)).contains(true);
+            assertThat(engine.isOn("x", ANONYMOUS)).contains(true);
+        }
+
+        @Test
+        @DisplayName("a value that is not true or false keeps the global state")
+        void unparsableValueKeepsGlobal() {
+            engine.replace(with(Map.of("tenant.beta.x", "maybe", "tenant.beta.y", ""),
+                    new Feature("x", true), new Feature("y", false)));
+
+            assertThat(engine.isOn("x", BETA)).contains(true);
+            assertThat(engine.isOn("y", BETA)).contains(false);
+        }
+
+        @Test
+        @DisplayName("the override applies only to a feature the snapshot holds")
+        void absentFeatureStaysEmpty() {
+            engine.replace(with(Map.of("tenant.beta.x", "true")));
+
+            assertThat(engine.isOn("x", BETA)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("true replaces only the on/off state: permissions and strategy still narrow the feature")
+        void trueStillRunsPermissionsAndStrategy() {
+            engine.replace(with(Map.of("tenant.beta.p", "true", "tenant.beta.s", "true"),
+                    new Feature("p", false, null, null, List.of("DOCTOR")),
+                    new Feature("s", false, null, null, null, new WhiteListStrategy("someone-else"))));
+
+            assertThat(engine.isOn("p", new Caller("d1", Set.of("DOCTOR"), "beta"))).contains(true);
+            assertThat(engine.isOn("p", new Caller("p1", Set.of("PATIENT"), "beta"))).contains(false);
+            assertThat(engine.isOn("p", new Caller("d1", Set.of("DOCTOR"), "alpha"))).contains(false);
+            assertThat(engine.isOn("s", BETA)).contains(false);
+            assertThat(engine.isOn("s", new Caller("someone-else", Set.of(), "beta"))).contains(true);
+        }
+
+        @Test
+        @DisplayName("the override never changes what a later call without it sees, nor the feature's own state")
+        void overrideLeavesTheSnapshotAlone() {
+            engine.replace(with(Map.of("tenant.beta.x", "true"), new Feature("x", false)));
+
+            assertThat(engine.isOn("x", BETA)).contains(true);
+            assertThat(engine.isOn("x", ALPHA)).contains(false);
+            assertThat(engine.isOn("x", BETA)).contains(true);
+            assertThat(engine.isOn("x", null)).contains(false);
+        }
+
+        @Test
+        @DisplayName("the property name and its value parser")
+        void propertyNameAndParse() {
+            assertThat(TenantFlagProperty.name("north-clinic", "route.GET./x")).isEqualTo("tenant.north-clinic.route.GET./x");
+            assertThat(TenantFlagProperty.parse("true")).contains(true);
+            assertThat(TenantFlagProperty.parse("False")).contains(false);
+            assertThat(TenantFlagProperty.parse("1")).isEmpty();
+            assertThat(TenantFlagProperty.parse(null)).isEmpty();
+        }
+    }
+
+    @Nested
     @DisplayName("replace()")
     class Replace {
 

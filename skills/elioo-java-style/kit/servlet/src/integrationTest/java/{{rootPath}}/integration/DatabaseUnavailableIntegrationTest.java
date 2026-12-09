@@ -33,8 +33,10 @@ import {{root}}.integration.security.TestJwts;
  */
 @DisplayName("Database unavailable")
 @Import({DatabaseUnavailableIntegrationTest.Probe.class, DatabaseUnavailableIntegrationTest.ProbeService.class})
+// With tenancy the pool a connection with no tenant comes from is the platform database's (P51).
 @TestPropertySource(properties = {
     "spring.datasource.hikari.maximum-pool-size=2",
+    "elioo.tenancy.databases.shared-1.max-pool-size=2",
     "spring.datasource.hikari.connection-timeout=1000"
 })
 @DirtiesContext

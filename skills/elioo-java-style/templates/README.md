@@ -37,6 +37,8 @@ Where a repo's own code differs (package root, routing style, migration tool), t
 | `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
 | `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
 | `{{source_service}}` / `{{source_context}}` | Analytics service only: the service whose allowlist is copied, and the context its raw tables are prefixed with (`raw.<context>_<table>`) | `appointment` / `appointment` |
+| `{{Ref}}` / `{{refCamel}}` | Tenancy only: the reference data the slice reads (class, variable) | `DeviceModel` / `deviceModel` |
+| `{{ref_table}}` / `{{ref-kebab}}` | Tenancy only: its table in the `ref` schema, and the changeset's file name | `device_model` / `device-model` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -169,6 +171,23 @@ own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC`
 rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
 (GUIDE §16).
 
+## Tenancy
+
+A service that serves tenants (`kit/{common,<stack>}/tenancy/`, GUIDE §10, accepted: P51) reads shared reference data from
+the `ref` schema. The files under `templates/{common,<stack>}/tenancy/` show how, copied to the same destinations as the
+files above without `tenancy/`; `scripts/build-sample.sh --tenancy` is the one render that holds them, and no plain render
+holds a `{{Ref}}` file. `resources/db/changelog/ref/ref-include.yaml` goes at the end of
+`db/changelog/ref/db.changelog-ref.yaml`, which the kit leaves empty.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `main/adapter/out/persistence/entity/{{Ref}}Entity.java` | The `ref.{{ref_table}}` row: a record that names the `ref` schema (the one schema an entity may name), never a `BaseEntity` (ArchUnit `ref_entities_are_read_only`) |
+| `common` | `main/application/port/out/dto/{{Ref}}View.java` | What the application reads: a record |
+| `common` | `resources/db/changelog/ref/create-{{ref-kebab}}-table.sql`, `ref-include.yaml` | The table, a stated exception to the table rules (GUIDE §10); applied once per database by the migrator, not per tenant |
+| `<stack>` | `main/application/port/out/{{Ref}}ReadPort.java`, `main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java` | `findByCode` (reactive: `Mono`), read in the caller's tenant transaction; any failure is `DATABASE_ERROR` |
+| `<stack>` | `main/adapter/out/persistence/repository/{{Ref}}{R2dbc\|Jdbc}Repository.java` | A plain Spring Data `Repository`, never a `GenericRepository`: the service does not write `ref` |
+| `<stack>` | `integrationTest/{{Ref}}ReadIntegrationTest.java` | A row seeded as `ref_writer` is read in alpha's transaction and is the same row for beta; a write through the application's pool is refused (42501) |
+
 ## Audit
 
 A slice that audits adds the files under `templates/{common,<stack>}/audit/` (GUIDE §17, accepted:
@@ -268,7 +287,7 @@ owner and takes it back.
 The kit's tests need these changes in a rendered analytics service (`scripts/build-sample.sh --analytics-service` makes
 them), because they would run the changelog as a superuser and the service as the same one, on a database without the roles:
 
-1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset. Delete `integration/base/` and `integration/idempotency/` too (both stacks): their tests create and drop probe tables in the service's schema, which the app login may not do.
+1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset. Delete `integration/base/` and `integration/idempotency/` too (both stacks): their tests create and drop probe tables in the service's schema, which the app login may not do. Delete `integration/migrate/` as well: its deploy test runs the changelog as the container's superuser, where the roles do not exist.
 2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
 3. In the same base, register `app_analytics` for `spring.r2dbc.username` and `.password` (servlet: `spring.datasource.username` and `.password`) and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names; the servlet base has no liquibase entries yet, so add them), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
 4. Make the `elioo.security.roles` line of `application.properties` list both roles, `analytics-viewer,analytics-admin`: the base reads the service's roles from that file, not from `analytics.properties`.

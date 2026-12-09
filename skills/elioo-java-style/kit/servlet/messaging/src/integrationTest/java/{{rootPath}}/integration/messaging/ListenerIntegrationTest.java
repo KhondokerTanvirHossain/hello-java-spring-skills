@@ -32,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Import;
@@ -363,6 +364,8 @@ class ListenerIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("an event sent again after the relay failed to mark it leaves the view as the first send did")
+    @DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
     void resentAfterCrashLeavesTheViewUnchanged() throws SQLException {
         UUID id = Ids.newId();
         transaction.executeWithoutResult(status -> writer.write(TOPIC, id, ChangeType.CREATED, 1, new Probe("one")));

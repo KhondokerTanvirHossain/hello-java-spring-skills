@@ -16,6 +16,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import {{root}}.core.migrate.NotMigrating;
 import {{root}}.core.security.SecurityErrorWriter;
 
 import dev.openfeature.sdk.Client;
@@ -132,6 +133,7 @@ public class FeatureFlagsConfig {
      * (none in a context without Spring MVC) and the switches {@link FeatureSwitches} made.
      */
     @Bean
+    @NotMigrating
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public FlagRegistrar flagRegistrar(FlagsProperties properties, ObjectProvider<FeatureGateMapping> mappings,
                                        FeatureSwitches featureSwitches, Clock clock,
@@ -143,6 +145,7 @@ public class FeatureFlagsConfig {
     }
 
     @Bean
+    @NotMigrating
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public ServletFlagRefresher servletFlagRefresher(RestClient.Builder restClientBuilder, FlagsProperties properties,
                                                      FlagSnapshotUpdater flagSnapshotUpdater,

@@ -1,6 +1,9 @@
 package {{root}}.core.tenancy;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -24,6 +27,18 @@ import org.springframework.web.util.pattern.PathPatternParser;
  * @param directory      where the tenant directory is read from (R2)
  * @param tenantTaggedMetrics the observations (meters) that carry the low-cardinality {@code tenant} tag, by name;
  *                       default {@code http.server.requests}. No other meter carries it.
+ * @param issuerBase     where tenant realms issue tokens, ending in {@code /realms/} (for example
+ *                       {@code https://id.example.org/realms/}): a realm tenant's issuer is this plus its
+ *                       {@code identity.realm}. Required when any tenant uses {@code realm} mode: with it unset the
+ *                       service verifies one issuer only and a realm token is refused. Set, the service resolves the
+ *                       issuer of each token from the tenant directory.
+ * @param platformDatabase the alias of the database that holds the {@code platform} tables (isolation {@code schema})
+ * @param databases      the databases tenants are placed on, by alias (isolation {@code schema})
+ * @param isolation      how tenants' rows are kept apart (R20): {@code schema} (default), a schema per tenant on the
+ *                       tenant data path (placements, a pool per database, tenant transactions, the migrator across
+ *                       tenant schemas); {@code rls}, identity only: the directory, readiness, admission and the
+ *                       caller's tenant stay, the service keeps its one schema and pool and isolates rows itself with
+ *                       row-level security, setting {@code app.tenant} in its own transactions
  */
 @ConfigurationProperties("elioo.tenancy")
 @Validated
@@ -33,13 +48,29 @@ public record TenancyProperties(
         @DefaultValue("/api/**") List<String> tenantRoutes,
         @DefaultValue List<String> platformRoutes,
         @DefaultValue @Valid Directory directory,
-        @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics) {
+        @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics,
+        String issuerBase,
+        String platformDatabase,
+        @DefaultValue Map<String, @Valid TenantDatabase> databases,
+        @DefaultValue(TenancyProperties.SCHEMA) @Pattern(regexp = "schema|rls") String isolation) {
+
+    /** Isolation by a schema per tenant: the tenant data path. */
+    public static final String SCHEMA = "schema";
+    /** Identity-only tenancy: the service isolates rows itself (R20). */
+    public static final String RLS = "rls";
 
     public TenancyProperties {
         tenantRoutes = tenantRoutes == null ? List.of("/api/**") : List.copyOf(tenantRoutes);
         platformRoutes = platformRoutes == null ? List.of() : List.copyOf(platformRoutes);
         directory = directory == null ? new Directory(null, null, null) : directory;
         tenantTaggedMetrics = tenantTaggedMetrics == null ? List.of("http.server.requests") : List.copyOf(tenantTaggedMetrics);
+        databases = databases == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(databases));
+        isolation = isolation == null ? SCHEMA : isolation;
+    }
+
+    /** Whether tenants are placed in schemas ({@code isolation=schema}): false for identity-only tenancy (R20). */
+    public boolean placesTenants() {
+        return SCHEMA.equals(isolation);
     }
 
     /**

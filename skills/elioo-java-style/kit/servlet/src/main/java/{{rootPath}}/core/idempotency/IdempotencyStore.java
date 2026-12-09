@@ -4,6 +4,7 @@ import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -16,11 +17,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The kit's {@link IdempotencyPort} on {@code {{schema}}.idempotency_key} (P44). Only
+ * The kit's {@link IdempotencyPort} on the table {@code elioo.idempotency.table} names (P44): the
+ * service's {@code {{schema}}.idempotency_key}, or {@code platform.idempotency_key} with tenancy (P51),
+ * whose key holds the tenant, filled from the transaction's {@code app.tenant}. Only
  * {@code core.idempotency} uses this class; a use case holds the port.
  *
  * <ul>
@@ -38,7 +40,6 @@ import lombok.extern.slf4j.Slf4j;
  * </ul>
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class IdempotencyStore implements IdempotencyPort {
 
@@ -50,6 +51,45 @@ public class IdempotencyStore implements IdempotencyPort {
 
     private final JdbcClient jdbcClient;
     private final IdempotencyProperties properties;
+    private final String insert;
+    private final String update;
+    private final String purge;
+    private final String select;
+
+    public IdempotencyStore(JdbcClient jdbcClient, IdempotencyProperties properties) {
+        this.jdbcClient = Objects.requireNonNull(jdbcClient, "jdbcClient");
+        this.properties = Objects.requireNonNull(properties, "properties");
+        // The table name is validated (IdempotencyProperties: <schema>.idempotency_key), never a value. The
+        // conflict names no columns: it matches the key of either table, (scope, idem_key) or
+        // (tenant_id, scope, idem_key). The purge deletes the rows it locked by their ctid, so a key of
+        // another tenant with the same scope and key is never touched.
+        String table = properties.table();
+        this.insert = """
+                INSERT INTO %s (scope, idem_key, fingerprint)
+                VALUES (:scope, :key, :fingerprint)
+                ON CONFLICT DO NOTHING
+                RETURNING scope
+                """.formatted(table);
+        this.update = """
+                UPDATE %s
+                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+        this.purge = """
+                DELETE FROM %1$s
+                WHERE ctid IN (
+                    SELECT ctid FROM %1$s
+                    WHERE created_at < now() - make_interval(secs => :ttl)
+                    ORDER BY created_at
+                    LIMIT 1000
+                    FOR UPDATE SKIP LOCKED)
+                """.formatted(table);
+        this.select = """
+                SELECT fingerprint, result_type, result_id, status_code
+                FROM %s
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+    }
 
     @Override
     public Claim claim(IdempotencyKey key) {
@@ -59,12 +99,7 @@ public class IdempotencyStore implements IdempotencyPort {
         boolean inserted;
         try {
             jdbcClient.sql("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT + "'").update();
-            inserted = !jdbcClient.sql("""
-                    INSERT INTO {{schema}}.idempotency_key (scope, idem_key, fingerprint)
-                    VALUES (:scope, :key, :fingerprint)
-                    ON CONFLICT (scope, idem_key) DO NOTHING
-                    RETURNING scope
-                    """)
+            inserted = !jdbcClient.sql(insert)
                     .param("scope", key.scope())
                     .param("key", key.key())
                     .param("fingerprint", key.fingerprint())
@@ -92,11 +127,7 @@ public class IdempotencyStore implements IdempotencyPort {
         if (bound == null || !bound.holds(key)) {
             throw notClaimed();
         }
-        int updated = jdbcClient.sql("""
-                UPDATE {{schema}}.idempotency_key
-                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
-                WHERE scope = :scope AND idem_key = :key
-                """)
+        int updated = jdbcClient.sql(update)
                 .param("resultType", resultType)
                 .param("resultId", resultId)
                 .param("statusCode", statusCode)
@@ -141,15 +172,7 @@ public class IdempotencyStore implements IdempotencyPort {
         int total = 0;
         int deleted;
         do {
-            deleted = jdbcClient.sql("""
-                    DELETE FROM {{schema}}.idempotency_key
-                    WHERE (scope, idem_key) IN (
-                        SELECT scope, idem_key FROM {{schema}}.idempotency_key
-                        WHERE created_at < now() - make_interval(secs => :ttl)
-                        ORDER BY created_at
-                        LIMIT 1000
-                        FOR UPDATE SKIP LOCKED)
-                    """)
+            deleted = jdbcClient.sql(purge)
                     .param("ttl", ttlSeconds)
                     .update();
             total += deleted;
@@ -163,11 +186,7 @@ public class IdempotencyStore implements IdempotencyPort {
      * claim is waited for, and commits only with its result): claiming it again is refused.
      */
     private Claim stored(IdempotencyKey key) {
-        StoredKey stored = jdbcClient.sql("""
-                SELECT fingerprint, result_type, result_id, status_code
-                FROM {{schema}}.idempotency_key
-                WHERE scope = :scope AND idem_key = :key
-                """)
+        StoredKey stored = jdbcClient.sql(select)
                 .param("scope", key.scope())
                 .param("key", key.key())
                 .query((rs, row) -> new StoredKey(rs.getString("fingerprint"), rs.getString("result_type"),
