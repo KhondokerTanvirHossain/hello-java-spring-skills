@@ -12,8 +12,16 @@
 # SCALE_MGMT_PORT 19000), apart from the overlay harness's. It is torn down on exit, failure or
 # interrupt unless --keep.
 #
-# R15: a count passes with start-up <= 120 s, container memory <= 2 GiB and provisioning <= 120 s;
-# the ceiling is the largest count that passes.
+# R15: a count passes with start-up <= 120 s, container memory below the limit and provisioning <= 120 s;
+# the ceiling is the largest count that passes (0 if none). Memory: the container is held to 2 GiB
+# (mem_limit), so docker stats can never read above it. The memory criterion therefore fails when
+# Keycloak was OOM-killed or restarted on its own during the count (docker inspect State.OOMKilled /
+# RestartCount against the count's start) or when the reading is >= 95% of the limit (1946 MiB).
+# A count that fails (a realm not created, a probe failing, Keycloak not ready, a realm not loaded,
+# the memory rule) is recorded as a failing row with its reason in the result column; the next count
+# is measured only if Keycloak is still usable. "ceiling <n>" is always printed and written. The exit
+# status is non-zero only for infrastructure failures (tools, disk, the stack, the seed realm).
+# A leftover elioo-keycloak-scale stack is removed (down -v) at the start, so a rerun never reuses one.
 #
 # Bash 3.2 compatible; needs docker (Compose v2), curl, jq, perl and java (for kcadm).
 
@@ -31,7 +39,8 @@ LOGS=$REPO/build/keycloak-logs
 RESULT=$LOGS/realm-scale.md
 BATCH=8
 MAX_STARTUP=120
-MAX_MEMORY_MIB=2048
+MEM_LIMIT_MIB=2048
+MEM_FAIL_MIB=1946 # 95% of the limit
 MAX_PROVISION=120
 
 COUNTS=100,300
@@ -54,6 +63,7 @@ for n in $(echo "$COUNTS" | tr ',' ' '); do
   PREV=$n
 done
 
+REASON=""
 fail() { echo "FAIL keycloak-scale: $1"; echo "      logs: $LOGS"; exit 1; }
 
 for tool in docker curl jq perl java; do
@@ -63,6 +73,7 @@ free_gb=$(df -Pk / | awk 'NR==2{print int($4/1048576)}')
 [ "${free_gb:-0}" -ge 5 ] || fail "only ${free_gb:-0} GB free on /, need 5 GB"
 
 mkdir -p "$LOGS"
+rm -f "$RESULT" # a result from an earlier run must never stand for this one
 WORK=$(mktemp -d) || fail "cannot create a temporary directory"
 chmod 700 "$WORK"
 
@@ -81,6 +92,10 @@ trap 'exit 143' TERM
 
 export KEYCLOAK_PORT=$PORT SCALE_MGMT_PORT=$MGMT
 
+# a leftover stack of this project (an earlier --keep or an aborted run) is removed, never reused
+: > "$LOGS/scale-down.log"
+compose down -v >> "$LOGS/scale-down.log" 2>&1 || fail "cannot remove a leftover $PROJECT stack (see $LOGS/scale-down.log)"
+
 now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 elapsed() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
 # median of the numbers on stdin, one per line
@@ -89,13 +104,15 @@ maximum() { sort -n | tail -1 | awk '{ printf "%.1f\n", $1 }'; }
 
 # --- admin API -------------------------------------------------------------------------------
 TOKEN=""
-sign_in() {
+# sign_in_try: 0 and TOKEN set, or 1 (count-level code uses this); sign_in is the infrastructure form.
+sign_in_try() {
   local body
   body=$(printf 'url = "http://127.0.0.1:%s/realms/master/protocol/openid-connect/token"\ndata = "grant_type=password&client_id=admin-cli&username=admin&password=admin"\n' "$PORT" \
-    | curl -sS -f -K - 2>>"$LOGS/scale-admin.log") || fail "cannot sign in as the master admin"
-  TOKEN=$(printf '%s' "$body" | jq -r .access_token)
-  [ -n "$TOKEN" ] && [ "$TOKEN" != null ] || fail "the master admin token is empty"
+    | curl -sS -f --max-time 60 -K - 2>>"$LOGS/scale-admin.log") || return 1
+  TOKEN=$(printf '%s' "$body" | jq -r .access_token 2>/dev/null)
+  [ -n "$TOKEN" ] && [ "$TOKEN" != null ]
 }
+sign_in() { sign_in_try || fail "cannot sign in as the master admin"; }
 # admin METHOD PATH [FILE]: prints the body; the HTTP code goes to $WORK/code; returns 1 on >= 400.
 admin() {
   local method=$1 path=$2 file=${3:-} out
@@ -104,7 +121,7 @@ admin() {
     printf 'url = "http://127.0.0.1:%s%s"\nrequest = "%s"\n' "$PORT" "$path" "$method"
     printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$TOKEN"
     if [ -n "$file" ]; then printf 'data-binary = "@%s"\n' "$file"; fi
-  } | curl -sS -o "$out" -w '%{http_code}' -K - > "$out.code" 2>>"$LOGS/scale-admin.log"
+  } | curl -sS --max-time 120 -o "$out" -w '%{http_code}' -K - > "$out.code" 2>>"$LOGS/scale-admin.log"
   cat "$out"
   local code
   code=$(cat "$out.code" 2>/dev/null)
@@ -135,17 +152,18 @@ overlay_tenant() {
 }
 
 # --- realms ---------------------------------------------------------------------------------------
-# tenant_realm_count: the t-* realms Keycloak holds now.
+# tenant_realm_count: the t-* realms Keycloak holds now; 1 if it cannot be read.
 tenant_realm_count() {
-  sign_in
+  sign_in_try || return 1
   admin GET "/admin/realms?briefRepresentation=true" | jq '[.[] | select(.realm | startswith("t-"))] | length'
 }
 
 # create_realms HAVE WANT: realms t-s0001.. from the template, BATCH requests at a time.
+# Returns 1 with REASON set when a realm was not created.
 create_realms() {
   local have=$1 want=$2 i=$1 running=0 fails=$WORK/create.fail
   rm -f "$fails"
-  sign_in
+  sign_in_try || { REASON="admin sign-in failed while creating realms"; return 1; }
   while [ "$i" -lt "$want" ]; do
     (
       id=$(printf 's%04d' "$i")
@@ -158,36 +176,53 @@ create_realms() {
     running=$((running + 1))
     if [ "$running" -ge "$BATCH" ]; then
       wait; running=0
-      sign_in # a token lives 60 s; a fresh one every batch
+      sign_in_try || { REASON="admin sign-in failed while creating realms"; return 1; } # a token lives 60 s
     fi
   done
   wait
-  [ ! -s "$fails" ] || fail "realms not created: $(tr '\n' ' ' < "$fails") (see $LOGS/scale-admin.log)"
+  if [ -s "$fails" ]; then
+    REASON="create: $(wc -l < "$fails" | tr -d ' ') realm(s) not created (see scale-admin.log)"
+    return 1
+  fi
 }
 
-# warm_realms: one discovery read per tenant realm, BATCH at a time, so each realm is loaded.
+# warm_realms WANT: one discovery read per tenant realm, BATCH at a time, so each realm is loaded.
+# Returns 1 with REASON "warm-up: <k> of <WANT> realms loaded" unless all WANT loaded.
 warm_realms() {
-  local realm running=0
-  sign_in
-  for realm in $(admin GET "/admin/realms?briefRepresentation=true" | jq -r '.[] | select(.realm | startswith("t-")) | .realm'); do
-    curl -sS -f -o /dev/null "http://127.0.0.1:$PORT/realms/$realm/.well-known/openid-configuration" 2>>"$LOGS/scale-admin.log" &
+  local want=$1 realm running=0 listed=0 loaded list=$WORK/warm.list failed=$WORK/warm.fail
+  rm -f "$failed"; : > "$failed"
+  sign_in_try || { REASON="warm-up: 0 of $want realms loaded (admin sign-in failed)"; return 1; }
+  if ! admin GET "/admin/realms?briefRepresentation=true" | jq -r '.[] | select(.realm | startswith("t-")) | .realm' > "$list"; then
+    REASON="warm-up: 0 of $want realms loaded (realm list failed)"; return 1
+  fi
+  while read -r realm; do
+    [ -n "$realm" ] || continue
+    listed=$((listed + 1))
+    ( curl -sS -f --max-time 60 -o /dev/null "http://127.0.0.1:$PORT/realms/$realm/.well-known/openid-configuration" \
+        2>>"$LOGS/scale-admin.log" || echo "$realm" >> "$failed" ) &
     running=$((running + 1))
     if [ "$running" -ge "$BATCH" ]; then wait; running=0; fi
-  done
+  done < "$list"
   wait
+  loaded=$((listed - $(wc -l < "$failed" | tr -d ' ')))
+  if [ "$loaded" -ne "$want" ]; then
+    REASON="warm-up: $loaded of $want realms loaded"; return 1
+  fi
 }
 
 # restart_timed: restart keycloak; prints the seconds until /health/ready on the management port is 200.
+# Returns 1 with REASON set if it never becomes ready within 600 s.
 restart_timed() {
   local t0 t1 code
   t0=$(now)
-  compose restart keycloak >> "$LOGS/scale-restart.log" 2>&1 || fail "docker compose restart keycloak failed"
+  compose restart keycloak >> "$LOGS/scale-restart.log" 2>&1 || { REASON="docker compose restart keycloak failed"; return 1; }
   while :; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$MGMT/health/ready" 2>/dev/null)
     [ "$code" = 200 ] && break
     t1=$(now)
-    [ "$(awk -v a="$t0" -v b="$t1" 'BEGIN { print (b - a > 600) }')" = 0 ] \
-      || fail "keycloak was not ready 600 s after a restart (see $LOGS/scale-restart.log)"
+    if [ "$(awk -v a="$t0" -v b="$t1" 'BEGIN { print (b - a > 600) }')" = 1 ]; then
+      REASON="keycloak not ready 600 s after a restart"; return 1
+    fi
     sleep 0.5
   done
   t1=$(now)
@@ -196,7 +231,7 @@ restart_timed() {
 
 # container_mib: the keycloak container's memory in MiB, from docker stats.
 container_mib() {
-  docker stats --no-stream --format '{{.MemUsage}}' "$(compose ps -q keycloak)" | awk '{
+  docker stats --no-stream --format '{{.MemUsage}}' "$KC_CID" | awk '{
     v = $1; n = v + 0
     if (v ~ /GiB$/) n *= 1024; else if (v ~ /KiB$/) n /= 1024; else if (v ~ /kB$/) n /= 1024; else if (v ~ /MiB$/) n = n; else n /= 1048576
     printf "%.0f\n", n }'
@@ -205,12 +240,27 @@ heap_mib() {
   curl -sS -f --max-time 30 "http://127.0.0.1:$MGMT/metrics" 2>>"$LOGS/scale-admin.log" \
     | awk '/^jvm_memory_used_bytes\{/ && /area="heap"/ { s += $NF } END { printf "%.0f\n", s / 1048576 }'
 }
+kc_restarts() { docker inspect -f '{{.RestartCount}}' "$KC_CID" 2>/dev/null || echo 0; }
+# check_oom: 1 with REASON set when keycloak was OOM-killed, or restarted on its own since the count began.
+check_oom() {
+  local st rc
+  st=$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$KC_CID" 2>/dev/null) || { REASON="cannot inspect the keycloak container"; return 1; }
+  rc=${st#* }
+  if [ "${st%% *}" = true ]; then REASON="memory: keycloak was OOM-killed"; return 1; fi
+  if [ "$rc" != "$RC0" ]; then REASON="memory: keycloak restarted on its own ($RC0 -> $rc)"; return 1; fi
+}
+# usable: Keycloak answers /health/ready and the admin API.
+usable() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$MGMT/health/ready" 2>/dev/null)" = 200 ] && sign_in_try
+}
 
 # --- up --------------------------------------------------------------------------------------------
 echo "keycloak-scale: starting $PROJECT (production mode, 2 GiB) on port $PORT"
 : > "$LOGS/scale-up.log"
 compose up -d --wait --wait-timeout 300 postgres keycloak >> "$LOGS/scale-up.log" 2>&1 \
   || fail "the stack did not come up (see $LOGS/scale-up.log)"
+KC_CID=$(compose ps -q keycloak)
+[ -n "$KC_CID" ] || fail "no keycloak container"
 extract_kcadm
 
 # --- seed realm and the template -----------------------------------------------------------------------
@@ -228,6 +278,7 @@ echo "ok   keycloak seed realm t-seed (Keycloak $KC_VERSION)"
 ROWS=$WORK/rows.md
 : > "$ROWS"
 CEILING=0
+NOT_MEASURED=""
 write_result() {
   {
     echo "# Keycloak realm count"
@@ -236,61 +287,98 @@ write_result() {
     echo "- Keycloak: $KC_VERSION, production mode, container limit 2 GiB"
     echo "- Machine: $CPUS CPUs, Docker memory ${DOCKER_GIB} GiB"
     echo "- Provisioning: $PROBES overlay run(s) per count (--create-realm for a fresh tenant); start-up is the median of 3 restarts"
+    echo "- Memory rule: the container is held to $MEM_LIMIT_MIB MiB, so a count fails if Keycloak was OOM-killed or restarted on its own during it, or if the reading is >= $MEM_FAIL_MIB MiB (95% of the limit)"
+    echo "- Warm-up: every tenant realm's discovery document is read after the last restart; a count fails unless all of them load"
     echo
-    echo "| realms | start-up s | memory MiB | heap MiB | provision median s | provision max s |"
-    echo "|---|---|---|---|---|---|"
+    echo "| realms | start-up s | memory MiB | heap MiB | provision median s | provision max s | result |"
+    echo "|---|---|---|---|---|---|---|"
     cat "$ROWS"
+    [ -z "$NOT_MEASURED" ] || { echo; echo "Not measured (Keycloak unusable after the failing count): $NOT_MEASURED"; }
     echo
-    echo "Ceiling (R15: start-up <= $MAX_STARTUP s, memory <= 2 GiB, provisioning <= $MAX_PROVISION s): $CEILING"
+    echo "Ceiling (R15: start-up <= $MAX_STARTUP s, provisioning <= $MAX_PROVISION s, the memory rule above): $CEILING"
   } > "$RESULT"
 }
 
-for N in $(echo "$COUNTS" | tr ',' ' '); do
-  have=$(tenant_realm_count) || fail "cannot count the realms"
+# run_steps N: the measurement of one count; sets C_* as it goes; 1 with REASON set on the first failing step.
+run_steps() {
+  local n=$1 have t0 t1 k pid p0 p1 r
+  RC0=$(kc_restarts)
+  have=$(tenant_realm_count) || { REASON="cannot count the realms"; return 1; }
   t0=$(now)
-  [ "$have" -ge "$N" ] || create_realms "$have" "$N"
+  if [ "$have" -lt "$n" ]; then create_realms "$have" "$n" || return 1; fi
   t1=$(now)
-  echo "keycloak-scale: $N realms ready ($((N - have)) created in $(elapsed "$t0" "$t1") s)"
-  [ "$(tenant_realm_count)" = "$N" ] || fail "Keycloak holds $(tenant_realm_count) tenant realms, expected $N"
+  echo "keycloak-scale: $n realms ready ($((n - have)) created in $(elapsed "$t0" "$t1") s)"
+  have=$(tenant_realm_count) || { REASON="cannot count the realms"; return 1; }
+  [ "$have" = "$n" ] || { REASON="Keycloak holds $have tenant realms, expected $n"; return 1; }
 
-  # provisioning: real overlay runs for fresh tenants; each probe realm goes again, so the count stays N
+  # provisioning: real overlay runs for fresh tenants; each probe realm goes again, so the count stays n
   : > "$WORK/prov.txt"
   k=1
   while [ "$k" -le "$PROBES" ]; do
-    pid="p${N}x${k}"
+    pid="p${n}x${k}"
     p0=$(now)
-    overlay_tenant "$pid" "$LOGS/scale-probe-$N-$k.log" || fail "provisioning probe t-$pid failed (see $LOGS/scale-probe-$N-$k.log)"
+    if ! overlay_tenant "$pid" "$LOGS/scale-probe-$n-$k.log"; then
+      sign_in_try && admin DELETE "/admin/realms/t-$pid" >/dev/null
+      REASON="provisioning probe $k failed (see scale-probe-$n-$k.log)"; return 1
+    fi
     p1=$(now)
     elapsed "$p0" "$p1" >> "$WORK/prov.txt"; echo >> "$WORK/prov.txt"
-    sign_in
-    admin DELETE "/admin/realms/t-$pid" >/dev/null || fail "cannot delete probe realm t-$pid"
+    sign_in_try && admin DELETE "/admin/realms/t-$pid" >/dev/null || { REASON="cannot delete probe realm t-$pid"; return 1; }
     k=$((k + 1))
   done
   grep -v '^$' "$WORK/prov.txt" > "$WORK/prov.clean"
-  prov_med=$(median < "$WORK/prov.clean")
-  prov_max=$(maximum < "$WORK/prov.clean")
+  C_PROV_MED=$(median < "$WORK/prov.clean")
+  C_PROV_MAX=$(maximum < "$WORK/prov.clean")
 
   # start-up: three restarts, the median
   : > "$WORK/start.txt"
   for r in 1 2 3; do
-    restart_timed >> "$WORK/start.txt" || exit 1
+    restart_timed >> "$WORK/start.txt" || return 1
     echo >> "$WORK/start.txt"
+    check_oom || return 1
   done
   grep -v '^$' "$WORK/start.txt" > "$WORK/start.clean"
-  startup=$(median < "$WORK/start.clean")
+  C_STARTUP=$(median < "$WORK/start.clean")
 
   # memory: after the last restart, every realm read once, then docker stats and the heap
-  warm_realms
-  mem=$(container_mib)
-  heap=$(heap_mib)
+  warm_realms "$n" || return 1
+  C_MEM=$(container_mib)
+  C_HEAP=$(heap_mib)
+  check_oom || return 1
+}
 
-  echo "| $N | $startup | $mem | $heap | $prov_med | $prov_max |" >> "$ROWS"
-  if awk -v s="$startup" -v m="$mem" -v p="$prov_max" -v ms="$MAX_STARTUP" -v mm="$MAX_MEMORY_MIB" -v mp="$MAX_PROVISION" \
-       'BEGIN { exit !(s <= ms && m <= mm && p <= mp) }'; then
-    CEILING=$N
+for N in $(echo "$COUNTS" | tr ',' ' '); do
+  C_STARTUP=-; C_MEM=-; C_HEAP=-; C_PROV_MED=-; C_PROV_MAX=-
+  REASON=""
+  if run_steps "$N"; then
+    # R15 thresholds, then the memory rule (>= 95% of the limit)
+    if [ "$(awk -v s="$C_STARTUP" -v lim="$MAX_STARTUP" 'BEGIN { print (s > lim) }')" = 1 ]; then
+      REASON="start-up $C_STARTUP s > $MAX_STARTUP s"
+    elif [ "$(awk -v m="$C_MEM" -v lim="$MEM_FAIL_MIB" 'BEGIN { print (m >= lim) }')" = 1 ]; then
+      REASON="memory $C_MEM MiB >= $MEM_FAIL_MIB MiB (95% of the $MEM_LIMIT_MIB MiB limit)"
+    elif [ "$(awk -v p="$C_PROV_MAX" -v lim="$MAX_PROVISION" 'BEGIN { print (p > lim) }')" = 1 ]; then
+      REASON="provisioning max $C_PROV_MAX s > $MAX_PROVISION s"
+    fi
   fi
+  if [ -z "$REASON" ]; then
+    RESULT_CELL=pass
+    CEILING=$N
+    echo "ok   keycloak realms=$N startup=${C_STARTUP}s memory=${C_MEM}MiB provision=${C_PROV_MED}s"
+  else
+    RESULT_CELL="fail: $REASON"
+    echo "fail keycloak realms=$N: $REASON"
+  fi
+  echo "| $N | $C_STARTUP | $C_MEM | $C_HEAP | $C_PROV_MED | $C_PROV_MAX | $RESULT_CELL |" >> "$ROWS"
   write_result
-  echo "ok   keycloak realms=$N startup=${startup}s memory=${mem}MiB provision=${prov_med}s"
+  if [ -n "$REASON" ] && ! usable; then
+    # the stack is gone (OOM-killed, never ready): later counts cannot be measured
+    after=0
+    for m in $(echo "$COUNTS" | tr ',' ' '); do
+      if [ "$m" -gt "$N" ]; then NOT_MEASURED="${NOT_MEASURED:+$NOT_MEASURED, }$m"; after=1; fi
+    done
+    echo "keycloak-scale: keycloak is not usable after the failing count $N; no further counts"
+    break
+  fi
 done
 
 write_result
