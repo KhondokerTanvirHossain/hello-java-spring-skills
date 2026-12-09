@@ -2,12 +2,17 @@ package {{root}}.integration.migrate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -77,6 +82,7 @@ class MigrateDeployIntegrationTest {
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
     private final Logger exportLog = (Logger) LoggerFactory.getLogger("{{root}}.core.migrate.ExportRefusal");
     private final ListAppender<ILoggingEvent> refusalLog = new ListAppender<>();
+    private final List<String> extraArguments = new ArrayList<>();
     private String database;
 
     @BeforeAll
@@ -269,6 +275,7 @@ class MigrateDeployIntegrationTest {
             planLog.addAppender(logged);
         });
         List<String> args = arguments("--elioo.migrate=" + mode);
+        args.addAll(extraArguments);
         try (ConfigurableApplicationContext context = application.run(args.toArray(String[]::new))) {
             assertThat(context).isNotNull();
         }
@@ -310,6 +317,91 @@ class MigrateDeployIntegrationTest {
         assertThat(planLines(Level.INFO).get(0)).startsWith("Migrated: database=main, status=succeeded, changesets=")
                 .doesNotContain("changesets=0, ");
         assertThat(planLines(Level.INFO).get(1)).startsWith("Migrate deploy: schemas=1, succeeded=1, failed=0, ms=");
+    }
+
+    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
+
+    /** A master changelog of two changesets, one in the Liquibase context {@code main} and one in {@code tenancy-only}. */
+    private static final String CONTEXT_MASTER = """
+            databaseChangeLog:
+              - changeSet:
+                  id: in-main
+                  author: it
+                  context: main
+                  changes:
+                    - sql:
+                        sql: CREATE TABLE context_main (id int)
+              - changeSet:
+                  id: in-tenancy-only
+                  author: it
+                  context: tenancy-only
+                  changes:
+                    - sql:
+                        sql: CREATE TABLE context_tenancy_only (id int)
+            """;
+
+    /** Answers the master changelog's name with {@link #CONTEXT_MASTER}; every other resource is the application's. */
+    private static final class ContextMasterLoader extends ClassLoader {
+        private final URL master;
+
+        ContextMasterLoader(ClassLoader parent, URL master) {
+            super(parent);
+            this.master = master;
+        }
+
+        @Override
+        public URL getResource(String name) {
+            return MASTER.equals(name) ? master : super.getResource(name);
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws java.io.IOException {
+            return MASTER.equals(name) ? Collections.enumeration(List.of(master)) : super.getResources(name);
+        }
+
+        @Override
+        public java.io.InputStream getResourceAsStream(String name) {
+            try {
+                return MASTER.equals(name) ? master.openStream() : super.getResourceAsStream(name);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+    }
+
+    /** Deploys {@link #CONTEXT_MASTER}, as the service's master changelog, with the given extra arguments. */
+    private void deployContextMaster(String... more) throws Exception {
+        Path file = Files.createTempFile("context-master", ".yaml");
+        Thread thread = Thread.currentThread();
+        ClassLoader before = thread.getContextClassLoader();
+        try {
+            Files.writeString(file, CONTEXT_MASTER);
+            thread.setContextClassLoader(new ContextMasterLoader(before, file.toUri().toURL()));
+            extraArguments.addAll(List.of(more));
+            migrate("deploy");
+        } finally {
+            thread.setContextClassLoader(before);
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    @DisplayName("deploy applies only the changesets of spring.liquibase.contexts; with the property unset, every context")
+    void deployHonoursLiquibaseContexts() throws Exception {
+        deployContextMaster("--spring.liquibase.contexts=main");
+
+        assertThat(EXITS).containsExactly(0);
+        assertThat(tableExists("context_main")).isTrue();
+        assertThat(tableExists("context_tenancy_only")).isFalse();
+        assertThat(planLines(Level.INFO).get(0)).contains("status=succeeded, changesets=1, ");
+
+        // The second changeset of the same database runs once the context is no longer restricted.
+        EXITS.clear();
+        extraArguments.clear();
+        deployContextMaster();
+
+        assertThat(EXITS).containsExactly(0);
+        assertThat(tableExists("context_tenancy_only")).isTrue();
     }
 
     @Test
