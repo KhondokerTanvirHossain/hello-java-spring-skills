@@ -7,7 +7,6 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -15,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,30 +24,14 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.context.annotation.Primary;
-import org.springframework.core.type.classreading.MetadataReader;
-import org.springframework.core.type.classreading.MetadataReaderFactory;
-import org.springframework.test.context.DynamicPropertyRegistry;
 
-import {{root}}.core.migrate.MigrateProperties;
-import {{root}}.core.migrate.MigrateRunner;
-import {{root}}.core.migrate.MigrationPlan;
 import {{root}}.core.migrate.MigrationStep;
-import {{root}}.core.migrate.MigrationSteps;
-import {{root}}.core.tenancy.TenancyProperties;
 import {{root}}.core.tenancy.TenantDirectory;
-import {{root}}.core.tenancy.TenantSchemaMigrator;
-import {{root}}.integration.AbstractIntegrationTest;
-import {{root}}.integration.TestTenancy;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
-import {{root}}.integration.security.TestJwts;
-import {{root}}.integration.security.TestPublicRoute;
-import {{root}}.integration.security.TestSecurityConfig;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -140,82 +122,8 @@ class MigrateTenantsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     // --- the application -------------------------------------------------------------------------
 
-    /** The service's own settings for a run against {@link #databases}, as command-line arguments; {@code more} wins. */
-    private List<String> arguments(Map<String, String> more) {
-        Map<String, String> args = new LinkedHashMap<>();
-        args.put("spring.datasource.url", TenancySql.jdbcUrl(databases.get(SHARED)));
-        args.put("spring.datasource.username", TenancySql.APP_LOGIN);
-        args.put("spring.datasource.password", TenancySql.APP_PASSWORD);
-        args.put("elioo.migrate.username", TenancySql.MIGRATOR_LOGIN);
-        args.put("elioo.migrate.password", TenancySql.MIGRATOR_PASSWORD);
-        args.put("elioo.tenancy.platform-database", SHARED);
-        args.put("spring.kafka.bootstrap-servers", String.join(",", kafkaProperties.getBootstrapServers()));
-        databases.forEach((alias, database) -> {
-            String prefix = "elioo.tenancy.databases." + alias + ".";
-            args.put(prefix + "jdbc-url", TenancySql.jdbcUrl(database));
-            args.put(prefix + "username", TenancySql.APP_LOGIN);
-            args.put(prefix + "password", TenancySql.APP_PASSWORD);
-            args.put(prefix + "max-pool-size", "2");
-        });
-        args.put("spring.security.oauth2.resourceserver.jwt.audiences", TestJwts.AUDIENCE);
-        args.put("elioo.security.roles", String.join(",", AbstractIntegrationTest.serviceRoles()) + ","
-                + String.join(",", AbstractIntegrationTest.KIT_TEST_ROLES));
-        args.put("spring.profiles.active", "test,integration");
-        args.put("management.tracing.export.otlp.enabled", "false");
-        args.put("management.otlp.metrics.export.enabled", "false");
-        // The tenancy layer points the tenant directory at tenancy/test-tenants.json; this run's own databases and
-        // logins, set above, win over the shared ones it registers for every other test.
-        TestTenancy.properties(new DynamicPropertyRegistry() {
-            @Override
-            public void add(String name, Supplier<Object> valueSupplier) {
-                args.putIfAbsent(name, String.valueOf(valueSupplier.get()));
-            }
-        });
-        args.putAll(more);
-        args.put("elioo.migrate", "deploy");
-        return args.entrySet().stream().map(entry -> "--" + entry.getKey() + "=" + entry.getValue()).toList();
-    }
-
-    /** Keeps the tests' own configurations (this package, every other integration test's) out of the scan. */
-    private static final class IntegrationTestsOut extends TypeExcludeFilter {
-        @Override
-        public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
-            return reader.getClassMetadata().getClassName().startsWith("{{root}}.integration.");
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof IntegrationTestsOut;
-        }
-
-        @Override
-        public int hashCode() {
-            return IntegrationTestsOut.class.hashCode();
-        }
-    }
-
     // The run's own bean classes below carry no @Configuration (their @Bean methods work as they are): this class is a
     // Spring test, which would take a nested @Configuration class for its own context.
-
-    /** The exit goes to {@link #EXITS}; the service's own runner would end the JVM. */
-    static class RecordedExit {
-        @Bean
-        MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan,
-                ConfigurableApplicationContext context) {
-            return new MigrateRunner(properties, plan, context, EXITS::add);
-        }
-    }
-
-    /** The kit's test tenant changelog instead of the service's (which has no changeset in the kit alone). */
-    static class TestChangelog {
-        @Bean
-        @Primary
-        TenantSchemaMigrator testTenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate,
-                MigrationSteps steps, Clock clock) {
-            return new TenantSchemaMigrator(tenancy, migrate, TenancySql.SERVICE, clock, steps,
-                    TenancySql.TEST_TENANT_CHANGELOG);
-        }
-    }
 
     /** Records what each step saw: the login, and whether the tables of its database or schema were there. */
     static class RecordingSteps {
@@ -300,18 +208,12 @@ class MigrateTenantsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The service, run as {@code java -jar service.jar --elioo.migrate=deploy}, closed when its runner exits. */
     private void deploy(Map<String, String> more, Class<?>... configurations) {
-        List<Class<?>> sources = new ArrayList<>(List.of(RecordedExit.class, TestChangelog.class));
-        sources.addAll(List.of(configurations));
-        sources.addAll(List.of(TestSecurityConfig.class, TestPublicRoute.class, {{root}}.{{Application}}.class));
-        SpringApplication application = new SpringApplication(sources.toArray(Class<?>[]::new));
-        application.addInitializers(context -> context.getBeanFactory().registerSingleton("integrationTestsOut",
-                new IntegrationTestsOut()));
-        // Boot resets Logback as the run starts, which stops and drops an appender added before it: attach once it is set up.
-        application.addInitializers(context -> {
+        SpringApplication application = MigrateRun.application(EXITS::add, context -> {
             logged.start();
             planLog.addAppender(logged);
-        });
-        try (ConfigurableApplicationContext context = application.run(arguments(more).toArray(String[]::new))) {
+        }, configurations);
+        try (ConfigurableApplicationContext context = application.run(MigrateRun.arguments(databases,
+                kafkaProperties.getBootstrapServers(), "deploy", more))) {
             assertThat(context).isNotNull();
         }
     }

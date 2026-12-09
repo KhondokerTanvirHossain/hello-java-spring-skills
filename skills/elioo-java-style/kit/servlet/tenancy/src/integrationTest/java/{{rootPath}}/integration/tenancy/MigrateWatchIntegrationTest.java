@@ -12,7 +12,6 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,29 +39,13 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
-import org.springframework.core.type.classreading.MetadataReader;
-import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
 
-import {{root}}.core.migrate.MigrateProperties;
-import {{root}}.core.migrate.MigrateRunner;
-import {{root}}.core.migrate.MigrationPlan;
 import {{root}}.core.migrate.MigrationStep;
-import {{root}}.core.migrate.MigrationSteps;
-import {{root}}.core.tenancy.TenancyProperties;
-import {{root}}.core.tenancy.TenantSchemaMigrator;
-import {{root}}.integration.AbstractIntegrationTest;
-import {{root}}.integration.TestTenancy;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
-import {{root}}.integration.security.TestJwts;
-import {{root}}.integration.security.TestPublicRoute;
-import {{root}}.integration.security.TestSecurityConfig;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
@@ -222,6 +204,16 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
         }
     }
 
+    private boolean changelogLocked(String alias, String schema) throws SQLException {
+        try (Connection connection = TenancySql.superuser(databases.get(alias));
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("SELECT coalesce(bool_or(locked), false) FROM " + schema
+                        + ".databasechangeloglock")) {
+            rs.next();
+            return rs.getBoolean(1);
+        }
+    }
+
     private void asTenantOwner(String alias, String... sql) throws SQLException {
         try (Connection connection = TenancySql.superuser(databases.get(alias));
                 Statement statement = connection.createStatement()) {
@@ -234,83 +226,19 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
 
     // --- the application -------------------------------------------------------------------------
 
-    private List<String> arguments(String mode, Map<String, String> more) {
+    /** The service's settings for this test's run: the Kafka directory source on its tenant topic, its report topic. */
+    private String[] arguments(String mode, Map<String, String> more) {
         Map<String, String> args = new LinkedHashMap<>();
-        args.put("spring.datasource.url", TenancySql.jdbcUrl(databases.get(SHARED)));
-        args.put("spring.datasource.username", TenancySql.APP_LOGIN);
-        args.put("spring.datasource.password", TenancySql.APP_PASSWORD);
-        args.put("elioo.migrate.username", TenancySql.MIGRATOR_LOGIN);
-        args.put("elioo.migrate.password", TenancySql.MIGRATOR_PASSWORD);
         args.put("elioo.migrate.ready-file", readyFile.toString());
-        args.put("elioo.tenancy.platform-database", SHARED);
         args.put("elioo.tenancy.directory.source", "kafka");
         args.put("elioo.tenancy.directory.topic", tenantTopic);
         args.put("elioo.tenancy.migration-topic", migrationTopic);
-        args.put("spring.kafka.bootstrap-servers", String.join(",", kafkaProperties.getBootstrapServers()));
-        databases.forEach((alias, database) -> {
-            String prefix = "elioo.tenancy.databases." + alias + ".";
-            args.put(prefix + "jdbc-url", TenancySql.jdbcUrl(database));
-            args.put(prefix + "username", TenancySql.APP_LOGIN);
-            args.put(prefix + "password", TenancySql.APP_PASSWORD);
-            args.put(prefix + "max-pool-size", "2");
-        });
-        args.put("spring.security.oauth2.resourceserver.jwt.audiences", TestJwts.AUDIENCE);
-        args.put("elioo.security.roles", String.join(",", AbstractIntegrationTest.serviceRoles()) + ","
-                + String.join(",", AbstractIntegrationTest.KIT_TEST_ROLES));
-        args.put("spring.profiles.active", "test,integration");
-        args.put("management.tracing.export.otlp.enabled", "false");
-        args.put("management.otlp.metrics.export.enabled", "false");
-        TestTenancy.properties(new DynamicPropertyRegistry() {
-            @Override
-            public void add(String name, Supplier<Object> valueSupplier) {
-                args.putIfAbsent(name, String.valueOf(valueSupplier.get()));
-            }
-        });
         args.putAll(more);
-        args.put("elioo.migrate", mode);
-        return args.entrySet().stream().map(entry -> "--" + entry.getKey() + "=" + entry.getValue()).toList();
+        return MigrateRun.arguments(databases, kafkaProperties.getBootstrapServers(), mode, args);
     }
 
-    /** Keeps the tests' own configurations (this package, every other integration test's) out of the scan. */
-    private static final class IntegrationTestsOut extends TypeExcludeFilter {
-        @Override
-        public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
-            return reader.getClassMetadata().getClassName().startsWith("{{root}}.integration.");
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof IntegrationTestsOut;
-        }
-
-        @Override
-        public int hashCode() {
-            return IntegrationTestsOut.class.hashCode();
-        }
-    }
-
-    // The run's own bean classes below carry no @Configuration (their @Bean methods work as they are): this class is a
-    // Spring test, which would take a nested @Configuration class for its own context.
-
-    /** The exit goes to {@link #EXITS}; the service's own runner would end the JVM. */
-    static class RecordedExit {
-        @Bean
-        MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan,
-                ConfigurableApplicationContext context) {
-            return new MigrateRunner(properties, plan, context, EXITS::add);
-        }
-    }
-
-    /** The kit's test tenant changelog instead of the service's (which has no changeset in the kit alone). */
-    static class TestChangelog {
-        @Bean
-        @Primary
-        TenantSchemaMigrator testTenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate,
-                MigrationSteps steps, Clock clock) {
-            return new TenantSchemaMigrator(tenancy, migrate, TenancySql.SERVICE, clock, steps,
-                    TenancySql.TEST_TENANT_CHANGELOG);
-        }
-    }
+    // The run's own bean class below carries no @Configuration (its @Bean method works as it is): this class is a Spring
+    // test, which would take a nested @Configuration class for its own context.
 
     /**
      * After each tenant schema: counts the migrations of that schema in flight, each holding its place for a while, and
@@ -346,25 +274,18 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     private SpringApplication application(AtomicReference<ConfigurableApplicationContext> made) {
-        SpringApplication application = new SpringApplication(RecordedExit.class, TestChangelog.class,
-                RecordingStep.class, TestSecurityConfig.class, TestPublicRoute.class, {{root}}.{{Application}}.class);
-        application.addInitializers(context -> context.getBeanFactory().registerSingleton("integrationTestsOut",
-                new IntegrationTestsOut()));
-        // Boot resets Logback as each run starts, which stops and drops an appender added before it: attach once it is set
-        // up.
-        application.addInitializers(context -> {
+        return MigrateRun.application(EXITS::add, context -> {
             made.set(context);
             logged.start();
             planLog.addAppender(logged);
-        });
-        return application;
+        }, RecordingStep.class);
     }
 
     /** {@code java -jar service.jar --elioo.migrate=watch}, in a thread of its own: it returns once the run started. */
     private void watch(Map<String, String> more) {
         AtomicReference<ConfigurableApplicationContext> made = new AtomicReference<>();
         SpringApplication application = application(made);
-        String[] args = arguments("watch", more).toArray(String[]::new);
+        String[] args = arguments("watch", more);
         Thread thread = Thread.ofPlatform().name("migrate-watch-test").start(() -> application.run(args));
         runs.add(new Run(thread, made));
     }
@@ -376,8 +297,7 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
     /** {@code java -jar service.jar --elioo.migrate=deploy}, closed when its runner exits. */
     private void deploy() {
         AtomicReference<ConfigurableApplicationContext> made = new AtomicReference<>();
-        try (ConfigurableApplicationContext context = application(made).run(arguments("deploy", Map.of())
-                .toArray(String[]::new))) {
+        try (ConfigurableApplicationContext context = application(made).run(arguments("deploy", Map.of()))) {
             assertThat(context).isNotNull();
         }
     }
@@ -565,6 +485,31 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
         RELEASE.get().countDown();
         await().atMost(WAIT).until(() -> !of(reports(3, Duration.ofSeconds(1)), "epsilon").isEmpty());
         assertThat(RETURNED.get()).as("the step returned before the record was produced").isTrue();
+    }
+
+    @Test
+    @DisplayName("a watch closed while a schema migrates waits: the migration finishes, its result is reported, and the"
+            + " schema's changelog lock is free")
+    void closeLetsARunningMigrationFinish() throws Exception {
+        BLOCKED.set("epsilon");
+        watch();
+        awaitReady();
+        TenancySql.provision(databases.get(SHARED), "epsilon");
+        send(tenant("epsilon", "provisioning", SHARED, "2026-12-09T09:00:00Z"));
+        assertThat(ENTERED.get().await(WAIT.toSeconds(), TimeUnit.SECONDS)).as("the step started").isTrue();
+
+        Thread closing = Thread.ofPlatform().name("migrate-watch-close").start(() -> runs.getFirst().context().get().close());
+        closing.join(Duration.ofSeconds(2));
+        assertThat(closing.isAlive()).as("the close waits for the running migration").isTrue();
+        RELEASE.get().countDown();
+        assertThat(closing.join(WAIT)).as("the close ended once the migration did").isTrue();
+
+        assertThat(RETURNED.get()).as("the step ran to its end, not interrupted").isTrue();
+        List<ConsumerRecord<String, String>> epsilon = of(reports(3, WAIT), "epsilon");
+        assertThat(epsilon).hasSize(1);
+        assertThat(epsilon.getFirst().value()).contains("\"status\":\"succeeded\"");
+        assertThat(exists(SHARED, "t_epsilon.migrate_probe")).isTrue();
+        assertThat(changelogLocked(SHARED, "t_epsilon")).as("databasechangeloglock").isFalse();
     }
 
     @Test

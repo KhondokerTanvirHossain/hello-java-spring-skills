@@ -53,7 +53,10 @@ import lombok.extern.slf4j.Slf4j;
  * saw (R8); a removed tenant, or one with no placement here, is never touched. A tenant's records are taken one at a
  * time, so no two migrations of one schema overlap, and records that pile up behind a running one collapse into the
  * newest; different tenants migrate side by side, at most {@code parallelism} at once. Each result is logged and
- * reported as in deploy; a report that failed is tried again every 10 s until it lands or the watch ends.
+ * reported as in deploy; a report that failed is tried again every 10 s until it lands or the watch ends. As the context
+ * closes, {@link #close} waits for the watch to end: the watch starts no new migration, lets the running ones end and
+ * their reports go out (at most 30 s; a migration cut short there can leave its schema's changelog lock held), then
+ * removes the ready file. The reports' producer closes after the plan.
  */
 @Slf4j
 public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
@@ -61,6 +64,8 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
     private static final long DIRECTORY_POLL_MILLIS = 50;
     private static final long REPORT_RETRY_MILLIS = 10_000;
     private static final long STOP_WAIT_SECONDS = 30;
+    /** How long {@link #close} waits for the watch to end: the running migrations' time, and a little for the rest. */
+    private static final long CLOSE_WAIT_SECONDS = STOP_WAIT_SECONDS + 5;
 
     private final TenantSchemaMigrator migrator;
     private final TenantDirectory directory;
@@ -76,6 +81,8 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
     /** The tenants whose records a worker is taking. */
     private final Set<String> draining = ConcurrentHashMap.newKeySet();
     private final CountDownLatch stop = new CountDownLatch(1);
+    private final CountDownLatch ended = new CountDownLatch(1);
+    private final AtomicBoolean watching = new AtomicBoolean();
     private final AtomicBoolean stopping = new AtomicBoolean();
     private volatile Semaphore watchPermits;
     private volatile ExecutorService workers;
@@ -142,34 +149,56 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
 
     /**
      * Watches the directory until {@link #close}: first the records that changed since deploy read the directory, then
-     * every record the directory takes. Touches the ready file once it watches, and removes it as it ends.
+     * every record the directory takes. Touches the ready file once it watches. As it ends it starts no new migration,
+     * waits for the running ones and their reports (at most 30 s; past that they are interrupted), and removes the ready
+     * file.
      */
     @Override
     public void watch() throws InterruptedException {
+        watching.set(true);
         watchPermits = new Semaphore(migrate.parallelism());
         workers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("elioo-migrate-watch-", 0).factory());
         try {
             directory.onChange(record -> taken(record, false));
-            for (TenantRecord record : directory.all()) {
-                taken(record, true);
+            // A record the source takes meanwhile waits for this copy to be gone through: an older record of the copy
+            // never undoes a newer one taken.
+            synchronized (this) {
+                for (TenantRecord record : directory.all()) {
+                    taken(record, true);
+                }
             }
             touchReadyFile();
             log.info("Migrate watch: watching for new tenants, context={}", tenancy.context());
             stop.await();
         } finally {
             stopping.set(true);
-            workers.shutdownNow();
+            workers.shutdown();
             if (!workers.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)) {
                 log.warn("Migrate watch: a migration was still running as the watch ended");
+                workers.shutdownNow();
             }
             removeReadyFile();
+            ended.countDown();
         }
     }
 
-    /** Ends {@link #watch}: the context closes it. */
+    /**
+     * Ends {@link #watch}, and waits for it to end (at most 35 s): the context closes the plan before the reporter it
+     * depends on, so the running migrations' reports still go out.
+     */
     @Override
     public void close() {
         stop.countDown();
+        if (!watching.get()) {
+            return;
+        }
+        try {
+            if (!ended.await(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                log.warn("Migrate watch: still ending as the context closed");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private boolean awaitDirectory(Duration timeout) throws InterruptedException {
@@ -270,7 +299,8 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
      * A record the directory took ({@code reconciling}: one deploy may have missed, read as the watch starts). It is due
      * (R8) when it arrives as {@code provisioning}, or when its placement for this context differs from the one this
      * process last saw; never when removed or not placed here. While reconciling, the very record deploy read is not
-     * due again. Called by the directory's source thread and, once, by the watch: one record at a time.
+     * due again. Called by the directory's source thread and by the watch's start, one record at a time; once the watch
+     * ends, no record is due.
      */
     private synchronized void taken(TenantRecord record, boolean reconciling) {
         if (stopping.get()) {
@@ -298,9 +328,9 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
         }
     }
 
-    /** Takes the tenant's pending records one after another until none is left. */
+    /** Takes the tenant's pending records one after another until none is left, or the watch ends. */
     private void drain(String tenantId) {
-        while (!Thread.currentThread().isInterrupted()) {
+        while (!Thread.currentThread().isInterrupted() && !stopping.get()) {
             TenantRecord next = pending.remove(tenantId);
             if (next == null) {
                 draining.remove(tenantId);
@@ -319,17 +349,26 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
         draining.remove(tenantId);
     }
 
-    /** One schema: migrated (its steps run), logged, then reported, the report tried again every 10 s until it lands. */
+    /**
+     * One schema: migrated (its steps run), logged, then reported, the report tried again every 10 s until it lands or
+     * the watch ends. Not started once the watch ends.
+     */
     private void migrateWatched(TenantRecord tenant) throws InterruptedException {
         MigrationResult result;
         watchPermits.acquire();
         try {
+            if (stopping.get()) {
+                return;
+            }
             result = logged(migrator.migrateTenant(tenant));
         } finally {
             watchPermits.release();
         }
         while (!reported(result)) {
-            Thread.sleep(REPORT_RETRY_MILLIS);
+            if (stop.await(REPORT_RETRY_MILLIS, TimeUnit.MILLISECONDS)) {
+                log.warn("Migrate watch: result not reported as the watch ended, tenant={}", result.tenantId());
+                return;
+            }
         }
     }
 

@@ -819,6 +819,7 @@ src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java
 src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantMigrationReporterTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantMigrationPlanTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
@@ -838,6 +839,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
@@ -862,6 +864,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
