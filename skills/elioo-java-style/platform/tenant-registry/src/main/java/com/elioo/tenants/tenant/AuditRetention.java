@@ -44,6 +44,18 @@ public record AuditRetention(Period period) {
         return new AuditRetention(period);
     }
 
+    /** True when the text is written as a period (years, months, days) that is longer than {@value #MAX_YEARS} years. */
+    public static boolean overMax(String text) {
+        if (text == null || "P".equals(text) || !PERIOD.matcher(text).matches()) {
+            return false;
+        }
+        try {
+            return tooLong(Period.parse(text));
+        } catch (java.time.format.DateTimeParseException | ArithmeticException e) {
+            return true;
+        }
+    }
+
     private static boolean tooLong(Period period) {
         try {
             return FROM.plus(period).isAfter(FROM.plusYears(MAX_YEARS));
