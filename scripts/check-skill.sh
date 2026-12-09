@@ -423,6 +423,7 @@ src/main/java/{{rootPath}}/core/flags/FlagDocument.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
+src/main/java/{{rootPath}}/core/flags/TenantFlagProperty.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
