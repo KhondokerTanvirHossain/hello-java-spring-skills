@@ -9,7 +9,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIf;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,9 +28,12 @@ import {{root}}.core.audit.AuditOutbox;
 import {{root}}.core.audit.AuditSubject;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.security.Caller;
 import {{root}}.core.security.CallerContextFilter;
+import {{root}}.core.security.TenantContext;
 import {{root}}.core.util.Ids;
+import {{root}}.integration.TestTenancy;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 
 import io.micrometer.tracing.Span;
@@ -48,11 +51,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @DisplayName("AuditOutbox on the servlet stack")
 @TestPropertySource(properties = "elioo.audit.enabled=true")
-@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
 
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
     private static final String TYPE = "appointment";
 
     @Autowired
@@ -66,6 +66,9 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Autowired
     private JsonMapper mapper;
+
+    @Autowired
+    private MessagingProperties messagingProperties;
 
     @Value("${spring.application.name}")
     private String app;
@@ -83,8 +86,8 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     private List<StoredRow> rows() {
-        return jdbcClient.sql("SELECT topic, event_key, headers::text AS headers, payload::text AS payload FROM "
-                        + OUTBOX + " ORDER BY seq")
+        return testData.sql("SELECT topic, event_key, headers::text AS headers, payload::text AS payload FROM "
+                        + messagingProperties.outboxTable() + " ORDER BY seq")
                 .query((rs, rowNum) -> new StoredRow(rs.getString("topic"), rs.getString("event_key"),
                         mapper.readTree(rs.getString("headers")), mapper.readTree(rs.getString("payload"))))
                 .list();
@@ -95,6 +98,18 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         context.setAuthentication(new TestingAuthenticationToken(userId, "n/a",
                 java.util.Arrays.stream(roles).map(role -> "ROLE_" + role).toArray(String[]::new)));
         SecurityContextHolder.setContext(context);
+    }
+
+    /** {@code work} in a transaction, as the caller's use case runs it: with tenancy, the default tenant's (P51). */
+    private void inTransaction(Runnable work) {
+        try (TenantContext.Scope tenant = bindDefaultTenant()) {
+            transaction.executeWithoutResult(status -> work.run());
+        }
+    }
+
+    /** The record key of {@code id}'s audit event: {@code [<tenant>:]appointment:<id>}. */
+    private static String auditKey(UUID id) {
+        return TestTenancy.defaultTenant().map(tenant -> tenant + ":").orElse("") + TYPE + ":" + id;
     }
 
     private void update(UUID id, AppointmentView before, AppointmentView after) {
@@ -108,13 +123,13 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         UUID patient = Ids.newId();
         signIn("u1", "DOCTOR");
 
-        transaction.executeWithoutResult(status -> update(id,
+        inTransaction(() -> update(id,
                 new AppointmentView(id, patient, "BOOKED", "first"),
                 new AppointmentView(id, patient, "BOOKED", "second")));
 
         assertThat(rows()).singleElement().satisfies(row -> {
             assertThat(row.topic()).isEqualTo(app + ".audit.v1");
-            assertThat(row.eventKey()).isEqualTo(TYPE + ":" + id);
+            assertThat(row.eventKey()).isEqualTo(auditKey(id));
             assertThat(row.headers().path(CloudEventHeaders.ID).asString())
                     .isEqualTo(row.payload().path("auditId").asString());
             assertThat(row.headers().path(CloudEventHeaders.TYPE).asString()).isEqualTo(app + ".audit");
@@ -132,7 +147,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         UUID id = Ids.newId();
         signIn("u1", "DOCTOR");
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+        assertThatThrownBy(() -> inTransaction(() -> {
             update(id, new AppointmentView(id, null, "BOOKED", "a"), new AppointmentView(id, null, "BOOKED", "b"));
             throw new IllegalStateException("the use case failed after the audit call");
         })).hasMessage("the use case failed after the audit call");
@@ -159,7 +174,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         UUID id = Ids.newId();
         signIn("u1", "DOCTOR");
 
-        transaction.executeWithoutResult(status -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
+        inTransaction(() -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
                 new AppointmentView(id, null, "BOOKED", "b")));
 
         assertThat(rows()).singleElement().satisfies(row -> {
@@ -180,7 +195,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
                 new Caller("ref:doc-17", java.util.Set.of("DOCTOR"), "alpha"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
 
-        transaction.executeWithoutResult(status -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
+        inTransaction(() -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
                 new AppointmentView(id, null, "BOOKED", "b")));
 
         assertThat(rows()).singleElement().satisfies(row -> {
@@ -198,12 +213,12 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         AppointmentView before = new AppointmentView(id, null, "BOOKED", "a");
         AppointmentView after = new AppointmentView(id, null, "BOOKED", "b");
 
-        transaction.executeWithoutResult(status ->
+        inTransaction(() ->
                 AuditJob.run("nightly-close", () -> {
                     update(id, before, after);
                     return null;
                 }));
-        transaction.executeWithoutResult(status -> update(id, before, after));
+        inTransaction(() -> update(id, before, after));
 
         List<StoredRow> rows = rows();
         assertThat(rows).hasSize(2);
@@ -221,7 +236,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
         Span request = tracer.nextSpan().name("audit-outbox-test").start();
         try (Tracer.SpanInScope span = tracer.withSpan(request);
              MDC.MDCCloseable clientRequest = MDC.putCloseable(MDCKeys.CLIENT_REQUEST_ID, "abc-1")) {
-            transaction.executeWithoutResult(status -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
+            inTransaction(() -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
                     new AppointmentView(id, null, "BOOKED", "b")));
         } finally {
             request.end();
@@ -246,7 +261,7 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
                 new AppointmentView(Ids.newId(), second, "BOOKED", "c"),
                 new AppointmentView(Ids.newId(), third, "BOOKED", "d"));
 
-        transaction.executeWithoutResult(status -> audit.viewedPage(TYPE, page, "LIST_APPOINTMENTS"));
+        inTransaction(() -> audit.viewedPage(TYPE, page, "LIST_APPOINTMENTS"));
 
         List<StoredRow> rows = rows();
         assertThat(rows).hasSize(3);
@@ -256,5 +271,26 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
             assertThat(row.payload().path("action").asString()).isEqualTo("VIEWED");
             assertThat(row.payload().path("purpose").asString()).isEqualTo("LIST_APPOINTMENTS");
         });
+    }
+
+    @Test
+    @DisplayName("with tenancy the row carries the tenant: key, tenant-id header, payload and tenant_id column (P51)")
+    @EnabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
+            disabledReason = "A service without tenancy has no tenant to carry")
+    void auditRowCarriesTenantUnderTenancy() {
+        UUID id = Ids.newId();
+        String tenant = TestTenancy.defaultTenant().orElseThrow();
+        signIn("u1", "DOCTOR");
+
+        inTransaction(() -> update(id, new AppointmentView(id, null, "BOOKED", "a"),
+                new AppointmentView(id, null, "BOOKED", "b")));
+
+        assertThat(rows()).singleElement().satisfies(row -> {
+            assertThat(row.eventKey()).isEqualTo(tenant + ":" + TYPE + ":" + id);
+            assertThat(row.headers().path(CloudEventHeaders.TENANT_ID).asString()).isEqualTo(tenant);
+            assertThat(row.payload().path("tenantId").asString()).isEqualTo(tenant);
+        });
+        assertThat(testData.sql("SELECT tenant_id FROM " + messagingProperties.outboxTable())
+                .query(String.class).list()).containsExactly(tenant);
     }
 }

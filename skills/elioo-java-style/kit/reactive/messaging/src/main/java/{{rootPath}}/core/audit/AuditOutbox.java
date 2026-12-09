@@ -102,8 +102,11 @@ public class AuditOutbox {
         headers.put(CloudEventHeaders.TIME, event.occurredAt().toString());
         headers.put(CloudEventHeaders.CONTENT_TYPE, "application/json");
         headers.putAll(trace);
+        if (event.tenantId() != null) {
+            headers.put(CloudEventHeaders.TENANT_ID, event.tenantId());
+        }
         return new OutboxEvent(event.auditId(), properties.topic(), event.key(), headers,
-                mapper.writeValueAsString(event));
+                mapper.writeValueAsString(event), event.tenantId());
     }
 
     /**
