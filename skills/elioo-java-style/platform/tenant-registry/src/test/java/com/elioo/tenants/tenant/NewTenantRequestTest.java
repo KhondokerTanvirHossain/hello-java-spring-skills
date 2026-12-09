@@ -216,6 +216,16 @@ class NewTenantRequestTest {
     }
 
     @Test
+    @DisplayName("an audit retention over 100 years is a violation of offboarding.auditRetention, never a 500")
+    void auditRetentionOver100YearsIsAViolation() {
+        assertThat(violations(withOffboarding(new NewTenantRequest.Offboarding(null, null, null, "P100Y")))).isEmpty();
+        for (String tooLong : new String[] {"P101Y", "P999999999Y", "P1201M"}) {
+            assertThat(violations(withOffboarding(new NewTenantRequest.Offboarding(null, null, null, tooLong))))
+                    .as(tooLong).containsExactly("offboarding.auditRetention: must be at most 100 years");
+        }
+    }
+
+    @Test
     @DisplayName("offboarding days are 0 to 3650 and the audit retention is with-data or a period; absent means the defaults")
     void offboardingRules() {
         assertThat(valid().toTenant(settings(), CLOCK).offboarding()).isEqualTo(OffboardingPolicy.defaults());

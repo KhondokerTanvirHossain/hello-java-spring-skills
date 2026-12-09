@@ -64,6 +64,66 @@ class RegistryPropertiesTest {
         }
     }
 
+    private static Keycloak keycloak(String adminRealm, String sharedRealm, String realmPrefix) {
+        return new Keycloak("http://keycloak:8080", adminRealm, "admin", "pw-kc-admin", sharedRealm, realmPrefix, "tenants.internal",
+                "/work/overlay.env", "/opt/overlay", "/opt/keycloak/bin/kcadm.sh", "secret-gateway", "secret-audit-console",
+                "admin", List.of("doctor"), "https://{host}");
+    }
+
+    private static RegistryProperties with(Map<String, Database> databases, Map<String, Context> contexts, Keycloak keycloak) {
+        return new RegistryProperties(databases, contexts, "example.test", keycloak,
+                new Flags("http://flags:8080", "token-flags", Map.of()), new Audit(true),
+                50, Duration.ofMinutes(15), Duration.ofHours(6), Duration.ofSeconds(5));
+    }
+
+    @Test
+    @DisplayName("a service name of 59 characters is allowed, of 60 refused: app_<service> must fit 63 bytes")
+    void serviceNameOver59CharactersRefused() {
+        assertThat(with(Map.of("clinic", new Context("main", List.of("a".repeat(59))))).contexts()).hasSize(1);
+        assertThatThrownBy(() -> with(Map.of("clinic", new Context("main", List.of("a".repeat(60))))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("a".repeat(60));
+        assertThat(RegistryProperties.validServiceName("a".repeat(59))).isTrue();
+        assertThat(RegistryProperties.validServiceName("a".repeat(60))).isFalse();
+        assertThat(("app_" + "a".repeat(59)).getBytes(java.nio.charset.StandardCharsets.UTF_8)).hasSize(63);
+    }
+
+    @Test
+    @DisplayName("a database alias the tenant event's schema refuses is refused at start")
+    void databaseAliasMustMatchTheEventSchema() {
+        Map<String, Context> contexts = Map.of("clinic", new Context("main", List.of("appointment")));
+        Database db = new Database("jdbc:postgresql://db/x", "tenant_provisioner", "pw");
+        assertThat(with(Map.of("main", db, "a" + "b".repeat(30), db), contexts, keycloak()).databases()).hasSize(2);
+        for (String bad : new String[] {"Main", "1main", "main_2", "a" + "b".repeat(31), "-main", ""}) {
+            assertThatThrownBy(() -> with(Map.of("main", db, bad, db), contexts, keycloak()))
+                    .as(bad).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Database alias");
+        }
+    }
+
+    @Test
+    @DisplayName("two contexts with one default database are refused: one database holds at most one context of a tenant")
+    void twoContextsInOneDefaultDatabaseRefused() {
+        Database db = new Database("jdbc:postgresql://db/x", "tenant_provisioner", "pw");
+        assertThatThrownBy(() -> with(Map.of("main", db), Map.of("clinic", new Context("main", List.of("appointment")),
+                "billing", new Context("main", List.of("invoice"))), keycloak()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("share the default database 'main'");
+        assertThat(with(Map.of("main", db, "ledger", db), Map.of("clinic", new Context("main", List.of("appointment")),
+                "billing", new Context("ledger", List.of("invoice"))), keycloak()).contexts()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("a shared or admin realm that is the realm prefix and a slug is refused: a tenant could be given it")
+    void sharedOrAdminRealmThatATenantRealmCouldBeRefused() {
+        Map<String, Context> contexts = Map.of("clinic", new Context("main", List.of("appointment")));
+        assertThatThrownBy(() -> with(DATABASES, contexts, keycloak("master", "t-shared", "t-")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("t-shared");
+        assertThatThrownBy(() -> with(DATABASES, contexts, keycloak("tenant-admin", "shared", "tenant-")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("tenant-admin");
+        // The rest is no slug (too short, a double hyphen, a trailing hyphen): no tenant can be named so.
+        for (String shared : new String[] {"t-a", "t-a--b", "t-ab-", "t-", "shared"}) {
+            assertThat(with(DATABASES, contexts, keycloak("master", shared, "t-")).keycloak().sharedRealm()).isEqualTo(shared);
+        }
+    }
+
     @Test
     @DisplayName("toString shows no password, client secret or token of any part")
     void toStringMasksEveryPasswordSecretAndToken() {

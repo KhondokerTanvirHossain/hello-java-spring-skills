@@ -94,6 +94,17 @@ class TenantStatusTest {
     }
 
     @Test
+    @DisplayName("an audit retention over 100 years is refused, however it is written")
+    void auditRetentionOver100YearsRefused() {
+        assertThat(AuditRetention.parse("P100Y").json()).isEqualTo("P100Y");
+        assertThat(AuditRetention.parse("P1200M").json()).isEqualTo("P1200M");
+        for (String tooLong : new String[] {"P101Y", "P100Y1D", "P1201M", "P36600D", "P999999999Y", "P99999999999999999999D"}) {
+            assertThatThrownBy(() -> AuditRetention.parse(tooLong)).as(tooLong).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> AuditRetention.parse("P101Y")).hasMessage(AuditRetention.TOO_LONG);
+    }
+
+    @Test
     @DisplayName("removal is due after the larger of the grace period and the retention")
     void removalDue() {
         java.time.Instant start = java.time.Instant.parse("2026-12-08T00:00:00Z");

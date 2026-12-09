@@ -1,6 +1,7 @@
 package com.elioo.tenants.config;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -14,6 +15,8 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
+
+import com.elioo.tenants.tenant.Slug;
 
 /**
  * The registry's own settings ({@code elioo.tenant-registry.*}, GUIDE §18): where each bounded context's tenant
@@ -48,16 +51,56 @@ public record RegistryProperties(
 
     /** A context name: at most 25 characters, so "t_" + 31 + "__" + context + "_rw" is at most 63 bytes (plan 1's rule). */
     private static final Pattern CONTEXT_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,24}$");
-    private static final Pattern SERVICE_NAME = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
+    /** A service name: at most 59 characters, so its login {@code app_<service>} fits Postgres' 63 bytes. */
+    private static final Pattern SERVICE_NAME = Pattern.compile("^[a-z][a-z0-9-]{0,58}$");
+    /** A database alias: the rule of {@code placements.*.database} in the {@code platform.tenant.v1} schema. */
+    private static final Pattern DATABASE_ALIAS = Pattern.compile("^[a-z][a-z0-9-]{0,30}$");
 
     /** True when the text is a context name, as {@code DatabaseProvisioner} needs one to build a role name. */
     public static boolean validContextName(String name) {
         return name != null && CONTEXT_NAME.matcher(name).matches();
     }
 
-    /** Refuses a start whose contexts cannot be provisioned: a name Postgres would truncate, an unknown database, no service. */
+    /** True when the text is a service name, as {@code DatabaseProvisioner} needs one to build a login name. */
+    public static boolean validServiceName(String name) {
+        return name != null && SERVICE_NAME.matcher(name).matches();
+    }
+
+    /**
+     * Refuses a start whose contexts cannot be provisioned or whose names cannot be told apart: a name Postgres would
+     * truncate, a database alias the event schema refuses, an unknown database, no service, two contexts in one default
+     * database (R11: one database holds at most one context of a tenant), or a shared or admin realm that a tenant's realm
+     * could be named.
+     */
     public RegistryProperties {
+        if (databases != null) {
+            databases.keySet().forEach(alias -> {
+                if (alias == null || !DATABASE_ALIAS.matcher(alias).matches()) {
+                    throw new IllegalArgumentException("Database alias '" + alias + "' is not a database alias ("
+                            + DATABASE_ALIAS.pattern() + "): the tenant event's placements could not carry it");
+                }
+            });
+        }
+        if (keycloak != null && keycloak.realmPrefix() != null) {
+            for (String realm : new String[] {keycloak.sharedRealm(), keycloak.adminRealm()}) {
+                if (realm != null && realm.startsWith(keycloak.realmPrefix())
+                        && Slug.valid(realm.substring(keycloak.realmPrefix().length()))) {
+                    throw new IllegalArgumentException("Realm '" + realm + "' is the realm prefix '" + keycloak.realmPrefix()
+                            + "' and a tenant slug: a tenant of that slug would be given this realm");
+                }
+            }
+        }
         if (contexts != null) {
+            Map<String, String> contextOfDatabase = new HashMap<>();
+            contexts.forEach((name, context) -> {
+                if (context != null && context.defaultDatabase() != null) {
+                    String other = contextOfDatabase.putIfAbsent(context.defaultDatabase(), name);
+                    if (other != null) {
+                        throw new IllegalArgumentException("Contexts '" + other + "' and '" + name + "' share the default"
+                                + " database '" + context.defaultDatabase() + "': one database holds at most one context of a tenant");
+                    }
+                }
+            });
             contexts.forEach((name, context) -> {
                 if (!validContextName(name)) {
                     throw new IllegalArgumentException("Context name '" + name + "' is not a context name"

@@ -26,6 +26,8 @@ import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.config.RegistryProperties.Context;
 import com.elioo.tenants.config.RegistryProperties.Database;
 import com.elioo.tenants.lifecycle.Process;
+import com.elioo.tenants.lifecycle.StepErrors;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.support.ContextDatabase;
@@ -283,6 +285,24 @@ class DatabaseStepIntegrationTest {
             exec(connection, "SET ROLE " + ro(slug));
             assertThat(count(connection, "SELECT count(*) FROM ref.code")).isEqualTo(1);
         }
+    }
+
+    @Test
+    @DisplayName("a refusal of the database fails the step with the alias and the SQLState, and a bad record names what is wrong")
+    void stepErrorsSayWhatFailed() {
+        String slug = slug();
+        // No login app_nobody exists: the grant to it is refused (42704), and the whole provisioning rolls back.
+        assertThatThrownBy(() -> provisioner.provision("shared-1", slug, CONTEXT, List.of("nobody")))
+                .isInstanceOfSatisfying(StepFailedException.class, e -> assertThat(StepErrors.describe(e))
+                        .isEqualTo("StepFailedException: the context database 'shared-1' refused: SQLState 42704"));
+        Tenant unknownContext = TenantFixtures.tenant(slug).withPlacements(Map.of("ledger", new Placement("shared-1", Slug.schema(slug))));
+        assertThatThrownBy(() -> new DatabaseStep(provisioner, settings).run(unknownContext, run(Process.PROVISION, "database")))
+                .isInstanceOfSatisfying(StepFailedException.class, e -> assertThat(StepErrors.describe(e))
+                        .isEqualTo("StepFailedException: context 'ledger' is not configured"));
+        Tenant wrongSchema = TenantFixtures.tenant(slug).withPlacements(Map.of(CONTEXT, new Placement("shared-1", "t_other")));
+        assertThatThrownBy(() -> new DatabaseStep(provisioner, settings).run(wrongSchema, run(Process.PROVISION, "database")))
+                .isInstanceOfSatisfying(StepFailedException.class, e -> assertThat(StepErrors.describe(e))
+                        .contains("names a schema that is not the tenant's schema"));
     }
 
     @Test

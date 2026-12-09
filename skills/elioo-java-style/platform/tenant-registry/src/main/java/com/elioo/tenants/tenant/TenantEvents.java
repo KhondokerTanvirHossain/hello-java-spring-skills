@@ -15,6 +15,7 @@ import com.elioo.tenants.core.messaging.OutboxEvent;
 import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
 import com.elioo.tenants.core.util.Ids;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
@@ -71,14 +72,14 @@ public class TenantEvents {
      * Writes the tenant's current record to the outbox: key = id, headers {@code ce_*} (type
      * {@code platform.tenant.<status>}) and {@code tenant-id}.
      *
-     * @throws IllegalStateException without the caller's transaction, or when the record breaks the schema (the
-     *                               message names the places, never a value)
+     * @throws IllegalStateException without the caller's transaction
+     * @throws StepFailedException   when the record breaks the schema (the message names the places, never a value)
      */
     public void published(Tenant tenant) {
         String payload = TenantJson.event(tenant, mapper);
         List<Error> errors = schema.validate(payload, InputFormat.JSON);
         if (!errors.isEmpty()) {
-            throw new IllegalStateException("the record of tenant " + tenant.id() + " breaks " + TOPIC + ": "
+            throw new StepFailedException("the record of tenant " + tenant.id() + " breaks " + TOPIC + ": "
                     + errors.stream().map(e -> e.getInstanceLocation() + " " + e.getKeyword()).collect(Collectors.joining(", ")));
         }
         var eventId = Ids.newId();

@@ -165,6 +165,21 @@ public class StepStore {
                 .param("tenant", tenantId).update() > 0;
     }
 
+    /**
+     * Marks a failed step skipped, with the reason as its detail ({@code {"reason": …}}), so the engine goes on past it. The
+     * row is changed only while it is failed; the caller holds the tenant's row lock.
+     *
+     * @return false when the step is not failed (nothing is changed)
+     */
+    public boolean skipFailed(String tenantId, Process process, String step, String reason, Instant now) {
+        return jdbc.sql("UPDATE registry.tenant_step SET state = 'skipped', finished_at = :at, error = NULL, waiting_until = NULL,"
+                        + " waiting_reason = NULL, detail = CAST(:detail AS jsonb)"
+                        + " WHERE tenant_id = :tenant AND process = :process AND step = :step AND state = 'failed'")
+                .param("at", Timestamp.from(now.truncatedTo(ChronoUnit.MICROS)))
+                .param("detail", json(mapper.createObjectNode().put("reason", reason)))
+                .param("tenant", tenantId).param("process", process.json()).param("step", step).update() > 0;
+    }
+
     /** A waiting step is due at once (the hand-over was confirmed). */
     public void wake(String tenantId, Process process, String step) {
         jdbc.sql("UPDATE registry.tenant_step SET state = 'pending', waiting_until = NULL, waiting_reason = NULL"

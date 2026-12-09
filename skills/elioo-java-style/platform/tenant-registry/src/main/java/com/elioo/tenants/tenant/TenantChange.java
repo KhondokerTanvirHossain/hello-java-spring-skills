@@ -291,6 +291,29 @@ public class TenantChange {
     }
 
     /**
+     * Gives up on a failed export (T§5.6): the OFFBOARD {@code export} step is marked skipped with the reason, the history
+     * records {@code EXPORT_SKIPPED} with who and why, and the engine goes on. With the export skipped there is nothing to hand
+     * over, so the {@code handover} step skips and the {@code grace} step waits for the grace period alone. For a service
+     * that never answers or always answers failed, when a person has decided the tenant's data leaves without an export.
+     *
+     * @param reason why, 1 to 500 characters, kept in the step's detail and the history
+     * @throws AppException {@code NOT_FOUND}; {@code FIELD_INVALID} for a missing or over-long reason; {@code CONFLICT} unless
+     *                      the tenant's OFFBOARD {@code export} step has failed
+     */
+    public void skipExport(String id, String reason, String actor) {
+        if (reason == null || reason.isBlank() || reason.length() > REASON_MAX) {
+            throw new AppException(ErrorCode.FIELD_INVALID, "reason: must be 1 to 500 characters");
+        }
+        tx.executeWithoutResult(status -> {
+            store.findLocked(id).orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "tenant: " + id + " does not exist"));
+            if (!steps.skipFailed(id, Process.OFFBOARD, "export", "skipped by " + actor + ": " + reason, clock.instant())) {
+                throw new AppException(ErrorCode.CONFLICT, "tenant " + id + " has no failed export to skip");
+            }
+            history.record(id, actor, "EXPORT_SKIPPED", Map.of("reason", reason));
+        });
+    }
+
+    /**
      * Writes every tenant that is not removed to the outbox again, in one transaction, so a consumer that lost its copy
      * rebuilds it.
      *

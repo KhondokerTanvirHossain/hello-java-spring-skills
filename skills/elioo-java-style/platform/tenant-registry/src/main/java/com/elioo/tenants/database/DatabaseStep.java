@@ -4,6 +4,7 @@ import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.config.RegistryProperties.Context;
 import com.elioo.tenants.lifecycle.LifecycleStep;
 import com.elioo.tenants.lifecycle.Process;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.tenant.Placement;
@@ -48,7 +49,7 @@ public class DatabaseStep implements LifecycleStep {
             Placement placement = entry.getValue();
             Context context = settings.contexts().get(contextName);
             if (context == null) {
-                throw new IllegalStateException("Context '" + contextName + "' is not configured");
+                throw new StepFailedException("context '" + contextName + "' is not configured");
             }
             requireSchema(tenant, placement);
             provisioner.provision(placement.database(), tenant.id(), contextName, context.services());
@@ -60,7 +61,7 @@ public class DatabaseStep implements LifecycleStep {
     /** The schema in the placement is the one {@link Slug} builds; a record that says otherwise is not provisioned. */
     static void requireSchema(Tenant tenant, Placement placement) {
         if (!Slug.schema(tenant.id()).equals(placement.schema())) {
-            throw new IllegalStateException("The placement's schema is not the tenant's schema");
+            throw new StepFailedException("the placement of the tenant names a schema that is not the tenant's schema");
         }
     }
 }

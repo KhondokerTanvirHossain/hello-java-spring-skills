@@ -260,6 +260,30 @@ class ConsoleIntegrationTest extends ApiTestBase {
     }
 
     @Test
+    @DisplayName("the skip-export button shows only when the export failed, and a POST skips it with the typed reason")
+    void skipExportOnlyWhenTheExportFailed() throws Exception {
+        String id = activeTenant();
+        change.offboard(id, "setup");
+        assertThat(page("/tenants/" + id)).doesNotContain("/tenants/" + id + "/export/skip");
+        mvc.perform(post("/tenants/" + id + "/export/skip").with(alice()).with(csrf()).param("reason", "gone"))
+                .andExpect(status().isConflict());
+
+        setStep(id, "offboard", "export", "failed", "export failed: appointment/clinic: SQLException");
+        assertThat(page("/tenants/" + id)).contains("/tenants/" + id + "/export/skip").contains("Skip export");
+        mvc.perform(post("/tenants/" + id + "/export/skip").with(alice()).with(csrf()).param("reason", " "))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/tenants/" + id + "/export/skip").with(alice()).param("reason", "gone")).andExpect(status().isForbidden());
+
+        mvc.perform(post("/tenants/" + id + "/export/skip").with(alice()).with(csrf()).param("reason", "the tenant agreed"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/tenants/" + id + "?notice=export-skipped"));
+        assertThat(jdbc.sql("SELECT state FROM registry.tenant_step WHERE tenant_id = :id AND process = 'offboard' AND step = 'export'")
+                .param("id", id).query(String.class).single()).isEqualTo("skipped");
+        assertThat(history.of(id)).filteredOn(row -> row.action().equals("EXPORT_SKIPPED"))
+                .extracting(HistoryRow::actor).containsExactly("alice");
+        assertThat(page("/tenants/" + id)).doesNotContain("/tenants/" + id + "/export/skip");
+    }
+
+    @Test
     @DisplayName("a credential is shown once, in the POST answer, never cached, never in the history or on any later page")
     void credentialPageIsNoStoreAndNotInHistory() throws Exception {
         String id = slug();

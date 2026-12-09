@@ -14,9 +14,11 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Removes the tenant's identity (offboarding), found by the tenant's slug and modes, whatever the record holds. A realm goes whole, with its users and its API client. An organization
- * goes, and then every former member who belongs to no other organization, because a person belongs to the tenant (R14).
- * An API client in the shared realm goes too. Every call is idempotent, so a crash or a retry finishes the work.
+ * Removes the tenant's identity (offboarding), found by the tenant's slug and modes, whatever the record holds. A realm goes
+ * whole, with its users and its API client. An organization goes, and then every former member who belongs to no other
+ * organization, because a person belongs to the tenant (R14), but only a member the registry created
+ * ({@link KeycloakAdmin#CREATED_BY}): a user that existed before (a person of the platform, of another system) is kept and
+ * counted. An API client in the shared realm goes too. Every call is idempotent, so a crash or a retry finishes the work.
  *
  * <p>The members are looked at before the organization is deleted, one at a time: a member who belongs to this
  * organization only is deleted, and then the organization. A crash between the two leaves the organization with the members
@@ -49,6 +51,7 @@ public class DeleteIdentityStep implements LifecycleStep {
         // step that failed halfway left a realm, an organization or a client the record does not name.
         String shared = settings.keycloak().sharedRealm();
         int usersDeleted = 0;
+        int usersKept = 0;
         if (tenant.modes().contains(TenantMode.REALM)) {
             admin.deleteRealm(settings.keycloak().realmPrefix() + tenant.id());
         } else {
@@ -57,9 +60,14 @@ public class DeleteIdentityStep implements LifecycleStep {
                 Optional<String> organizationId = recorded != null ? Optional.of(recorded) : admin.organizationByAlias(shared, tenant.id());
                 if (organizationId.isPresent()) {
                     for (String member : admin.organizationMembers(shared, organizationId.get())) {
-                        if (admin.organizationsOf(shared, member) <= 1) {
+                        if (admin.organizationsOf(shared, member) > 1) {
+                            continue;
+                        }
+                        if (admin.createdByRegistry(shared, member)) {
                             admin.deleteUser(shared, member);
                             usersDeleted++;
+                        } else {
+                            usersKept++;
                         }
                     }
                     admin.deleteOrganization(shared, organizationId.get());
@@ -69,7 +77,7 @@ public class DeleteIdentityStep implements LifecycleStep {
                 admin.deleteClient(shared, "api-" + tenant.id());
             }
         }
-        ObjectNode detail = mapper.createObjectNode().put("usersDeleted", usersDeleted);
+        ObjectNode detail = mapper.createObjectNode().put("usersDeleted", usersDeleted).put("usersKept", usersKept);
         return new StepResult.Done(detail);
     }
 }

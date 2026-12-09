@@ -63,7 +63,8 @@ class ConsoleController {
             "suspended", "The tenant is suspended.",
             "resumed", "The tenant is active again.",
             "offboarding", "The tenant is offboarding.",
-            "handover", "The hand-over is recorded.");
+            "handover", "The hand-over is recorded.",
+            "export-skipped", "The export is skipped; the removal goes on without a hand-over.");
 
     private final TenantStore store;
     private final TenantChange change;
@@ -93,8 +94,8 @@ class ConsoleController {
     }
 
     /** One button's state on the detail page. */
-    record Actions(boolean retry, boolean suspend, boolean resume, boolean offboard, boolean handover, boolean credential,
-            boolean password) {
+    record Actions(boolean retry, boolean suspend, boolean resume, boolean offboard, boolean handover, boolean skipExport,
+            boolean credential, boolean password) {
     }
 
     @GetMapping("/tenants")
@@ -274,6 +275,13 @@ class ConsoleController {
         return act(id, "handover", () -> change.handOver(id, kept, Actors.of(who)));
     }
 
+    /** Gives up on a failed export, with the reason typed (1 to 500 characters). */
+    @PostMapping("/tenants/{id}/export/skip")
+    ModelAndView skipExport(@PathVariable String id, @RequestParam(required = false) String reason, @AuthenticationPrincipal OidcUser who) {
+        String kept = reason == null ? null : reason.strip();
+        return act(id, "export-skipped", () -> change.skipExport(id, kept, Actors.of(who)));
+    }
+
     /** A new API client secret, shown in this answer only. */
     @PostMapping("/tenants/{id}/credential")
     ModelAndView credential(@PathVariable String id, HttpServletResponse response, @AuthenticationPrincipal OidcUser who) {
@@ -349,13 +357,15 @@ class ConsoleController {
         boolean failedStep = detail.steps().stream().anyMatch(step -> step.state().equals(StepState.FAILED.json()));
         boolean handover = detail.steps().stream().anyMatch(step -> step.process().equals(Process.OFFBOARD.json())
                 && step.step().equals("handover") && step.state().equals(StepState.WAITING.json()));
+        boolean exportFailed = detail.steps().stream().anyMatch(step -> step.process().equals(Process.OFFBOARD.json())
+                && step.step().equals("export") && step.state().equals(StepState.FAILED.json()));
         boolean seeded = detail.steps().stream().anyMatch(step -> step.process().equals(Process.PROVISION.json())
                 && step.step().equals("seed-admin") && step.state().equals(StepState.DONE.json()));
         boolean apiClient = tenant.modes().contains(TenantMode.API_CLIENT) && tenant.apiClient() != null
                 && "client-secret".equals(tenant.apiClient().auth()) && !tenant.identity().clientIds().isEmpty();
         return new Actions(failedStep, status == TenantStatus.ACTIVE, status == TenantStatus.SUSPENDED,
                 status == TenantStatus.PROVISIONING || status == TenantStatus.ACTIVE || status == TenantStatus.SUSPENDED, handover,
-                live && apiClient, live && seeded && tenant.firstAdmin() != null);
+                exportFailed, live && apiClient, live && seeded && tenant.firstAdmin() != null);
     }
 
     private static ModelAndView seeOther(String url) {

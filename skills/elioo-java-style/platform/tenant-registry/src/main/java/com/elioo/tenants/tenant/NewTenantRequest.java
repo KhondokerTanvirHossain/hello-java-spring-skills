@@ -241,7 +241,9 @@ public record NewTenantRequest(String id, String name, List<String> modes, List<
             try {
                 AuditRetention.parse(offboarding.auditRetention());
             } catch (IllegalArgumentException e) {
-                found.add("offboarding.auditRetention: must be with-data or a period such as P2Y");
+                found.add(AuditRetention.TOO_LONG.equals(e.getMessage())
+                        ? "offboarding.auditRetention: must be at most " + AuditRetention.MAX_YEARS + " years"
+                        : "offboarding.auditRetention: must be with-data or a period such as P2Y");
             }
         }
     }

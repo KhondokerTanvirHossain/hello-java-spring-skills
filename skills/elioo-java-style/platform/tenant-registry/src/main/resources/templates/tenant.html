@@ -54,6 +54,13 @@
             <input id="note" name="note" type="text" maxlength="500">
             <button type="submit">Confirm hand-over</button>
         </form>
+        <form th:if="${actions.skipExport()}" method="post" th:action="@{/tenants/{id}/export/skip(id=${tenant.id()})}">
+            <p>The export failed. Skipping it removes the tenant's data on schedule without a copy for the tenant: only when the
+                tenant has agreed, or a service cannot export at all. The reason is kept in the history.</p>
+            <label for="skip-reason">Why the export is skipped</label>
+            <input id="skip-reason" name="reason" type="text" maxlength="500" required>
+            <button type="submit">Skip export</button>
+        </form>
         <form th:if="${actions.credential()}" method="post" th:action="@{/tenants/{id}/credential(id=${tenant.id()})}">
             <button type="submit">Issue API credential (the old secret stops working)</button>
         </form>
@@ -91,6 +98,8 @@
     <section>
         <h2>Exports</h2>
         <p th:if="${detail.exports().isEmpty()}">No export has been answered.</p>
+        <p th:unless="${detail.exports().isEmpty()}">Tell the recipient the files expire: the export bucket deletes them on a
+            schedule (GO-LIVE, "The export bucket"), so they must be copied out as soon as they are handed over.</p>
         <table th:unless="${detail.exports().isEmpty()}">
             <thead>
             <tr><th>Service</th><th>Context</th><th>Status</th><th>Location</th><th>Bytes</th><th>SHA-256</th></tr>

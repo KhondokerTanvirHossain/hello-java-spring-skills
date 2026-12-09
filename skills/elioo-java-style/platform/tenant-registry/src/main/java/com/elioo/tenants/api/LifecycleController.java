@@ -22,8 +22,8 @@ import com.elioo.tenants.identity.Credentials;
 import com.elioo.tenants.tenant.TenantChange;
 
 /**
- * The tenant's lifecycle (T§5.6): suspend, resume, offboard, confirm a hand-over, retry a failed step, and write every tenant to
- * {@code platform.tenant.v1} again. Behind the role platform-admin.
+ * The tenant's lifecycle (T§5.6): suspend, resume, offboard, confirm a hand-over, skip a failed export, retry a failed step,
+ * and write every tenant to {@code platform.tenant.v1} again. Behind the role platform-admin.
  */
 @RestController
 @RequestMapping("/api/tenants")
@@ -61,6 +61,16 @@ class LifecycleController {
             @AuthenticationPrincipal Jwt who) {
         change.handOver(id, handover == null ? null : handover.note(), Actors.of(who));
         return ApiResponse.ok(details.of(id), "Hand-over recorded");
+    }
+
+    /**
+     * Gives up on a failed export: 409 unless the offboarding's {@code export} step has failed. The step is skipped with the
+     * reason, the history records who and why, and the removal goes on without a hand-over.
+     */
+    @PostMapping("/{id}/export/skip")
+    ApiResponse<TenantDetail> skipExport(@PathVariable String id, @Valid @RequestBody Reason reason, @AuthenticationPrincipal Jwt who) {
+        change.skipExport(id, reason.reason(), Actors.of(who));
+        return ApiResponse.ok(details.of(id), "Export skipped");
     }
 
     @PostMapping("/{id}/retry")

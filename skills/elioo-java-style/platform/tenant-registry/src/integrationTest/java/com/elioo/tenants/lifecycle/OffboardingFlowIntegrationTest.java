@@ -388,6 +388,50 @@ class OffboardingFlowIntegrationTest {
     }
 
     @Test
+    @DisplayName("a failed export can be skipped with a reason: 409 unless it failed; then the removal goes on without a hand-over")
+    void failedExportCanBeSkipped() throws Exception {
+        String id = offboardingTenant(policy(true, 0, 0, "with-data"));
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"the service is gone\"}")).andExpect(status().isConflict());
+        run(id, 1);
+        assertThat(state(id, "export")).isEqualTo(StepState.WAITING);
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"the service is gone\"}")).andExpect(status().isConflict());
+
+        answer(commandOf(id, "export"), id, "export", APPOINTMENT, CLINIC, "failed", "SQLException");
+        poll(id);
+        assertThat(state(id, "export")).isEqualTo(StepState.FAILED);
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\" \"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"" + "r".repeat(501) + "\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"the service is gone\"}")).andExpect(status().isUnauthorized());
+        assertThat(state(id, "export")).isEqualTo(StepState.FAILED);
+
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"the service is gone\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("offboarding"));
+
+        assertThat(state(id, "export")).isEqualTo(StepState.SKIPPED);
+        assertThat(step(id, "export").error()).isNull();
+        assertThat(step(id, "export").detail().get("reason").asString()).contains("the service is gone");
+        assertThat(jdbc.sql("SELECT actor || '|' || (detail->>'reason') FROM registry.tenant_history WHERE tenant_id = :id"
+                + " AND action = 'EXPORT_SKIPPED'").param("id", id).query(String.class).single()).isEqualTo("bob|the service is gone");
+        mvc.perform(post("/api/tenants/" + id + "/export/skip").with(admin("bob")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"again\"}")).andExpect(status().isConflict());
+
+        run(id, 1);
+        assertThat(state(id, "handover")).isEqualTo(StepState.SKIPPED);
+        run(id, 1);
+        assertThat(state(id, "grace")).isEqualTo(StepState.DONE);
+        run(id, 1);
+        assertThat(state(id, "drop-database")).isEqualTo(StepState.DONE);
+        assertThat(schemaExists(id)).isFalse();
+        assertThat(tenants.get(id).handedOverAt()).isNull();
+    }
+
+    @Test
     @DisplayName("a retry sends a new command id, and the answers to the first do not count")
     void retrySendsANewCommandId() {
         String id = offboardingTenant(policy(true, 90, 0, "with-data"));

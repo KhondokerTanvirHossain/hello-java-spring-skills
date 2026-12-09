@@ -35,6 +35,17 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public class KeycloakAdmin {
 
+    /**
+     * The user attribute that marks a user the registry created (F4): set once, when the user is made, and never on a user
+     * that existed. Only such a user may be deleted with its organization, or have a password reset by the registry. The
+     * realm's User Profile declares it, visible to and editable by admins only.
+     */
+    public static final String CREATED_BY = "elioo-tenant-registry";
+    /** The value of {@link #CREATED_BY}. */
+    public static final String CREATED = "created";
+    /** Realm roles of the platform's own staff: a user holding one is never attached to a tenant. */
+    static final List<String> PLATFORM_ROLES = List.of("platform-admin", "platform-auditor");
+
     private static final Duration EARLY = Duration.ofSeconds(30);
     private static final int PAGE = 200;
 
@@ -250,25 +261,32 @@ public class KeycloakAdmin {
     }
 
     /**
-     * The id of the user with this username, created with the required action UPDATE_PASSWORD when it is not there. It
-     * has the realm role either way. A user that exists already is the one only when its email is this email (ignoring
-     * case), because one username can belong to different people in different tenants of the shared realm.
+     * The id of the user with this username, created with the required action UPDATE_PASSWORD and the attribute
+     * {@link #CREATED_BY} when it is not there. It has the realm role either way. A user that exists already is the one
+     * only when its email is this email (ignoring case), because one username can belong to different people in different
+     * tenants of the shared realm, and never when it holds a platform role ({@link #PLATFORM_ROLES}): a platform account is
+     * not a tenant's to own.
      *
-     * @throws StepFailedException when the username belongs to a user with another email; nothing is changed then
+     * @throws StepFailedException when the username belongs to a user with another email, or to a user holding a platform
+     *                             role; nothing is changed then
      */
     public String ensureUser(String realm, String username, String email, String realmRole) {
         Optional<JsonNode> existing = userNamed(realm, username);
         String id;
         if (existing.isPresent()) {
             id = idOfSamePerson(existing.get(), username, email);
+            refusePlatformAccount(realm, id, username);
         } else {
+            ensureCreatedByAttribute(realm);
             ObjectNode body = mapper.createObjectNode().put("username", username).put("email", email).put("enabled", true)
                     .put("emailVerified", false);
             body.putArray("requiredActions").add("UPDATE_PASSWORD");
+            body.putObject("attributes").putArray(CREATED_BY).add(CREATED);
             Reply reply = call(HttpMethod.POST, "/" + enc(realm) + "/users", body);
             if (reply.status() == 409) {
                 JsonNode raced = userNamed(realm, username).orElseThrow(() -> new StepFailedException("user could not be created: conflict"));
                 id = idOfSamePerson(raced, username, email);
+                refusePlatformAccount(realm, id, username);
             } else {
                 expect("create user", reply, 201);
                 id = lastSegment(reply.location());
@@ -282,6 +300,58 @@ public class KeycloakAdmin {
         ArrayNode mapping = mapper.createArrayNode().add(role.body());
         expect("map role", call(HttpMethod.POST, "/" + enc(realm) + "/users/" + id + "/role-mappings/realm", mapping), 204);
         return id;
+    }
+
+    /** Refuses a user who holds a platform role, directly or through a composite role or a group. */
+    private void refusePlatformAccount(String realm, String userId, String username) {
+        Reply roles = call(HttpMethod.GET, "/" + enc(realm) + "/users/" + enc(userId) + "/role-mappings/realm/composite", null);
+        expect("read the roles of a user", roles, 200);
+        for (JsonNode role : roles.body()) {
+            String name = role.path("name").asString("");
+            if (PLATFORM_ROLES.contains(name)) {
+                throw new StepFailedException("seed-admin: user " + username + " holds the realm role " + name
+                        + "; a platform account is never a tenant's first admin");
+            }
+        }
+    }
+
+    /**
+     * Declares {@link #CREATED_BY} in the realm's User Profile when it is not there, visible to and editable by admins only:
+     * Keycloak drops an attribute its User Profile does not declare. Nothing else of the profile changes.
+     */
+    private void ensureCreatedByAttribute(String realm) {
+        Reply profile = call(HttpMethod.GET, "/" + enc(realm) + "/users/profile", null);
+        expect("read the user profile", profile, 200);
+        JsonNode attributes = profile.body().path("attributes");
+        for (JsonNode attribute : attributes) {
+            if (CREATED_BY.equals(attribute.path("name").asString())) {
+                return;
+            }
+        }
+        if (!attributes.isArray()) {
+            throw new StepFailedException("keycloak read the user profile without attributes");
+        }
+        ObjectNode declared = ((ArrayNode) attributes).addObject().put("name", CREATED_BY)
+                .put("displayName", "Created by the tenant registry").put("multivalued", false);
+        ObjectNode permissions = declared.putObject("permissions");
+        permissions.putArray("view").add("admin");
+        permissions.putArray("edit").add("admin");
+        expect("declare the registry's user attribute", call(HttpMethod.PUT, "/" + enc(realm) + "/users/profile", profile.body()), 200);
+    }
+
+    /** Whether the registry created the user ({@link #CREATED_BY}); false for a user that is not there. */
+    public boolean createdByRegistry(String realm, String userId) {
+        Reply reply = call(HttpMethod.GET, "/" + enc(realm) + "/users/" + enc(userId), null);
+        if (reply.status() == 404) {
+            return false;
+        }
+        expect("read user", reply, 200);
+        for (JsonNode value : reply.body().path("attributes").path(CREATED_BY)) {
+            if (CREATED.equals(value.asString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Sets a new temporary password (24 random characters) on the user and returns it; the user must change it. */

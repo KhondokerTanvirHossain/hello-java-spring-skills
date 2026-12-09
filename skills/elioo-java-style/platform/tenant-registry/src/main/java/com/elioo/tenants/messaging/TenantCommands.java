@@ -17,6 +17,7 @@ import com.elioo.tenants.core.messaging.OutboxEvent;
 import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
 import com.elioo.tenants.core.util.Ids;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.tenant.TenantEvents;
 import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
@@ -72,8 +73,8 @@ public class TenantCommands {
      *
      * @param kind {@code export} or {@code remove-audit}
      * @return the command's id
-     * @throws IllegalStateException without the caller's transaction, or when the command breaks the schema (the message
-     *                               names the places, never a value)
+     * @throws IllegalStateException without the caller's transaction
+     * @throws StepFailedException   when the command breaks the schema (the message names the places, never a value)
      */
     public UUID send(String tenantId, String kind) {
         UUID commandId = Ids.newId();
@@ -86,7 +87,7 @@ public class TenantCommands {
         String payload = mapper.writeValueAsString(value);
         List<Error> errors = schema.validate(payload, InputFormat.JSON);
         if (!errors.isEmpty()) {
-            throw new IllegalStateException("the command for tenant " + tenantId + " breaks " + TenantCommand.TOPIC + ": "
+            throw new StepFailedException("the command for tenant " + tenantId + " breaks " + TenantCommand.TOPIC + ": "
                     + errors.stream().map(e -> e.getInstanceLocation() + " " + e.getKeyword()).collect(Collectors.joining(", ")));
         }
         UUID eventId = Ids.newId();

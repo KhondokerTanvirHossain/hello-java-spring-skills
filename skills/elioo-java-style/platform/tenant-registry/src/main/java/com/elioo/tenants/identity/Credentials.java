@@ -67,7 +67,9 @@ public class Credentials {
      *
      * @param actor who asked, for the history
      * @throws AppException {@code NOT_FOUND}; {@code CONFLICT} when the seed-admin step is not done, the tenant is
-     *                      leaving, or the first admin is a member of another tenant's organization too; {@code DOWNSTREAM_UNAVAILABLE} when Keycloak fails
+     *                      leaving, the first admin is a user the registry did not create ({@link KeycloakAdmin#CREATED_BY}),
+     *                      or is a member of another tenant's organization too; {@code DOWNSTREAM_UNAVAILABLE} when Keycloak
+     *                      fails
      */
     public String resetFirstAdminPassword(String tenantId, String actor) {
         Tenant tenant = tenants.get(tenantId);
@@ -75,6 +77,11 @@ public class Credentials {
         StepRow seed = seedAdmin(tenantId);
         String realm = seed.detail().get("realm").asString();
         String userId = seed.detail().get("userId").asString();
+        if (!viaKeycloak(() -> admin.createdByRegistry(realm, userId))) {
+            // A user that existed before the tenant (a platform account, a person of another system) is not the registry's
+            // to hand a password for.
+            throw conflict(tenantId, "first admin was not created by the registry; their password is not reset here");
+        }
         if (!tenant.modes().contains(TenantMode.REALM) && viaKeycloak(() -> admin.organizationsOf(realm, userId)) > 1) {
             // A person in another tenant's organization too holds credentials for it already; this tenant may not reset them.
             throw conflict(tenantId, "first admin belongs to another tenant's organization as well; their password is not reset here");

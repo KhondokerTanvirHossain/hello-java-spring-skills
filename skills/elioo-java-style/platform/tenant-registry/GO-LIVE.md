@@ -41,7 +41,20 @@ In this order. The registry is internal: nothing here is reachable from the publ
 - [ ] **The export bucket.** One destination for the whole system (`ELIOO_EXPORT_DESTINATION` for the services,
       `AUDIT_TENANT_EXPORT_DESTINATION` for the audit service), `s3://bucket/prefix`. It is writable by each service's writer
       only (no credential of the registry's, and none for a person), readable by the people who hand an export over. The
-      registry never reads it.
+      registry never reads it, and never deletes from it.
+- [ ] **The export bucket expires what it holds.** An export is a copy of a removed tenant's personal data; keeping it after the
+      tenant has its copy defeats the removal (T§2: no tenant's data outlives its offboarding). Set a lifecycle rule on the
+      export prefix (`<destination>/`, which holds every `<slug>/<commandId>/…`) that deletes an object a fixed time after it
+      was written, longer than the hand-over window: the time from the export to the confirmed hand-over, plus the time the
+      recipient needs to copy the files out. The suggested default is the hand-over window plus 30 days; the operator chooses
+      and writes the value down here. The same rule deletes the extra objects a crash or a retry leaves under another
+      `commandId`. Tell every recipient that the files expire and must be copied out (the console says so beside the list). A
+      `file:/dir` destination needs the same as a scheduled job.
+- [ ] **Skipping a failed export.** When an export fails on every retry (a service that never answers, or always answers
+      `failed`), the tenant stays offboarding with all its data. A platform admin can skip it (README, "Skipping a failed
+      export"; `POST /api/tenants/{id}/export/skip` with a reason, or the console's button): the history records who and why,
+      and the removal goes on without a hand-over. Only when the tenant agreed to leave without its copy, or the failing
+      service's owners confirm it cannot export; never for a temporary outage (that is a `retry`).
 - [ ] **The migrate job, then one replica.** `kubectl apply -f k8s/migrate-job.yaml`, wait for it to complete (exit 0), and run
       it again before every release that changes the schema. Then `kubectl apply -f k8s/configmap.yaml -f k8s/deployment.yaml
       -f k8s/service.yaml -f k8s/ingress-internal.yaml -f k8s/networkpolicy.yaml`. One replica, `Recreate`. Check it is Ready,

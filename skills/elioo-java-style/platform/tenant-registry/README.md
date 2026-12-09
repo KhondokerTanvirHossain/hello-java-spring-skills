@@ -33,7 +33,9 @@ A tenant is one row (`registry.tenant`) and its hosts. The event on `platform.te
 | `offboarding` | The policy, set at creation or by PATCH until offboarding begins: `exportRequired` (default true), `graceDays` (90), `dataRetentionDays` (0), `auditRetention` (`with-data` or a period such as `P2Y`). |
 | `limits` | `requestsPerSecond`, the registry's default (50) when absent. |
 
-A removed tenant's record stays on the topic as proof; it is never tombstoned.
+A removed tenant's record stays on the topic as proof; it is never tombstoned. It keeps its hosts too: the record proves
+which hosts the removed tenant had, and a host of a removed tenant is never given to a new tenant (the claim on it is
+permanent; a new tenant uses another host).
 
 ## The processes and their steps
 
@@ -55,7 +57,7 @@ Provisioning, from `POST /api/tenants`:
 Offboarding, from `POST /api/tenants/{id}/offboard`:
 
 1. `export` asks every service holding the tenant for its data on `platform.tenant-command.v1` (skipped when
-   `exportRequired` is false).
+   `exportRequired` is false). A failed export can be retried, or skipped (below).
 2. `handover` waits until a `platform-admin` confirms the export was handed over (skipped without an export).
 3. `grace` waits until `offboardingStartedAt + max(graceDays, dataRetentionDays)` days, and never before the hand-over.
 4. `drop-database` drops the tenant's schemas and roles.
@@ -64,6 +66,14 @@ Offboarding, from `POST /api/tenants/{id}/offboard`:
 7. `delete-audit-with-data` removes the audit streams at once when `auditRetention` is `with-data`.
 8. `mark-removed` makes the tenant `removed` and publishes it.
 9. `delete-audit-after-retention` removes the audit streams after the period, when there is one.
+
+**Skipping a failed export.** A service that never answers, or answers `failed` on every attempt, keeps the tenant
+offboarding with all its data: a retry sends a new command and fails again. When a platform admin decides the data leaves
+without that export, `POST /api/tenants/{id}/export/skip` with `{"reason": "..."}` (1 to 500 characters; the console's
+"Skip export" button) marks the failed `export` step skipped, records `EXPORT_SKIPPED` with who and why in the history, and
+the engine goes on: `handover` skips (nothing to hand over, even the answers that did succeed), and `grace` waits for the
+grace period alone. It is 409 unless the `export` step has failed. Use it only when the tenant has agreed to leave without
+its copy, or after the failing service's owners confirm it cannot export the tenant; a temporary outage is a `retry`.
 
 ## The API
 
@@ -114,6 +124,7 @@ curl -s -X POST "$REG/api/tenants/smoke-a/offboard" -H "$AUTH"                  
 # publish every tenant again.
 curl -s -X POST "$REG/api/tenants/smoke-a/handover" -H "$AUTH" -H 'Content-Type: application/json' -d '{"note": "sent by the account manager"}'
 curl -s -X POST "$REG/api/tenants/smoke-a/retry" -H "$AUTH"
+curl -s -X POST "$REG/api/tenants/smoke-a/export/skip" -H "$AUTH" -H 'Content-Type: application/json' -d '{"reason": "the tenant agreed"}'
 curl -s -X PUT "$REG/api/tenants/smoke-a/placements/clinic" -H "$AUTH" -H 'Content-Type: application/json' -d '{"database": "clinic-2"}'
 curl -s -X POST "$REG/api/tenants/republish" -H "$AUTH"
 ```
@@ -137,6 +148,17 @@ secrets rendered in the answer to one POST and nowhere else.
 The first admin gets the role `first-admin-role` and a temporary password the registry returns once. An existing user is
 matched by e-mail only, so one tenant's admin never takes over another tenant's user.
 
+The shared realm is the platform's realm, so it also holds the platform's own staff. The registry marks every user it
+creates with the attribute `elioo-tenant-registry=created` (declared in the realm's User Profile, admins only, set at
+creation and never on a user that existed), and:
+
+- `seed-admin` refuses (the step fails; no role, no membership) to attach an existing user who holds the realm role
+  `platform-admin` or `platform-auditor`;
+- `delete-identity` deletes a former member only when it carries the mark and belongs to no other organization; a user
+  that existed before is kept (`usersKept` in the step's detail);
+- the first admin's password reset is 409 for a user without the mark: the registry hands out passwords only for
+  accounts it made.
+
 ## The database bootstrap (I5) and roles
 
 Plan 1's `bootstrap.sql` (`kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql`) is run once per context database by
@@ -158,11 +180,23 @@ Two topics: `platform.tenant-command.v1` (key slug; `commandId`, `tenantId`, `ki
 a step sends a new `commandId`. Every service holding the tenant (its migrator in `watch` mode) and the audit service answer
 `export`; the audit service alone answers `remove-audit`.
 
+The registry trusts a result's `service` (and `context`) field as written: it does not check who sent the message. What
+vouches for it is the Kafka ACL on `platform.tenant-command-result.v1`, which lets only the services that hold tenants write
+there (`platform/kafka/strimzi`). A principal with Write on that topic could answer for another service; grant it to
+service users only, never to a person or a tool.
+
 One system-wide destination, `s3://bucket/prefix` or `file:/dir` (`ELIOO_EXPORT_DESTINATION`; the audit service reads
 `AUDIT_TENANT_EXPORT_DESTINATION`). An object is `<destination>/<slug>/<commandId>/<service>-<context>.zip` with a
 `manifest.json` and one `<table>.csv` per tenant table; `ref` and `platform` rows are not exported. The console lists each
 answer's location, size and sha256 for the person who hands it over. Removal is due at `offboardingStartedAt +
 max(graceDays, dataRetentionDays)` days and never before the hand-over when `exportRequired`.
+
+**The exported files expire.** The registry holds no writer credential for the destination and never deletes an export. The
+bucket does it: an expiry lifecycle rule on `<destination>/` (every `<slug>/…` under it) deletes an object some time after
+the hand-over (GO-LIVE, "The export bucket"; 30 days after the hand-over window is the suggested default, the operator's
+choice). So the recipient must copy the files out when they are handed over; the console says so beside the list. A crash
+or a retry can leave an extra object under another `commandId` of the same tenant (an attempt's answers that no longer
+count); the same rule deletes it.
 
 ## Configuration
 

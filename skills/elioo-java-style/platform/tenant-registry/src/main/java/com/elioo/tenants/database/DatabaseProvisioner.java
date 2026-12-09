@@ -10,6 +10,7 @@ import java.util.List;
 import javax.sql.DataSource;
 
 import com.elioo.tenants.config.RegistryProperties;
+import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.tenant.Slug;
 
 /**
@@ -36,7 +37,8 @@ public class DatabaseProvisioner {
      * them. A second run changes nothing.
      *
      * @throws IllegalArgumentException the slug, context or a service is not a name this builds a role from
-     * @throws IllegalStateException    the alias is not configured, or the database refused
+     * @throws IllegalStateException    the alias is not configured
+     * @throws StepFailedException      the database refused, naming the alias and the SQLState
      */
     public void provision(String alias, String slug, String context, List<String> services) {
         requireNames(slug, context);
@@ -78,7 +80,8 @@ public class DatabaseProvisioner {
      * (or a run for a tenant never provisioned) does nothing.
      *
      * @throws IllegalArgumentException the slug or context is not a name this builds a role from
-     * @throws IllegalStateException    the alias is not configured, or the database refused
+     * @throws IllegalStateException    the alias is not configured
+     * @throws StepFailedException      the database refused, naming the alias and the SQLState
      */
     public void drop(String alias, String slug, String context) {
         requireNames(slug, context);
@@ -108,7 +111,7 @@ public class DatabaseProvisioner {
                 throw e;
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("The context database '" + alias + "' refused: " + e.getSQLState(), e);
+            throw new StepFailedException("the context database '" + alias + "' refused: SQLState " + e.getSQLState(), e);
         }
     }
 
@@ -130,8 +133,9 @@ public class DatabaseProvisioner {
         }
     }
 
-    private static void requireService(String service) {
-        if (service == null || !service.matches("^[a-z][a-z0-9-]{0,62}$")) {
+    /** A service name of at most 59 characters: its login {@code app_<service>} must fit Postgres' 63 bytes. */
+    static void requireService(String service) {
+        if (!RegistryProperties.validServiceName(service)) {
             throw new IllegalArgumentException("Not a service name");
         }
     }

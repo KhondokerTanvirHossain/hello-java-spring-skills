@@ -526,6 +526,82 @@ class IdentityIntegrationTest {
         assertThat(KeycloakProbe.adminGet("/" + SHARED + "/clients?clientId=api-" + orphan)).isEmpty();
     }
 
+    /** A user made by hand in the shared realm, as a person or another tool would, with the realm roles named. */
+    private static String userMadeElsewhere(String username, String email, String... realmRoles) {
+        tools.jackson.databind.node.ObjectNode body = KeycloakProbe.array().objectNode().put("username", username)
+                .put("email", email).put("enabled", true);
+        assertThat(KeycloakProbe.admin("POST", "/" + SHARED + "/users", body).status()).isEqualTo(201);
+        String id = KeycloakProbe.user(SHARED, username).get("id").asString();
+        for (String role : realmRoles) {
+            int made = KeycloakProbe.admin("POST", "/" + SHARED + "/roles", KeycloakProbe.array().objectNode().put("name", role)).status();
+            assertThat(made).isIn(201, 409);
+            tools.jackson.databind.node.ArrayNode mapping = KeycloakProbe.array();
+            mapping.add(KeycloakProbe.adminGet("/" + SHARED + "/roles/" + role));
+            assertThat(KeycloakProbe.admin("POST", "/" + SHARED + "/users/" + id + "/role-mappings/realm", mapping).status())
+                    .isEqualTo(204);
+        }
+        return id;
+    }
+
+    private static List<String> realmRolesOf(String userId) {
+        List<String> names = new ArrayList<>();
+        KeycloakProbe.adminGet("/" + SHARED + "/users/" + userId + "/role-mappings/realm").forEach(role -> names.add(role.get("name").asString()));
+        return names;
+    }
+
+    @Test
+    @Order(17)
+    @DisplayName("aPlatformStaffAccountIsNeverAttachedAsAFirstAdmin")
+    void aPlatformStaffAccountIsNeverAttachedAsAFirstAdmin() {
+        String staffAdmin = userMadeElsewhere("staff-admin", "staff-admin@platform.example.org", "platform-admin");
+        String staffAuditor = userMadeElsewhere("staff-auditor", "staff-auditor@platform.example.org", "platform-auditor");
+        for (String[] staff : new String[][] {{"staff-admin", staffAdmin, "platform-admin"},
+            {"staff-auditor", staffAuditor, "platform-auditor"}}) {
+            String id = slug();
+            insert(id, List.of("organization"), List.of(), new Tenant.FirstAdmin(staff[0], staff[0] + "@platform.example.org"), null);
+            runStep(identity, id);
+            String organization = tenants.get(id).identity().organizationId();
+
+            assertThatThrownBy(() -> seedAdmin.run(tenants.get(id), stub("seed-admin")))
+                    .isInstanceOf(StepFailedException.class)
+                    .hasMessage("seed-admin: user " + staff[0] + " holds the realm role " + staff[2]
+                            + "; a platform account is never a tenant's first admin");
+            assertThat(admin.organizationMembers(SHARED, organization)).isEmpty();
+            assertThat(realmRolesOf(staff[1])).doesNotContain("admin");
+            deleteIdentity.run(tenants.get(id), stub("delete-identity"));
+            assertThat(KeycloakProbe.user(SHARED, staff[0])).isNotNull();
+        }
+    }
+
+    @Test
+    @Order(18)
+    @DisplayName("aUserTheRegistryDidNotCreateIsNeitherResetNorDeleted")
+    void aUserTheRegistryDidNotCreateIsNeitherResetNorDeleted() {
+        String outsider = userMadeElsewhere("outsider", "outsider@example.org");
+        String id = slug();
+        insert(id, List.of("organization"), List.of(), new Tenant.FirstAdmin("outsider", "outsider@example.org"), null);
+        runStep(identity, id);
+        assertThat(detail(runStep(seedAdmin, id)).get("userId").asString()).isEqualTo(outsider);
+        assertThat(admin.organizationMembers(SHARED, tenants.get(id).identity().organizationId())).containsExactly(outsider);
+
+        assertThatThrownBy(() -> credentials.resetFirstAdminPassword(id, "tester")).isInstanceOfSatisfying(AppException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+            assertThat(e.getDetails()).contains("was not created by the registry");
+        });
+        assertThat(history.of(id)).extracting(TenantHistory.HistoryRow::action).doesNotContain("FIRST_ADMIN_PASSWORD_RESET");
+
+        JsonNode result = detail(deleteIdentity.run(tenants.get(id), stub("delete-identity")));
+        assertThat(KeycloakProbe.user(SHARED, "outsider")).isNotNull();
+        assertThat(result.get("usersDeleted").asInt()).isZero();
+        assertThat(result.get("usersKept").asInt()).isEqualTo(1);
+        // A first admin the registry made carries the mark, and only it is deleted.
+        assertThat(KeycloakProbe.adminGet("/" + SHARED + "/users/" + outsider).path("attributes").has(KeycloakAdmin.CREATED_BY))
+                .isFalse();
+        String ownerId = KeycloakProbe.user(SHARED, "owner").get("id").asString();
+        assertThat(KeycloakProbe.adminGet("/" + SHARED + "/users/" + ownerId).path("attributes").path(KeycloakAdmin.CREATED_BY)
+                .path(0).asString()).isEqualTo(KeycloakAdmin.CREATED);
+    }
+
     @Test
     @Order(20)
     @DisplayName("logsAndRecordsNeverHoldAnAdminPasswordOrAClientSecret")
