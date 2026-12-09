@@ -1642,6 +1642,30 @@ check_platform_error_codes() {
   [ $FAILS -eq $before ] && ok platform_error_codes
 }
 
+# platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
+# postgres_exporter and the CloudNativePG metric names (R-M2). promtool, when installed, validates the file.
+check_platform_analytics() {
+  local before=$FAILS f=$S/platform/analytics/k8s/prometheus-rules.yaml a expr
+  if [ ! -f "$f" ]; then fail platform_analytics "missing $f"; return; fi
+  for a in AnalyticsConnectorNotRunning AnalyticsSlotWalRetained AnalyticsSinkLag AnalyticsRawStale AnalyticsReportRefreshFailing; do
+    grep -qE "^[[:space:]]*- alert: $a\$" "$f" || fail platform_analytics "prometheus-rules.yaml: no alert $a"
+  done
+  expr=$(awk '/- alert: AnalyticsSlotWalRetained$/{f=1;next} /- alert: /{f=0} f' "$f")
+  printf '%s\n' "$expr" | grep -qE '(^|[^_[:alnum:]])pg_replication_slots_pg_wal_lsn_diff' \
+    || fail platform_analytics "AnalyticsSlotWalRetained: no unprefixed pg_replication_slots_pg_wal_lsn_diff"
+  printf '%s\n' "$expr" | grep -qF 'cnpg_pg_replication_slots_pg_wal_lsn_diff' \
+    || fail platform_analytics "AnalyticsSlotWalRetained: no cnpg_pg_replication_slots_pg_wal_lsn_diff"
+  if command -v promtool >/dev/null 2>&1; then
+    # the file is a PrometheusRule resource; promtool wants the bare rule groups
+    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+    promtool check rules "${TMPDIR:-/tmp}/analytics-rules.$$.yaml" >/dev/null || fail platform_analytics "promtool check rules failed"
+    rm -f "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+  else
+    echo "skipped: promtool not installed"
+  fi
+  [ $FAILS -eq $before ] && ok platform_analytics
+}
+
 check_platform() {
   local before=$FAILS
   check_platform_error_codes
@@ -1650,6 +1674,7 @@ check_platform() {
   check_platform_audit
   check_platform_flags_server
   check_platform_gateway
+  check_platform_analytics
   [ $FAILS -eq $before ] && ok platform
 }
 
@@ -1657,7 +1682,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_analytics) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac

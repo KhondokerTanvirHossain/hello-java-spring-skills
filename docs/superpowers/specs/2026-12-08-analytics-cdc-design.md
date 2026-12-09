@@ -314,9 +314,11 @@ so each read is audited (P46).
 - **Deploy order for a change:**
   1. the source service's migrator updates the publication;
   2. the analytics migrator updates `raw`;
-  3. the analytics pipeline applies the connector update.
-  `schema.evolution=basic` makes a wrong order harmless: a column is added late at worst, never
-  lost.
+  3. the analytics pipeline applies the connector update;
+  4. for a new column, an incremental snapshot of that table (Kafka signal).
+  `schema.evolution=basic` makes a wrong order harmless for the column itself: it is added late at
+  worst. A value written to the new column before the connector update is restored by the step 4
+  snapshot, not by streaming. (Wording corrected by ruling R-M1, 2026-12-09.)
 
 ## 7. Left to the builder
 

@@ -1134,7 +1134,12 @@ Rulings:
   identity only (`elioo.tenancy.isolation=rls`): no placements, no tenant transactions, its own
   `SET LOCAL app.tenant`.
 - R19 tenant removal: on a `removed` tenant event, the delete runs under `SET LOCAL app.tenant =
-  '<slug>'`, so RLS itself bounds it to that tenant.
+  '<slug>'`, so RLS itself bounds it to that tenant.- R-M1 adding a column: source migrator, analytics migrator, connector update, then an incremental snapshot of
+  that table (Kafka signal). Values written before the connector update are restored by that snapshot, so
+  the spec's "never lost" is corrected; the runbook "Add a table or a column" ends with it.
+- R-M2 slot alert: `AnalyticsSlotWalRetained` matches both `pg_replication_slots_pg_wal_lsn_diff`
+  (postgres_exporter) and `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG) in one expression;
+  `check-skill.sh` tests both names.
 Proved (`platform/analytics/tests/pipeline.sh`, 12 checks, 14 with `--tenancy`, against Debezium 3.7.1, Kafka 4.2.2
 and Postgres 17):
 - R3 holds as written: an incremental snapshot runs through the Kafka signal channel with `read.only=true` and

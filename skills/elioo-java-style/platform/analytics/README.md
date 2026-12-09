@@ -43,8 +43,10 @@ and a value hashes to the lowercase hex `HMAC-SHA256(key, text)`.
 1. The source service's migrator updates the publication (and the grants).
 2. The analytics migrator updates `raw`.
 3. The analytics pipeline applies the connector update.
+4. For a new column, an incremental snapshot of that table (`cdc.signal.<service>`, `execute-snapshot`).
 
-`schema.evolution=basic` makes a wrong order harmless: a column arrives late at worst, never lost. The analytics
+`schema.evolution=basic` makes a wrong order harmless for the column itself: it arrives late at worst. Values written
+to a new column before the connector update are restored by the step 4 snapshot. The analytics
 service's repository holds the connector configs, the `raw` DDL and `sources.yaml`; each source service publishes its
 allowlist as a file and a version, and `pull-allowlist.sh` copies it in.
 

@@ -1,7 +1,8 @@
 # Go-live checklist and runbook: analytics through CDC (P52)
 
 Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a change, always: the source service's migrator
-(publication and grants), then the analytics migrator (`raw`), then the pipeline (connectors).
+(publication and grants), then the analytics migrator (`raw`), then the pipeline (connectors), then, for a new column, an
+incremental snapshot of that table.
 
 ## Checklist
 
@@ -32,7 +33,8 @@ Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a cha
       database that supports failover slots, `--tenancy` for a tenancy service), apply, and check each `KafkaConnector`
       is `Ready`. The first start takes the initial snapshot (`snapshot.mode=when_needed`).
 - [ ] **The alerts:** `kubectl apply -f k8s/prometheus-rules.yaml`. Check Prometheus reads `kafka_connect_connector_state`,
-      `kafka_connect_task_state`, `pg_replication_slots_pg_wal_lsn_diff`, `kafka_consumergroup_lag` and
+      `kafka_connect_task_state`, `pg_replication_slots_pg_wal_lsn_diff` (postgres_exporter) or
+      `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG; the alert matches both), `kafka_consumergroup_lag` and
       `elioo_analytics_raw_lag_seconds`; an alert on a metric that does not exist never fires.
 - [ ] **A first check:** insert a row in a source table, and see it in `raw.<context>_<table>` within a minute;
       `SELECT beat_at FROM raw.<context>_cdc_heartbeat` is under 2 minutes old.
@@ -105,7 +107,7 @@ away; the source keeps the truth.
    from the re-ingested rows (`__ingested_at`); a report that kept stale numbers recomputes after
    `DELETE FROM report.refresh_state WHERE report = '<report>'` (a full re-read), run as the migrator.
 
-### Add a table
+### Add a table or a column
 
 In this order (the deploy order), a table at a time:
 
@@ -120,11 +122,13 @@ In this order (the deploy order), a table at a time:
    `sink_analytics`), and deploy the analytics service: its migrator creates the table. The sink cannot create it.
 5. Render the connectors again with the new allowlist and apply them (`register-connectors.sh <dir>` in compose; apply the
    `KafkaConnector` resources on Kubernetes). Apply the topic `cdc.<context>.<table>` before the sink starts reading it.
-6. Signal the incremental snapshot for the new table (*Re-snapshot a table*): the existing rows arrive. New changes already
-   stream.
+6. Signal the incremental snapshot for the table (*Re-snapshot a table*), by sending `execute-snapshot` on
+   `cdc.signal.<service>` for that table: the existing rows arrive. New changes already stream.
 
-A column added to a table that is already published follows the same order, without a new topic or a re-snapshot; the sink adds it as a
-nullable raw column (`schema.evolution=basic`).
+A column added to a table that is already published follows the same order (source migrator, analytics migrator, connector
+update) with no new topic, and it ends with step 6 as well: the sink adds the column as nullable (`schema.evolution=basic`),
+but a value written to it before the connector update never streams unless the row changes again. The incremental snapshot of
+that table restores those values.
 
 ### Rotate the HMAC key
 
