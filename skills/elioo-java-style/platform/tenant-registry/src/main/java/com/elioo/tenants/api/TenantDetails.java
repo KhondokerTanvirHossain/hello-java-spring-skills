@@ -39,7 +39,8 @@ public class TenantDetails {
      * @throws com.elioo.tenants.core.util.exception.AppException {@code NOT_FOUND}
      */
     public TenantDetail of(String id) {
-        return new TenantDetail(TenantView.of(store.get(id)), steps.of(id).stream().map(TenantDetail.StepView::of).toList(),
+        TenantView tenant = TenantView.of(store.get(id));
+        return new TenantDetail(tenant.status(), tenant, steps.of(id).stream().map(TenantDetail.StepView::of).toList(),
                 currentExports(id), history.of(id));
     }
 

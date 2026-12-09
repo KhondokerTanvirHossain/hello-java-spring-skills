@@ -444,6 +444,7 @@ class TenantApiIntegrationTest extends ApiTestBase {
 
         send(get("/api/tenants/" + id), admin("bob"), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tenant.id").value(id)).andExpect(jsonPath("$.data.tenant.status").value("provisioning"))
+                .andExpect(jsonPath("$.data.status").value("provisioning"))
                 .andExpect(jsonPath("$.data.steps.length()").value(6)).andExpect(jsonPath("$.data.steps[0].step").value("identity"))
                 .andExpect(jsonPath("$.data.steps[0].process").value("provision"))
                 .andExpect(jsonPath("$.data.exports").isEmpty())

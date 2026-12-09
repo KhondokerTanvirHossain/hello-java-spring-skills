@@ -117,7 +117,7 @@ api() {
   fi
 }
 
-tenant_status() { api GET /api/tenants/smoke-a >/dev/null && jq -r '.data.tenant.status // empty' "$TMP/api.out"; }
+tenant_status() { api GET /api/tenants/smoke-a >/dev/null && jq -r '.data.status // empty' "$TMP/api.out"; }
 step_state() { api GET /api/tenants/smoke-a >/dev/null && jq -r --arg s "$1" '[.data.steps[] | select(.step == $s)][0].state // empty' "$TMP/api.out"; }
 tenant_is() { [ "$(tenant_status)" = "$1" ]; }
 step_is() { [ "$(step_state "$1")" = "$2" ]; }

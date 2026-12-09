@@ -91,8 +91,10 @@ curl -s -X POST "$REG/api/tenants" -H "$AUTH" -H 'Content-Type: application/json
   "firstAdmin": {"username": "admin-smoke-a", "email": "admin@smoke-a.example.org"},
   "apiClient": {"auth": "client-secret"}}'
 
-# Read: data.tenant.status, and data.steps[] (process, step, state: pending, running, waiting, done, failed, skipped).
-curl -s "$REG/api/tenants/smoke-a" -H "$AUTH" | jq '.data.tenant.status, (.data.steps[] | [.step, .state])'
+# Every answer about one tenant has data.status: the actions (suspend, resume, offboard, PATCH) answer the record itself, GET and
+# retry and handover answer the record plus its steps.
+# Read: data.status (also data.tenant.*, the whole record), and data.steps[] (process, step, state: pending, running, waiting, done, failed, skipped).
+curl -s "$REG/api/tenants/smoke-a" -H "$AUTH" | jq '.data.status, (.data.steps[] | [.step, .state])'
 curl -s "$REG/api/tenants?status=active" -H "$AUTH"
 
 # A new API secret, shown once and kept nowhere; the old one stops working.
@@ -106,7 +108,7 @@ curl -s -X POST "$REG/api/tenants/smoke-a/resume" -H "$AUTH"
 # Change the offboarding policy (refused once offboarding has begun), then offboard.
 curl -s -X PATCH "$REG/api/tenants/smoke-a" -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"offboarding": {"exportRequired": false, "graceDays": 0}}'
-curl -s -X POST "$REG/api/tenants/smoke-a/offboard" -H "$AUTH"                       # then poll data.tenant.status until removed
+curl -s -X POST "$REG/api/tenants/smoke-a/offboard" -H "$AUTH"                       # then poll GET data.status until removed
 
 # Confirm the hand-over of an export (the handover step waits for it), retry failed steps, move a placement (suspended only),
 # publish every tenant again.

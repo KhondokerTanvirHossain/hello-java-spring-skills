@@ -50,6 +50,13 @@ In this order. The registry is internal: nothing here is reachable from the publ
 - [ ] **Internal ingress only.** `ingress-internal.yaml` uses the internal ingress class, and `networkpolicy.yaml` admits only the
       internal ingress controller's namespace and lets the pod reach only its databases, Kafka, Keycloak and the flags server. The
       public gateway's routes and the public ingress classes do not name it.
+- [ ] **The Keycloak egress rule.** The URLs in `configmap.yaml` and `deployment.yaml` (`keycloak.url`, `REGISTRY_JWT_ISSUER_URI`,
+      `REGISTRY_OIDC_ISSUER_URI`) are a public-style host (`https://auth.example.org`, port 443), and the pod reaches it by the
+      route that name really takes. `networkpolicy.yaml` carries two Keycloak rules: (a) the ingress controller's namespace on
+      443, for a public host resolved to the controller, and (b) the identity namespace on 8080/8443, for Keycloak's in-cluster
+      service. Keep exactly the one that matches the route and delete the other: a rule for the wrong route lets nothing through
+      (the admin calls and the overlay fail with a timeout), and a rule for both opens a path the pod does not use. If you keep
+      (b), change the three URLs to the in-cluster address together: the token's issuer must equal `REGISTRY_JWT_ISSUER_URI`.
 - [ ] **A first tenant.** Create a tenant through the API (README, "The API"), watch its steps reach `activate`, issue its
       credential, read the token's `tenant_id`, then offboard it with `exportRequired=false` and `graceDays=0`. The
       smoke (`bash scripts/build-tenant-registry.sh --up`) does the same on a throw-away stack.
