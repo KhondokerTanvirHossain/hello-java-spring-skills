@@ -304,6 +304,24 @@ TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.jav
 main/adapter/out/messaging/{{Feature}}AuditAdapter.java
 integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
 
+# The tenancy set (GUIDE §10, accepted: P51), relative to templates/common/tenancy,
+# templates/reactive/tenancy and templates/servlet/tenancy: the ref read example, copied only by a service that serves
+# tenants, to the same paths without tenancy/.
+TEMPLATE_COMMON_TENANCY_FILES='main/adapter/out/persistence/entity/{{Ref}}Entity.java
+main/application/port/out/dto/{{Ref}}View.java
+resources/db/changelog/ref/create-{{ref-kebab}}-table.sql
+resources/db/changelog/ref/ref-include.yaml'
+
+TEMPLATE_REACTIVE_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}R2dbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
+TEMPLATE_SERVLET_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}JdbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -335,6 +353,19 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
   done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/tenancy/$rel" ] || fail templates "missing common/tenancy/$rel"
+  done <<< "$TEMPLATE_COMMON_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/tenancy/$rel" ] || fail templates "missing reactive/tenancy/$rel"
+  done <<< "$TEMPLATE_REACTIVE_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/tenancy/$rel" ] || fail templates "missing servlet/tenancy/$rel"
+  done <<< "$TEMPLATE_SERVLET_TENANCY_FILES"
+  # Every placeholder a template carries has a value in the sample's values.env (the render fills them from it).
+  while IFS= read -r key; do
+    grep -q "^$key=" tests/sample/values.env || fail templates "placeholder {{$key}} has no value in tests/sample/values.env"
+  done < <(grep -rhoE '\{\{[A-Za-z_-]+\}\}' "$d" 2>/dev/null | tr -d '{}' | sort -u)
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
@@ -1232,7 +1263,7 @@ check_hygiene() {
       function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
         if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
       /^import static / { blank = 0; next }
-      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); g = grp(n)
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); gsub(/\{\{Ref\}\}/, "DeviceModel", n); g = grp(n)
         if (prev != "") {
           if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
           else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n

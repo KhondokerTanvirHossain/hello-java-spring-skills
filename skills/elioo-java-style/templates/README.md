@@ -36,6 +36,8 @@ Where a repo's own code differs (package root, routing style, migration tool), t
 | `{{Source}}` / `{{source}}` / `{{sourceCamel}}` | Messaging only: the entity whose topic the slice copies (class, package segment, variable) | `Appointment` / `appointment` / `appointment` |
 | `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
 | `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
+| `{{Ref}}` / `{{refCamel}}` | Tenancy only: the reference data the slice reads (class, variable) | `DeviceModel` / `deviceModel` |
+| `{{ref_table}}` / `{{ref-kebab}}` | Tenancy only: its table in the `ref` schema, and the changeset's file name | `device_model` / `device-model` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -167,6 +169,23 @@ Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that 
 own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC` and paging its live
 rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
 (GUIDE §16).
+
+## Tenancy
+
+A service that serves tenants (`kit/{common,<stack>}/tenancy/`, GUIDE §10, accepted: P51) reads shared reference data from
+the `ref` schema. The files under `templates/{common,<stack>}/tenancy/` show how, copied to the same destinations as the
+files above without `tenancy/`; `scripts/build-sample.sh --tenancy` is the one render that holds them, and no plain render
+holds a `{{Ref}}` file. `resources/db/changelog/ref/ref-include.yaml` goes at the end of
+`db/changelog/ref/db.changelog-ref.yaml`, which the kit leaves empty.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `main/adapter/out/persistence/entity/{{Ref}}Entity.java` | The `ref.{{ref_table}}` row: a record that names the `ref` schema (the one schema an entity may name), never a `BaseEntity` (ArchUnit `ref_entities_are_read_only`) |
+| `common` | `main/application/port/out/dto/{{Ref}}View.java` | What the application reads: a record |
+| `common` | `resources/db/changelog/ref/create-{{ref-kebab}}-table.sql`, `ref-include.yaml` | The table, a stated exception to the table rules (GUIDE §10); applied once per database by the migrator, not per tenant |
+| `<stack>` | `main/application/port/out/{{Ref}}ReadPort.java`, `main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java` | `findByCode` (reactive: `Mono`), read in the caller's tenant transaction; any failure is `DATABASE_ERROR` |
+| `<stack>` | `main/adapter/out/persistence/repository/{{Ref}}{R2dbc\|Jdbc}Repository.java` | A plain Spring Data `Repository`, never a `GenericRepository`: the service does not write `ref` |
+| `<stack>` | `integrationTest/{{Ref}}ReadIntegrationTest.java` | A row seeded as `ref_writer` is read in alpha's transaction and is the same row for beta; a write through the application's pool is refused (42501) |
 
 ## Audit
 

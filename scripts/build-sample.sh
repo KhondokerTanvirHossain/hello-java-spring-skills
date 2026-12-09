@@ -43,6 +43,9 @@
 #                    audit's apply.sh it runs tests/sample/tenancy/apply.sh, which moves the slice's tables to the
 #                    tenant changelog and puts the slice's use cases in tenant transactions. Without it every
 #                    tenancy/ path is skipped. A violation fixture holding a file named TENANCY turns it on by itself.
+#                    It also lays down templates/{common,<stack>}/tenancy/ (the ref read example: the DeviceModel
+#                    entity, port, adapter and test) like the messaging templates, and appends their ref-include.yaml
+#                    to the kit's empty db.changelog-ref.yaml.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -279,7 +282,7 @@ place_template() {
     test-resources/*) put_template "$src" "$SVC/src/test/resources/${out_rel#test-resources/}" "$name" ;;
     integrationTest/*) put_template "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" "$name" ;;
     # Appended below, after the fixtures' tables.
-    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml) : ;;
+    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml|resources/db/changelog/ref/ref-include.yaml) : ;;
     resources/*)  put_template "$src" "$SVC/src/main/${out_rel}" "$name" ;;
     *) fail "template with no destination: $name" ;;
   esac
@@ -323,6 +326,19 @@ if [ "$MODE" != kit-only ]; then
     TPL_NO_REPLACE=0
   fi
 
+  # Tenancy templates (templates/README.md "Tenancy", GUIDE §10, P51): the same destinations without tenancy/, the ref
+  # read example. A tenancy template never replaces a plain, messaging or audit one.
+  if [ "$TENANCY" = 1 ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/tenancy/${lrel#*/}" "${lrel#*/}" "$layer/tenancy/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/tenancy" ] && files_in "$TPL/$layer/tenancy" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
+
   # Fixtures: the owner slice and the remote client the templates expect to exist, and the slice's
   # feature-flag proof (a switch and an @Unreleased endpoint, GUIDE §15). One inbound style per
   # service: controller-only/ is left out in functional mode, functional-only/ in every other.
@@ -354,6 +370,18 @@ if [ "$MODE" != kit-only ]; then
     fi
   elif [ "$TENANCY" = 0 ]; then
     fail "no master changelog $MASTER"
+  fi
+
+  # The ref changelog (tenancy): the kit's file is empty ("databaseChangeLog: []"); the ref template's include goes in it.
+  if [ "$TENANCY" = 1 ]; then
+    REF=$SVC/src/main/resources/db/changelog/ref/db.changelog-ref.yaml
+    [ -f "$REF" ] || fail "no ref changelog $REF"
+    grep -qx 'databaseChangeLog: \[\]' "$REF" || fail "$REF has no empty databaseChangeLog to append to"
+    perl -pi -e 's/^databaseChangeLog: \[\]$/databaseChangeLog:/' "$REF"
+    for layer in common "$STACK"; do
+      [ -f "$TPL/$layer/tenancy/resources/db/changelog/ref/ref-include.yaml" ] \
+        && grep -v '^#' "$TPL/$layer/tenancy/resources/db/changelog/ref/ref-include.yaml" >> "$REF"
+    done
   fi
 
   # The error codes templates/README.md says to add to ErrorCode.

@@ -1,0 +1,4 @@
+# Append this entry at the END of src/main/resources/db/changelog/ref/db.changelog-ref.yaml (GUIDE §10, P51): the ref
+# changelog is applied once per database, as the migrator, never to a tenant's schema.
+  - include:
+      file: db/changelog/ref/create-{{ref-kebab}}-table.sql
