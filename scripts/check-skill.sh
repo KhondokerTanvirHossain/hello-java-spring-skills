@@ -828,6 +828,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrati
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
