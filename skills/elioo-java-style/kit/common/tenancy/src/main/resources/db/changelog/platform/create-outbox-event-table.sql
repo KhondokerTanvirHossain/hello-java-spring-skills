@@ -5,11 +5,12 @@
 -- A stated exception to the table rules (GUIDE §10): seq bigserial as the key, a tenant_id column, no audit columns
 -- and no soft delete. A row is written once in a tenant's transaction, marked published by the relay, and deleted after
 -- the retention. One relay per database reads it, in seq order, as the app login.
--- tenant_id is never named by a writer: it is the transaction's app.tenant, and with no app.tenant the default raises.
+-- tenant_id is never named by a writer: it is the transaction's app.tenant. With no app.tenant the default raises; in a
+-- session that has already run SET LOCAL app.tenant it is '' (the setting stays defined), which the CHECK refuses.
 CREATE TABLE platform.outbox_event (
     seq           bigserial   PRIMARY KEY,
     id            uuid        NOT NULL UNIQUE,
-    tenant_id     text        NOT NULL DEFAULT current_setting('app.tenant'),
+    tenant_id     text        NOT NULL DEFAULT current_setting('app.tenant') CHECK (tenant_id <> ''),
     topic         text        NOT NULL,
     event_key     text        NOT NULL,
     headers       jsonb       NOT NULL,

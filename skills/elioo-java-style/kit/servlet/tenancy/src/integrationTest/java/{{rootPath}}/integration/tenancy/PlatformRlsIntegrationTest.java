@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -18,10 +19,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import {{root}}.core.idempotency.IdempotencyProperties;
+import {{root}}.core.idempotency.IdempotencyStore;
 import {{root}}.core.security.TenantContext;
+import {{root}}.integration.AbstractIntegrationTest;
 
 /**
  * Row-level security on the {@code platform} tables (P51, R9): each tenant transaction writes its own tenant's rows
@@ -126,5 +131,42 @@ class PlatformRlsIntegrationTest extends AbstractTenancyIntegrationTest {
 
         assertThat(asApp("SELECT tenant_id FROM platform.outbox_event ORDER BY tenant_id")).containsExactly("alpha", "beta");
         assertThat(asApp("SELECT tenant_id FROM platform.idempotency_key ORDER BY tenant_id")).containsExactly("alpha", "beta");
+    }
+
+    @Test
+    @DisplayName("the purge runs as the app login on platform.idempotency_key and removes only the expired key of its tenant")
+    void purgeRunsAsTheAppLogin() throws SQLException {
+        try (Connection superuser = TenancySql.superuser(null); Statement statement = superuser.createStatement()) {
+            statement.execute("INSERT INTO platform.idempotency_key (tenant_id, scope, idem_key, fingerprint, created_at) VALUES"
+                    + " ('alpha', 'user-a', 'key-1', 'f', now() - interval '2 days'),"
+                    + " ('beta', 'user-a', 'key-1', 'f', now())");
+        }
+        DriverManagerDataSource app = new DriverManagerDataSource(
+                TenancySql.jdbcUrl(AbstractIntegrationTest.POSTGRES.getDatabaseName()), TenancySql.APP_LOGIN, TenancySql.APP_PASSWORD);
+        IdempotencyStore store = new IdempotencyStore(JdbcClient.create(app),
+                new IdempotencyProperties(Duration.ofHours(24), Duration.ofMinutes(5), "platform.idempotency_key"));
+
+        int purged = store.purgeExpired();
+
+        assertThat(purged).isEqualTo(1);
+        assertThat(asApp("SELECT tenant_id FROM platform.idempotency_key")).containsExactly("beta");
+    }
+
+    @Test
+    @DisplayName("a tenant_id of '' is refused (23514) on both tables, even where app.tenant exists but is empty")
+    void emptyTenantIsRefused() throws SQLException {
+        // Once a session has run SET LOCAL app.tenant, the setting stays defined as '' and current_setting returns it
+        // instead of raising: the column's default then gives '' and the CHECK is what fails closed (R9).
+        for (String insert : new String[] {
+                "INSERT INTO platform.outbox_event (id, topic, event_key, headers) VALUES (gen_random_uuid(), 't', 'k', '{}'::jsonb)",
+                "INSERT INTO platform.idempotency_key (scope, idem_key, fingerprint) VALUES ('user-a', 'key-1', 'f')"}) {
+            try (Connection superuser = TenancySql.superuser(null); Statement statement = superuser.createStatement()) {
+                superuser.setAutoCommit(false);
+                statement.execute("SET LOCAL app.tenant = ''");
+                Throwable failure = catchThrowable(() -> statement.execute(insert));
+                assertThat(failure).isInstanceOf(SQLException.class);
+                assertThat(((SQLException) failure).getSQLState()).isEqualTo("23514");
+            }
+        }
     }
 }

@@ -88,15 +88,14 @@ public class TenancyConfig {
     }
 
     /**
-     * The migrate plan across tenant schemas, in place of the one-schema plan. A migrate run makes its beans lazily, so the
-     * plan takes the directory's source: the source is then made, and started with the context, before the plan waits
-     * for the directory to catch up.
+     * The migrate plan across tenant schemas, in place of the one-schema plan. The directory's source is a lifecycle
+     * bean: the context starts it whether or not anything injects it, so the plan only waits for the directory it fills.
      */
     @Bean
     @Primary
     @ConditionalOnExpression(MIGRATE_RUN)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
-    TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenantSource source,
+    TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,
             TenancyProperties tenancy, MigrateProperties migrate) {
         return new TenantMigrationPlan(migrator, directory, tenancy, migrate);
     }

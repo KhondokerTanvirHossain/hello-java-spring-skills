@@ -4,9 +4,10 @@
 --comment: Claimed Idempotency-Keys and the result each one produced, of every tenant in this database (P44, P51), so a retried write replays instead of running twice.
 -- A stated exception to the table rules (GUIDE §10): no id, no audit columns and no soft delete; the key holds the
 -- tenant (R10). A key is written once in a tenant's transaction, completed in it, and deleted when it expires.
--- tenant_id is never named by a writer: it is the transaction's app.tenant, and with no app.tenant the default raises.
+-- tenant_id is never named by a writer: it is the transaction's app.tenant. With no app.tenant the default raises; in a
+-- session that has already run SET LOCAL app.tenant it is '' (the setting stays defined), which the CHECK refuses.
 CREATE TABLE platform.idempotency_key (
-    tenant_id    text        NOT NULL DEFAULT current_setting('app.tenant'),
+    tenant_id    text        NOT NULL DEFAULT current_setting('app.tenant') CHECK (tenant_id <> ''),
     scope        text        NOT NULL,
     idem_key     text        NOT NULL,
     fingerprint  text        NOT NULL,
@@ -27,9 +28,10 @@ CREATE POLICY tenant_rows ON platform.idempotency_key TO tenant_platform
     WITH CHECK (tenant_id = current_setting('app.tenant', true));
 CREATE POLICY service_jobs ON platform.idempotency_key TO app_{{service}} USING (true);
 
--- A tenant transaction claims, replays and completes keys; the purge reads and deletes them.
+-- A tenant transaction claims, replays and completes keys; the purge reads and deletes them. It locks the rows it
+-- deletes (FOR UPDATE SKIP LOCKED), which Postgres allows only with UPDATE privilege; the policy still reaches every row.
 GRANT SELECT, INSERT, UPDATE ON platform.idempotency_key TO tenant_platform;
-GRANT DELETE, SELECT ON platform.idempotency_key TO app_{{service}};
+GRANT SELECT, UPDATE, DELETE ON platform.idempotency_key TO app_{{service}};
 
 COMMENT ON TABLE platform.idempotency_key IS 'Idempotency-Keys and their results, of every tenant in this database (P44, P51). A stated exception to the table rules (P50, P44, P51): composite key with the tenant, no audit columns, rows are deleted on expiry; one table per database, under row-level security.';
 COMMENT ON COLUMN platform.idempotency_key.tenant_id IS 'The tenant whose transaction claimed the key: the transaction''s app.tenant, never named by a writer (R9). A stated exception to the table rules.';
