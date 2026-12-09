@@ -716,12 +716,6 @@ for client in demo-gateway demo-mobile; do
   expect_admin "/admin/realms/demo/clients/$uuid/optional-client-scopes" 'any(.[]; .name == "organization")' \
     "$client has no optional client scope organization"
 done
-# The audit console's client too: an organization tenant's auditor signs in on the platform console with
-# "openid organization" (P51 T§5.7), reported like the gateway's.
-expect_line shared-realm '^added client demo-audit: optional scope organization$'
-uuid=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-audit" | jq -r '.[0].id')
-expect_admin "/admin/realms/demo/clients/$uuid/optional-client-scopes" 'any(.[]; .name == "organization")' \
-  "demo-audit has no optional client scope organization"
 run_overlay shared-realm-again 0 -- --env "$TENANT_ENV" --test-client
 expect_line shared-realm-again '^overlay: 0 changes$'
 run_conformance shared-realm-conformance 0 -- --env "$TENANT_ENV"
@@ -730,6 +724,23 @@ for check in organizations-enabled organization-tenant-mapper; do
 done
 expect_line shared-realm-conformance '^conformance: 16 passed, 0 failed$'
 pass shared-realm "organizations on, organization scope with three mappers, platform roles, registry console"
+
+# --- step: shared-realm-audit-scope --------------------------------------------------------------
+# The audit console's client has organization as an optional scope too: an organization tenant's auditor signs in
+# on the platform console with "openid organization" (P51 T§5.7). Keycloak gives a new client the built-in scope as
+# optional already, so the harness takes it away first: the overlay adds it back and says so, as for the gateway.
+AUDIT_UUID_H=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-audit" | jq -r '.[0].id')
+ORG_SCOPE_ID=$(admin_api GET /admin/realms/demo/client-scopes | jq -r 'first(.[] | select(.name == "organization") | .id)')
+admin_do DELETE "/admin/realms/demo/clients/$AUDIT_UUID_H/optional-client-scopes/$ORG_SCOPE_ID"
+expect_admin "/admin/realms/demo/clients/$AUDIT_UUID_H/optional-client-scopes" 'all(.[]; .name != "organization")' \
+  "demo-audit still has the optional client scope organization after it was removed"
+run_overlay shared-realm-audit-scope 0 -- --env "$TENANT_ENV" --test-client
+expect_line shared-realm-audit-scope '^added client demo-audit: optional scope organization$'
+expect_admin "/admin/realms/demo/clients/$AUDIT_UUID_H/optional-client-scopes" 'any(.[]; .name == "organization")' \
+  "demo-audit has no optional client scope organization"
+run_overlay shared-realm-audit-scope-again 0 -- --env "$TENANT_ENV" --test-client
+expect_line shared-realm-audit-scope-again '^overlay: 0 changes$'
+pass shared-realm-audit-scope "organization is an optional scope of the audit console client (added back, reported)"
 
 # --- step: shared-realm-organization-token ---------------------------------------------------------
 user=$(admin_api GET "/admin/realms/demo/users?username=conformance-user&exact=true" | jq -r '.[0].id')
