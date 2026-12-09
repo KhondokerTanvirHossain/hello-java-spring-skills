@@ -166,10 +166,9 @@ public class IWebFilter implements WebFilter {
         putMdc(previous, MDCKeys.REQUEST_TRACE_ID, traceId);
         putMdc(previous, MDCKeys.CLIENT_REQUEST_ID, clientRequestId);
         putMdc(previous, MDCKeys.USER_ID, userId);
-        if (tenantId != null) {
-            // Only a request with a tenant: with tenancy off the line is what it always was.
-            putMdc(previous, MDCKeys.TENANT_ID, tenantId);
-        }
+        // Like userId: the request's tenant or nothing (null clears a stale one a thread was left holding),
+        // and the thread's own value is put back below. With tenancy off nothing is ever there to clear.
+        putMdc(previous, MDCKeys.TENANT_ID, tenantId);
         try {
             Object[] fields = {
                 kv("method", exchange.getRequest().getMethod().name()),
