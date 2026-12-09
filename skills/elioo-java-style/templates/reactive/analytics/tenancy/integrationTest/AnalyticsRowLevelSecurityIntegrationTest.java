@@ -45,7 +45,7 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
     @BeforeEach
     void twoTenantsHaveBookings() {
         raw.forTenant("alpha").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
-        raw.forTenant("beta").appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM.plusSeconds(86_400));
+        raw.forTenant("north-clinic").appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM.plusSeconds(86_400));
         refresh.refresh().block();
     }
 
@@ -62,7 +62,7 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
     void bothTenantsAreInTheReport() {
         assertThat(testData.sql("SELECT tenant_id || ' ' || day || ' ' || doctor_id AS r FROM " + REPORT + " ORDER BY tenant_id")
                 .map(row -> row.get("r", String.class)).all().collectList().block())
-                .containsExactly("alpha 2026-12-10 " + DOCTOR_A, "beta 2026-12-11 " + DOCTOR_B);
+                .containsExactly("alpha 2026-12-10 " + DOCTOR_A, "north-clinic 2026-12-11 " + DOCTOR_B);
     }
 
     @Test
@@ -75,7 +75,7 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                     .expectStatus().isOk()
                     .expectBody(String.class)
                     .value(body -> assertThat(body)
-                            .doesNotContain(DOCTOR_B.toString(), DEC_11, "beta", "tenantId"));
+                            .doesNotContain(DOCTOR_B.toString(), DEC_11, "north-clinic", "tenantId"));
         }
         webTestClient.get().uri(VIEWER_URI + RANGE)
                 .headers(headers -> headers.setBearerAuth(viewer("alpha")))
@@ -89,7 +89,7 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                 .exchange()
                 .expectBody().jsonPath("$.data.length()").isEqualTo(0);
         webTestClient.get().uri(VIEWER_URI + RANGE)
-                .headers(headers -> headers.setBearerAuth(viewer("beta")))
+                .headers(headers -> headers.setBearerAuth(viewer("north-clinic")))
                 .exchange()
                 .expectBody()
                 .jsonPath("$.data.length()").isEqualTo(1)
@@ -98,7 +98,7 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
 
     @Test
     @DisplayName("a viewer whose token names no tenant is refused: admission answers 401 AUTH_REQUIRED before the service's own 403")
-    void viewerWithoutTenantIsForbidden() {
+    void viewerWithoutTenantIsRefused() {
         webTestClient.get().uri(VIEWER_URI + RANGE)
                 .headers(headers -> headers.setBearerAuth(TestJwts.untenanted("viewer-x", "ANALYTICS-VIEWER")))
                 .exchange()
@@ -117,20 +117,20 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                 .jsonPath("$.data.length()").isEqualTo(2)
                 .jsonPath("$.data[0].tenantId").isEqualTo("alpha")
                 .jsonPath("$.data[0].doctorId").isEqualTo(DOCTOR_A.toString())
-                .jsonPath("$.data[1].tenantId").isEqualTo("beta")
+                .jsonPath("$.data[1].tenantId").isEqualTo("north-clinic")
                 .jsonPath("$.data[1].doctorId").isEqualTo(DOCTOR_B.toString());
     }
 
     @Test
     @DisplayName("an admin can ask for one tenant, and a name that is no slug is 400")
     void adminCanFilterOneTenant() {
-        webTestClient.get().uri(ADMIN_URI + RANGE + "&tenantId=beta")
+        webTestClient.get().uri(ADMIN_URI + RANGE + "&tenantId=north-clinic")
                 .headers(headers -> headers.setBearerAuth(admin()))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.data.length()").isEqualTo(1)
-                .jsonPath("$.data[0].tenantId").isEqualTo("beta");
+                .jsonPath("$.data[0].tenantId").isEqualTo("north-clinic");
         webTestClient.get().uri(ADMIN_URI + RANGE + "&tenantId=*")
                 .headers(headers -> headers.setBearerAuth(admin()))
                 .exchange()

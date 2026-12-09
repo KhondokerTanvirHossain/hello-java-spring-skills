@@ -1,12 +1,16 @@
 package {{root}}.{{feature}}.adapter.out.persistence;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.util.exception.ErrorCodes;
 
@@ -30,12 +34,16 @@ import lombok.extern.slf4j.Slf4j;
  * {@code fixedDelay} poll would queue behind {@code ReportRefreshJob}, which is one, and a long refresh would leave the
  * gauge stale. Runs of the poll may overlap only if one hangs, and the read is bounded by a query timeout
  * ({@value #QUERY_TIMEOUT_SECONDS} seconds), so a hung connection cannot pile up threads.
+ *
+ * <p>With tenancy the heartbeat rows belong to the database, not to a tenant, and only the all-tenants marker reads
+ * them: the read runs in a transaction whose first statement sets {@code app.tenant = '*'} (R11).
  */
 @Component
 @Slf4j
 public class RawLagGauge {
 
     private static final int QUERY_TIMEOUT_SECONDS = 10;
+    private static final String SET_ALL_TENANTS = "SELECT set_config('app.tenant', '*', true)";
     private static final String SOURCE = "{{source_service}}";
     private static final String SQL = """
             SELECT id, CAST(extract(epoch FROM (clock_timestamp() - beat_at)) AS double precision) AS lag
@@ -43,11 +51,16 @@ public class RawLagGauge {
             """;
 
     private final JdbcClient jdbcClient;
+    private final TransactionTemplate transaction;
+    private final boolean tenancy;
     private final MeterRegistry meters;
     private final Map<String, AtomicReference<Double>> lags = new ConcurrentHashMap<>();
 
-    public RawLagGauge(JdbcClient jdbcClient, MeterRegistry meters) {
+    public RawLagGauge(JdbcClient jdbcClient, PlatformTransactionManager transactionManager,
+                       @Value("${elioo.tenancy.enabled:false}") boolean tenancy, MeterRegistry meters) {
         this.jdbcClient = jdbcClient;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.tenancy = tenancy;
         this.meters = meters;
     }
 
@@ -59,15 +72,22 @@ public class RawLagGauge {
     /** One read of every heartbeat row; never throws. */
     public void poll() {
         try {
-            jdbcClient.sql(SQL)
-                    .withQueryTimeout(QUERY_TIMEOUT_SECONDS)
-                    .query((rs, rowNum) -> Map.entry(rs.getString("id"), rs.getDouble("lag")))
-                    .list()
-                    .forEach(lag -> holder(lag.getKey()).set(lag.getValue()));
+            List<Map.Entry<String, Double>> heartbeats = tenancy ? transaction.execute(status -> {
+                jdbcClient.sql(SET_ALL_TENANTS).withQueryTimeout(QUERY_TIMEOUT_SECONDS).query(String.class).optional();
+                return read();
+            }) : read();
+            heartbeats.forEach(lag -> holder(lag.getKey()).set(lag.getValue()));
         } catch (RuntimeException e) {
             log.warn("Reading the raw lag failed: error={}", ErrorCodes.of(e));
             lags.values().forEach(holder -> holder.set(Double.NaN));
         }
+    }
+
+    private List<Map.Entry<String, Double>> read() {
+        return jdbcClient.sql(SQL)
+                .withQueryTimeout(QUERY_TIMEOUT_SECONDS)
+                .query((rs, rowNum) -> Map.entry(rs.getString("id"), rs.getDouble("lag")))
+                .list();
     }
 
     private AtomicReference<Double> holder(String database) {

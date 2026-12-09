@@ -42,14 +42,8 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     }
 
     private Instant watermark() {
-        return jdbcClient.sql("SELECT watermark FROM report.refresh_state WHERE report = 'appointments-per-doctor-day'")
+        return testData.sql("SELECT watermark FROM report.refresh_state WHERE report = 'appointments-per-doctor-day'")
                 .query((rs, rowNum) -> rs.getTimestamp("watermark").toInstant()).single();
-    }
-
-    private List<String> sourceRows() {
-        return jdbcClient.sql("SELECT id, doctor_id, day FROM " + SOURCE_ROWS + " ORDER BY id")
-                .query((rs, rowNum) -> rs.getObject("id") + " " + rs.getObject("doctor_id") + " " + rs.getObject("day"))
-                .list();
     }
 
     @Test
@@ -127,9 +121,7 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     @DisplayName("a row committed after a later one is still counted by the next run")
     void rowCommittedLateIsCounted() throws SQLException {
         try (Connection open = raw.openTransaction()) {
-            open.createStatement().execute("INSERT INTO " + RawRows.APPOINTMENT
-                    + " (id, doctor_id, starts_at, status) VALUES ('" + UUID.randomUUID() + "', '" + DOCTOR_A
-                    + "', '2026-12-10T09:00:00Z', 'CONFIRMED')");
+            raw.appointmentIn(open, UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
             raw.appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM);
             refreshed();
             assertThat(reportRows()).containsExactly(reportRow("2026-12-10", DOCTOR_B, 1));
@@ -173,7 +165,7 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
         }
 
         assertThat(refreshed()).isEqualTo(30);
-        assertThat(jdbcClient.sql("SELECT sum(appointments) FROM " + REPORT).query(Long.class).single()).isEqualTo(300L);
+        assertThat(testData.sql("SELECT sum(appointments) FROM " + REPORT).query(Long.class).single()).isEqualTo(300L);
     }
 
     @Test

@@ -81,7 +81,7 @@ class AnalyticsSchedulingIntegrationTest extends AbstractAnalyticsIntegrationTes
     }
 
     private boolean refreshIsHeld() {
-        return jdbcClient.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")
+        return testData.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")
                 .query(Long.class).single() > 0;
     }
 

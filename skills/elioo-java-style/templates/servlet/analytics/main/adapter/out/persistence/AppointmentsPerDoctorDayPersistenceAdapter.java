@@ -1,14 +1,10 @@
 package {{root}}.{{feature}}.adapter.out.persistence;
 
-import java.sql.SQLNonTransientConnectionException;
-import java.sql.SQLTransientConnectionException;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.CannotCreateTransactionException;
 
 import {{root}}.{{feature}}.adapter.out.persistence.repository.AppointmentsPerDoctorDayJdbcRepository;
 import {{root}}.{{feature}}.application.port.out.AppointmentsPerDoctorDayPersistencePort;
@@ -66,25 +62,11 @@ public class AppointmentsPerDoctorDayPersistenceAdapter implements AppointmentsP
 
     /** What a database failure becomes: a dependency that is away, or a database error. */
     private AppException failed(String what, RuntimeException e) {
-        if (unreachable(e)) {
+        if (DatabaseFailures.unreachable(e)) {
             log.warn("Analytics database unavailable on {}: error={}", what, ErrorCodes.of(e));
             return new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "The analytics database is unavailable", e);
         }
         log.error("Report {} failed", what, e);
         return new AppException(ErrorCode.DATABASE_ERROR, "Failed to " + what + " the report", e);
-    }
-
-    /** No connection or no transaction start, or a connection lost: anywhere along the cause chain. */
-    private static boolean unreachable(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof DataAccessResourceFailureException || t instanceof CannotCreateTransactionException
-                    || t instanceof SQLTransientConnectionException || t instanceof SQLNonTransientConnectionException) {
-                return true;
-            }
-            if (t.getCause() == t) {
-                break;
-            }
-        }
-        return false;
     }
 }

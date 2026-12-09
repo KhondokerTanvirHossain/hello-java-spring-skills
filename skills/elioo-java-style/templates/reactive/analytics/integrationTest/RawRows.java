@@ -113,16 +113,6 @@ final class RawRows {
         }
     }
 
-    /** A row the report cannot count: a counting status with no doctor, which the report's NOT NULL columns refuse. */
-    void appointmentWithoutDoctor(UUID id, Instant startsAt) {
-        run("INSERT INTO %s (%sid, starts_at, status, __op, __source_ts_ms) VALUES (%s?, ?, 'CONFIRMED', 'c', 0)"
-                .formatted(APPOINTMENT, tenantColumn(), tenantMark()), ps -> {
-            int i = bindTenant(ps);
-            ps.setObject(i, id);
-            ps.setTimestamp(i + 1, Timestamp.from(startsAt));
-        });
-    }
-
     /** {@code count} confirmed appointments of one doctor, spread over the 30 days from {@code from}. */
     void manyAppointments(UUID doctorId, Instant from, int count) {
         run("""

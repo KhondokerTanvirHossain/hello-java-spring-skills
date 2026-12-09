@@ -12,12 +12,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.test.context.TestPropertySource;
 
 import {{root}}.integration.AbstractIntegrationTest;
+import {{root}}.integration.TestTenancy;
 
 /**
  * Base of the analytics integration tests (P52). The service runs as {@code app_analytics} against a database whose
  * schema the migrator built (the base wires both logins); raw rows are written as {@code sink_analytics}, which is
- * how the Debezium sink writes them. The base empties the raw and report tables before each test: the kit's own
- * cleanup sweeps the service's schema only.
+ * how the Debezium sink writes them. The base empties the raw and report tables before each test, through the tests'
+ * own superuser connection ({@code testData}): the kit's own cleanup sweeps the service's schema only, and with tenancy
+ * the app login sees no row without an {@code app.tenant}.
+ *
+ * <p>With tenancy the raw rows carry a tenant: {@link RawRows} writes the default caller's tenant ({@code TestTenancy})
+ * unless a test names another ({@link RawRows#forTenant}). Without it they carry none, and every test is the same.
  *
  * <p>The pool waits one second for a connection, so the database-down test answers quickly.
  */
@@ -30,21 +35,29 @@ abstract class AbstractAnalyticsIntegrationTest extends AbstractIntegrationTest 
     protected static final UUID DOCTOR_B = UUID.fromString("00000000-0000-7000-8000-00000000000b");
     protected static final Instant DEC_10_9AM = Instant.parse("2026-12-10T09:00:00Z");
 
-    protected final RawRows raw = new RawRows(POSTGRES.getJdbcUrl());
+    protected final RawRows raw = new RawRows(POSTGRES.getJdbcUrl(), TestTenancy.defaultTenant().orElse(null));
 
     @BeforeEach
     void emptyRawAndReport() {
         for (String table : List.of(REPORT, SOURCE_ROWS, "report.refresh_state", RawRows.APPOINTMENT, RawRows.HEARTBEAT,
                 "raw.{{source_context}}_doctor")) {
-            jdbcClient.sql("DELETE FROM " + table).update();
+            testData.sql("DELETE FROM " + table).update();
         }
     }
 
     /** The report's rows as {@code day doctor count}, in key order. */
     protected List<String> reportRows() {
-        return jdbcClient.sql("SELECT day, doctor_id, appointments FROM " + REPORT + " ORDER BY day, doctor_id")
+        return testData.sql("SELECT day, doctor_id, appointments FROM " + REPORT + " ORDER BY day, doctor_id")
                 .query((rs, rowNum) -> rs.getObject("day", LocalDate.class) + " " + rs.getObject("doctor_id", UUID.class)
                         + " " + rs.getInt("appointments"))
+                .list();
+    }
+
+    /** The source rows the refresh counted, as {@code day doctor id}, in key order. */
+    protected List<String> sourceRows() {
+        return testData.sql("SELECT day, doctor_id, id FROM " + SOURCE_ROWS + " ORDER BY day, doctor_id, id")
+                .query((rs, rowNum) -> rs.getObject("day", LocalDate.class) + " " + rs.getObject("doctor_id", UUID.class)
+                        + " " + rs.getObject("id", UUID.class))
                 .list();
     }
 

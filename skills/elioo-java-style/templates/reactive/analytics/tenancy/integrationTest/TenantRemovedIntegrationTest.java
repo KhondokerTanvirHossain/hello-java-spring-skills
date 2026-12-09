@@ -32,10 +32,10 @@ class TenantRemovedIntegrationTest extends AbstractAnalyticsIntegrationTest {
     void twoTenantsHaveBookings() {
         raw.forTenant("alpha").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
         raw.forTenant("alpha").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
-        raw.forTenant("beta").appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM);
-        raw.forTenant("beta").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM.plusSeconds(86_400));
+        raw.forTenant("north-clinic").appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM);
+        raw.forTenant("north-clinic").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM.plusSeconds(86_400));
         refresh.refresh().block();
-        assertThat(rowsOf("beta")).as("beta before").isEqualTo(2 + 2 + 2);
+        assertThat(rowsOf("north-clinic")).as("north-clinic before").isEqualTo(2 + 2 + 2);
         assertThat(rowsOf("alpha")).as("alpha before").isEqualTo(2 + 2 + 1);
     }
 
@@ -65,38 +65,38 @@ class TenantRemovedIntegrationTest extends AbstractAnalyticsIntegrationTest {
     void removedTenantRowsAreDeleted() {
         long alpha = rowsOf("alpha");
 
-        listener.on(tenantRecord("beta", "removed"));
+        listener.on(tenantRecord("north-clinic", "removed"));
 
-        assertThat(count("raw.{{source_context}}_appointment", "beta")).as("raw").isZero();
-        assertThat(count("report.appointments_per_doctor_day_src", "beta")).as("source").isZero();
-        assertThat(count(REPORT, "beta")).as("report").isZero();
+        assertThat(count("raw.{{source_context}}_appointment", "north-clinic")).as("raw").isZero();
+        assertThat(count("report.appointments_per_doctor_day_src", "north-clinic")).as("source").isZero();
+        assertThat(count(REPORT, "north-clinic")).as("report").isZero();
         assertThat(rowsOf("alpha")).as("alpha is untouched").isEqualTo(alpha);
         refresh.refresh().block();
-        assertThat(rowsOf("beta")).as("a refresh does not bring it back").isZero();
+        assertThat(rowsOf("north-clinic")).as("a refresh does not bring it back").isZero();
         assertThat(rowsOf("alpha")).isEqualTo(alpha);
     }
 
     @Test
     @DisplayName("a tenant that is suspended, or in any other state but removed, keeps its rows")
     void suspendedTenantRowsStay() {
-        long beta = rowsOf("beta");
+        long northClinic = rowsOf("north-clinic");
 
         for (String status : new String[] {"suspended", "offboarding", "active", "provisioning"}) {
-            listener.on(tenantRecord("beta", status));
+            listener.on(tenantRecord("north-clinic", status));
         }
 
-        assertThat(rowsOf("beta")).isEqualTo(beta);
+        assertThat(rowsOf("north-clinic")).isEqualTo(northClinic);
     }
 
     @Test
     @DisplayName("the same record twice, the topic read again, deletes nothing more and fails nothing")
     void removedTwiceIsHarmless() {
         long alpha = rowsOf("alpha");
-        listener.on(tenantRecord("beta", "removed"));
+        listener.on(tenantRecord("north-clinic", "removed"));
 
-        listener.on(tenantRecord("beta", "removed"));
+        listener.on(tenantRecord("north-clinic", "removed"));
 
-        assertThat(rowsOf("beta")).isZero();
+        assertThat(rowsOf("north-clinic")).isZero();
         assertThat(rowsOf("alpha")).isEqualTo(alpha);
     }
 }
