@@ -30,6 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import {{root}}.core.migrate.MigrateProperties;
 import {{root}}.core.migrate.MigrateRunner;
 import {{root}}.core.migrate.MigrationPlan;
+import {{root}}.core.migrate.SingleSchemaMigrationPlan;
 import {{root}}.integration.TestTenancy;
 import {{root}}.integration.security.TestJwts;
 import {{root}}.integration.security.TestPublicRoute;
@@ -57,6 +58,7 @@ class AnalyticsMigrateDeployIntegrationTest {
             .withDatabaseName("analytics");
 
     private static final List<Integer> EXITS = new CopyOnWriteArrayList<>();
+    private static final List<Class<?>> PLANS = new CopyOnWriteArrayList<>();
     private static int databases;
 
     private String database;
@@ -64,6 +66,7 @@ class AnalyticsMigrateDeployIntegrationTest {
     @BeforeEach
     void freshDatabase() {
         EXITS.clear();
+        PLANS.clear();
         database = "deploy_" + (++databases);
     }
 
@@ -92,6 +95,8 @@ class AnalyticsMigrateDeployIntegrationTest {
         deploy("tenancy");
 
         assertThat(EXITS).containsExactly(0);
+        assertThat(PLANS).as("R18: the deploy's plan is the one-schema plan, tenancy or not")
+                .containsExactly(SingleSchemaMigrationPlan.class);
         assertThat(count("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
                 + " WHERE n.nspname = 'raw' AND c.relname = '{{source_context}}_appointment' AND c.relforcerowsecurity"))
                 .as(RAW_APPOINTMENT + " has forced row-level security").isEqualTo(1);
@@ -204,6 +209,7 @@ class AnalyticsMigrateDeployIntegrationTest {
     static class RecordedExit {
         @Bean
         MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan, ConfigurableApplicationContext context) {
+            PLANS.add(plan.getClass());
             return new MigrateRunner(properties, plan, context, EXITS::add);
         }
     }

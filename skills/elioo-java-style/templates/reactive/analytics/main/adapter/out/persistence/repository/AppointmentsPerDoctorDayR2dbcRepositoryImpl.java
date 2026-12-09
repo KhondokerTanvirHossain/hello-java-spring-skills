@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Repository;
 
@@ -16,8 +17,8 @@ import reactor.core.publisher.Mono;
  * SQL for the appointments-per-doctor-day report (P52, R12), on {@code report.*} and
  * {@code raw.{{source_context}}_appointment}.
  *
- * <p>The refresh is the steps of R12, in the transaction the adapter opened (repeatable read, so every statement sees
- * one snapshot of raw):
+ * <p>The refresh is the steps of R12, in the transaction the adapter opened (read committed; the changed rows are read
+ * once, into a temporary table, so the later steps work on one set):
  * <ol>
  *   <li>try the advisory lock; without it, answer 0;</li>
  *   <li>read the raw rows ingested after the watermark minus two minutes, into a temporary table that counts or does
@@ -28,10 +29,22 @@ import reactor.core.publisher.Mono;
  *   <li>move the watermark to the newest ingestion time read, or keep it.</li>
  * </ol>
  * The days are UTC dates. The temporary tables vanish at commit or rollback.
+ *
+ * <p>The transaction's first statement bounds every statement of the run by {@code elioo.analytics.refresh-timeout-seconds}
+ * on the server ({@code statement_timeout}, local to the transaction): cancelling a run in the application does not end a
+ * statement the server is executing, and the rollback would wait behind it.
+ *
+ * <p>With tenancy ({@code elioo.tenancy.enabled}) every table but the watermark carries {@code tenant_id}: the changed
+ * rows, the pairs, the source rows and the report are keyed by tenant first, so two tenants' rows never merge, and the
+ * refresh runs with {@code app.tenant = '*'}, the all-tenants marker the row-level security lets through (R11: kit code
+ * sets it only for the admin route and this job). The statements are the same in both modes except for the tenant
+ * column and its join term.
  */
 @Repository
 public class AppointmentsPerDoctorDayR2dbcRepositoryImpl implements AppointmentsPerDoctorDayR2dbcRepository {
 
+    /** The all-tenants marker (R11): the refresh reads and writes every tenant's rows. */
+    private static final String ALL_TENANTS = "*";
     private static final String REPORT = "appointments-per-doctor-day";
     private static final String RAW = "raw.{{source_context}}_appointment";
     private static final String TABLE = "report.appointments_per_doctor_day";
@@ -40,61 +53,76 @@ public class AppointmentsPerDoctorDayR2dbcRepositoryImpl implements Appointments
 
     private static final String SET_TENANT = "SELECT set_config('app.tenant', :scope, true)";
 
+    private static final String SET_STATEMENT_TIMEOUT = "SELECT set_config('statement_timeout', :millis, true)";
+
     private static final String TRY_LOCK =
             "SELECT pg_try_advisory_xact_lock(hashtext('report.appointments_per_doctor_day')) AS locked";
 
-    private static final String CHANGED = """
-            CREATE TEMPORARY TABLE apdd_changed ON COMMIT DROP AS
-            SELECT id, doctor_id, (starts_at AT TIME ZONE 'UTC')::date AS day,
-                   coalesce(deleted_at IS NULL AND NOT __deleted AND status NOT IN ('CANCELLED', 'DECLINED'), false) AS counts,
-                   __ingested_at
-            FROM %s
-            WHERE __ingested_at > coalesce((SELECT watermark FROM %s WHERE report = CAST(:report AS text)),
-                                           '-infinity'::timestamptz) - interval '2 minutes'
-            """.formatted(RAW, STATE);
-
-    private static final String AFFECTED = """
-            CREATE TEMPORARY TABLE apdd_affected ON COMMIT DROP AS
-            SELECT s.doctor_id, s.day FROM %s s JOIN apdd_changed c ON c.id = s.id
-            UNION
-            SELECT doctor_id, day FROM apdd_changed WHERE counts
-            """.formatted(SRC);
-
-    private static final String UPSERT_SRC = """
-            INSERT INTO %s (id, doctor_id, day)
-            SELECT id, doctor_id, day FROM apdd_changed WHERE counts
-            ON CONFLICT (id) DO UPDATE SET doctor_id = EXCLUDED.doctor_id, day = EXCLUDED.day
-            """.formatted(SRC);
-
-    private static final String DELETE_SRC =
-            "DELETE FROM %s s USING apdd_changed c WHERE s.id = c.id AND NOT c.counts".formatted(SRC);
-
-    private static final String UPSERT_TABLE = """
-            INSERT INTO %s AS r (day, doctor_id, appointments, refreshed_at)
-            SELECT a.day, a.doctor_id, count(*), CAST(:now AS timestamptz)
-            FROM apdd_affected a JOIN %s s ON s.doctor_id = a.doctor_id AND s.day = a.day
-            GROUP BY a.day, a.doctor_id
-            ON CONFLICT (day, doctor_id) DO UPDATE
-            SET appointments = EXCLUDED.appointments, refreshed_at = EXCLUDED.refreshed_at
-            WHERE r.appointments <> EXCLUDED.appointments
-            """.formatted(TABLE, SRC);
-
-    private static final String DELETE_EMPTY_PAIRS = """
-            DELETE FROM %s r USING apdd_affected a
-            WHERE r.day = a.day AND r.doctor_id = a.doctor_id
-              AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.doctor_id = a.doctor_id AND s.day = a.day)
-            """.formatted(TABLE, SRC);
-
-    private static final String MOVE_WATERMARK = """
-            INSERT INTO %s (report, watermark)
-            SELECT CAST(:report AS text), max(__ingested_at) FROM apdd_changed HAVING count(*) > 0
-            ON CONFLICT (report) DO UPDATE SET watermark = greatest(refresh_state.watermark, EXCLUDED.watermark)
-            """.formatted(STATE);
-
     private final DatabaseClient databaseClient;
+    private final boolean tenancy;
+    private final String statementTimeoutMillis;
+    private final String changed;
+    private final String affected;
+    private final String upsertSrc;
+    private final String deleteSrc;
+    private final String upsertTable;
+    private final String deleteEmptyPairs;
+    private final String moveWatermark;
 
-    public AppointmentsPerDoctorDayR2dbcRepositoryImpl(DatabaseClient databaseClient) {
+    public AppointmentsPerDoctorDayR2dbcRepositoryImpl(DatabaseClient databaseClient,
+                                                       @Value("${elioo.tenancy.enabled:false}") boolean tenancy,
+                                                       @Value("${elioo.analytics.refresh-timeout-seconds:120}") long refreshTimeoutSeconds) {
         this.databaseClient = databaseClient;
+        this.tenancy = tenancy;
+        this.statementTimeoutMillis = Long.toString(refreshTimeoutSeconds * 1000);
+        // The tenant's part of each statement: a column in a list, and a term of a join; empty without tenancy.
+        String col = tenancy ? "tenant_id, " : "";
+        String sCol = tenancy ? "s.tenant_id, " : "";
+        String aCol = tenancy ? "a.tenant_id, " : "";
+        String cOnS = tenancy ? "c.tenant_id = s.tenant_id AND " : "";
+        String sOnA = tenancy ? "s.tenant_id = a.tenant_id AND " : "";
+        String rOnA = tenancy ? "r.tenant_id = a.tenant_id AND " : "";
+        this.changed = """
+                CREATE TEMPORARY TABLE apdd_changed ON COMMIT DROP AS
+                SELECT %1$sid, doctor_id, (starts_at AT TIME ZONE 'UTC')::date AS day,
+                       coalesce(deleted_at IS NULL AND NOT __deleted AND status NOT IN ('CANCELLED', 'DECLINED'), false) AS counts,
+                       __ingested_at
+                FROM %2$s
+                WHERE __ingested_at > coalesce((SELECT watermark FROM %3$s WHERE report = CAST(:report AS text)),
+                                               '-infinity'::timestamptz) - interval '2 minutes'
+                """.formatted(col, RAW, STATE);
+        this.affected = """
+                CREATE TEMPORARY TABLE apdd_affected ON COMMIT DROP AS
+                SELECT %1$ss.doctor_id, s.day FROM %2$s s JOIN apdd_changed c ON %3$sc.id = s.id
+                UNION
+                SELECT %4$sdoctor_id, day FROM apdd_changed WHERE counts
+                """.formatted(sCol, SRC, cOnS, col);
+        this.upsertSrc = """
+                INSERT INTO %1$s (%2$sid, doctor_id, day)
+                SELECT %2$sid, doctor_id, day FROM apdd_changed WHERE counts
+                ON CONFLICT (%2$sid) DO UPDATE SET doctor_id = EXCLUDED.doctor_id, day = EXCLUDED.day
+                """.formatted(SRC, col);
+        this.deleteSrc = "DELETE FROM %s s USING apdd_changed c WHERE %sc.id = s.id AND NOT c.counts"
+                .formatted(SRC, cOnS);
+        this.upsertTable = """
+                INSERT INTO %1$s AS r (%2$sday, doctor_id, appointments, refreshed_at)
+                SELECT %3$sa.day, a.doctor_id, count(*), CAST(:now AS timestamptz)
+                FROM apdd_affected a JOIN %4$s s ON %5$ss.doctor_id = a.doctor_id AND s.day = a.day
+                GROUP BY %3$sa.day, a.doctor_id
+                ON CONFLICT (%2$sday, doctor_id) DO UPDATE
+                SET appointments = EXCLUDED.appointments, refreshed_at = EXCLUDED.refreshed_at
+                WHERE r.appointments <> EXCLUDED.appointments
+                """.formatted(TABLE, col, aCol, SRC, sOnA);
+        this.deleteEmptyPairs = """
+                DELETE FROM %1$s r USING apdd_affected a
+                WHERE %2$sr.day = a.day AND r.doctor_id = a.doctor_id
+                  AND NOT EXISTS (SELECT 1 FROM %3$s s WHERE %4$ss.doctor_id = a.doctor_id AND s.day = a.day)
+                """.formatted(TABLE, rOnA, SRC, sOnA);
+        this.moveWatermark = """
+                INSERT INTO %s (report, watermark)
+                SELECT CAST(:report AS text), max(__ingested_at) FROM apdd_changed HAVING count(*) > 0
+                ON CONFLICT (report) DO UPDATE SET watermark = greatest(refresh_state.watermark, EXCLUDED.watermark)
+                """.formatted(STATE);
     }
 
     @Override
@@ -123,18 +151,24 @@ public class AppointmentsPerDoctorDayR2dbcRepositoryImpl implements Appointments
 
     @Override
     public Mono<Integer> refreshIncrementally(Instant now) {
-        return databaseClient.sql(TRY_LOCK).map(row -> row.get("locked", Boolean.class)).one()
+        Mono<Void> bounded = databaseClient.sql(SET_STATEMENT_TIMEOUT).bind("millis", statementTimeoutMillis)
+                .fetch().all().then();
+        Mono<Integer> lockedRun = databaseClient.sql(TRY_LOCK).map(row -> row.get("locked", Boolean.class)).one()
                 .flatMap(locked -> Boolean.TRUE.equals(locked) ? refreshLocked(now) : Mono.just(0));
+        if (!tenancy) {
+            return bounded.then(lockedRun);
+        }
+        return databaseClient.sql(SET_TENANT).bind("scope", ALL_TENANTS).fetch().all().then(bounded).then(lockedRun);
     }
 
     private Mono<Integer> refreshLocked(Instant now) {
-        return Mono.defer(() -> run(CHANGED, "report", REPORT))
-                .then(Mono.defer(() -> run(AFFECTED)))
-                .then(Mono.defer(() -> run(UPSERT_SRC)))
-                .then(Mono.defer(() -> run(DELETE_SRC)))
-                .then(Mono.defer(() -> run(UPSERT_TABLE, "now", now)))
-                .flatMap(upserted -> run(DELETE_EMPTY_PAIRS).map(deleted -> upserted + deleted))
-                .flatMap(changed -> run(MOVE_WATERMARK, "report", REPORT).thenReturn(changed))
+        return Mono.defer(() -> run(changed, "report", REPORT))
+                .then(Mono.defer(() -> run(affected)))
+                .then(Mono.defer(() -> run(upsertSrc)))
+                .then(Mono.defer(() -> run(deleteSrc)))
+                .then(Mono.defer(() -> run(upsertTable, "now", now)))
+                .flatMap(upserted -> run(deleteEmptyPairs).map(deleted -> upserted + deleted))
+                .flatMap(changed -> run(moveWatermark, "report", REPORT).thenReturn(changed))
                 .map(Long::intValue);
     }
 

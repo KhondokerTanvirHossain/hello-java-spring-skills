@@ -463,9 +463,17 @@ if [ "$MODE" = analytics-service ]; then
   # An analytics template never replaces another. The stack's folder may not exist yet: the common files alone
   # then render, and the build fails only on what the stack's classes would supply.
   TPL_NO_REPLACE=1
+  # analytics/tenancy/ holds the files only a service with tenancy has (the tenant-removal listener and its use case,
+  # the row-level-security and removal tests): laid down without that prefix with --tenancy, left out otherwise (the
+  # listener needs the messaging layer, which only --tenancy brings).
   while IFS= read -r lrel; do
     layer=${lrel%%/*}
-    place_template "$TPL/$layer/analytics/${lrel#*/}" "${lrel#*/}" "$layer/analytics/${lrel#*/}"
+    rel=${lrel#*/}
+    case $rel in
+      tenancy/*) [ "$TENANCY" = 1 ] || continue; dest=${rel#tenancy/} ;;
+      *) dest=$rel ;;
+    esac
+    place_template "$TPL/$layer/analytics/$rel" "$dest" "$layer/analytics/$rel"
   done < <(for layer in common "$STACK"; do
              [ -d "$TPL/$layer/analytics" ] && files_in "$TPL/$layer/analytics" | sed "s|^|$layer/|"
            done)

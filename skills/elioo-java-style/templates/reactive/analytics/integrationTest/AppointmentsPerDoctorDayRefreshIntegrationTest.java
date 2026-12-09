@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -28,6 +29,8 @@ import reactor.core.publisher.Mono;
 class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIntegrationTest {
 
     private static final String FAILURES = "elioo.analytics.report.refresh.failures";
+    private static final String LOCK = "SELECT pg_advisory_lock(hashtext('report.appointments_per_doctor_day'))";
+    private static final String UNLOCK = "SELECT pg_advisory_unlock(hashtext('report.appointments_per_doctor_day'))";
 
     @Autowired
     private RefreshReportUseCase refresh;
@@ -42,7 +45,7 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     }
 
     private Instant watermark() {
-        return databaseClient.sql("SELECT watermark FROM report.refresh_state WHERE report = 'appointments-per-doctor-day'")
+        return testData.sql("SELECT watermark FROM report.refresh_state WHERE report = 'appointments-per-doctor-day'")
                 .map(row -> row.get("watermark", Instant.class)).one().block();
     }
 
@@ -121,9 +124,7 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     @DisplayName("a row committed after a later one is still counted by the next run")
     void rowCommittedLateIsCounted() throws SQLException {
         try (Connection open = raw.openTransaction()) {
-            open.createStatement().execute("INSERT INTO " + RawRows.APPOINTMENT
-                    + " (id, doctor_id, starts_at, status) VALUES ('" + UUID.randomUUID() + "', '" + DOCTOR_A
-                    + "', '2026-12-10T09:00:00Z', 'CONFIRMED')");
+            raw.appointmentIn(open, UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
             raw.appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM);
             refreshed();
             assertThat(reportRows()).containsExactly(reportRow("2026-12-10", DOCTOR_B, 1));
@@ -151,37 +152,61 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     }
 
     @Test
-    @DisplayName("two refreshes at once: one does the work, the other changes nothing, and the table is right")
-    void concurrentRefreshRunsOnce() {
-        raw.manyAppointments(DOCTOR_A, DEC_10_9AM, 3000);
+    @DisplayName("a refresh that finds another one running changes nothing; once that one ends, the next does the work")
+    void concurrentRefreshRunsOnce() throws SQLException {
+        raw.manyAppointments(DOCTOR_A, DEC_10_9AM, 300);
 
-        List<Integer> changed = Mono.zip(refresh.refresh(), refresh.refresh())
-                .map(pair -> List.of(pair.getT1(), pair.getT2())).block();
+        try (Connection other = connectAs("app_analytics"); Statement held = other.createStatement()) {
+            held.execute(LOCK);
+            try {
+                assertThat(refreshed()).isZero();
+                assertThat(reportRows()).isEmpty();
+                assertThat(sourceRows()).isEmpty();
+            } finally {
+                held.execute(UNLOCK);
+            }
+        }
 
-        assertThat(changed).contains(0).hasSize(2);
-        assertThat(changed.stream().mapToInt(Integer::intValue).sum()).isEqualTo(30);
-        assertThat(databaseClient.sql("SELECT sum(appointments) AS n FROM " + REPORT)
-                .map(row -> row.get("n", Long.class)).one().block()).isEqualTo(3000L);
+        assertThat(refreshed()).isEqualTo(30);
+        assertThat(testData.sql("SELECT sum(appointments) AS n FROM " + REPORT)
+                .map(row -> row.get("n", Long.class)).one().block()).isEqualTo(300L);
     }
 
     @Test
     @DisplayName("a refresh that fails halfway keeps the last good table and is counted")
-    void failedRefreshKeepsLastGoodTable() {
+    void failedRefreshKeepsLastGoodTable() throws SQLException {
         raw.appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
         refreshed();
         List<String> lastGood = reportRows();
+        List<String> lastGoodSource = sourceRows();
         Instant lastWatermark = watermark();
         double failuresBefore = failures();
-
         raw.appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM);
-        raw.appointmentWithoutDoctor(UUID.randomUUID(), DEC_10_9AM);
-        Throwable failure = refreshFailure();
 
-        assertThat(failure).isInstanceOfSatisfying(AppException.class,
-                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DATABASE_ERROR));
+        // The run's last statement moves the watermark; a trigger that raises there fails it after the source rows and
+        // the report were written. The migrator owns report.*, so it may add the trigger (and must drop it again).
+        try (Connection migrator = connectAs("migrator_analytics"); Statement ddl = migrator.createStatement()) {
+            ddl.execute("""
+                    CREATE FUNCTION report.refuse_state() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN RAISE EXCEPTION 'forced failure after the report was written'; END $$""");
+            ddl.execute("CREATE TRIGGER refuse_state BEFORE INSERT OR UPDATE ON report.refresh_state "
+                    + "FOR EACH ROW EXECUTE FUNCTION report.refuse_state()");
+            try {
+                Throwable failure = refreshFailure();
+                assertThat(failure).isInstanceOfSatisfying(AppException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DATABASE_ERROR));
+            } finally {
+                ddl.execute("DROP TRIGGER refuse_state ON report.refresh_state");
+                ddl.execute("DROP FUNCTION report.refuse_state()");
+            }
+        }
+
+        assertThat(sourceRows()).isEqualTo(lastGoodSource);
         assertThat(reportRows()).isEqualTo(lastGood);
         assertThat(watermark()).isEqualTo(lastWatermark);
         assertThat(failures() - failuresBefore).isEqualTo(1.0);
+        assertThat(refreshed()).isEqualTo(1);
+        assertThat(reportRows()).hasSize(2);
     }
 
     private Throwable refreshFailure() {

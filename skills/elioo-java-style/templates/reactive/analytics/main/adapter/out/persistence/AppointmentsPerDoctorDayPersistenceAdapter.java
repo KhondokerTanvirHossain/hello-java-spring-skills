@@ -1,8 +1,10 @@
 package {{root}}.{{feature}}.adapter.out.persistence;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -19,6 +21,7 @@ import {{root}}.core.util.exception.AppException;
 import {{root}}.core.util.exception.ErrorCodes;
 import {{root}}.core.validation.ErrorCode;
 
+import io.r2dbc.spi.R2dbcException;
 import io.r2dbc.spi.R2dbcNonTransientResourceException;
 import io.r2dbc.spi.R2dbcTimeoutException;
 import io.r2dbc.spi.R2dbcTransientResourceException;
@@ -29,8 +32,11 @@ import reactor.core.publisher.Mono;
 /**
  * R2DBC persistence adapter for the appointments-per-doctor-day report (P52).
  *
- * <p>Every read and the refresh run in a transaction (the refresh at repeatable read, so its statements see one
- * snapshot of raw); with a scope, the repository's first statement sets {@code app.tenant}. The analytics database is
+ * <p>Every read and the refresh run in a transaction. The refresh runs at read committed: repeatable read takes its
+ * snapshot at the first statement, which is the advisory lock, so a run that waited for another could read raw rows
+ * older than that run's commit. A refresh that runs past {@code elioo.analytics.refresh-timeout-seconds} (default 120)
+ * is cancelled inside its transaction, which rolls back: the report keeps its last good state. With a scope (tenancy), the repository's first statement sets {@code app.tenant}.
+ * The analytics database is
  * a copy fed from elsewhere, so it behaves as a dependency (R14): a connection that cannot be had, or that is lost,
  * becomes {@code AppException(DOWNSTREAM_UNAVAILABLE)}, logged here once as a WARN with no stack; every other
  * database failure becomes {@code AppException(DATABASE_ERROR)} with the cause attached, logged here, once, with the
@@ -43,14 +49,17 @@ public class AppointmentsPerDoctorDayPersistenceAdapter implements AppointmentsP
     private final AppointmentsPerDoctorDayR2dbcRepository repository;
     private final TransactionalOperator readTransaction;
     private final TransactionalOperator refreshTransaction;
+    private final Duration refreshTimeout;
 
     public AppointmentsPerDoctorDayPersistenceAdapter(AppointmentsPerDoctorDayR2dbcRepository repository,
-                                                      ReactiveTransactionManager transactionManager) {
+                                                      ReactiveTransactionManager transactionManager,
+                                                      @Value("${elioo.analytics.refresh-timeout-seconds:120}") long refreshTimeoutSeconds) {
         this.repository = repository;
+        this.refreshTimeout = Duration.ofSeconds(refreshTimeoutSeconds);
         this.readTransaction = TransactionalOperator.create(transactionManager);
-        DefaultTransactionDefinition snapshot = new DefaultTransactionDefinition();
-        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        this.refreshTransaction = TransactionalOperator.create(transactionManager, snapshot);
+        DefaultTransactionDefinition refresh = new DefaultTransactionDefinition();
+        refresh.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.refreshTransaction = TransactionalOperator.create(transactionManager, refresh);
     }
 
     @Override
@@ -62,7 +71,7 @@ public class AppointmentsPerDoctorDayPersistenceAdapter implements AppointmentsP
 
     @Override
     public Mono<Integer> refreshIncrementally(Instant now) {
-        return refreshTransaction.transactional(repository.refreshIncrementally(now))
+        return refreshTransaction.transactional(repository.refreshIncrementally(now).timeout(refreshTimeout))
                 .doOnSuccess(changed -> log.debug("Report refresh persisted: rows={}", changed))
                 .onErrorMap(e -> !(e instanceof AppException), e -> failed("refresh", e));
     }
@@ -77,12 +86,23 @@ public class AppointmentsPerDoctorDayPersistenceAdapter implements AppointmentsP
         return new AppException(ErrorCode.DATABASE_ERROR, "Failed to " + what + " the report", e);
     }
 
-    /** No connection or no transaction start, or a connection lost: anywhere along the cause chain. */
+    /**
+     * No connection or no transaction start, or a connection lost: anywhere along the cause chain. Spring turns most
+     * driver errors into {@code DataAccessResourceFailureException}, so the driver's own exception decides: a timeout, or a
+     * resource error whose SQLSTATE says the server or connection is gone (no state, class 08 connection exception, 53
+     * insufficient resources, 57P operator intervention such as a shutdown). A statement the server ended on a limit
+     * ({@code 57014}, the refresh's {@code statement_timeout}) or that a trigger refused is a database error.
+     */
     private static boolean unreachable(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof DataAccessResourceFailureException || t instanceof CannotCreateTransactionException
-                    || t instanceof R2dbcTimeoutException || t instanceof R2dbcNonTransientResourceException
-                    || t instanceof R2dbcTransientResourceException) {
+            if (t instanceof CannotCreateTransactionException || t instanceof R2dbcTimeoutException) {
+                return true;
+            }
+            if (t instanceof R2dbcException driver) {
+                return (driver instanceof R2dbcNonTransientResourceException
+                        || driver instanceof R2dbcTransientResourceException) && serverOrConnectionGone(driver.getSqlState());
+            }
+            if (t instanceof DataAccessResourceFailureException && !hasDriverCause(t)) {
                 return true;
             }
             if (t.getCause() == t) {
@@ -90,5 +110,18 @@ public class AppointmentsPerDoctorDayPersistenceAdapter implements AppointmentsP
             }
         }
         return false;
+    }
+
+    private static boolean hasDriverCause(Throwable e) {
+        for (Throwable t = e.getCause(); t != null && t.getCause() != t; t = t.getCause()) {
+            if (t instanceof R2dbcException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean serverOrConnectionGone(String sqlState) {
+        return sqlState == null || sqlState.startsWith("08") || sqlState.startsWith("53") || sqlState.startsWith("57P");
     }
 }
