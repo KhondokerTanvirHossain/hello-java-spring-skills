@@ -107,10 +107,11 @@ class IdempotencyIntegrationTest extends AbstractIntegrationTest {
 
     /**
      * Made through the tests' own connection, where the default caller's requests write: with tenancy the default
-     * tenant's role writes it, so every role may (a probe table, never a slice's).
+     * tenant's role writes it, so every role may (a probe table, never a slice's). The autowired parameter loads the
+     * Spring context first, so Liquibase has made the schema before this table is created (this class run alone, plain).
      */
     @BeforeAll
-    static void createProbeTable() {
+    static void createProbeTable(@Autowired JdbcClient contextLoadedFirst) {
         JdbcClient testData = testDataClient();
         testData.sql("DROP TABLE IF EXISTS " + PROBES).update();
         testData.sql("CREATE TABLE " + PROBES + " (id uuid PRIMARY KEY, group_id uuid, label text)").update();
