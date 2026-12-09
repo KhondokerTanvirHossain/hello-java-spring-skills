@@ -139,7 +139,9 @@ A service that serves tenants (§18, accepted: P51) records each event in its te
   transaction (§9). A consumer takes the tenant from the header or the payload.
 - **Chains are per (tenant, service).** The audit service chains a record with `tenant-id` in a stream
   of its own, `<slug>/<topic>:<partition>`; a record without `tenant-id` keeps today's stream (the topic
-  partition). Removing a tenant deletes that tenant's streams whole, which breaks no other chain.
+  partition). A tenant's streams are deleted whole when its audit retention ends (at removal with `with-data`, or after
+  the period from `removedAt`; until then only `platform-auditor` reads them), which breaks no other chain.
+  A record whose `tenant-id` header is invalid is quarantined.
 - **A removal is recorded**: in `audit.tenant_removal`, with each removed stream's last sequence and
   head hash, and as a `TENANT_STREAMS_REMOVED` row in the `console` stream.
 - **Roles.** The console's `auditor` role is per tenant: it searches within its own tenant.

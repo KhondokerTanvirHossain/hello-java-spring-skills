@@ -49,7 +49,8 @@ java -jar app.jar --elioo.migrate=deploy
   runner out of it.
 - Without tenancy it applies `db.changelog-master.yaml` (`SingleSchemaMigrationPlan`), only the
   changesets of `spring.liquibase.contexts` when it is set, as start-up Liquibase does, then logs
-  `Migrated: database=main, status=…, changesets=…, ms=…` and the summary. Exit 0; 1 when it failed;
+  `Migrated: database=main, status=succeeded, changesets=<n>, ms=<n>` (INFO), or on a failure
+  `Migrated: database=main, status=failed, error=<Class>, ms=<n>` (ERROR, no `changesets`), then the summary. Exit 0; 1 when it failed;
   2 on a usage error (`watch`, which needs tenancy, or an unknown value). `MigrationStep` beans run after
   the changelog, on the migrator's connection (§18).
 - With tenancy it is the only way changelogs are applied (§18, Migrations and the migrator).

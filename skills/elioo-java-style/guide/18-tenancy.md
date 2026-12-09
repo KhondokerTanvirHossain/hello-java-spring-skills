@@ -283,7 +283,7 @@ with an advisory lock or the object's own lock. A step that throws fails its sch
 `afterDatabase`, the run). A step runs on every deploy, so it is safe to run again.
 
 **Parallelism.** Measured on 300 schemas (`./gradlew migrateScale`, servlet): 1 → 25.4 s, 4 → 12.8 s,
-8 → 9.6 s, 16 → 7.4 s. 16 is the smallest within 10% of the fastest. The migrator opens one connection
+8 → 9.6 s, 16 → 7.4 s. 16 is the fastest measured (1, 4, 8, 16); higher values were not measured. The migrator opens one connection
 per running schema; the database must allow that many beside the services.
 
 **Expand, then contract** is binding: every schema migrates before the rollout, while the old code
@@ -380,7 +380,8 @@ With tenancy, events carry the tenant (§16):
 
 ### Readiness
 
-`TenantDirectory` is rebuilt at every start from `platform.tenant.v1`, read from the beginning by a
+`TenantDirectory` is rebuilt at every start from `platform.tenant.v1` (each record carries the tenant's
+`id`, `name` (required), status, modes, identity and placements; the contract), read from the beginning by a
 group-less consumer on its own thread; for one tenant the record with the newest `updatedAt` wins, and
 a null or unreadable value is ignored with one WARN. The readiness indicator `tenantRegistry` keeps the
 instance `OUT_OF_SERVICE` until the topic has been read to the end once
@@ -420,10 +421,15 @@ A runbook, for a tenant that outgrows the shared database:
    context's consumers for the copy. Wait until the old database's outbox holds no unpublished row of
    the tenant (`SELECT count(*) FROM platform.outbox_event WHERE tenant_id = '<slug>' AND published_at
    IS NULL`, as the app login).
-3. **Dump** `t_<slug>` from the old database (`pg_dump --schema=t_<slug>`).
+3. **Dump** the schema from the old database in custom format
+   (`pg_dump --format=custom --schema=<schema> --file=<file>`; `<schema>` is `t_<slug>` with each `-`
+   turned into `_`).
 4. **Restore** it into the new database, after provisioning the tenant there (the registry's
-   provisioning step, `provision-tenant.sql`'s statements), so the schema is owned by `tenant_owner` and
-   the roles and grants exist.
+   provisioning step, `provision-tenant.sql`'s statements), which already creates the schema, owned by
+   `tenant_owner`, with the roles and grants. The dump also holds `CREATE SCHEMA`, which would fail on
+   it, so leave that entry out: `pg_restore --list <file>` into a list file, delete its `SCHEMA` line,
+   then `pg_restore --use-list=<list> --no-owner --no-acl --dbname=<new database>` connected as
+   `tenant_owner` (the tables are then its own, and the default privileges give the roles their grants).
 5. **Update the placement** of every moved context to the new alias in the registry. Each migrator in
    watch sees the changed placement and migrates the schema there (R8); every service routes the
    tenant's next transaction to the new pool.
@@ -447,7 +453,7 @@ The isolation tests are the kit's, on both stacks with the same names:
 | `idempotencyKeyDoesNotReplayAcrossTenants` | `kit/<stack>/tenancy/…/tenancy/TenantIdempotencyIntegrationTest` |
 | `cacheKeyIsTenantScoped` | `kit/servlet/src/test/…/core/cache/CachedLookupTest`, `kit/reactive/src/test/…/core/cache/ReactiveCachedLookupTest` |
 | `callerTenantHeaderIsIgnored` | `kit/<stack>/src/integrationTest/…/security/CallerTenantIntegrationTest` (the kit's half); the gateway's half is `platform/gateway/`'s |
-| `migrateReportsAndSuspendsAStuckSchema` | `kit/<stack>/tenancy/…/tenancy/MigrateWatchIntegrationTest`: a stuck schema is reported `failed`, by the lock exception's class; the registry suspends the tenant |
+| `migrateReportsAndSuspendsAStuckSchema` | `kit/<stack>/tenancy/…/tenancy/MigrateWatchIntegrationTest`: a stuck schema is reported `failed`, by the lock exception's class; the registry, plan 2, then suspends it |
 
 The kit's tenancy suite runs them with the test tenants of `tenancy/test-tenants.json`: `alpha`,
 `beta`, `north-clinic` and `delta` (active; `delta` on a database of its own), `gamma` (suspended) and
