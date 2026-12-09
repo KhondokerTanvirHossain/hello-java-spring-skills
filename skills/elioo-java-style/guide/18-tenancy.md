@@ -428,8 +428,11 @@ A runbook, for a tenant that outgrows the shared database:
    provisioning step, `provision-tenant.sql`'s statements), which already creates the schema, owned by
    `tenant_owner`, with the roles and grants. The dump also holds `CREATE SCHEMA`, which would fail on
    it, so leave that entry out: `pg_restore --list <file>` into a list file, delete its `SCHEMA` line,
-   then `pg_restore --use-list=<list> --no-owner --no-acl --dbname=<new database>` connected as
-   `tenant_owner` (the tables are then its own, and the default privileges give the roles their grants).
+   then `pg_restore --use-list=<list> --no-owner --no-acl --role=tenant_owner --dbname=<new database>`
+   connected as the context's migrator (`migrator_<service>`; `tenant_owner` is `NOLOGIN`, so nobody
+   connects as it, and the migrator is granted it). `--role` makes pg_restore `SET ROLE tenant_owner`
+   first, so the tables are `tenant_owner`'s own, and the default privileges, which are keyed to that
+   role, give the roles their grants.
 5. **Update the placement** of every moved context to the new alias in the registry. Each migrator in
    watch sees the changed placement and migrates the schema there (R8); every service routes the
    tenant's next transaction to the new pool.
