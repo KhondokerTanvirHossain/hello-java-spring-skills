@@ -135,7 +135,7 @@ public class TenancyConfig {
      * The migrate plan across tenant schemas, in place of the one-schema plan; it reports each schema's result and, in
      * watch mode, touches {@code elioo.migrate.ready-file}. The directory's source is a lifecycle bean: the context starts
      * it whether or not anything injects it, so the plan only waits for the directory it fills. The context closes the
-     * plan, which ends a watch.
+     * plan, which ends a watch. A watch starts the export commands' listener once it watches (R21).
      */
     @Bean
     @Primary
@@ -144,10 +144,11 @@ public class TenancyConfig {
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,
             TenancyProperties tenancy, MigrateProperties migrate, TenantMigrationReporter reporter,
-            Environment environment) {
+            ObjectProvider<TenantCommandListener> commands, Environment environment) {
         String readyFile = environment.getProperty("elioo.migrate.ready-file");
         return new TenantMigrationPlan(migrator, directory, tenancy, migrate, reporter,
-                StringUtils.hasText(readyFile) ? Path.of(readyFile) : null);
+                StringUtils.hasText(readyFile) ? Path.of(readyFile) : null,
+                () -> commands.ifAvailable(TenantCommandListener::start));
     }
 
     /** The readiness indicator {@code tenantRegistry}: the bean's name is the indicator's. */

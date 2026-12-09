@@ -57,6 +57,20 @@ class MigrateModeEnvironmentTest {
     }
 
     @Test
+    @DisplayName("an export run (elioo.export) sets the same seven properties as a migrate run")
+    void exportSetsTheSameProperties() {
+        StandardEnvironment migrating = process(Map.of("elioo.migrate", "deploy"));
+        StandardEnvironment exporting = process(Map.of("elioo.export", "alpha", "elioo.messaging.enabled", "true",
+                "spring.main.web-application-type", "servlet"));
+
+        for (String key : KEYS) {
+            assertThat(exporting.getProperty(key)).as(key).isEqualTo(migrating.getProperty(key));
+        }
+        assertThat(exporting.getPropertySources().iterator().next().getName()).isEqualTo("elioo-migrate-mode");
+        assertThat(process(Map.of("elioo.export", "")).getPropertySources().get("elioo-migrate-mode")).isNull();
+    }
+
+    @Test
     @DisplayName("the service's own values lose")
     void overridesTheServicesOwnValues() {
         StandardEnvironment environment = process(Map.of("elioo.migrate", "watch",

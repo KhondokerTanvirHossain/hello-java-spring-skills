@@ -9,11 +9,14 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -22,7 +25,10 @@ import {{root}}.core.migrate.MigrateProperties;
 import {{root}}.core.migrate.MigrateRunner;
 import {{root}}.core.migrate.MigrationPlan;
 import {{root}}.core.migrate.MigrationSteps;
+import {{root}}.core.tenancy.ExportRunner;
 import {{root}}.core.tenancy.TenancyProperties;
+import {{root}}.core.tenancy.TenantDirectory;
+import {{root}}.core.tenancy.TenantExporter;
 import {{root}}.core.tenancy.TenantSchemaMigrator;
 import {{root}}.integration.AbstractIntegrationTest;
 import {{root}}.integration.TestTenancy;
@@ -31,7 +37,7 @@ import {{root}}.integration.security.TestPublicRoute;
 import {{root}}.integration.security.TestSecurityConfig;
 
 /**
- * A migrate run of the service on the reactive stack, as the migrate tests start it (P51): the real application
+ * A migrate run of the service on the reactive stack, as the migrate and export tests start it (P51): the real application
  * ({@link SpringApplication}, the migrate run's lazy context), its settings as command-line arguments against the test's
  * own databases, the exit recorded instead of {@code System.exit}, and the kit's test tenant changelog
  * ({@link TenancySql#TEST_TENANT_CHANGELOG}) instead of the service's. The servlet stack's helper of the same name has
@@ -49,6 +55,17 @@ final class MigrateRun {
      */
     static String[] arguments(Map<String, String> databases, List<String> bootstrapServers, String mode,
             Map<String, String> more) {
+        return arguments(databases, bootstrapServers, more, "elioo.migrate", mode);
+    }
+
+    /** The same settings for an export run: {@code --elioo.export=<slug>} comes last. */
+    static String[] exportArguments(Map<String, String> databases, List<String> bootstrapServers, String slug,
+            Map<String, String> more) {
+        return arguments(databases, bootstrapServers, more, "elioo.export", slug);
+    }
+
+    private static String[] arguments(Map<String, String> databases, List<String> bootstrapServers,
+            Map<String, String> more, String run, String value) {
         Map<String, String> args = new LinkedHashMap<>();
         String shared = databases.get(TenancySql.SHARED_ALIAS);
         args.put("spring.r2dbc.url", TenancySql.r2dbcUrl(shared));
@@ -84,7 +101,7 @@ final class MigrateRun {
             }
         });
         args.putAll(more);
-        args.put("elioo.migrate", mode);
+        args.put(run, value);
         return args.entrySet().stream().map(entry -> "--" + entry.getKey() + "=" + entry.getValue())
                 .toArray(String[]::new);
     }
@@ -133,12 +150,21 @@ final class MigrateRun {
     // The run's own bean classes carry no @Configuration (their @Bean methods work as they are): every other integration
     // test's context scans this package, and would take them up.
 
-    /** The exit goes to the run's {@link Exits}; the service's own runner would end the JVM. */
+    /** The exit goes to the run's {@link Exits}; the service's own runners would end the JVM. */
     static class RecordedExit {
         @Bean
+        @ConditionalOnExpression("'${elioo.migrate:}' != ''")
         MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan, ConfigurableApplicationContext context,
                 Exits exits) {
             return new MigrateRunner(properties, plan, context, exits.sink());
+        }
+
+        @Bean
+        @ConditionalOnExpression("'${elioo.export:}' != ''")
+        ExportRunner exportRunner(Environment environment, MigrateProperties migrate, ObjectProvider<TenantExporter> exporter,
+                ObjectProvider<TenantDirectory> directory, ConfigurableApplicationContext context, Exits exits) {
+            return new ExportRunner(environment, migrate, exporter.getIfAvailable(), directory.getIfAvailable(), context,
+                    exits.sink());
         }
     }
 
