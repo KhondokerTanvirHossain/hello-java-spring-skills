@@ -114,7 +114,7 @@ public class Credentials {
         try {
             return call.get();
         } catch (StepFailedException e) {
-            throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "identity provider: " + e.getMessage(), e);
+            throw new AppException(ErrorCode.DOWNSTREAM_UNAVAILABLE, "identity provider: " + e.reason(), e);
         }
     }
 }

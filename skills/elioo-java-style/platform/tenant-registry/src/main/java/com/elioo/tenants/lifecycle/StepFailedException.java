@@ -8,11 +8,20 @@ public class StepFailedException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
-    public StepFailedException(String message) {
-        super(message);
+    private final String reason;
+
+    public StepFailedException(String reason) {
+        super(reason);
+        this.reason = reason;
     }
 
-    public StepFailedException(String message, Throwable cause) {
-        super(message, cause);
+    public StepFailedException(String reason, Throwable cause) {
+        super(reason, cause);
+        this.reason = reason;
+    }
+
+    /** The text the step wrote for the record. */
+    public String reason() {
+        return reason;
     }
 }

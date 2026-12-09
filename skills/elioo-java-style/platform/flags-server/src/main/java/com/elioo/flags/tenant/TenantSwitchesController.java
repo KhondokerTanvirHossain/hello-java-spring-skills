@@ -79,8 +79,8 @@ public class TenantSwitchesController {
                 case CLEAR -> overrides.clear(slug, route);
                 default -> throw new AppException(ErrorCode.FIELD_INVALID, "value: must be true, false or clear");
             }
-        } catch (IllegalArgumentException refused) {
-            throw new AppException(ErrorCode.FIELD_INVALID, refused.getMessage());
+        } catch (OverrideRefusedException refused) {
+            throw new AppException(ErrorCode.FIELD_INVALID, refused.reason());
         }
         redirect.addAttribute("tenant", slug);
         return "redirect:" + PAGE;

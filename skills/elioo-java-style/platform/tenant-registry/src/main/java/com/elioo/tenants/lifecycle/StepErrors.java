@@ -14,13 +14,17 @@ public final class StepErrors {
     }
 
     /**
-     * The exception's class simple name and message, at most 500 characters. Userinfo of a URL becomes {@code ***},
+     * The exception's class simple name and, for a {@link StepFailedException} (whose text the registry wrote itself, with no
+     * credential), its reason; for a {@link java.sql.SQLException} the SQLState; for another exception nothing more, as its
+     * message is not ours to keep. At most 500 characters. Userinfo of a URL becomes {@code ***},
      * and everything after {@code password=}, {@code secret=} or {@code token=} is replaced by {@code ***}.
      */
     public static String describe(Throwable e) {
         String text = e.getClass().getSimpleName();
-        if (e.getMessage() != null && !e.getMessage().isBlank()) {
-            text += ": " + e.getMessage();
+        if (e instanceof StepFailedException failed && failed.reason() != null && !failed.reason().isBlank()) {
+            text += ": " + failed.reason();
+        } else if (e instanceof java.sql.SQLException sql && sql.getSQLState() != null) {
+            text += ": SQLState " + sql.getSQLState();
         }
         text = USERINFO.matcher(text).replaceAll("$1***@");
         text = SECRET.matcher(text).replaceFirst("$1=***");

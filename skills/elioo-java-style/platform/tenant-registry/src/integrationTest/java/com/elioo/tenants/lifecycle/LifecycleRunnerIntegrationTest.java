@@ -142,7 +142,7 @@ class LifecycleRunnerIntegrationTest {
         Fixture f = new Fixture();
         String id = f.newTenant();
         f.two.behaviour.put(id, r -> {
-            throw new IllegalStateException("the database is unreachable");
+            throw new StepFailedException("the database is unreachable");
         });
 
         f.runner.runDue(id);
@@ -152,7 +152,7 @@ class LifecycleRunnerIntegrationTest {
 
         assertThat(states(id)).containsExactly(StepState.DONE, StepState.FAILED, StepState.PENDING);
         StepRow failed = steps.of(id).get(1);
-        assertThat(failed.error()).isEqualTo("IllegalStateException: the database is unreachable");
+        assertThat(failed.error()).isEqualTo("StepFailedException: the database is unreachable");
         assertThat(failed.attempt()).isEqualTo(1);
         assertThat(f.two.calls).hasSize(1);
         assertThat(f.three.calls).isEmpty();
@@ -307,14 +307,14 @@ class LifecycleRunnerIntegrationTest {
         Fixture f = new Fixture();
         String id = f.newTenant();
         f.one.behaviour.put(id, r -> {
-            throw new IllegalStateException("connect jdbc:postgresql://admin:hunter2@db/x failed, password=hunter3 token=hunter4");
+            throw new StepFailedException("connect jdbc:postgresql://admin:hunter2@db/x failed, password=hunter3 token=hunter4");
         });
 
         f.runner.runDue(id);
 
         String error = steps.of(id).get(0).error();
         assertThat(error).contains("***").doesNotContain("hunter");
-        assertThat(error).isEqualTo("IllegalStateException: connect jdbc:postgresql://***@db/x failed, password=***");
+        assertThat(error).isEqualTo("StepFailedException: connect jdbc:postgresql://***@db/x failed, password=***");
     }
 
     @Test

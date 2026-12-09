@@ -55,6 +55,6 @@ class MigrationReportTest {
         String value = json("succeeded", null, "2026-12-09T10:00:00Z").replace("appointment", "Bad_Service");
 
         assertThatThrownBy(() -> MigrationReport.parse(value)).isInstanceOf(IllegalArgumentException.class)
-                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Bad_Service"));
+                .hasMessageNotContaining("Bad_Service");
     }
 }

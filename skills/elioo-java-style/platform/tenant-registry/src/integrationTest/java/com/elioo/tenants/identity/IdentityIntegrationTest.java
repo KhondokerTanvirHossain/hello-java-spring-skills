@@ -437,7 +437,7 @@ class IdentityIntegrationTest {
         assertThatThrownBy(() -> failing.run(tenants.get(id), stub("identity")))
                 .isInstanceOf(StepFailedException.class)
                 .hasMessageStartingWith("overlay exited 1: FAIL overlay: cannot sign in")
-                .satisfies(e -> assertThat(e.getMessage()).doesNotContain(wrong));
+                .hasMessageNotContaining(wrong);
         assertThat(everythingLogged()).doesNotContain(wrong);
         assertThat(everythingTheRegistryKeeps()).doesNotContain(wrong);
         // The rendered env file is gone after a failed run too.
@@ -489,7 +489,7 @@ class IdentityIntegrationTest {
 
         assertThatThrownBy(() -> unreachable.issueApiClientSecret(acme, "tester")).isInstanceOfSatisfying(AppException.class, e -> {
             assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE);
-            assertThat(e.getMessage()).contains("could not be reached").doesNotContain(KeycloakContainer.ADMIN_PASSWORD);
+            assertThat(e).hasMessageContaining("could not be reached").hasMessageNotContaining(KeycloakContainer.ADMIN_PASSWORD);
         });
         assertThatThrownBy(() -> unreachable.resetFirstAdminPassword(acme, "tester")).isInstanceOfSatisfying(AppException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DOWNSTREAM_UNAVAILABLE));

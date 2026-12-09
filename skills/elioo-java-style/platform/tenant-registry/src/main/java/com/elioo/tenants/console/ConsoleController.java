@@ -29,6 +29,7 @@ import com.elioo.tenants.api.TenantDetails;
 import com.elioo.tenants.api.TenantView;
 import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.core.util.exception.AppException;
+import com.elioo.tenants.core.validation.ErrorCode;
 import com.elioo.tenants.identity.Credentials;
 import com.elioo.tenants.lifecycle.Process;
 import com.elioo.tenants.lifecycle.StepRow;
@@ -156,7 +157,7 @@ class ConsoleController {
             Tenant created = change.create(request.toTenant(settings, clock), Actors.of(who));
             return seeOther("/tenants/" + created.id() + "?notice=created");
         } catch (AppException e) {
-            return formPage(values, modes, Map.of(), HttpStatus.valueOf(e.getHttpStatus()), e.getMessage());
+            return formPage(values, modes, Map.of(), HttpStatus.valueOf(e.getHttpStatus()), text(e));
         }
     }
 
@@ -310,8 +311,14 @@ class ConsoleController {
         }
     }
 
+    /** What the page says about a refusal: the details the code wrote, else the catalogue's fixed text. */
+    private static String text(AppException e) {
+        ErrorCode errorCode = e.getErrorCode();
+        return e.getDetails() != null ? e.getDetails() : errorCode.getMessage();
+    }
+
     private ModelAndView failed(String id, AppException e) {
-        return detailPage(id, HttpStatus.valueOf(e.getHttpStatus()), null, e.getMessage(), null);
+        return detailPage(id, HttpStatus.valueOf(e.getHttpStatus()), null, text(e), null);
     }
 
     private ModelAndView detailPage(String id, HttpStatusCode code, String notice, String error, Secret secret) {
@@ -321,7 +328,7 @@ class ConsoleController {
             detail = details.of(id);
             tenant = store.get(id);
         } catch (AppException e) {
-            return listPage(null, HttpStatus.valueOf(e.getHttpStatus()), e.getMessage());
+            return listPage(null, HttpStatus.valueOf(e.getHttpStatus()), text(e));
         }
         ModelAndView page = new ModelAndView("tenant");
         page.setStatus(code);

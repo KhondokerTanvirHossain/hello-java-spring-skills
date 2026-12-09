@@ -59,8 +59,8 @@ public class TenantOverridesController {
     private static <T> T refusing(java.util.function.Supplier<T> action) {
         try {
             return action.get();
-        } catch (IllegalArgumentException refused) {
-            throw new AppException(ErrorCode.FIELD_INVALID, refused.getMessage());
+        } catch (OverrideRefusedException refused) {
+            throw new AppException(ErrorCode.FIELD_INVALID, refused.reason());
         }
     }
 }

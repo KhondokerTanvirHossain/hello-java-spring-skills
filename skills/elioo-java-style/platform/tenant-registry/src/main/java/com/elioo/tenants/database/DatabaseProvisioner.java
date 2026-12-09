@@ -108,8 +108,7 @@ public class DatabaseProvisioner {
                 throw e;
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("The context database '" + alias + "' refused: " + e.getSQLState() + " "
-                    + e.getMessage(), e);
+            throw new IllegalStateException("The context database '" + alias + "' refused: " + e.getSQLState(), e);
         }
     }
 

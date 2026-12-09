@@ -56,7 +56,7 @@ public final class TenantOverrides {
     public static String name(String slug, String feature) {
         String name = PREFIX + slug + "." + feature;
         if (name.length() > MAX_NAME) {
-            throw new IllegalArgumentException("overrides." + feature + ": name longer than " + MAX_NAME
+            throw new OverrideRefusedException("overrides." + feature + ": name longer than " + MAX_NAME
                     + " characters");
         }
         return name;
@@ -88,11 +88,11 @@ public final class TenantOverrides {
         for (Map.Entry<String, Boolean> entry : overrides.entrySet()) {
             String feature = entry.getKey();
             if (feature == null || entry.getValue() == null) {
-                throw new IllegalArgumentException("overrides." + feature + ": must be true or false");
+                throw new OverrideRefusedException("overrides." + feature + ": must be true or false");
             }
             name(slug, feature);
             if (!features.exist(feature)) {
-                throw new IllegalArgumentException("overrides." + feature + ": no such feature");
+                throw new OverrideRefusedException("overrides." + feature + ": no such feature");
             }
         }
         return tx.execute(status -> apply(slug, overrides));
@@ -143,7 +143,7 @@ public final class TenantOverrides {
 
     private static String prefix(String slug) {
         if (!isSlug(slug)) {
-            throw new IllegalArgumentException("slug: must match [a-z][a-z0-9-]{1,30}");
+            throw new OverrideRefusedException("slug: must match [a-z][a-z0-9-]{1,30}");
         }
         return PREFIX + slug + ".";
     }
