@@ -402,8 +402,8 @@ if [ "$ANALYTICS" = 1 ]; then
     printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
   fi
   # With tenancy (schema isolation) the heartbeat table is included from plan 1's platform master, laid down above, then
-  # its row-level-security changeset: the platform schema is the DBA's there (the migrator holds no CREATE on the
-  # database), so no schema changeset. Without tenancy, and with identity-only tenancy (rls: the service's own master
+  # its row-level-security changeset: the platform schema is the DBA's there (plan 1's bootstrap creates it), so no
+  # schema changeset. Without tenancy, and with identity-only tenancy (rls: the service's own master
   # stays), there is no platform/ master: the service's own master creates the schema, then the table, and nothing
   # enables row-level security.
   if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then

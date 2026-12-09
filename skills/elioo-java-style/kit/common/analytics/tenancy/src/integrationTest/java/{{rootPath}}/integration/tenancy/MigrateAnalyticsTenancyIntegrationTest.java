@@ -132,6 +132,10 @@ class MigrateAnalyticsTenancyIntegrationTest extends AbstractMessagingIntegratio
     @Test
     @DisplayName("with plan 1's bootstrap alone, the migrator may not publish: the deploy exits 1 and publishes nothing")
     void deployWithoutTheAddendumFails() throws SQLException {
+        // Roles are cluster-wide: an earlier test's addendum run left these attributes on the migrator.
+        try (Connection superuser = TenancySql.superuser(databases.get(SHARED)); Statement statement = superuser.createStatement()) {
+            statement.execute("ALTER ROLE " + TenancySql.MIGRATOR_LOGIN + " NOCREATEROLE NOREPLICATION");
+        }
         deploy();
 
         assertThat(EXITS).containsExactly(1);

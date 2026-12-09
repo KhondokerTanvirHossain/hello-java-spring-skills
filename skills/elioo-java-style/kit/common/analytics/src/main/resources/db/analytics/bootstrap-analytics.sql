@@ -1,6 +1,6 @@
 -- Analytics bootstrap addendum (P52, R-3b). A DBA runs it once per database, as a superuser, AFTER the tenancy
 -- bootstrap (db/tenancy/bootstrap.sql) when the service has tenancy, or after creating the service's migrator login
--- when it has none; the compose files and the kit's tests run it too. It is idempotent: a second run changes nothing.
+-- when it has none; the kit's tests run it too (no kit docker-compose.yml does). It is idempotent: a second run changes nothing.
 --
 -- Why: the migrate step (CdcPublication) creates the CDC login, the column grants and the publication as the
 -- migrator, and a plain migrator login (all the tenancy bootstrap makes) may do none of that. Each grant below is one
@@ -15,11 +15,14 @@
 --                         the default), and a role can only give an attribute it holds itself. Pick ONE of the
 --                         two alternatives below.
 --
--- The cost: the deploy-time credential is wider. A leaked migrator password can now create logins, make logical
--- replication slots of its own, and create objects in the database. It is still one service's migrator, in one
--- database, and it already owns that service's schemas. The stricter option, for later: the DBA creates
--- cdc_{{service}} (LOGIN, REPLICATION, a password) and the publication analytics_{{service}} once, and the migrator
--- keeps neither right; the step would then only grant columns and ALTER the publication it was given.
+-- The cost: the deploy-time credential is wider. A leaked migrator password can now create logins and objects in the
+-- database, and with REPLICATION it reaches the whole cluster, not only this database: REPLICATION is a cluster-wide
+-- attribute, so if pg_hba.conf allows a replication connection for the login it can stream or take a physical base
+-- backup of every database, including other services' data and role password hashes on a shared cluster. Mitigation:
+-- no replication entry in pg_hba.conf for migrator_*, and on shared clusters prefer alternative B or the stricter
+-- option, for later: the DBA creates cdc_{{service}} (LOGIN, REPLICATION, a password) and the publication
+-- analytics_{{service}} once, and the migrator keeps neither right; the step would then only grant columns and ALTER
+-- the publication it was given.
 --
 -- The migrator login is the one the tenancy bootstrap makes, migrator_{{service}}. Roles are cluster-wide, the
 -- database grant belongs to the database this script runs in.
