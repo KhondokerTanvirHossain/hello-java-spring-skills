@@ -31,7 +31,9 @@ import {{root}}.integration.tenancy.TenancySql;
  *       tenant changelog in every tenant schema). Liquibase never runs at start-up (R6).</li>
  *   <li>{@link #properties}: the tenant directory reads {@code tenancy/test-tenants.json} instead of
  *       {@code platform.tenant.v1} (readiness comes up from the file); both aliases point at their database as the app
- *       login, {@code app_<service>}; the migrator's login is {@code migrator_<service>}.</li>
+ *       login, {@code app_<service>}; the migrator's login is {@code migrator_<service>}. The platform database stays
+ *       {@code tenancy.properties}' ({@code shared-1}), so a test class may clear it with {@code @TestPropertySource}
+ *       ({@code RlsIsolationIntegrationTest} does: dynamic properties would outrank it).</li>
  * </ul>
  * The tenants alpha, beta, north-clinic and delta (active), gamma (suspended) and omega (provisioning) exist for every
  * test. Dynamic properties outrank {@code tenancy.properties}.
@@ -129,7 +131,6 @@ public final class TestTenancy {
     public static void properties(DynamicPropertyRegistry registry) {
         registry.add("elioo.tenancy.directory.source", () -> "file");
         registry.add("elioo.tenancy.directory.file", () -> "classpath:" + TENANTS);
-        registry.add("elioo.tenancy.platform-database", () -> TenancySql.SHARED_ALIAS);
         for (String alias : List.of(TenancySql.SHARED_ALIAS, TenancySql.OWN_ALIAS)) {
             String prefix = "elioo.tenancy.databases." + alias + ".";
             registry.add(prefix + "jdbc-url", () -> TenancySql.jdbcUrl(TenancySql.databaseOf(alias)));

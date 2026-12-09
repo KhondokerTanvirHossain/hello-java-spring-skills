@@ -290,14 +290,19 @@ lay_tenancy_layer() {
       && grep -qx '# --- end isolation=schema only' "$props" \
       || fail "tenancy.properties has no isolation default or no isolation=schema block to render for rls"
     while IFS= read -r file; do
-      # Blank lines are held until a kept line follows, so no block leaves one at the end.
+      # Blank lines are held until a kept line follows, so no block leaves one at the end. A block left open at the end
+      # of the file fails the lay-down.
       perl -ni -e '
         if (/^# --- isolation=schema only/) { $skip = 1; $blank = "" }
         if ($skip) { $skip = 0 if /^# --- end isolation=schema only$/; next }
         if (/^\s*$/) { $blank .= $_; next }
         print $blank, $_;
         $blank = "";
-        ' "$file"
+        END { $? = 3 if $skip }
+        ' "$file" || fail "${file#"$SVC"/}: an isolation=schema only block has no end marker"
+      # Nothing of the tenant data path may survive the rewrite: a marker the pattern missed, or a platform database.
+      ! grep -nE '^# --- (end )?isolation=schema only|^[[:space:]]*elioo\.tenancy\.platform-database' "$file" >>"$LOG" \
+        || fail "${file#"$SVC"/}: an isolation=schema only marker or elioo.tenancy.platform-database is left in the rls render"
     done < <(for layer in common "$stack"; do
                [ -d "$KIT/$layer/tenancy" ] && files_in "$KIT/$layer/tenancy" | grep '^src/.*\.properties$' \
                  | while IFS= read -r rel; do printf '%s\n' "$SVC/$(render_str "$rel")"; done

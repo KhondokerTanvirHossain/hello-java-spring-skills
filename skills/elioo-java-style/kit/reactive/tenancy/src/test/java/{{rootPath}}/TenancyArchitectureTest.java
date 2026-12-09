@@ -3,14 +3,10 @@ package {{root}};
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.data.relational.core.mapping.Table;
 import org.springframework.transaction.annotation.Transactional;
 
+import {{root}}.core.config.TenancyFile;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
@@ -45,20 +41,10 @@ class TenancyArchitectureTest {
     private static final String REF = "ref";
 
     /**
-     * Whether the service places tenants in schemas: the isolation its {@code tenancy.properties} states
-     * ({@code elioo.tenancy.isolation=${ELIOO_TENANCY_ISOLATION:<default>}}) is {@code schema}.
+     * Whether the service places tenants in schemas: the isolation its {@code tenancy.properties} sets by default is
+     * {@code schema} ({@link TenancyFile}, as the integration tests' {@code TestTenancy} asks).
      */
-    private static final boolean PLACES_TENANTS = placesTenants();
-
-    private static boolean placesTenants() {
-        try {
-            String isolation = PropertiesLoaderUtils.loadProperties(new ClassPathResource("tenancy.properties"))
-                    .getProperty("elioo.tenancy.isolation", "schema");
-            return "schema".equals(isolation.replaceFirst("^\\$\\{[A-Z_]+:(.*)}$", "$1"));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
+    private static final boolean PLACES_TENANTS = TenancyFile.isolation().filter("schema"::equals).isPresent();
 
     /** Selects what the rule selects only in a service that places tenants (isolation=schema). */
     private static <T> DescribedPredicate<T> inAServiceThatPlacesTenants() {

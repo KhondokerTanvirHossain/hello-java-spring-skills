@@ -445,6 +445,7 @@ src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
+src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -476,6 +477,7 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/TenancyFile.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java

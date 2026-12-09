@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
@@ -35,11 +36,18 @@ import {{root}}.integration.security.TestJwts;
  * the tenant schemas. A tenant with no placement for this context is admitted; an unknown tenant is still not ready
  * (R3) and a suspended one still refused. The tenants come from the test directory file. The reactive stack's test of
  * the same name asks the same questions.
+ *
+ * <p>The settings are an identity-only service's (R20): no platform database, the service's own outbox and idempotency
+ * tables. A service built with {@code isolation=rls} has them already; one built with {@code schema} runs this test too,
+ * with the tenant data path's settings undone here, which {@code TenancyStartupCheck} would refuse with {@code rls}.
  */
 @DisplayName("Identity-only tenancy (isolation=rls)")
 @Import(TenantProbeRoute.class)
 @TestPropertySource(properties = {
     "elioo.tenancy.isolation=rls",
+    "elioo.tenancy.platform-database=",
+    "elioo.messaging.outbox-table={{schema}}.outbox_event",
+    "elioo.idempotency.table={{schema}}.idempotency_key",
     "elioo.tenancy.directory.source=file",
     "elioo.tenancy.directory.file=classpath:tenancy/test-tenants.json",
     "elioo.test.context=rls-isolation"
@@ -47,6 +55,15 @@ import {{root}}.integration.security.TestJwts;
 class RlsIsolationIntegrationTest extends AbstractIntegrationTest {
 
     private static final String TENANT_PATH = TenantProbeRoute.TENANT_PATH;
+
+    /** A migrate run's settings: the class's own, as command-line arguments. */
+    private static final Map<String, String> IDENTITY_ONLY = Map.of(
+            "elioo.tenancy.isolation", "rls",
+            "elioo.tenancy.platform-database", "",
+            "elioo.messaging.outbox-table", "{{schema}}.outbox_event",
+            "elioo.idempotency.table", "{{schema}}.idempotency_key",
+            "elioo.tenancy.directory.source", "file",
+            "elioo.tenancy.directory.file", "classpath:tenancy/test-tenants.json");
 
     @Autowired
     private ApplicationContext context;
@@ -66,27 +83,51 @@ class RlsIsolationIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("starts without placements: no tenant pools or routing; a migrate run's plan is the one-schema plan")
-    void rlsIsolationStartsWithoutPlacements() throws SQLException {
+    @DisplayName("starts without placements: no tenant pools or routing; a migrate run's plan is the one-schema plan, which has nothing to watch")
+    void rlsIsolationStartsWithoutPlacements() {
         assertThat(context.getBeanNamesForType(TenantDatabases.class)).as("tenant pools").isEmpty();
         assertThat(context.getBeanNamesForType(TenantRoutingDataSource.class)).as("routing DataSource").isEmpty();
         assertThat(context.getBeanNamesForType(TenantMigrationPlan.class)).as("tenant migrate plan").isEmpty();
 
+        // watch, not deploy: the plan is asked before anything is applied, so this holds in a service built with
+        // isolation=schema too, whose master changelog the tenancy layer removed (deploy is the next test's).
         PlanRecorder recorder = new PlanRecorder();
-        SpringApplication application = MigrateRun.application(exit -> { },
+        List<Integer> exits = new CopyOnWriteArrayList<>();
+        SpringApplication application = MigrateRun.application(exits::add,
                 started -> started.addApplicationListener(recorder));
-        String database = TenancySql.freshDatabase("rls_migrate");
         try (ConfigurableApplicationContext run = application.run(MigrateRun.arguments(
-                Map.of(TenancySql.SHARED_ALIAS, database), List.of("127.0.0.1:1"), "deploy", Map.of(
-                        "elioo.tenancy.isolation", "rls",
-                        "elioo.tenancy.directory.source", "file",
-                        "elioo.tenancy.directory.file", "classpath:tenancy/test-tenants.json")))) {
+                Map.of(TenancySql.SHARED_ALIAS, TenancySql.databaseOf(TenancySql.SHARED_ALIAS)), List.of("127.0.0.1:1"),
+                "watch", IDENTITY_ONLY))) {
             assertThat(run).isNotNull();
         }
 
         assertThat(recorder.plans).as("the migrate run's MigrationPlan")
                 .containsExactly(SingleSchemaMigrationPlan.class);
         assertThat(recorder.tenantPlans).as("TenantMigrationPlan beans in the migrate run").containsExactly(0);
+        assertThat(exits).as("watch with nothing to watch: a usage error, as without tenancy").containsExactly(2);
+    }
+
+    @Test
+    @DisabledIf(value = "{{root}}.integration.TestTenancy#placesTenants",
+            disabledReason = "A service that places tenants has no master changelog (the layer's REMOVES): deploy migrates its tenant schemas")
+    @DisplayName("deploy applies the master changelog to a fresh database as the migrator's login and exits 0")
+    void rlsDeployAppliesTheMasterChangelog() throws SQLException {
+        String database = TenancySql.migratorDatabase("rls_deploy");
+        List<Integer> exits = new CopyOnWriteArrayList<>();
+        try (ConfigurableApplicationContext run = MigrateRun.application(exits::add, started -> { })
+                .run(MigrateRun.arguments(Map.of(TenancySql.SHARED_ALIAS, database), List.of("127.0.0.1:1"), "deploy",
+                        IDENTITY_ONLY))) {
+            assertThat(run).isNotNull();
+        }
+
+        assertThat(exits).as("the deploy's exit").containsExactly(0);
+        assertThat(TenancySql.appliedChangesets(database)).as("the changesets deploy applied")
+                .isNotEmpty()
+                .isEqualTo(TenancySql.appliedChangesets(TenancySql.databaseOf(TenancySql.SHARED_ALIAS)));
+        assertThat(TenancySql.tableOwners(database, TenancySql.CONTEXT)).as("the service's tables and their owner")
+                .containsEntry("idempotency_key", TenancySql.MIGRATOR_LOGIN)
+                .containsEntry("outbox_event", TenancySql.MIGRATOR_LOGIN)
+                .allSatisfy((table, owner) -> assertThat(owner).as(table).isEqualTo(TenancySql.MIGRATOR_LOGIN));
     }
 
     @Test

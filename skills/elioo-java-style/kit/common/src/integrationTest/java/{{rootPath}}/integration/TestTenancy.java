@@ -8,10 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import {{root}}.core.config.TenancyFile;
 import {{root}}.core.migrate.ChangelogRunner;
 
 /**
@@ -21,20 +21,37 @@ import {{root}}.core.migrate.ChangelogRunner;
  * be ready, and puts every test on the tenant data path: tenant schemas made by the migrator, the app login, tenant
  * transactions.
  *
- * <p>A service with identity-only tenancy ({@code elioo.tenancy.isolation=rls}, R20) imports the tenancy layer but keeps
- * this file, so here {@code tenancy.properties} on the classpath means identity-only: the tenant directory is the same
- * file, the test tokens name {@code alpha}, and the master changelog is applied to the service's schema before the tests
- * start, as {@code --elioo.migrate=deploy} does before the service starts (Liquibase never runs at start-up with
- * tenancy, R6). Rows stay in the service's own schema, with its own pool and transactions.
+ * <p>A service with identity-only tenancy imports the tenancy layer but keeps this file: its {@code tenancy.properties}
+ * defaults the isolation to {@code rls} (R20, {@link TenancyFile}). Here the tenant directory is then the same file, the
+ * test tokens name {@code alpha}, and the master changelog is applied to the service's schema before the tests start, as
+ * {@code --elioo.migrate=deploy} does before the service starts (Liquibase never runs at start-up with tenancy, R6).
+ * Rows stay in the service's own schema, with its own pool and transactions. A {@code tenancy.properties} that defaults
+ * to {@code schema} with this file in place is a service copied without the layer's seam: every integration test fails,
+ * saying so.
  */
 public final class TestTenancy {
 
-    /** Whether the service serves tenants by identity only: it imports the tenancy layer and kept this file (R20). */
-    private static final boolean IDENTITY_ONLY = new ClassPathResource("tenancy.properties").exists();
+    /** Whether the service serves tenants by identity only: its tenancy.properties defaults to rls (R20). */
+    private static final boolean IDENTITY_ONLY = identityOnly();
     private static final String TENANTS = "tenancy/test-tenants.json";
     private static final String MASTER_CHANGELOG = "db/changelog/db.changelog-master.yaml";
 
     private TestTenancy() {
+    }
+
+    /** False without tenancy; true with identity-only tenancy; a service that places tenants has the layer's seam. */
+    private static boolean identityOnly() {
+        String isolation = TenancyFile.isolation().orElse(null);
+        if (isolation == null) {
+            return false;
+        }
+        if (!"rls".equals(isolation)) {
+            throw new IllegalStateException("tenancy.properties defaults elioo.tenancy.isolation to " + isolation
+                    + ", but the integration tests have the base kit's TestTenancy, which serves no tenant data path:"
+                    + " a service that places tenants copies the tenancy layer's TestTenancy over it (the layer's"
+                    + " REPLACES); one with identity-only tenancy defaults the isolation to rls (kit/README.md)");
+        }
+        return true;
     }
 
     /**

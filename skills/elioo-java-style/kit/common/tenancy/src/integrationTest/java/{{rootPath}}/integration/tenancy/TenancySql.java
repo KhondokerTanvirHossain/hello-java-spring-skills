@@ -13,6 +13,7 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -166,6 +167,52 @@ public final class TenancySql {
             statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
         }
         return name;
+    }
+
+    /**
+     * A database of its own for one identity-only test (R20), {@code <prefix>_<random>}, owned by the migrator's login, as
+     * a service with one schema has its database: the migrator creates the schema and its tables, and the tenancy
+     * bootstrap (a schema per tenant's) is not run. Both logins exist, with the tests' passwords.
+     */
+    public static String migratorDatabase(String prefix) throws SQLException {
+        String name = createDatabase(prefix + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+        try (Connection admin = superuser(null); Statement statement = admin.createStatement()) {
+            for (String login : List.of(MIGRATOR_LOGIN, APP_LOGIN)) {
+                statement.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + login
+                        + "') THEN CREATE ROLE " + login + " LOGIN; END IF; END $$");
+            }
+            statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+            statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
+            statement.execute("ALTER DATABASE " + name + " OWNER TO " + MIGRATOR_LOGIN);
+        }
+        return name;
+    }
+
+    /** The ids of the changesets Liquibase applied to a database, in the order it applied them. */
+    public static List<String> appliedChangesets(String database) throws SQLException {
+        List<String> ids = new ArrayList<>();
+        try (Connection superuser = superuser(database); Statement statement = superuser.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT id FROM databasechangelog ORDER BY orderexecuted")) {
+            while (rows.next()) {
+                ids.add(rows.getString(1));
+            }
+        }
+        return ids;
+    }
+
+    /** Each table of {@code schema} in a database, with the role that owns it. */
+    public static Map<String, String> tableOwners(String database, String schema) throws SQLException {
+        Map<String, String> owners = new LinkedHashMap<>();
+        try (Connection superuser = superuser(database); PreparedStatement statement = superuser.prepareStatement(
+                "SELECT tablename, tableowner FROM pg_tables WHERE schemaname = ? ORDER BY tablename")) {
+            statement.setString(1, schema);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    owners.put(rows.getString(1), rows.getString(2));
+                }
+            }
+        }
+        return owners;
     }
 
     /** Provisions tenants for the service's context in a database, as the registry does. */
