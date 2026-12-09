@@ -14,6 +14,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
+import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
 import com.elioo.gateway.edge.GatewayAttributes;
 
 import reactor.core.publisher.Mono;
@@ -45,13 +46,14 @@ public final class TenantCodePage {
     private static final String UNKNOWN = HEAD + ALERT + FORM;
 
     @Bean
-    RouterFunction<ServerResponse> tenantCodePage(TenantDirectory directory) {
+    RouterFunction<ServerResponse> tenantCodePage(TenantDirectory directory, KeycloakEndpoints shared) {
         return RouterFunctions.route(RequestPredicates.GET(PATH)
                 .and(request -> request.attribute(GatewayAttributes.HOST_TENANT).isEmpty()),
-                request -> answer(request, directory));
+                request -> answer(request, directory, shared.realm()));
     }
 
-    private static Mono<ServerResponse> answer(ServerRequest request, TenantDirectory directory) {
+    private static Mono<ServerResponse> answer(ServerRequest request, TenantDirectory directory,
+            String sharedRealm) {
         Optional<String> code = request.queryParam(PARAMETER);
         if (code.isEmpty()) {
             return page(PAGE);
@@ -59,7 +61,7 @@ public final class TenantCodePage {
         Optional<String> slug = TenantClientRegistrations.slugOf(TenantClientRegistrations.PREFIX + code.get());
         boolean signsIn = slug.flatMap(directory::bySlug)
                 .filter(tenant -> tenant.status() == TenantStatus.ACTIVE)
-                .filter(tenant -> TenantClientRegistrations.signsInByRealm(tenant, directory))
+                .filter(tenant -> TenantClientRegistrations.signsInByRealm(tenant, directory, sharedRealm))
                 .isPresent();
         if (!signsIn) {
             return page(UNKNOWN);

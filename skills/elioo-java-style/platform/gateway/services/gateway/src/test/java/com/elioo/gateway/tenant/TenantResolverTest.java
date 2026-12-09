@@ -261,4 +261,43 @@ class TenantResolverTest {
 
         refused(ORG_GROUP, orgToken(Set.of("org-1")), ErrorCode.AUTH_REQUIRED, null, "unknown-tenant");
     }
+
+    @Test
+    void sharedRealmTokenIsNeverRealmMode() {
+        put("acme", "active", List.of("realm"), "shared", null, List.of());
+        directory.markCaughtUp();
+
+        refused(REALM_GROUP, new TokenClaims(SHARED, "web", "acme", "realm", Set.of()),
+                ErrorCode.AUTH_REQUIRED, null, "unknown-tenant");
+    }
+
+    @Test
+    void sharedRealmClientTokenIgnoresARecordClaimingTheSharedRealm() {
+        // acme claims the shared realm and lists api-acme; beta lists it too, so byClient is a conflict.
+        put("acme", "active", List.of("api-client"), "shared", null, List.of("api-acme"));
+        put("beta", "active", List.of("api-client"), "t-beta", null, List.of("api-acme"));
+        directory.markCaughtUp();
+
+        refused(CLIENT_GROUP, clientToken(SHARED, "api-acme"), ErrorCode.AUTH_REQUIRED, null, "unknown-tenant");
+    }
+
+    @Test
+    void sharedRealmClientTokenResolvesByClientNotByTheClaimedRealm() {
+        // acme claims the shared realm and lists no client; beta owns api-x. Through the realm branch acme would be
+        // found and then fail its client list (unknown-tenant); through byClient the client is beta's.
+        put("acme", "active", List.of("api-client"), "shared", null, List.of());
+        put("beta", "active", List.of("api-client"), "t-beta", null, List.of("api-x"));
+        directory.markCaughtUp();
+
+        refused(CLIENT_GROUP, clientToken(SHARED, "api-x"), ErrorCode.AUTH_REQUIRED, null, "tenant-mismatch");
+    }
+
+    @Test
+    void removedRecordClaimingTheSharedRealmIsUnknownToARealmModeSharedToken() {
+        put("acme", "removed", List.of("realm"), "shared", null, List.of());
+        directory.markCaughtUp();
+
+        refused(REALM_GROUP, new TokenClaims(SHARED, "web", "acme", "realm", Set.of()),
+                ErrorCode.AUTH_REQUIRED, null, "unknown-tenant");
+    }
 }

@@ -79,7 +79,7 @@ public final class TenantResolver {
 
     private Optional<TenantRecord> find(TenantMode mode, String realm, TokenClaims claims) {
         return switch (mode) {
-            case REALM -> directory.byRealm(realm);
+            case REALM -> isShared(realm) ? Optional.empty() : directory.byRealm(realm);
             case ORGANIZATION -> {
                 Set<String> organizations = claims.organizations();
                 yield sharedRealm.equals(realm) && organizations.size() == 1
@@ -90,7 +90,7 @@ public final class TenantResolver {
                 if (realm == null || client == null) {
                     yield Optional.empty();
                 }
-                yield sharedRealm.equals(realm) ? directory.byClient(client)
+                yield isShared(realm) ? directory.byClient(client)
                         : directory.byRealm(realm).filter(r -> r.identity().clientIds().contains(client));
             }
         };
@@ -100,7 +100,7 @@ public final class TenantResolver {
     private boolean owns(TenantRecord record, TenantMode mode, String realm, TokenClaims claims) {
         TenantRecord.Identity identity = record.identity();
         return switch (mode) {
-            case REALM -> realm != null && realm.equals(identity.realm());
+            case REALM -> realm != null && !isShared(realm) && realm.equals(identity.realm());
             case ORGANIZATION -> sharedRealm.equals(realm) && claims.organizations().size() == 1
                     && identity.organizationId() != null
                     && claims.organizations().contains(identity.organizationId());
@@ -108,6 +108,11 @@ public final class TenantResolver {
                     && (sharedRealm.equals(realm) || realm.equals(identity.realm()))
                     && identity.clientIds() != null && identity.clientIds().contains(claims.clientId());
         };
+    }
+
+    /** The shared realm is never a tenant realm, whatever a registry record says its realm is. */
+    private boolean isShared(String realm) {
+        return sharedRealm.equals(realm);
     }
 
     /** The realm the answer's issuer names: the shared one, or a realm whose issuer on the same Keycloak it is. */

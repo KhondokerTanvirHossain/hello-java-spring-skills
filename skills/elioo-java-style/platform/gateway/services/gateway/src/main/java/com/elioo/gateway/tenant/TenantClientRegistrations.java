@@ -67,7 +67,7 @@ public final class TenantClientRegistrations implements ReactiveClientRegistrati
         }
         return Mono.justOrEmpty(slugOf(registrationId)
                 .flatMap(directory::bySlug)
-                .filter(record -> record.status() != TenantStatus.REMOVED && signsInByRealm(record, directory))
+                .filter(record -> record.status() != TenantStatus.REMOVED && signsInByRealm(record, directory, shared.realm()))
                 .map(this::registration));
     }
 
@@ -81,10 +81,13 @@ public final class TenantClientRegistrations implements ReactiveClientRegistrati
         return SLUG.matcher(slug).matches() ? Optional.of(slug) : Optional.empty();
     }
 
-    /** The tenant signs in to a realm of its own: mode {@code realm}, a realm named, and no other record claiming it. */
-    static boolean signsInByRealm(TenantRecord record, TenantDirectory directory) {
+    /**
+     * The tenant signs in to a realm of its own: mode {@code realm}, a realm named that is not the shared realm, and
+     * no other record claiming it.
+     */
+    static boolean signsInByRealm(TenantRecord record, TenantDirectory directory, String sharedRealm) {
         String realm = record.identity().realm();
-        return record.modes().contains(TenantMode.REALM) && realm != null
+        return record.modes().contains(TenantMode.REALM) && realm != null && !realm.equals(sharedRealm)
                 && directory.byRealm(realm).map(owner -> owner.id().equals(record.id())).orElse(false);
     }
 
