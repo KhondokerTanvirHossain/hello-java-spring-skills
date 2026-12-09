@@ -9,10 +9,16 @@ incremental snapshot of that table.
 - [ ] **The analytics database.** Create the Secrets `analytics-role-migrator`, `analytics-role-sink` and
       `analytics-role-app` (`kubernetes.io/basic-auth`: `username` is the role name, `password` a generated value) in the
       database's namespace, then `kubectl apply -f k8s/analytics-cluster.yaml`. Wait until the `Cluster` `analytics` is Ready.
-- [ ] **The role grants.** The cluster creates the four roles; the grants the local script also holds run once, as the
-      superuser: `kubectl cnpg psql analytics -- -d analytics < compose/init-analytics.sql` (the script goes in on stdin, because the psql runs inside the pod and cannot open a local file). It is safe to run again, leaves
-      the roles and their passwords alone, and adds `CREATE` on the database and on `public` for `migrator_analytics`. Never
-      use the local passwords (they equal the login names) anywhere else.
+- [ ] **The role grants and the database's owner.** The cluster creates the four roles, and the
+      database `analytics` is created owned by `migrator_analytics` (`bootstrap.initdb.owner: migrator_analytics` in
+      `k8s/analytics-cluster.yaml`, its password the Secret `analytics-role-migrator`). The migrate deploy only works on a
+      database its migrator owns (R-8b): on any other it exits 1, "permission denied for schema public". What else the local
+      script holds runs once, as the superuser: `kubectl cnpg psql analytics -- -d analytics < compose/init-analytics.sql`
+      (the script goes in on stdin, because the psql runs inside the pod and cannot open a local file). It is safe to run
+      again, leaves the roles and their passwords alone, makes `migrator_analytics` the owner of the database if it is not
+      (`ALTER DATABASE ... OWNER TO`) and a member of `raw_owner`. Check: `SELECT pg_get_userbyid(datdba) FROM pg_database
+      WHERE datname = 'analytics';` says `migrator_analytics`. Never use the local passwords (they equal the login names)
+      anywhere else.
 - [ ] **The Kafka Secrets** (Kafka namespace, see `../kafka/GO-LIVE.md`): `analytics-hmac` (key `key`: base64 of at least
       32 random bytes, `openssl rand -base64 32`), `analytics-sink` (key `password`: the same value as
       `analytics-role-sink`) and, per service, `analytics-cdc-<service>` (key `password`: that service's `cdc_<service>`

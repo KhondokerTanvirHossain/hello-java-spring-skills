@@ -65,16 +65,19 @@
 #   --analytics-service  renders the analytics service kind (P52) instead of the slice: the kit, then
 #                    templates/{common,<stack>}/analytics/ (the analytics/ prefix stripped) with
 #                    tests/sample/analytics/service.env laid over values.env. No plain slice, no fixtures, no kit
-#                    messaging, tenancy or analytics layer. Appends analytics-include.yaml to the master changelog and
-#                    imports analytics.properties. The kit's own LiquibaseMigrationTest is removed: it runs the
-#                    changelog as the container's superuser, where the roles init-analytics.sql creates do not
-#                    exist; AnalyticsSchemaIntegrationTest runs it as migrator_analytics instead. The kit's other
-#                    integration tests get the init script on their Postgres container, run Liquibase as
-#                    migrator_analytics and the service as app_analytics, and never start the refresh job (a day's
-#                    interval); the two that create probe tables (integration/base, integration/idempotency) and the migrate-deploy test (integration/migrate, which runs the
-#                    changelog as the container's superuser) are
-#                    removed. --tenancy is refused until the heartbeat include
-#                    and the analytics service's tenancy wiring are here.
+#                    messaging or analytics layer. Appends analytics-include.yaml to the master changelog and
+#                    joins analytics.properties to the one spring.config.import line. The kit's own
+#                    LiquibaseMigrationTest is removed: it runs the changelog as the container's superuser, where the
+#                    roles init-analytics.sql creates do not exist; AnalyticsSchemaIntegrationTest runs it as
+#                    migrator_analytics instead. The kit's other integration tests get the init script on their
+#                    Postgres container, run Liquibase as migrator_analytics and the service as app_analytics, and
+#                    never start the refresh job (a day's interval); the two that create probe tables
+#                    (integration/base, integration/idempotency) and the migrate-deploy test (integration/migrate,
+#                    which runs the changelog as the container's superuser) are removed:
+#                    AnalyticsMigrateDeployIntegrationTest deploys as the migrator on a database it owns instead.
+#                    With --tenancy (R18, identity only) the messaging layer (the tenant-removed listener consumes
+#                    Kafka) and the tenancy layer in its rls mode (lay_tenancy_layer <svc> <stack> rls) are laid
+#                    down, and the Liquibase context defaults to tenancy.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy|-tenancy-rls][-analytics].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
@@ -135,13 +138,13 @@ if [ "$MODE" = violation ]; then
   [ -f "$V/ANALYTICS" ] && ANALYTICS=1
 fi
 if [ "$MODE" = analytics-service ]; then
-  [ "$TENANCY" = 0 ] || { echo "$0: --analytics-service --tenancy needs the tenancy layer's rls mode (lay_tenancy_layer <svc> <stack> rls), which is not here yet" >&2; exit 2; }
-  [ "$MESSAGING" = 0 ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] \
-    || { echo "$0: --analytics-service takes no --messaging, --audit or --analytics (it renders no slice)" >&2; exit 2; }
+  # --tenancy implies --messaging (the tenant-removed listener consumes Kafka): that one is allowed, no other.
+  [ "$MESSAGING" = "$TENANCY" ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] \
+    || { echo "$0: --analytics-service takes no --messaging, --audit, --analytics or --tenancy-rls (it renders no slice; --tenancy is its identity-only tenancy)" >&2; exit 2; }
 fi
 case $MODE in
   full|kit-only|violation) ;;
-  *) [ "$MESSAGING" = 0 ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
+  *) [ "$MESSAGING" = 0 ] || [ "$MODE" = analytics-service ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
 esac
 [ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
 [ "$ANALYTICS" = 0 ] || [ "$MODE" = full ] || [ "$MODE" = violation ] \
@@ -158,6 +161,8 @@ TEN_SUFFIX=""
 ANA_SUFFIX=""
 [ "$ANALYTICS" = 1 ] && ANA_SUFFIX=analytics
 [ "$ISOLATION" = rls ] && TEN_SUFFIX=tenancy-rls
+# The analytics service's tenancy is identity only (R18): the tenancy layer is laid down in its rls mode.
+[ "$MODE" = analytics-service ] && [ "$TENANCY" = 1 ] && ISOLATION=rls
 
 mkdir -p "$LOGS"
 LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$TEN_SUFFIX}${ANA_SUFFIX:+-$ANA_SUFFIX}.log
@@ -264,6 +269,19 @@ for layer in common "$STACK"; do
 done
 
 MASTER=$SVC/src/main/resources/db/changelog/db.changelog-master.yaml
+
+# Puts a properties file on the one spring.config.import line of application.properties (a second line would override
+# the first, so the first would be silently dropped); with no line yet, writes one. $1 is application.properties,
+# $2 the file's name on the classpath.
+join_config_import() {
+  if grep -q '^spring\.config\.import=' "$1"; then
+    FILE=$2 perl -pi -e 's|^(spring\.config\.import=.*)$|$1,classpath:$ENV{FILE}|' "$1"
+  else
+    printf '\nspring.config.import=classpath:%s\n' "$2" >> "$1"
+  fi
+  [ "$(grep -c '^spring\.config\.import=' "$1")" = 1 ] && grep -q "^spring\.config\.import=.*classpath:$2\(,\|\$\)" "$1" \
+    || fail "$1: $2 is not on the one spring.config.import line"
+}
 
 # Messaging (kit/README.md "What goes where", GUIDE §16): the same paths without messaging/, then
 # the service build applies messaging.gradle, application.properties imports messaging.properties
@@ -396,11 +414,7 @@ if [ "$ANALYTICS" = 1 ]; then
   printf '\napply from: rootProject.file('"'"'gradle/analytics.gradle'"'"')\n' >> "$SVC/build.gradle"
   # analytics.properties joins the one spring.config.import line (a second line would override the first).
   APP_PROPS=$SVC/src/main/resources/application.properties
-  if grep -q '^spring\.config\.import=' "$APP_PROPS"; then
-    perl -pi -e 's|^(spring\.config\.import=.*)$|$1,classpath:analytics.properties|' "$APP_PROPS"
-  else
-    printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
-  fi
+  join_config_import "$APP_PROPS" analytics.properties
   # With tenancy (schema isolation) the heartbeat table is included from plan 1's platform master, laid down above, then
   # its row-level-security changeset: the platform schema is the DBA's there (plan 1's bootstrap creates it), so no
   # schema changeset. Without tenancy, and with identity-only tenancy (rls: the service's own master
@@ -462,7 +476,9 @@ if [ "$MODE" = analytics-service ]; then
   # has: Liquibase runs as migrator_analytics and the service connects as app_analytics, which owns nothing (the
   # changelog grants it what it may touch). The refresh job's first run is a day away, so no cached context refreshes
   # behind a test's back.
-  put "$SKILL/platform/analytics/compose/init-analytics.sql" "$SVC/src/integrationTest/resources/analytics/init-analytics.sql"
+  # With tenancy, gradle/tenancy.gradle already puts src/test/resources (where the template's copy is) on the suite's
+  # classpath: a second copy would be a duplicate resource.
+  [ "$TENANCY" = 1 ] || put "$SKILL/platform/analytics/compose/init-analytics.sql" "$SVC/src/integrationTest/resources/analytics/init-analytics.sql"
   IBASE=$SVC/src/integrationTest/java/$ROOT_PATH/integration/AbstractIntegrationTest.java
   perl -0pi -e 's|(\.withPassword\("test"\))|$1\n            .withInitScript("analytics/init-analytics.sql")|;
                 s|("management\.otlp\.metrics\.export\.enabled=false")|$1,\n    "elioo.analytics.refresh-interval=PT24H"|' "$IBASE"
@@ -491,13 +507,32 @@ if [ "$MODE" = analytics-service ]; then
   # Two kit tests create and drop probe tables in the service's schema, which the app login may not do.
   rm -rf "$SVC/src/integrationTest/java/$ROOT_PATH/integration/base" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/idempotency" \
          "$SVC/src/integrationTest/java/$ROOT_PATH/integration/migrate"
+  # With messaging, three tests use probe tables of the service's schema (the removed base package's repository, the
+  # listener's view): the app login may not create them.
+  rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/messaging/"{RepublishIntegrationTest,ListenerIntegrationTest,ListenerErrorsIntegrationTest}.java
+  if [ "$TENANCY" = 1 ]; then
+    # The tenancy layer's tests that bootstrap databases and logins of their own (TenancySql, MigrateRun) name the service's
+    # logins app_<service> and migrator_<service>: here the very roles of the analytics database, whose passwords they
+    # reset on the shared container. The layer's own renders (--tenancy, --tenancy-rls) run them; here AnalyticsMigrateDeploy-
+    # IntegrationTest replaces the deploy test, and the tenancy checks that need no bootstrap (admission, routes, readiness)
+    # stay. The comment lines name the classes, so the search is for the code that uses them.
+    grep -rlE '\b(TenancySql|MigrateRun|AbstractTenancyIntegrationTest)\b' "$SVC/src/integrationTest/java" \
+      | while IFS= read -r f; do rm -f "$f"; done
+  fi
   # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
   for layer in common "$STACK"; do
     INC=$TPL/$layer/analytics/resources/db/changelog/analytics-include.yaml
     [ -f "$INC" ] && grep -v '^#' "$INC" >> "$MASTER"
   done
   APP_PROPS=$SVC/src/main/resources/application.properties
-  printf '\nspring.config.import=classpath:analytics.properties\n' >> "$APP_PROPS"
+  join_config_import "$APP_PROPS" analytics.properties
+  # With tenancy the analytics service is an identity-only tenancy service in the mode tenancy (R18): its Liquibase
+  # context defaults to tenancy here, and the routes are split in analytics.properties itself.
+  if [ "$TENANCY" = 1 ]; then
+    perl -pi -e 's/^(spring\.liquibase\.contexts=\$\{ANALYTICS_MODE:)single\}$/${1}tenancy}/' "$SVC/src/main/resources/analytics.properties"
+    grep -qx 'spring.liquibase.contexts=${ANALYTICS_MODE:tenancy}' "$SVC/src/main/resources/analytics.properties" \
+      || fail "analytics.properties has no ANALYTICS_MODE default to set to tenancy"
+  fi
   # The kit's integration base reads the service's roles from application.properties itself, not from an imported
   # file: both of the service's role segments are listed there too (analytics.properties says the same).
   perl -pi -e 's|^(elioo\.security\.roles=).*$|${1}analytics-viewer,analytics-admin|' "$APP_PROPS"
@@ -628,7 +663,7 @@ fi
 
 # The published slice (templates/README.md "Messaging"): edits the rendered plain slice, so it runs
 # after the placeholders are filled.
-if [ "$MODE" != kit-only ] && [ "$MESSAGING" = 1 ]; then
+if [ "$MODE" != kit-only ] && [ "$MODE" != analytics-service ] && [ "$MESSAGING" = 1 ]; then
   (cd "$OUT" && bash "$SAMPLE_SRC/messaging/apply.sh") >>"$LOG" 2>&1 || {
     tail -n 3 "$LOG"
     fail "tests/sample/messaging/apply.sh failed"

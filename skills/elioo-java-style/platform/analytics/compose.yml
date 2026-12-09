@@ -1,6 +1,7 @@
 # The analytics database for development, demos and the pipeline proof (P52): Postgres 17 with the database "analytics",
-# owned by the local login elioo, and the four roles of compose/init-analytics.sql (migrator_analytics, raw_owner,
-# sink_analytics, app_analytics; every local password equals its login name). The pipeline test includes this file; a
+# created by the local login elioo, and the four roles of compose/init-analytics.sql (migrator_analytics, raw_owner,
+# sink_analytics, app_analytics; every local password equals its login name), which also hands the database to
+# migrator_analytics: a migrate deploy works only on a database its migrator owns (R-8b). The pipeline test includes this file; a
 # demo includes it or extends the service.
 #   docker compose -f compose.yml up -d
 # The service reaches it at analytics-postgres:5432 inside the network, at localhost:${ANALYTICS_POSTGRES_PORT:-5437} from the host.

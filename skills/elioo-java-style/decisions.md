@@ -1147,6 +1147,14 @@ Rulings:
   `REPLICATION` or `rds_replication WITH ADMIN OPTION` (two marked alternatives). Cost: a wider deploy-time
   credential; the stricter option (the DBA creates `cdc_<service>` and the publication) stays in the addendum's
   header. Proved by a real tenancy deploy test with and without the addendum.
+- R-8b analytics database owned by migrator_analytics: plan 1's rls deploy works only on a database the migrator login
+  owns (a database set up like the tenancy `bootstrap.sql` exits 1, "permission denied for schema public"), so
+  `init-analytics.sql` makes `migrator_analytics` the owner of the database it runs in (`ALTER DATABASE ... OWNER TO`,
+  which also gives it the schema `public` for Liquibase's tables) and no longer grants it `CREATE` piecemeal; CloudNativePG
+  declares it as `bootstrap.initdb.owner`. Cost: the migrator owns the database, as the deploy needs it to.
+  Pinned by `AnalyticsMigrateDeployIntegrationTest` (deploy in both Liquibase contexts, a database owned by anyone else
+  exits 1) and `databaseIsOwnedByTheMigrator`; a migrate deploy now honours `spring.liquibase.contexts`, which
+  `ChangelogRunner` ignored (every context ran, the tenancy changeset in a single-tenant database included).
 Proved (`platform/analytics/tests/pipeline.sh`, 12 checks, 14 with `--tenancy`, against Debezium 3.7.1, Kafka 4.2.2
 and Postgres 17):
 - R3 holds as written: an incremental snapshot runs through the Kafka signal channel with `read.only=true` and

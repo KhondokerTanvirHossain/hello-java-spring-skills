@@ -22,8 +22,8 @@ pipeline; Kafka Connect itself is in `../kafka/` (the image, the compose service
 |---|---|
 | `render-connector.sh`, `render_connector.py` | renders the source and sink connectors from an allowlist (`--format json` for compose, `strimzi` for Kubernetes); `tests/render-test.sh` checks it against `tests/golden/` |
 | `smt/` | `HmacHash`, `TenantId`, `KeepStoredValues` (one jar, in the Connect image) |
-| `compose.yml` | `analytics-postgres` (`postgres:17-alpine`, database `analytics`, owner login `elioo`, port `127.0.0.1:${ANALYTICS_POSTGRES_PORT:-5437}`) |
-| `compose/init-analytics.sql` | the four roles: `migrator_analytics` (owns the schemas and report tables), `raw_owner` (NOLOGIN, owns raw tables, no `CREATE` on `raw`), `sink_analytics` (member of `raw_owner`: can add columns, never create a table), `app_analytics` (owns nothing). Local passwords equal the login names |
+| `compose.yml` | `analytics-postgres` (`postgres:17-alpine`, database `analytics`, created by the login `elioo`, then owned by `migrator_analytics`, port `127.0.0.1:${ANALYTICS_POSTGRES_PORT:-5437}`) |
+| `compose/init-analytics.sql` | the four roles: `migrator_analytics` (owns the database, the schemas and the report tables: a migrate deploy works only on a database its migrator owns, R-8b), `raw_owner` (NOLOGIN, owns raw tables, no `CREATE` on `raw`), `sink_analytics` (member of `raw_owner`: can add columns, never create a table), `app_analytics` (owns nothing). Local passwords equal the login names |
 | `compose/secrets/` | `system.properties` (`hmac.key`, local only) and `sink.properties` (`sink.password`). A demo adds `<service>.properties` (`cdc.password`) beside them and points `CONNECT_SECRETS_DIR` at the directory |
 | `pull-allowlist.sh <source allowlist> <analytics resources dir> <service>` | copies a source's allowlist to `analytics/allowlists/<service>.v<version>.yaml` and prints the `sources.yaml` lines |
 | `k8s/` | the CloudNativePG `Cluster` for analytics, the settings a service database needs, the alert rules, and a Strimzi render of the demo allowlist for reference (`connectors/`) |

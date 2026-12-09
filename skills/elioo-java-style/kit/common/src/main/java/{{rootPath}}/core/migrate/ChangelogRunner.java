@@ -49,11 +49,20 @@ public final class ChangelogRunner {
      * @param defaultSchema   where unqualified names go; {@code null} is Liquibase's default
      * @param liquibaseSchema where {@code databasechangelog} lives; {@code null} is Liquibase's default
      * @param lockWait        how long to wait for the changelog lock (whole minutes, at least one)
-     * @return how many changesets this run applied
+     * @return how many changesets this run applied, of every Liquibase context
      * @throws ChangelogFailedException the changelog could not be applied
      */
     public static int update(Connection con, String changelog, String defaultSchema, String liquibaseSchema,
             Duration lockWait) {
+        return update(con, changelog, defaultSchema, liquibaseSchema, null, lockWait);
+    }
+
+    /**
+     * As {@link #update(Connection, String, String, String, Duration)}, restricted to the Liquibase {@code contexts}
+     * ({@code spring.liquibase.contexts}'s value: a comma-separated list; {@code null} or blank is every context).
+     */
+    public static int update(Connection con, String changelog, String defaultSchema, String liquibaseSchema,
+            String contexts, Duration lockWait) {
         AtomicInteger applied = new AtomicInteger();
         boolean autoCommit = true;
         try {
@@ -78,7 +87,8 @@ public final class ChangelogRunner {
                         }
                     }
                 });
-                liquibase.update(new Contexts(), new LabelExpression());
+                liquibase.update(contexts == null || contexts.isBlank() ? new Contexts() : new Contexts(contexts),
+                        new LabelExpression());
             });
             return applied.get();
         } catch (Exception e) {

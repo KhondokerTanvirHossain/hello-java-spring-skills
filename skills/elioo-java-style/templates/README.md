@@ -238,14 +238,16 @@ when the slice is not audited (§17).
 The analytics service kind (GUIDE P52, analytics through CDC) is a service of its own, not a slice: it reads
 the raw copies the Debezium sink writes, and serves reports from them. It adds the files under
 `templates/{common,<stack>}/analytics/`, copied to the same destinations as the files above without `analytics/`
-(`test-resources/…` goes to `src/test/resources/`). It takes the kit alone: no plain slice, no messaging, tenancy
-or analytics layer of the kit. `scripts/build-sample.sh --analytics-service` renders it, with
+(`test-resources/…` goes to `src/test/resources/`). It takes the kit alone: no plain slice, no analytics layer of
+the kit, and no messaging or tenancy layer unless it serves tenants (below). `scripts/build-sample.sh --analytics-service` renders it, with
 `tests/sample/analytics/service.env` laid over `values.env`: `service=analytics`, `schema=analytics`,
 `root=com.elioo.analytics`, `feature=appointmentsperdoctorday`, `source_service=appointment` and
 `source_context=appointment`.
 
 Its database is `analytics`, with the roles `platform/analytics/compose/init-analytics.sql` creates. Two logins
-serve one service: the migrator `migrator_analytics` runs the changelog (it owns the schemas `raw` and `report`, the
+serve one service: the migrator `migrator_analytics` runs the changelog (it owns the database `analytics` itself, R-8b:
+the migrate deploy creates the schemas and Liquibase's tables there and only works on a database its migrator owns, so
+the script runs `ALTER DATABASE ... OWNER TO migrator_analytics`; it also owns the schemas `raw` and `report`, the
 report tables and the kit's own schema), and the service connects as `app_analytics`, which owns nothing. Spring Boot
 already separates the two: `spring.liquibase.user` and `.password` name the migrator, `spring.r2dbc.username` and
 `.password` the app (a deploy sets them from `DB_USERNAME`/`DB_PASSWORD` and the migrator's own secret). The changelog
@@ -258,11 +260,12 @@ raw and report changeset gives it its own tables. The integration tests start Po
 | `common` | `resources/analytics/sources.yaml` | Where the data comes from: per source its context, the allowlist versions it accepts, the copy kept here and the path of the source's published file; per report, the columns it reads |
 | `common` | `resources/analytics/allowlists/{{source_service}}.v1.yaml` | The copy of the source's allowlist; `platform/analytics/pull-allowlist.sh` refreshes it |
 | `common` | `resources/db/changelog/analytics/*.sql`, `analytics-include.yaml` | The schemas `raw` and `report`, one raw table for every table of the copy and the heartbeat, the report tables, and (Liquibase context `tenancy` only) the tenant column and forced row-level security; the include is appended after the kit's |
-| `common` | `resources/analytics.properties` | Imported by `application.properties`: the refresh interval, `spring.liquibase.contexts=${ANALYTICS_MODE:single}` and the roles `analytics-viewer`, `analytics-admin` |
+| `common` | `resources/analytics.properties` | Joined to the one `spring.config.import` line of `application.properties`: the refresh interval, `spring.liquibase.contexts=${ANALYTICS_MODE:single}` (a migrate deploy honours it) and the roles `analytics-viewer`, `analytics-admin`; with tenancy, `elioo.tenancy.tenant-routes` is the viewer's route and `elioo.tenancy.platform-routes` the admin's |
 | `common` | `main/domain/AppointmentsPerDoctorDay.java`, `ReportRange.java` | A report row, and the range a request may ask for (366 days at most, both ends included) |
 | `common` | `main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java` | The response row; `tenantId` is in the JSON on the admin route of a tenancy service only |
 | `common` | `test/analytics/SourcesTest.java`, `test/domain/ReportRangeTest.java` | `sources.yaml` against its copies, and the range rule at its boundaries |
 | `common` | `integrationTest/AnalyticsSchemaIntegrationTest.java` | The roles' limits (the app login cannot write raw or create in raw, report or the kit's schema), the raw columns and their types, `__ingested_at`, and with the `tenancy` context the forced row-level security |
+| `servlet`, `reactive` | `integrationTest/AnalyticsMigrateDeployIntegrationTest.java` | `--elioo.migrate=deploy` as `migrator_analytics` on the database the init script sets up, exit 0 in the contexts `single` (no tenant column, no row-level security) and `tenancy` (forced row-level security), a second deploy changes nothing, and a database anyone else owns exits 1 |
 | `common` | `resources/db/changelog/analytics/grant-app-on-kit-tables.sql` | What the app login may touch in the kit's own schema (`USAGE`, and the idempotency table); first in the include |
 | `reactive` | `main/application/port/in/AppointmentsPerDoctorDayUseCase.java`, `RefreshReportUseCase.java` | The report's two reads (viewer, admin) and the refresh |
 | `reactive` | `main/application/port/out/AppointmentsPerDoctorDayPersistencePort.java` | `find(tenantScope, range, doctorId)` and `refreshIncrementally(now)`; the scope is a slug, `"*"`, or null without tenancy |
@@ -291,3 +294,10 @@ them), because they would run the changelog as a superuser and the service as th
 2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
 3. In the same base, register `app_analytics` for `spring.r2dbc.username` and `.password` (servlet: `spring.datasource.username` and `.password`) and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names; the servlet base has no liquibase entries yet, so add them), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
 4. Make the `elioo.security.roles` line of `application.properties` list both roles, `analytics-viewer,analytics-admin`: the base reads the service's roles from that file, not from `analytics.properties`.
+
+With tenancy (`--analytics-service --tenancy`, R18: identity only) the harness also lays down the kit's messaging layer
+(the tenant-removed listener consumes Kafka) and its tenancy layer in the rls mode, and the Liquibase context defaults to
+`tenancy`. It deletes the layer's tests that bootstrap databases and logins of their own (they reset the passwords of
+`app_analytics` and `migrator_analytics`, the names they give the service's logins), the messaging tests that create probe
+tables (`RepublishIntegrationTest`, `ListenerIntegrationTest`, `ListenerErrorsIntegrationTest`), and does not copy the
+init script twice (the tenancy build already reads `src/test/resources`).

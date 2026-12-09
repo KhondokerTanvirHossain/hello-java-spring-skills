@@ -13,7 +13,8 @@ import lombok.extern.slf4j.Slf4j;
  * The plan of a service without tenancy (P51): the master changelog over the service's own JDBC URL, as
  * {@code elioo.migrate.username}, then {@link MigrationSteps#afterDatabase} on the same connection. The
  * URL is {@code spring.liquibase.url} (the reactive stack, whose application has no JDBC DataSource),
- * else {@code spring.datasource.url}.
+ * else {@code spring.datasource.url}. Only the changesets of {@code spring.liquibase.contexts} run, as they do when Liquibase
+ * runs at start-up (every context when the property is unset).
  *
  * <p>One INFO line for the schema, {@code Migrated: database=main, status=<succeeded|failed>, ...,
  * changesets=<n>, ms=<n>}, then the summary. A failure is named by the error's class, never its message.
@@ -38,7 +39,8 @@ public final class SingleSchemaMigrationPlan implements MigrationPlan {
     public int deploy() {
         long start = System.nanoTime();
         try (Connection migrator = connect()) {
-            int changesets = ChangelogRunner.update(migrator, CHANGELOG, null, null, properties.lockWait());
+            int changesets = ChangelogRunner.update(migrator, CHANGELOG, null, null,
+                    environment.getProperty("spring.liquibase.contexts"), properties.lockWait());
             steps.afterDatabase(migrator, MigrationStep.MAIN);
             log.info("Migrated: database={}, status=succeeded, changesets={}, ms={}", MigrationStep.MAIN, changesets,
                     millisSince(start));

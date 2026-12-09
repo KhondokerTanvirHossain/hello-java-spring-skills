@@ -79,6 +79,19 @@ class AnalyticsSchemaIntegrationTest {
     }
 
     @Test
+    @DisplayName("the database the init script sets up is owned by the migrator (R-8b)")
+    void databaseIsOwnedByTheMigrator() throws Exception {
+        for (String database : List.of(SINGLE, TENANCY, ROLLBACK)) {
+            try (Connection c = connect(database, POSTGRES.getUsername(), POSTGRES.getPassword());
+                 Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).as("owner of " + database).isEqualTo("migrator_analytics");
+            }
+        }
+    }
+
+    @Test
     @DisplayName("every copied column has a raw column, with the ones the sink adds")
     void rawCoversEveryCopiedColumn() throws Exception {
         Map<String, Object> tables = map(copy().get("tables"));
