@@ -35,6 +35,7 @@ import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
+import {{root}}.core.migrate.ExportRefusal;
 import {{root}}.core.migrate.MigrateProperties;
 import {{root}}.core.migrate.MigrateRunner;
 import {{root}}.core.migrate.MigrationPlan;
@@ -75,6 +76,8 @@ class MigrateDeployIntegrationTest {
 
     private final Logger planLog = (Logger) LoggerFactory.getLogger("{{root}}.core.migrate.SingleSchemaMigrationPlan");
     private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    private final Logger exportLog = (Logger) LoggerFactory.getLogger("{{root}}.core.migrate.ExportRefusal");
+    private final ListAppender<ILoggingEvent> refusalLog = new ListAppender<>();
     private String database;
 
     @BeforeAll
@@ -99,6 +102,7 @@ class MigrateDeployIntegrationTest {
     @AfterEach
     void detach() {
         planLog.detachAppender(logged);
+        exportLog.detachAppender(refusalLog);
     }
 
     // --- the database ----------------------------------------------------------------------------
@@ -183,6 +187,15 @@ class MigrateDeployIntegrationTest {
         }
     }
 
+    /** The exit of the refusal goes to {@link #EXITS}; the service's own would end the JVM. */
+    @Configuration(proxyBeanMethods = false)
+    static class RecordedRefusal {
+        @Bean
+        ExportRefusal exportRefusal(ConfigurableApplicationContext context) {
+            return new ExportRefusal(context, EXITS::add);
+        }
+    }
+
     /** What the migrator saw of the context it runs in, and nothing else. */
     @Configuration(proxyBeanMethods = false)
     static class LookAround {
@@ -253,6 +266,22 @@ class MigrateDeployIntegrationTest {
             planLog.addAppender(logged);
         });
         List<String> args = arguments("--elioo.migrate=" + mode);
+        try (ConfigurableApplicationContext context = application.run(args.toArray(String[]::new))) {
+            assertThat(context).isNotNull();
+        }
+    }
+
+    /** The service run as {@code java -jar service.jar --elioo.export=<slug>}, closed when its runner exits. */
+    private void export(String slug) {
+        SpringApplication application = new SpringApplication(RecordedRefusal.class, TestSecurityConfig.class,
+                TestPublicRoute.class, {{root}}.{{Application}}.class);
+        application.addInitializers(context -> context.getBeanFactory().registerSingleton("integrationTestsOut",
+                new IntegrationTestsOut()));
+        application.addInitializers(context -> {
+            refusalLog.start();
+            exportLog.addAppender(refusalLog);
+        });
+        List<String> args = arguments("--elioo.export=" + slug);
         try (ConfigurableApplicationContext context = application.run(args.toArray(String[]::new))) {
             assertThat(context).isNotNull();
         }
@@ -353,6 +382,17 @@ class MigrateDeployIntegrationTest {
         assertThat(STEPS).containsExactly(
                 "first:main:" + MIGRATOR + ":table=true",
                 "second:main:" + MIGRATOR + ":table=true");
+    }
+
+    @Test
+    @DisplayName("--elioo.export without the tenancy layer is refused: ERROR, no export, exit 2")
+    void exportWithoutTenancyExits2() {
+        export("alpha");
+
+        assertThat(EXITS).containsExactly(2);
+        assertThat(refusalLog.list).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR);
+        assertThat(refusalLog.list.get(0).getFormattedMessage()).isEqualTo(
+                "elioo.export needs the tenancy layer: this service exports nothing");
     }
 
     @Test

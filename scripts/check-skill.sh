@@ -438,6 +438,8 @@ src/main/java/{{rootPath}}/core/migrate/MigrateRunner.java
 src/main/java/{{rootPath}}/core/migrate/MigrationStep.java
 src/main/java/{{rootPath}}/core/migrate/MigrationSteps.java
 src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
 src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
 src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
