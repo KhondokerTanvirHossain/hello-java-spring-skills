@@ -19,9 +19,9 @@ and every console page needs the realm role `platform-admin`; only `/actuator/he
 ## The record
 
 A tenant is one row (`registry.tenant`) and its hosts. The event on `platform.tenant.v1` is the contract's JSON
-(`src/main/resources/tenancy/platform.tenant.v1.schema.json`): `id`, `status`, `modes`, `identity` (`realm`,
+(`src/main/resources/tenancy/platform.tenant.v1.schema.json`): `id`, `name`, `modes`, `identity` (`realm`,
 `organizationId`, `clientIds`), `hosts`, `placements` (per context: the database alias and the schema `t_<slug>`),
-`offboarding`, `plan`, `limits` and `updatedAt`.
+`status`, `plan`, `offboarding`, `limits` and `updatedAt`.
 
 | Field | Meaning |
 |---|---|
