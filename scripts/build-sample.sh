@@ -70,7 +70,8 @@
 #                    LiquibaseMigrationTest is removed: it runs the changelog as the container's superuser, where the
 #                    roles init-analytics.sql creates do not exist; AnalyticsSchemaIntegrationTest runs it as
 #                    migrator_analytics instead. The kit's other integration tests get the init script on their
-#                    Postgres container, run Liquibase as migrator_analytics and the service as app_analytics, and
+#                    Postgres container, run Liquibase as migrator_analytics (with --tenancy, where Liquibase does not run at
+#                    start-up, the rendered TestTenancy.prepare applies the changelog as migrator_analytics) and the service as app_analytics, and
 #                    never start the refresh job (a day's interval); the two that create probe tables
 #                    (integration/base, integration/idempotency) and the migrate-deploy test (integration/migrate,
 #                    which runs the changelog as the container's superuser) are removed:
@@ -515,9 +516,20 @@ if [ "$MODE" = analytics-service ]; then
     # logins app_<service> and migrator_<service>: here the very roles of the analytics database, whose passwords they
     # reset on the shared container. The layer's own renders (--tenancy, --tenancy-rls) run them; here AnalyticsMigrateDeploy-
     # IntegrationTest replaces the deploy test, and the tenancy checks that need no bootstrap (admission, routes, readiness)
-    # stay. The comment lines name the classes, so the search is for the code that uses them.
+    # stay. The search matches comment lines too, so a file that only mentions
+    # one of these classes in a comment is removed as well.
     grep -rlE '\b(TenancySql|MigrateRun|AbstractTenancyIntegrationTest)\b' "$SVC/src/integrationTest/java" \
       | while IFS= read -r f; do rm -f "$f"; done
+    # Identity-only tenancy sets spring.liquibase.enabled=false (tenancy.properties), so the schema is not made by
+    # Liquibase at start-up but by TestTenancy.prepare, which applies the master changelog before any test. The kit's copy
+    # connects as the container's superuser, which would own the schemas raw and report and leave migrator_analytics with
+    # no USAGE on them: it connects as the migrator here, as a deploy does. (The harness patch of spring.liquibase.user
+    # above only matters where Liquibase runs at start-up.)
+    TT=$SVC/src/integrationTest/java/$ROOT_PATH/integration/TestTenancy.java
+    perl -0pi -e 's|DriverManager\.getConnection\(postgres\.getJdbcUrl\(\), postgres\.getUsername\(\),\s*postgres\.getPassword\(\)\)|DriverManager.getConnection(postgres.getJdbcUrl(), "migrator_analytics",\n                "migrator_analytics")|' "$TT"
+    grep -qF 'DriverManager.getConnection(postgres.getJdbcUrl(), "migrator_analytics",' "$TT" \
+      || fail "TestTenancy.prepare has no superuser connection to patch to migrator_analytics"
+    grep -q 'postgres\.getUsername()' "$TT" && fail "TestTenancy still connects as the container's superuser"
   fi
   # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
   for layer in common "$STACK"; do

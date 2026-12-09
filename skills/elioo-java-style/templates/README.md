@@ -292,7 +292,7 @@ them), because they would run the changelog as a superuser and the service as th
 
 1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset. Delete `integration/base/` and `integration/idempotency/` too (both stacks): their tests create and drop probe tables in the service's schema, which the app login may not do. Delete `integration/migrate/` as well: its deploy test runs the changelog as the container's superuser, where the roles do not exist.
 2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
-3. In the same base, register `app_analytics` for `spring.r2dbc.username` and `.password` (servlet: `spring.datasource.username` and `.password`) and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names; the servlet base has no liquibase entries yet, so add them), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
+3. In the same base (with tenancy also in `TestTenancy.prepare`, below), register `app_analytics` for `spring.r2dbc.username` and `.password` (servlet: `spring.datasource.username` and `.password`) and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names; the servlet base has no liquibase entries yet, so add them), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
 4. Make the `elioo.security.roles` line of `application.properties` list both roles, `analytics-viewer,analytics-admin`: the base reads the service's roles from that file, not from `analytics.properties`.
 
 With tenancy (`--analytics-service --tenancy`, R18: identity only) the harness also lays down the kit's messaging layer
@@ -301,3 +301,9 @@ With tenancy (`--analytics-service --tenancy`, R18: identity only) the harness a
 `app_analytics` and `migrator_analytics`, the names they give the service's logins), the messaging tests that create probe
 tables (`RepublishIntegrationTest`, `ListenerIntegrationTest`, `ListenerErrorsIntegrationTest`), and does not copy the
 init script twice (the tenancy build already reads `src/test/resources`).
+
+With tenancy, Liquibase does not run at start-up (`tenancy.properties` sets `spring.liquibase.enabled=false`): the kit's
+`TestTenancy.prepare` applies the master changelog once per run, over a connection it opens itself. The kit's copy uses the
+container's superuser, so the schemas `raw` and `report` would belong to it and `migrator_analytics` would have no `USAGE`
+on `report`. The harness patches that connection to `migrator_analytics` (step 3 above, for the one place the tenancy render
+runs the changelog); a service that copies the same change keeps the test schema owned as in production.

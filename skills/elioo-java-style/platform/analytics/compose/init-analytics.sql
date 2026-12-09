@@ -1,4 +1,4 @@
--- The analytics database's logins and roles (P52, R11). Run once, as the database's owner, against the
+-- The analytics database's logins and roles (P52, R11). Run once, as a superuser (ALTER DATABASE ... OWNER TO needs one), against the
 -- database "analytics" (the Postgres image runs it from /docker-entrypoint-initdb.d; a managed database
 -- gets the same statements from its provisioning). Safe to run again, and on another database of the
 -- same cluster: a role that exists is left alone.
