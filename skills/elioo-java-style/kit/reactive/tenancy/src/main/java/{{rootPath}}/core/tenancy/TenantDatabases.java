@@ -18,7 +18,7 @@ import reactor.util.context.ContextView;
  * The pools of the service's databases, one per alias, each named {@code elioo-db-<alias>} (P51, P36). It owns them and
  * closes them with the application. Kit jobs that work on the platform tables with no tenant (the outbox relay, the
  * idempotency purge) run once per alias, with {@link #on} in their Reactor context; the base kit's code reaches it as
- * {@link DatabaseAliases}.
+ * {@link DatabaseAliases}. The relay's lock takes its session from {@link #unpooled}: the alias's pool's own factory.
  */
 public final class TenantDatabases implements DatabaseAliases, AutoCloseable {
 
@@ -41,6 +41,20 @@ public final class TenantDatabases implements DatabaseAliases, AutoCloseable {
     @Override
     public <T> Mono<T> runOn(String alias, Mono<T> work) {
         return work.contextWrite(on(alias));
+    }
+
+    /**
+     * The alias's pool's own factory ({@code ConnectionPool#unwrap()}): connections to its database outside the pool.
+     *
+     * @throws IllegalArgumentException the alias names no database of the service
+     */
+    @Override
+    public ConnectionFactory unpooled(String alias) {
+        ConnectionPool pool = pools.get(alias);
+        if (pool == null) {
+            throw new IllegalArgumentException("No database alias " + alias);
+        }
+        return pool.unwrap();
     }
 
     /**

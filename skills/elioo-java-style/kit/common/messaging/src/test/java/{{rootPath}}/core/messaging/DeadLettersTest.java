@@ -121,6 +121,19 @@ class DeadLettersTest {
     }
 
     @Test
+    @DisplayName("a record without a tenant (P51) is dead-lettered at its first attempt, with no retry and no pause")
+    void missingTenantIsDeadLetteredAtOnce() {
+        assertThat(attempt(new MissingTenantException())).isTrue();
+
+        ProducerRecord<String, String> letter = deadLetter();
+        assertThat(letter.topic()).isEqualTo(DEAD_LETTER_TOPIC);
+        assertThat(new String(letter.headers().lastHeader("kafka_dlt-exception-fqcn").value()))
+                .isEqualTo(MissingTenantException.class.getName());
+        assertThat(retries("poison")).isZero();
+        verify(container, never()).pause();
+    }
+
+    @Test
     @DisplayName("an outage is retried without limit, pausing the container each time, never dead-lettered")
     void outageIsRetriedWithoutLimit() {
         for (int i = 0; i < 20; i++) {

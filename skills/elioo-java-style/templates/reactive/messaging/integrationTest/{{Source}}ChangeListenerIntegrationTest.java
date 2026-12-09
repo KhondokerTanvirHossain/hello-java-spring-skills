@@ -94,15 +94,18 @@ class {{Source}}ChangeListenerIntegrationTest extends AbstractMessagingIntegrati
         return JSON.writeValueAsString(value);
     }
 
-    /** Sends {@code value} under {@code key} with an event id, to {@code partition} or, when null, the key's. */
+    /**
+     * Sends {@code value} under {@code key} with an event id, to {@code partition} or, when null, the key's; with
+     * tenancy (P51) with the default tenant's {@code tenant-id} header, as the owner's relay sends it.
+     */
     private SendResult<String, String> send(Integer partition, String key, String value) {
-        ProducerRecord<String, String> record = new ProducerRecord<>(TOPIC, partition, key, value);
+        ProducerRecord<String, String> record = withDefaultTenant(new ProducerRecord<>(TOPIC, partition, key, value));
         record.headers().add(CloudEventHeaders.ID, Ids.newId().toString().getBytes(StandardCharsets.UTF_8));
         return kafkaTemplate.send(record).orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join();
     }
 
     private SendResult<String, String> send(UUID id, long version, ChangeType change, String type) {
-        return send(null, id.toString(), event(id, version, change, type));
+        return send(null, eventKey(id), event(id, version, change, type));
     }
 
     private Optional<ViewRow> row(UUID id) {
@@ -126,7 +129,7 @@ class {{Source}}ChangeListenerIntegrationTest extends AbstractMessagingIntegrati
      */
     private void awaitPartitionPast(SendResult<String, String> sent) {
         UUID next = Ids.newId();
-        send(sent.getRecordMetadata().partition(), next.toString(), event(next, 1, ChangeType.CREATED, "NEXT"));
+        send(sent.getRecordMetadata().partition(), eventKey(next), event(next, 1, ChangeType.CREATED, "NEXT"));
         awaitRow(next, new ViewRow(OWNER_ID, "NEXT", 1, false));
     }
 
@@ -168,7 +171,7 @@ class {{Source}}ChangeListenerIntegrationTest extends AbstractMessagingIntegrati
         send(id, 2, ChangeType.DELETED, null);
         awaitRow(id, new ViewRow(null, null, 2, true));
 
-        send(null, id.toString(), null);
+        send(null, eventKey(id), null);
         await().atMost(WAIT).untilAsserted(() -> assertThat(row(id)).isEmpty());
     }
 
@@ -176,11 +179,11 @@ class {{Source}}ChangeListenerIntegrationTest extends AbstractMessagingIntegrati
     @DisplayName("an event that is not JSON goes to the dead-letter topic with its error class, and the partition moves on")
     void malformedGoesToDeadLetter() {
         UUID id = Ids.newId();
-        SendResult<String, String> sent = send(null, id.toString(), "not json");
+        SendResult<String, String> sent = send(null, eventKey(id), "not json");
 
         awaitPartitionPast(sent);
         List<ConsumerRecord<String, String>> letters = consumeAll(topics.deadLetter(), Integer.MAX_VALUE,
-                Duration.ofSeconds(5)).stream().filter(letter -> id.toString().equals(letter.key())).toList();
+                Duration.ofSeconds(5)).stream().filter(letter -> eventKey(id).equals(letter.key())).toList();
         assertThat(letters).isNotEmpty().allSatisfy(letter -> {
             assertThat(letter.value()).isEqualTo("not json");
             assertThat(letter.partition()).isEqualTo(sent.getRecordMetadata().partition());

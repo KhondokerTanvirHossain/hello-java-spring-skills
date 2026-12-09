@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import javax.sql.DataSource;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -83,6 +85,11 @@ class IdempotencyStoreTest {
             } finally {
                 current = null;
             }
+        }
+
+        @Override
+        public DataSource unpooled(String alias) {
+            throw new UnsupportedOperationException("the purge takes no session of its own");
         }
 
         ObjectProvider<DatabaseAliases> provider() {

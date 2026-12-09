@@ -40,8 +40,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIf;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
@@ -61,6 +61,7 @@ import {{root}}.core.messaging.CloudEventHeaders;
 import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.messaging.OutboxMetrics;
 import {{root}}.core.messaging.OutboxRelay;
+import {{root}}.core.messaging.OutboxRelays;
 import {{root}}.core.messaging.OutboxSender;
 import {{root}}.core.messaging.OutboxStore;
 import {{root}}.core.messaging.OutboxWriter;
@@ -75,7 +76,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactory;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -85,14 +85,14 @@ import tools.jackson.databind.json.JsonMapper;
  * marks only the acknowledged prefix, the producer span continues the stored trace (spec §5.5),
  * and housekeeping deletes old published rows and refreshes the backlog gauges. The relays here
  * are built by the test, each round run by it; the wired relay is proven in {@link Wired}. The
- * servlet stack's test of the same name asks the same questions and expects the same answers.
+ * rows are put and read through the tests' own connection ({@code testData}); with tenancy (P51)
+ * the outbox is {@code platform.outbox_event}, written in the default tenant's transaction, and
+ * the relay reads, marks and deletes it with no tenant, as the app login (R9). The servlet
+ * stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("OutboxRelay on the reactive stack")
-@DisabledIf(value = "{{root}}.integration.TestTenancy#servesTenants",
-        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
 class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
     /** Not the service's own lock id, nor RelayLockIntegrationTest's or KafkaOutageIntegrationTest's. */
     private static final long LOCK_ID = 5_005_060L;
     private static final Duration WAIT = Duration.ofSeconds(20);
@@ -116,6 +116,9 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Autowired
     private ConnectionFactory connectionFactory;
+
+    @Autowired
+    private MessagingProperties messagingProperties;
 
     @Autowired
     private ApplicationContext context;
@@ -156,10 +159,10 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
     /** A relay as the kit wires it, on its own lock session and meters, never started: the test runs its rounds. */
     private OutboxRelay relay(long lockId, String name, int batchSize, KafkaOperations<String, String> kafka,
             MeterRegistry registry, Clock clock) {
-        OutboxStore store = new OutboxStore(databaseClient, transaction, OUTBOX, clock);
-        RelayLock lock = new RelayLock(((ConnectionPool) connectionFactory).unwrap(), lockId,
+        OutboxStore store = new OutboxStore(databaseClient, transaction, outbox(), clock);
+        RelayLock lock = new RelayLock(unpooled(connectionFactory), lockId,
                 "{{service}}-outbox-relay-lock-" + name);
-        MessagingProperties properties = new MessagingProperties(true, OUTBOX, new MessagingProperties.Relay(
+        MessagingProperties properties = new MessagingProperties(true, outbox(), new MessagingProperties.Relay(
                 true, Duration.ofMillis(200), batchSize, lockId, Duration.ofDays(7), Duration.ofHours(1)), null);
         OutboxRelay relay = new OutboxRelay(store, lock, new OutboxSender(kafka, traceContextCodec),
                 new OutboxMetrics(registry, clock), properties, clock);
@@ -174,26 +177,32 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         return topic;
     }
 
-    /** One change, committed in its own transaction. */
+    /** {@code elioo.messaging.outbox-table}: the service's own, or {@code platform.outbox_event} with tenancy. */
+    private String outbox() {
+        return messagingProperties.outboxTable();
+    }
+
+    /** One change, committed in its own transaction: with tenancy, the default tenant's. */
     private void write(String topic, UUID key, ChangeType change, long version) {
-        writer.write(topic, key, change, version, new Probe("v" + version)).as(transaction::transactional).block();
+        writer.write(topic, key, change, version, new Probe("v" + version)).as(transaction::transactional)
+                .contextWrite(defaultTenant()).block();
     }
 
     private long unpublished() {
-        return databaseClient.sql("SELECT count(*) AS n FROM " + OUTBOX + " WHERE published_at IS NULL")
+        return testData.sql("SELECT count(*) AS n FROM " + outbox() + " WHERE published_at IS NULL")
                 .map(row -> row.get("n", Long.class))
                 .one().block();
     }
 
     private long rows() {
-        return databaseClient.sql("SELECT count(*) AS n FROM " + OUTBOX)
+        return testData.sql("SELECT count(*) AS n FROM " + outbox())
                 .map(row -> row.get("n", Long.class))
                 .one().block();
     }
 
     /** Inserts one row with the times and headers given, as the writer would store it; returns its seq. */
     private long insert(String topic, Map<String, String> headers, Instant createdAt, Instant publishedAt) {
-        DatabaseClient.GenericExecuteSpec spec = databaseClient.sql("INSERT INTO " + OUTBOX
+        DatabaseClient.GenericExecuteSpec spec = testData.sql("INSERT INTO " + outbox()
                         + " (id, topic, event_key, headers, payload, created_at, published_at)"
                         + " VALUES (:id, :topic, :key, CAST(:headers AS jsonb), CAST(:payload AS jsonb),"
                         + " :createdAt, :publishedAt) RETURNING seq")
@@ -226,7 +235,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The versions of {@code key}'s records, in the order the topic holds them. */
     private static List<Long> versionsOf(List<ConsumerRecord<String, String>> records, UUID key) {
-        return records.stream().filter(record -> record.key().equals(key.toString()))
+        return records.stream().filter(record -> record.key().equals(eventKey(key)))
                 .map(OutboxRelayIntegrationTest::versionOf).toList();
     }
 
@@ -294,7 +303,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(header(records.get(0), CloudEventHeaders.SPEC_VERSION)).isEqualTo("1.0");
         assertThat(header(records.get(0), CloudEventHeaders.TYPE)).isEqualTo("{{service}}.relay-delete.DELETED");
         assertThat(header(records.get(0), CloudEventHeaders.CONTENT_TYPE)).isEqualTo("application/json");
-        assertThat(records.get(1).key()).isEqualTo(key.toString());
+        assertThat(records.get(1).key()).isEqualTo(eventKey(key));
         assertThat(records.get(1).value()).isNull();
         assertThat(header(records.get(1), CloudEventHeaders.ID)).isNotEqualTo(header(records.get(0), CloudEventHeaders.ID));
     }
@@ -397,8 +406,8 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The seq of {@code key}'s one outbox row. */
     private long seqOf(UUID key) {
-        return databaseClient.sql("SELECT seq FROM " + OUTBOX + " WHERE event_key = :key")
-                .bind("key", key.toString())
+        return testData.sql("SELECT seq FROM " + outbox() + " WHERE event_key = :key")
+                .bind("key", eventKey(key))
                 .map(row -> row.get("seq", Long.class))
                 .one().block();
     }
@@ -411,7 +420,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         UUID l = Ids.newId();
         write(topic, k, ChangeType.CREATED, 1);
         write(topic, l, ChangeType.CREATED, 1);
-        AtomicReference<String> refusedKey = new AtomicReference<>(k.toString());
+        AtomicReference<String> refusedKey = new AtomicReference<>(eventKey(k));
         KafkaOperations<String, String> refusingOne = intercepting(kafkaTemplate, record ->
                 record.key().equals(refusedKey.get())
                         ? CompletableFuture.failedFuture(new KafkaException("refused by the test"))
@@ -431,7 +440,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
             assertThat(warnings(logged)).singleElement().asString()
                     .contains("topic=" + topic, "seq=" + seqOf(k));
 
-            refusedKey.set(l.toString());
+            refusedKey.set(eventKey(l));
             assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 2, 1, true));
             assertThat(relay.round().block()).isEqualTo(new RoundResult(true, 1, 0, true));
             assertThat(warnings(logged)).hasSize(2).last().asString().contains("seq=" + seqOf(l));
@@ -653,7 +662,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
         assertThat(relay.housekeeping().block()).isEqualTo(1L);
 
-        List<Long> left = databaseClient.sql("SELECT seq FROM " + OUTBOX + " ORDER BY seq")
+        List<Long> left = testData.sql("SELECT seq FROM " + outbox() + " ORDER BY seq")
                 .map(row -> row.get("seq", Long.class))
                 .all().collectList().block();
         assertThat(left).containsExactly(recent, waiting);
@@ -696,7 +705,7 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** Ends relay {@code name}'s lock session from a test session, as a DBA or a failover would. */
     private void terminateLockSessionOf(String name) {
-        List<Boolean> ended = databaseClient.sql("SELECT pg_terminate_backend(pid, 5000) AS done FROM pg_stat_activity"
+        List<Boolean> ended = testData.sql("SELECT pg_terminate_backend(pid, 5000) AS done FROM pg_stat_activity"
                         + " WHERE application_name = :name")
                 .bind("name", "{{service}}-outbox-relay-lock-" + name)
                 .map(row -> row.get("done", Boolean.class))
@@ -775,15 +784,16 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(context.getBeanProvider(OutboxRelay.class).getIfAvailable()).isNull();
         assertThat(context.getBeanProvider(RelayLock.class).getIfAvailable()).isNull();
         assertThat(context.getBeanProvider(OutboxStore.class).getIfAvailable()).isNull();
+        assertThat(context.getBeanProvider(OutboxRelays.class).getIfAvailable()).isNull();
         assertThat(context.getBean(OutboxWriter.class)).isNotNull();
     }
 
     @Test
     @DisplayName("a run that republishes a topic does not start the relay")
     void notStartedWhenRepublishing() {
-        OutboxStore store = new OutboxStore(databaseClient, transaction, OUTBOX, Clock.systemUTC());
-        RelayLock lock = new RelayLock(((ConnectionPool) connectionFactory).unwrap(), LOCK_ID, "unused");
-        MessagingProperties republishing = new MessagingProperties(true, OUTBOX,
+        OutboxStore store = new OutboxStore(databaseClient, transaction, outbox(), Clock.systemUTC());
+        RelayLock lock = new RelayLock(unpooled(connectionFactory), LOCK_ID, "unused");
+        MessagingProperties republishing = new MessagingProperties(true, outbox(),
                 new MessagingProperties.Relay(true, Duration.ofMillis(200), 500, null, Duration.ofDays(7),
                         Duration.ofHours(1)), "{{service}}.probe.v1");
         OutboxRelay relay = new OutboxRelay(store, lock, new OutboxSender(kafkaTemplate, traceContextCodec),
@@ -793,7 +803,10 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(relay.isRunning()).isFalse();
     }
 
-    /** The relay as the kit wires it, running in the service's context. */
+    /**
+     * The relay as the kit wires it, running in the service's context: one {@link OutboxRelay}, or with tenancy one per
+     * database in {@link OutboxRelays} (P51).
+     */
     @Nested
     @DisplayName("switched on in the service's context")
     @TestPropertySource(properties = "elioo.messaging.relay.enabled=true")
@@ -801,7 +814,10 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
     class Wired {
 
         @Autowired
-        private OutboxRelay wiredRelay;
+        private ObjectProvider<OutboxRelay> wiredRelay;
+
+        @Autowired
+        private ObjectProvider<OutboxRelays> wiredRelays;
 
         @Autowired
         private OutboxWriter wiredWriter;
@@ -813,12 +829,18 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
         private ProducerFactory<String, String> wiredProducerFactory;
 
         @Autowired
-        private DatabaseClient wiredDatabase;
+        private MessagingProperties wiredProperties;
 
         private long wiredUnpublished() {
-            return wiredDatabase.sql("SELECT count(*) AS n FROM " + OUTBOX + " WHERE published_at IS NULL")
+            return testData.sql("SELECT count(*) AS n FROM " + wiredProperties.outboxTable()
+                            + " WHERE published_at IS NULL")
                     .map(row -> row.get("n", Long.class))
                     .one().block();
+        }
+
+        private boolean wiredRelayRunning() {
+            OutboxRelays perDatabase = wiredRelays.getIfAvailable();
+            return perDatabase == null ? wiredRelay.getObject().isRunning() : perDatabase.isRunning();
         }
 
         @Test
@@ -830,16 +852,16 @@ class OutboxRelayIntegrationTest extends AbstractMessagingIntegrationTest {
             assertThat(String.valueOf(config.get(ProducerConfig.MAX_BLOCK_MS_CONFIG))).isEqualTo("5000");
             assertThat(String.valueOf(config.get(ProducerConfig.ACKS_CONFIG))).isEqualTo("all");
             assertThat(String.valueOf(config.get(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG))).isEqualTo("true");
-            assertThat(wiredRelay.isRunning()).isTrue();
+            assertThat(wiredRelayRunning()).isTrue();
             String topic = topic("relay-wired");
             UUID key = Ids.newId();
 
             wiredWriter.write(topic, key, ChangeType.CREATED, 1, new Probe("wired"))
-                    .as(wiredTransaction::transactional).block();
+                    .as(wiredTransaction::transactional).contextWrite(defaultTenant()).block();
 
             List<ConsumerRecord<String, String>> records = consumeAll(topic, 1, WAIT);
             assertThat(records).hasSize(1);
-            assertThat(records.get(0).key()).isEqualTo(key.toString());
+            assertThat(records.get(0).key()).isEqualTo(eventKey(key));
             await().atMost(WAIT).until(() -> wiredUnpublished() == 0);
         }
     }

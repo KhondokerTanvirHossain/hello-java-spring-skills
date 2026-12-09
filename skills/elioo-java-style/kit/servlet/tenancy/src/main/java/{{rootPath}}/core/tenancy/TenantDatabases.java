@@ -1,11 +1,15 @@
 package {{root}}.core.tenancy;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
 import javax.sql.DataSource;
+
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 
 import {{root}}.core.config.DatabaseAliases;
 import com.zaxxer.hikari.HikariDataSource;
@@ -14,6 +18,7 @@ import com.zaxxer.hikari.HikariDataSource;
  * The pools of the service's databases, one per alias, each named {@code elioo-db-<alias>} (P51, P36). It owns them and
  * closes them with the application. Kit jobs that work on the platform tables with no tenant (the outbox relay, the
  * idempotency purge) run once per alias with {@link #callOn}; the base kit's code reaches it as {@link DatabaseAliases}.
+ * The relay's lock takes its session from {@link #unpooled}, on the alias's own JDBC URL and login.
  */
 public final class TenantDatabases implements DatabaseAliases, AutoCloseable {
 
@@ -49,6 +54,26 @@ public final class TenantDatabases implements DatabaseAliases, AutoCloseable {
             } else {
                 NAMED.set(outer);
             }
+        }
+    }
+
+    /**
+     * A driver {@code DataSource} on the alias's JDBC URL and login, outside its pool.
+     *
+     * @throws IllegalArgumentException the alias names no database of the service
+     * @throws IllegalStateException     no JDBC driver takes the alias's URL
+     */
+    @Override
+    public DataSource unpooled(String alias) {
+        HikariDataSource pool = pools.get(alias);
+        if (pool == null) {
+            throw new IllegalArgumentException("No database alias " + alias);
+        }
+        try {
+            return new SimpleDriverDataSource(DriverManager.getDriver(pool.getJdbcUrl()), pool.getJdbcUrl(),
+                    pool.getUsername(), pool.getPassword());
+        } catch (SQLException e) {
+            throw new IllegalStateException("No JDBC driver for database alias " + alias, e);
         }
     }
 

@@ -17,8 +17,8 @@
 #   the slice's integration tests          seed and read through testData, the tests' own connection, which works
 #                                          in alpha's schema (TestTenancy), naming no schema (the kit's tables are
 #                                          platform's); a direct call of the port or the repository goes through
-#                                          inDefaultTenant, in alpha's tenant transaction; the listener's test is
-#                                          disabled under tenancy: no record names its tenant yet
+#                                          inDefaultTenant, in alpha's tenant transaction; the listener's test needs
+#                                          no edit beyond that: its records carry alpha's tenant-id header and key
 #
 # Every edit is anchored on the text it changes: a missing anchor exits 1 and names it.
 set -u
@@ -135,7 +135,3 @@ $CALLS"
   edit "$F" "the repository field" 's/^(    private VitalSign'"$REPO"'Repository repository;\n)/$1\n    \/** Each call runs in the default tenant'"'"'s transaction, as a request'"'"'s would (P51). *\/\n    \@BeforeEach\n    void inTheDefaultTenant() {\n__CALLS__\n    }\n/m'
   C=$CALLS perl -0777 -pi -e 's/__CALLS__/$ENV{C}/' "$F"
 done
-# A consumer reaches a tenant's schema only in the record's tenant, and the records carry none yet.
-F=$IT/vitalsign/VitalSignChangeListenerIntegrationTest.java
-edit "$F" "the Test import" 's/^(import org\.junit\.jupiter\.api\.Test;\n)/$1import org.junit.jupiter.api.condition.DisabledIf;\n/m'
-edit "$F" "the class's @Import" 's/^(\@Import\(VitalSignChangeListenerIntegrationTest\.TopicsFirst\.class\)\n)/$1\@DisabledIf(value = "com.elioo.sample.integration.TestTenancy#servesTenants",\n        disabledReason = "Under tenancy a consumer works in the record'"'"'s tenant, which no record names yet (P51)")\n/m'

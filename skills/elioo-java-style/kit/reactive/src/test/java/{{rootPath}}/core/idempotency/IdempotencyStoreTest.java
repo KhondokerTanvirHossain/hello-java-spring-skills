@@ -24,6 +24,7 @@ import org.springframework.r2dbc.core.FetchSpec;
 
 import {{root}}.core.config.DatabaseAliases;
 
+import io.r2dbc.spi.ConnectionFactory;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -81,6 +82,11 @@ class IdempotencyStoreTest {
                 return alias.equals(failing) ? Mono.<T>error(new IllegalStateException(alias + " is down"))
                         : work.contextWrite(context -> context.put(ALIAS, alias));
             });
+        }
+
+        @Override
+        public ConnectionFactory unpooled(String alias) {
+            throw new UnsupportedOperationException("the purge takes no session of its own");
         }
 
         ObjectProvider<DatabaseAliases> provider() {

@@ -46,7 +46,9 @@ import lombok.extern.slf4j.Slf4j;
  *       is back and nothing behind it overtakes it;</li>
  *   <li>anything else is a poison record: 3 attempts 1 s apart, then the dead-letter topic
  *       {@code <consumer-service>.dlt.<source-topic>}, on the record's partition number, and the
- *       partition moves on.</li>
+ *       partition moves on;</li>
+ *   <li>a record without a tenant in a service with tenancy ({@link MissingTenantException}, P51)
+ *       goes to the dead-letter topic at its first attempt: no attempt could ever place it.</li>
  * </ul>
  * A dead letter keeps the record's key, value and headers, and carries the error's class
  * ({@code kafka_dlt-exception-fqcn}) and the original topic, partition and offset, never the
@@ -119,6 +121,7 @@ public final class DeadLetters {
         DefaultErrorHandler handler = new DefaultErrorHandler(new Recoverer(template, consumerService, registry),
                 poison, pausing);
         handler.setBackOffFunction((record, failure) -> TransientFailures.isTransient(failure) ? outage : poison);
+        handler.addNotRetryableExceptions(MissingTenantException.class);
         handler.setRetryListeners(new Kinds(handler));
         return handler;
     }

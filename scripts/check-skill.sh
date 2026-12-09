@@ -480,6 +480,7 @@ src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
 src/main/java/{{rootPath}}/core/config/TenancyFile.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 src/main/java/{{rootPath}}/core/security/Caller.java
 src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
 src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
@@ -680,6 +681,9 @@ src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
 src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 src/main/java/{{rootPath}}/core/messaging/DeadLetters.java
+src/main/java/{{rootPath}}/core/messaging/EventKey.java
+src/main/java/{{rootPath}}/core/messaging/MissingTenantException.java
+src/main/java/{{rootPath}}/core/messaging/RepublishTenants.java
 src/main/java/{{rootPath}}/core/messaging/MessagingErrorConfig.java
 src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
@@ -691,6 +695,7 @@ src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
 src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java
 src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java
+src/test/java/{{rootPath}}/core/messaging/EventKeyTest.java
 src/main/java/{{rootPath}}/core/audit/AuditSecret.java
 src/main/java/{{rootPath}}/core/audit/AuditSubject.java
 src/main/java/{{rootPath}}/core/audit/AuditAction.java
@@ -710,6 +715,7 @@ src/test/resources/audit/audit-event-v1.json'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -735,6 +741,7 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegr
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -806,6 +813,9 @@ src/main/java/{{rootPath}}/core/tenancy/ExportDestination.java
 src/main/java/{{rootPath}}/core/tenancy/TenantExporter.java
 src/main/java/{{rootPath}}/core/tenancy/ExportRunner.java
 src/main/java/{{rootPath}}/core/tenancy/TenantCommandListener.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRecordInterceptor.java
+src/main/java/{{rootPath}}/core/tenancy/TenantListenerFactories.java
+src/main/java/{{rootPath}}/core/tenancy/DirectoryRepublishTenants.java
 src/main/java/{{rootPath}}/core/tenancy/TenantCommandResult.java
 src/main/java/{{rootPath}}/core/tenancy/TenantExportConfig.java
 src/main/resources/db/changelog/tenant/db.changelog-tenant.yaml
@@ -859,6 +869,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -888,6 +899,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegratio
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java

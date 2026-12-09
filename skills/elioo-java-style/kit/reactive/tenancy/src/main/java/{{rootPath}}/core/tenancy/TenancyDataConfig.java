@@ -3,17 +3,19 @@ package {{root}}.core.tenancy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.transaction.ReactiveTransactionManager;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
+
+import {{root}}.core.config.DatabaseAliasesCondition;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -23,12 +25,12 @@ import io.r2dbc.spi.ConnectionFactoryOptions;
 /**
  * The tenant data path (P51): a pool per database, one routing {@code ConnectionFactory} the code sees, and the
  * transaction manager that opens a tenant transaction. Present only with tenancy on,
- * {@code elioo.tenancy.platform-database} set and {@code elioo.tenancy.isolation=schema} (R20); without them the service
- * keeps its one {@code spring.r2dbc} pool and Boot's own. With these beans Boot's pool and transaction manager back off.
+ * {@code elioo.tenancy.platform-database} set and {@code elioo.tenancy.isolation=schema} (R20,
+ * {@link DatabaseAliasesCondition}); without them the service keeps its one {@code spring.r2dbc} pool and Boot's own.
+ * With these beans Boot's pool and transaction manager back off.
  */
 @Configuration
-@ConditionalOnProperty({"elioo.tenancy.enabled", "elioo.tenancy.platform-database"})
-@ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
+@Conditional(DatabaseAliasesCondition.Present.class)
 public class TenancyDataConfig {
 
     /**
