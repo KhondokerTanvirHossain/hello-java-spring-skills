@@ -8,6 +8,9 @@
 --
 --   CREATE ON DATABASE    CREATE PUBLICATION needs CREATE on the current database, and so does the first run's
 --                         CREATE SCHEMA platform when the service has no tenancy bootstrap.
+--   CONNECT ... WITH GRANT OPTION
+--                         the step grants CONNECT on this database to cdc_{{service}}; a role that does not own the
+--                         database may pass CONNECT on only with the grant option.
 --   CREATEROLE            the step creates cdc_{{service}} when it is missing and sets its password on every run
 --                         (a rotation). On PostgreSQL 16 and later CREATEROLE manages only the roles it created or
 --                         holds ADMIN on, so the migrator can never touch another role with it.
@@ -38,6 +41,14 @@ $$;
 DO $$
 BEGIN
     EXECUTE format('GRANT CREATE ON DATABASE %I TO migrator_{{service}}', current_database());
+END
+$$;
+
+-- CONNECT on the database, with the right to pass it on: the step grants CONNECT to cdc_{{service}} (so the DBA can
+-- later REVOKE CONNECT FROM PUBLIC, GO-LIVE), and only an owner or a holder of the grant option may grant it.
+DO $$
+BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO migrator_{{service}} WITH GRANT OPTION', current_database());
 END
 $$;
 

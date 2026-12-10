@@ -140,6 +140,45 @@ class CdcPublicationIntegrationTest {
     }
 
     @Test
+    @DisplayName("the CDC password is stored as a SCRAM verifier and the login may connect to the database")
+    void passwordIsHashedByTheDriverAndConnectIsGranted() throws SQLException {
+        try (Connection c = superuser()) {
+            publication(false, "id", "doctor_id", "starts_at").applyDatabase(c);
+
+            assertThat(exists(c, "SELECT 1 FROM pg_authid WHERE rolname = 'cdc_clinic'"
+                    + " AND rolpassword LIKE 'SCRAM-SHA-256$%'")).isTrue();
+            assertThat(exists(c, "SELECT 1 FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = current_database()"
+                    + " AND a.grantee = 'cdc_clinic'::regrole AND a.privilege_type = 'CONNECT'")).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("with tenancy, a column the allowlist adds before the tenant changeset does is skipped, then published")
+    void anAllowlistedColumnNotYetInATenantSchemaDoesNotBlockTheDatabaseApply() throws SQLException {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            enableHeartbeatRowSecurity(s);
+            s.execute("CREATE SCHEMA t_acme");
+            s.execute("CREATE TABLE t_acme.appointment (id uuid PRIMARY KEY, doctor_id uuid, starts_at timestamptz)");
+            s.execute("CREATE SCHEMA t_north_east");
+            appointmentTable(s, "t_north_east");
+
+            publication(true, "id", "doctor_id", "reason").applyDatabase(c);
+
+            assertThat(publishedColumns(c, "t_acme", "appointment")).containsExactly("id", "doctor_id");
+            assertThat(publishedColumns(c, "t_north_east", "appointment")).containsExactly("id", "doctor_id", "reason");
+
+            s.execute("ALTER TABLE t_acme.appointment ADD COLUMN reason text");
+            publication(true, "id", "doctor_id", "reason").applyTenantSchema(c, "acme", "t_acme");
+
+            assertThat(publishedColumns(c, "t_acme", "appointment")).containsExactly("id", "doctor_id", "reason");
+            assertThat(publishedColumns(c, "t_north_east", "appointment")).containsExactly("id", "doctor_id", "reason");
+        }
+        try (Connection cdc = login(PASSWORD); Statement s = cdc.createStatement()) {
+            s.executeQuery("SELECT id, reason FROM t_acme.appointment").close();
+        }
+    }
+
+    @Test
     @DisplayName("a changed allowlist sets the new list on the next run")
     void reapplyAfterAllowlistChangeSetsTheNewList() throws SQLException {
         try (Connection c = superuser()) {

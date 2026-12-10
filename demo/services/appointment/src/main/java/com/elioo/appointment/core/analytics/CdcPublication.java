@@ -1,5 +1,6 @@
 package com.elioo.appointment.core.analytics;
 
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -7,10 +8,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import org.postgresql.PGConnection;
 
 /**
  * What the migrator keeps in a service's database for analytics (P52, R4): the {@code cdc_<service>} login, the
@@ -19,8 +23,15 @@ import java.util.regex.Pattern;
  * loses the login's grants in the same run (and a schema with no source its {@code USAGE}).
  *
  * <p>Every call runs in one transaction on the connection it is given (the migrator's), and is idempotent. A name
- * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password goes through {@code format(... %L)}
- * on the server. No SQL is built from an unchecked string.
+ * is quoted only after it matches {@code [a-z][a-z0-9_]{0,62}}; the password is hashed (SCRAM-SHA-256) in the driver
+ * ({@code PGConnection.alterUserPassword}), so the server, its logs and {@code pg_stat_statements} never see it in
+ * clear. No SQL is built from an unchecked string.
+ *
+ * <p>Under schema tenancy the columns published from a tenant table are the allowlisted ones that exist in that
+ * schema now: a deploy that adds a column in a tenant changeset and to the allowlist together passes
+ * {@link #applyDatabase} (which runs before any tenant changelog), and {@link #applyTenantSchema}, after the schema's
+ * changelog, brings the table's column list and grants up to date. Without tenancy the allowlist is taken as it is, and a
+ * column that does not exist fails the run.
  *
  * <p>Privileges: the migrator that runs this needs what a plain login lacks, and the DBA grants it once with
  * {@code db/analytics/bootstrap-analytics.sql}, after plan 1's tenancy bootstrap: {@code CREATE} on the database
@@ -100,8 +111,9 @@ public final class CdcPublication {
     }
 
     /**
-     * Grants the login and publishes the allowlisted tables of one new tenant schema, before it returns, so no
-     * change made in the tenant's first minutes is missed.
+     * Grants the login and publishes the allowlisted tables of one tenant schema, new or already published, before it
+     * returns, so no change made in the tenant's first minutes is missed. A table already in the publication gets the
+     * allowlisted columns that exist now: a column added by this release's tenant changeset joins its list and grants.
      */
     public void applyTenantSchema(Connection c, String tenantId, String schema) throws SQLException {
         if (!TENANT_SCHEMA.matcher(schema).matches()) {
@@ -110,15 +122,20 @@ public final class CdcPublication {
         inTransaction(c, () -> {
             String login = quote(loginName(settings.service()));
             String publication = quote(publicationName(settings.service()));
-            Set<String> published = publishedTables(c, publicationName(settings.service()));
             for (Map.Entry<String, Allowlist.Table> entry : allowlist.tables().entrySet()) {
                 if (!tableExists(c, schema, entry.getKey())) {
                     continue;
                 }
-                Source source = new Source(schema, entry.getKey(), entry.getValue().columns());
+                Source source = new Source(schema, entry.getKey(), existing(c, schema, entry.getKey(),
+                        entry.getValue().columns()));
                 check(c, source);
                 grant(c, source, login);
-                if (!published.contains(schema + "." + entry.getKey())) {
+                Set<String> published = publishedColumns(c, publicationName(settings.service()), schema, entry.getKey());
+                if (published == null) {
+                    execute(c, "ALTER PUBLICATION " + publication + " ADD TABLE " + source.target() + " " + source.columnList());
+                } else if (!published.equals(new HashSet<>(source.columns()))) {
+                    // SET TABLE would replace the whole publication; dropping and adding the one table keeps the rest.
+                    execute(c, "ALTER PUBLICATION " + publication + " DROP TABLE " + source.target());
                     execute(c, "ALTER PUBLICATION " + publication + " ADD TABLE " + source.target() + " " + source.columnList());
                 }
             }
@@ -136,10 +153,14 @@ public final class CdcPublication {
         } else {
             execute(c, "ALTER ROLE " + login + " REPLICATION");
         }
-        // The password is a literal escaped by the server (%L); it is set on every run, so a rotation reaches it.
-        try (PreparedStatement ps = c.prepareStatement("SELECT format('ALTER ROLE %s PASSWORD %L', ?, ?)")) {
+        // Set on every run, so a rotation reaches it. The driver hashes it (SCRAM-SHA-256) before it is sent: the
+        // statement the server logs holds the verifier, never the password.
+        c.unwrap(PGConnection.class).alterUserPassword(name, settings.cdcPassword().toCharArray(), "scram-sha-256");
+        // Debezium connects to the one database it reads. CONNECT is on PUBLIC by default; the DBA may revoke that
+        // cluster-wide (GO-LIVE), and then this grant is what lets the login in.
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT format('GRANT CONNECT ON DATABASE %I TO %s', current_database(), ?)")) {
             ps.setString(1, login);
-            ps.setString(2, settings.cdcPassword());
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 execute(c, rs.getString(1));
@@ -172,7 +193,7 @@ public final class CdcPublication {
             String table = entry.getKey();
             if (tenancy) {
                 for (String schema : tenantSchemasHolding(c, table)) {
-                    sources.add(new Source(schema, table, entry.getValue().columns()));
+                    sources.add(new Source(schema, table, existing(c, schema, table, entry.getValue().columns())));
                 }
             } else {
                 sources.add(new Source(settings.sourceSchema(), table, entry.getValue().columns()));
@@ -288,18 +309,50 @@ public final class CdcPublication {
                 : "CREATE PUBLICATION " + publication + " FOR TABLE " + tables);
     }
 
-    private static Set<String> publishedTables(Connection c, String publication) throws SQLException {
-        Set<String> tables = new HashSet<>();
-        try (PreparedStatement ps = c.prepareStatement(
-                "SELECT schemaname || '.' || tablename FROM pg_publication_tables WHERE pubname = ?")) {
+    /** The columns the publication publishes from a table, or {@code null} when it does not publish the table. */
+    private static Set<String> publishedColumns(Connection c, String publication, String schema, String table)
+            throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT attnames FROM pg_publication_tables"
+                + " WHERE pubname = ? AND schemaname = ? AND tablename = ?")) {
             ps.setString(1, publication);
+            ps.setString(2, schema);
+            ps.setString(3, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                Array names = rs.getArray(1);
+                return names == null ? Set.of() : new HashSet<>(List.of((String[]) names.getArray()));
+            }
+        }
+    }
+
+    /**
+     * The allowlisted columns that exist in a tenant table now, in the allowlist's order. A tenant changeset and the
+     * allowlist may add a column in one release, and {@code afterDatabase} runs before that changeset: the column joins
+     * the grants and the publication when {@link #applyTenantSchema} runs after it.
+     */
+    private static List<String> existing(Connection c, String schema, String table, List<String> columns)
+            throws SQLException {
+        Set<String> present = new LinkedHashSet<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT a.attname FROM pg_attribute a"
+                + " JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace"
+                + " WHERE n.nspname = ? AND t.relname = ? AND a.attnum > 0 AND NOT a.attisdropped")) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    tables.add(rs.getString(1));
+                    present.add(rs.getString(1));
                 }
             }
         }
-        return tables;
+        List<String> kept = new ArrayList<>();
+        for (String column : columns) {
+            if (present.contains(column)) {
+                kept.add(column);
+            }
+        }
+        return kept;
     }
 
     private static boolean tableExists(Connection c, String schema, String table) throws SQLException {

@@ -9,6 +9,8 @@
 // SnakeYAML is Boot's (its BOM manages the version); the allowlist is parsed with it.
 dependencies {
     implementation 'org.yaml:snakeyaml'
+    // CdcPublication sets the CDC login's password through PGConnection.alterUserPassword (hashed in the driver).
+    implementation 'org.postgresql:postgresql'
 }
 
 // The published file (A§6a) ships in the jar beside the code; stated here so a resource filter cannot drop it.
