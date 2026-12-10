@@ -66,13 +66,14 @@ public class TenancyConfig {
 
     /**
      * The provider's check under tenancy: each token is asked of the realm its issuer names, as the same
-     * gateway client in every realm. {@code TokenCheckConfig} wraps it in the one {@code auth-server} breaker.
+     * gateway client in every realm, and a removed tenant's organization is refused without a call.
+     * {@code TokenCheckConfig} wraps it in the one {@code auth-server} breaker.
      */
     @Bean
     @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
     TokenCheck providerTokenCheck(WebClient introspectionClient, KeycloakEndpoints shared, KeycloakProperties k,
-            KnownRealms realms) {
-        return new RealmTokenCheck(shared, realms, realm -> {
+            KnownRealms realms, TenantDirectory directory) {
+        return new RealmTokenCheck(shared, realms, directory::removedOrganization, realm -> {
             KeycloakEndpoints endpoints = shared.forRealm(realm);
             return new Rfc7662TokenCheck(introspectionClient, endpoints, k.clientId(), k.clientSecret(),
                     KeycloakAuthConfig.preCheck(endpoints, introspectionClient), true);

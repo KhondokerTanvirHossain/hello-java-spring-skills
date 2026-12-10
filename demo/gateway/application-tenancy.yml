@@ -17,3 +17,11 @@ elioo:
         - { name: members, mode: organization, hosts: ["app.localhost"],    paths: ["/api/**"] }
         # Machine callers with a client token (api-partner), on the API host, the doctor routes only.
         - { name: partner, mode: api-client,   hosts: ["api.localhost"],    paths: ["/api/*/appointment/doctor/**"] }
+# The readiness group with its details on the management port (never routed): tenantRegistry and its tenant count
+# (details.tenants), as the tenancy smoke (tests/tenancy/up.sh) reads them.
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          show-details: always

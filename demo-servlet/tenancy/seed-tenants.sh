@@ -5,8 +5,8 @@
 #
 #   1. A platform-admin1 token from realm demo (the overlay's test client demo-api-conformance: direct grants, and the
 #      audience scope, so aud holds demo-api, the registry's REGISTRY_JWT_AUDIENCE).
-#   2. Each tenant of tenancy/tenants/ (acme, beta, hosp, partner) is created through the registry's API unless it exists,
-#      and is waited for, up to ACTIVE_TIMEOUT seconds (180) each, until its status is active: the registry made its
+#   2. Each tenant of tenancy/tenants/ (acme, beta, hosp, partner) is created through the registry's API unless it exists;
+#      then each is waited for, up to ACTIVE_TIMEOUT seconds (180) each, until its status is active: the registry made its
 #      identity, its schemas, the migrators reported, its first admin, and it published it on platform.tenant.v1.
 #   3. In the realms t-acme and t-hosp: the overlay again, as the registry ran it (TENANCY=tenant-realm, TENANT_ID,
 #      KC_REALM=t-<slug>, GATEWAY_ORIGINS from the tenant's hosts and GATEWAY_ORIGIN, the registry's
@@ -162,6 +162,7 @@ token
 echo "signed in $PLATFORM_ADMIN to realm $SHARED_REALM"
 
 # --- 2. the tenants, each active ----------------------------------------------------------------------------------
+# All four are created first, then waited for: the registry provisions them side by side.
 for slug in $TENANTS; do
   file=$TENANTS_DIR/$slug.json
   [ -f "$file" ] || die "no $file"
@@ -175,6 +176,8 @@ for slug in $TENANTS; do
       echo "created tenant $slug" ;;
     *) die "read tenant $slug: HTTP $HTTP_STATUS $(message)" ;;
   esac
+done
+for slug in $TENANTS; do
   waited=0
   while :; do
     token

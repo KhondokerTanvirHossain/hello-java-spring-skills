@@ -25,8 +25,12 @@ public record TokenClaims(String issuer, String clientId, String tenantId, Strin
         return value instanceof String s ? s : null;
     }
 
-    /** An object (alias to {@code {"id": ...}}) gives the ids; an array gives its strings; anything else, none. */
-    private static Set<String> organizations(Object value) {
+    /**
+     * An object (alias to {@code {"id": ...}}) gives the ids; an array gives its strings; anything else, none. Public
+     * for {@code RealmTokenCheck}, which reads a token's own {@code organization} claim only to refuse it, never to
+     * accept it.
+     */
+    public static Set<String> organizations(Object value) {
         Set<String> ids = new LinkedHashSet<>();
         if (value instanceof Map<?, ?> map) {
             map.values().forEach(v -> {

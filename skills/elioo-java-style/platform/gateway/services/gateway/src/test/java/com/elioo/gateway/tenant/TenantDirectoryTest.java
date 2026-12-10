@@ -189,4 +189,19 @@ class TenantDirectoryTest {
         directory.markCaughtUp();
         assertThat(directory.caughtUp()).isTrue();
     }
+
+    @Test
+    void removedOrganizationIsOnlyARemovedTenantsOwn() {
+        directory.apply("beta", json("beta", "removed", null, "org-b", List.of(), List.of()));
+        directory.apply("gamma", json("gamma", "active", null, "org-g", List.of(), List.of()));
+
+        assertThat(directory.removedOrganization("org-b")).isTrue();
+        assertThat(directory.removedOrganization("org-g")).isFalse();
+        assertThat(directory.removedOrganization("org-unknown")).isFalse();
+        assertThat(directory.removedOrganization(null)).isFalse();
+
+        // Held again by a tenant that is not removed: no longer refused up front.
+        directory.apply("delta", json("delta", "active", null, "org-b", List.of(), List.of()));
+        assertThat(directory.removedOrganization("org-b")).isFalse();
+    }
 }

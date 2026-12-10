@@ -49,6 +49,9 @@ x-service-tenancy: &service-tenancy
   SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/tenancy-databases.properties
   # Realm tenants' tokens (t-acme, t-hosp) are verified against their own realm's keys, looked up by their issuer.
   TENANCY_ISSUER_BASE: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/
+  # Netty's resolver answers every *.localhost name with the loopback address itself (RFC 6761), so a reactive service
+  # would look the issuer up in its own container; this lets it ask Docker's DNS, which knows keycloak-issuer's alias.
+  JAVA_TOOL_OPTIONS: -Dio.netty.resolver.dns.resolveLocalhostWithoutDns=false
 
 # The migrators' settings beside their service's: the service's image in a run mode, with no web server, messaging, flags
 # or audit (the run mode turns them off); it reads platform.tenant.v1 and writes platform.tenant-migration.v1.

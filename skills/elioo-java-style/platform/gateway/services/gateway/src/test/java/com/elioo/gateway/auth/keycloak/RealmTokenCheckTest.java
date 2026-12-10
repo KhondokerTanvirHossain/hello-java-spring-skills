@@ -170,4 +170,45 @@ class RealmTokenCheckTest {
 
         server.verify(2, postRequestedFor(urlEqualTo(acme.introspectPath())));
     }
+
+    private static void applyOrganization(String id, String status, String organizationId) {
+        DIRECTORY.apply(id, ("{\"id\":\"" + id + "\",\"status\":\"" + status + "\",\"modes\":[\"organization\"],"
+                + "\"identity\":{\"realm\":null,\"organizationId\":\"" + organizationId + "\",\"clientIds\":[]},"
+                + "\"hosts\":[],\"updatedAt\":\"2026-12-08T09:30:00Z\"}").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The check as the tenancy config builds it: a removed tenant's organization is refused without a call. */
+    private static TokenVerdict organizationAwareVerdict(String token) {
+        KeycloakEndpoints shared = KeycloakEndpoints.of(URI.create(PUBLIC + "demo"), URI.create(server.baseUrl()));
+        var client = KeycloakAuthConfig.introspectionClient(new AuthProperties.Introspection(
+                Duration.ofMillis(300), Duration.ofSeconds(1), 200, Duration.ofMillis(500), 1000));
+        KnownRealms realms = realm -> realm.equals("demo") || DIRECTORY.knownRealm(realm);
+        RealmTokenCheck aware = new RealmTokenCheck(shared, realms, DIRECTORY::removedOrganization, realm -> {
+            KeycloakEndpoints endpoints = shared.forRealm(realm);
+            return new Rfc7662TokenCheck(client, endpoints, "demo-gateway", "s3cret",
+                    KeycloakAuthConfig.preCheck(endpoints, client), true);
+        });
+        return aware.check(token).block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void removedOrganizationIsRefusedWithoutIntrospection() {
+        // Keycloak answers 400 to the introspection of a token whose organization the registry deleted.
+        applyOrganization("beta", "removed", "org-beta");
+        String token = demo.signAccessToken("u3", Map.of("organization", Map.of("beta", Map.of("id", "org-beta"))));
+        demo.stubIntrospection(token, Map.of("active", true, "sub", "u3", "iss", PUBLIC + "demo"));
+
+        assertThat(organizationAwareVerdict(token)).isEqualTo(new TokenVerdict.Inactive("organization"));
+        server.verify(0, postRequestedFor(urlEqualTo(demo.introspectPath())));
+    }
+
+    @Test
+    void activeOrganizationIsIntrospected() {
+        applyOrganization("beta", "active", "org-beta");
+        String token = demo.signAccessToken("u3", Map.of("organization", Map.of("beta", Map.of("id", "org-beta"))));
+        demo.stubIntrospection(token, Map.of("active", true, "sub", "u3", "iss", PUBLIC + "demo"));
+
+        assertThat(organizationAwareVerdict(token)).isInstanceOf(TokenVerdict.Active.class);
+        server.verify(1, postRequestedFor(urlEqualTo(demo.introspectPath())));
+    }
 }

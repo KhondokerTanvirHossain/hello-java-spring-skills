@@ -256,7 +256,9 @@ client id, nobody resolves through it: 401, one ERROR log per conflict, counted 
 | 401 `AUTH_REQUIRED` | no or invalid claims, unknown tenant, tenant mismatch, tenant `removed`, host mismatch, identity claimed twice |
 | 400 `FIELD_INVALID` | `X-Subject-Ref` twice or malformed on an `api-client` group with a client token |
 
-A `removed` tenant's realm that Keycloak still serves is 401 before any introspection call. **A gate refusal never ends
+A `removed` tenant's realm that Keycloak still serves is 401 before any introspection call, and so is a token whose own
+`organization` claim names a `removed` tenant's organization (the registry deletes it, and Keycloak then answers its
+introspection with a 400, which would otherwise read as the auth server being down). **A gate refusal never ends
 the web session**: the user is not signed out, the call is only refused. Refusals are counted in `gateway.tenant.refused`
 (tag `reason`).
 

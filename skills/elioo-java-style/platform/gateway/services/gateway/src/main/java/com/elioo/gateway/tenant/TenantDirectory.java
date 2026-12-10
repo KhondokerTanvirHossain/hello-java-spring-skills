@@ -109,6 +109,16 @@ public final class TenantDirectory {
         return byRealm(realm).isPresent();
     }
 
+    /**
+     * True for an organization id that a removed tenant names and no other tenant holds: Keycloak no longer has it, so
+     * its members' tokens are refused before any introspection call (RealmTokenCheck).
+     */
+    public boolean removedOrganization(String organizationId) {
+        return organizationId != null && byOrganization(organizationId).isEmpty()
+                && snapshot.get().records().values().stream().anyMatch(record -> record.status() == TenantStatus.REMOVED
+                        && organizationId.equals(record.identity().organizationId()));
+    }
+
     public int size() {
         return snapshot.get().records().size();
     }
