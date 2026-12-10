@@ -177,7 +177,8 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   for a client's business team and `…/analytics-admin/<report>` for the operator's. Without tenancy a
   viewer sees the whole system, because the client owns the whole deployment. With tenancy the viewer's
   is a tenant route; the admin's is a platform route, which reads every tenant and takes `tenantId` to
-  narrow.
+  narrow. A platform route binds no tenant, so an admin whose token carries one (a tenant realm's own
+  user holding `analytics-admin`) is refused with `AUTH_FORBIDDEN` and a WARN; only a platform-realm admin reads all.
 - **Row-level security with tenancy** (R11, R18): `FORCE ROW LEVEL SECURITY` on every raw and report
   table, the policy `current_setting('app.tenant', true) IN (tenant_id, '*')`, the sink's own
   `USING (true)`, and a service login that owns none of the tables, so no owner bypass exists. The

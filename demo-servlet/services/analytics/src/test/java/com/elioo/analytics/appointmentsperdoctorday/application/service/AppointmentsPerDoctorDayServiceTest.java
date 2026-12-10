@@ -118,28 +118,41 @@ class AppointmentsPerDoctorDayServiceTest {
             when(port.find(any(), any(), any())).thenReturn(List.of(
                     row("acme", DAY_1, DOCTOR_A, 1), row("north-east", DAY_1, DOCTOR_A, 2)));
 
-            List<AppointmentsPerDoctorDayResponseDto> rows = service(true).forAdmin(TENANT_ADMIN, RANGE, null, null);
+            List<AppointmentsPerDoctorDayResponseDto> rows = service(true).forAdmin(ADMIN, RANGE, null, null);
 
             assertThat(rows).extracting(AppointmentsPerDoctorDayResponseDto::tenantId).containsExactly("acme", "north-east");
             verify(port).find("*", RANGE, null);
         }
 
         @Test
-        @DisplayName("an admin with a tenantId reads that tenant, whatever tenant its own token names")
+        @DisplayName("an admin with a tenantId reads that tenant")
         void adminWithTenantIdReadsOne() {
             when(port.find(any(), any(), any())).thenReturn(List.of(row("acme", DAY_1, DOCTOR_B, 4)));
 
-            List<AppointmentsPerDoctorDayResponseDto> rows = service(true).forAdmin(TENANT_ADMIN, RANGE, null, "acme");
+            List<AppointmentsPerDoctorDayResponseDto> rows = service(true).forAdmin(ADMIN, RANGE, null, "acme");
 
             assertThat(rows).containsExactly(new AppointmentsPerDoctorDayResponseDto(DAY_1, DOCTOR_B, 4, "acme"));
             verify(port).find("acme", RANGE, null);
         }
 
         @Test
+        @DisplayName("an admin whose token carries a tenant is AUTH_FORBIDDEN on the platform route, and nothing is read")
+        void adminWithATenantIsRefused() {
+            for (String asked : new String[] {null, "acme", "north-east"}) {
+                assertThatThrownBy(() -> service(true).forAdmin(TENANT_ADMIN, RANGE, null, asked))
+                        .as("tenantId '%s'", asked)
+                        .isInstanceOfSatisfying(AppException.class,
+                                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN));
+            }
+
+            verifyNoInteractions(port);
+        }
+
+        @Test
         @DisplayName("a tenantId that is no slug, the all-tenants marker included, is FIELD_INVALID and nothing is read")
         void adminTenantIdMustBeASlug() {
             for (String bad : List.of("*", "Acme", "a", "north east", "")) {
-                assertThatThrownBy(() -> service(true).forAdmin(TENANT_ADMIN, RANGE, null, bad))
+                assertThatThrownBy(() -> service(true).forAdmin(ADMIN, RANGE, null, bad))
                         .as("tenantId '%s'", bad)
                         .isInstanceOfSatisfying(AppException.class,
                                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID));

@@ -55,12 +55,12 @@ class AppointmentsPerDoctorDayApiIntegrationTest extends AbstractAnalyticsIntegr
         String adminUri = VIEWER_URI.replace("analytics-viewer", "analytics-admin");
 
         restTestClient.get().uri(adminUri + RANGE)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("admin-1", "ANALYTICS-ADMIN")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.untenanted("admin-1", "ANALYTICS-ADMIN")))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody().jsonPath("$.data[0].appointments").isEqualTo(1);
         restTestClient.get().uri(adminUri + RANGE + "&doctorId=" + DOCTOR_B)
-                .headers(headers -> headers.setBearerAuth(TestJwts.token("admin-1", "ANALYTICS-ADMIN")))
+                .headers(headers -> headers.setBearerAuth(TestJwts.untenanted("admin-1", "ANALYTICS-ADMIN")))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody().jsonPath("$.data[0]").doesNotExist();

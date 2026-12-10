@@ -24,9 +24,16 @@ import com.elioo.analytics.integration.TestTenancy;
  * <p>With tenancy the raw rows carry a tenant: {@link RawRows} writes the default caller's tenant ({@code TestTenancy})
  * unless a test names another ({@link RawRows#forTenant}). Without it they carry none, and every test is the same.
  *
+ * <p>The routes are the service's own (the test profile's default makes every route a tenant route): the viewer's is a
+ * tenant route, the admin's a platform route, as in {@code analytics.properties}; the kit's public probe route stays a
+ * platform route. Without tenancy the two properties are not read.
+ *
  * <p>The pool waits one second for a connection, so the database-down test answers quickly.
  */
-@TestPropertySource(properties = "spring.datasource.hikari.connection-timeout=1000")
+@TestPropertySource(properties = {
+        "spring.datasource.hikari.connection-timeout=1000",
+        "elioo.tenancy.tenant-routes=/api/v1/analytics/analytics-viewer/**",
+        "elioo.tenancy.platform-routes=/api/v1/analytics/analytics-admin/**,/api/v1/*/public/**"})
 abstract class AbstractAnalyticsIntegrationTest extends AbstractIntegrationTest {
 
     protected static final String REPORT = "report.appointments_per_doctor_day";

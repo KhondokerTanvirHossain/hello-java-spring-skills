@@ -53,8 +53,9 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
         return TestJwts.tenantToken("viewer-" + tenant, tenant, "organization", "ANALYTICS-VIEWER");
     }
 
+    /** A platform admin: its token names no tenant, as the admin route needs. */
     private static String admin() {
-        return TestJwts.token("admin-1", "ANALYTICS-ADMIN");
+        return TestJwts.untenanted("admin-1", "ANALYTICS-ADMIN");
     }
 
     @Test
@@ -119,6 +120,21 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                 .jsonPath("$.data[0].doctorId").isEqualTo(DOCTOR_A.toString())
                 .jsonPath("$.data[1].tenantId").isEqualTo("north-clinic")
                 .jsonPath("$.data[1].doctorId").isEqualTo(DOCTOR_B.toString());
+    }
+
+    @Test
+    @DisplayName("an admin whose token names a tenant is refused on the platform route: 403 AUTH_FORBIDDEN, with or without tenantId")
+    void adminWithATenantIsRefused() {
+        for (String uri : new String[] {ADMIN_URI + RANGE, ADMIN_URI + RANGE + "&tenantId=north-clinic"}) {
+            webTestClient.get().uri(uri)
+                    .headers(headers -> headers.setBearerAuth(
+                            TestJwts.tenantToken("admin-alpha", "alpha", "organization", "ANALYTICS-ADMIN")))
+                    .exchange()
+                    .expectStatus().isForbidden()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN")
+                    .jsonPath("$.data").doesNotExist();
+        }
     }
 
     @Test

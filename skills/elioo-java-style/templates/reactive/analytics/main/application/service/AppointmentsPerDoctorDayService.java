@@ -29,7 +29,8 @@ import reactor.core.publisher.Mono;
  *       {@code null}.</li>
  *   <li>With tenancy a viewer's scope is its token's tenant, and a viewer without one is refused. An admin's scope is
  *       the tenant it names, or {@value #ALL_TENANTS}, the all-tenants marker, when it names none. A tenant it names
- *       must be a slug: {@value #ALL_TENANTS} is never one, so a caller cannot pass the marker as a tenant.</li>
+ *       must be a slug: {@value #ALL_TENANTS} is never one, so a caller cannot pass the marker as a tenant. The admin
+ *       route is a platform route: an admin whose token carries a tenant is refused, whatever it asks for.</li>
  * </ul>
  *
  * <p>Rows come back ordered by day, then doctor, then tenant. Logs follow GUIDE §7: DEBUG entry and pass-through,
@@ -78,6 +79,11 @@ public class AppointmentsPerDoctorDayService implements AppointmentsPerDoctorDay
         log.debug("Reading the report as an admin: {}", range);
         String scope = null;
         if (tenancy) {
+            if (caller.hasTenant()) {
+                log.warn("Admin route refused for a caller with a tenant: userId={}, tenantId={}", caller.userId(),
+                        caller.tenantId());
+                return Mono.error(new AppException(ErrorCode.AUTH_FORBIDDEN));
+            }
             if (tenantId != null && !Caller.TENANT_SLUG.matcher(tenantId).matches()) {
                 log.warn("Admin asked for a tenant that is no slug: userId={}", caller.userId());
                 return Mono.error(new AppException(ErrorCode.FIELD_INVALID, "tenantId is a tenant's slug"));
