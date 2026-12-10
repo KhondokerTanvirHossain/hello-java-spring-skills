@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging | --analytics-service] [--messaging] [--audit] [--tenancy | --tenancy-rls] [--analytics]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging | --demo-analytics | --analytics-service] [--messaging] [--audit] [--tenancy | --tenancy-rls] [--analytics]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -18,6 +18,9 @@
 #   --demo-messaging renders nothing: runs tests/messaging/demo-smoke.sh on the stack's demo (demo/,
 #                    or demo-servlet/ with --stack servlet), the messaging smoke of GUIDE §16 (spec
 #                    §5.8) against its compose stack: Kafka, appointment and reporting
+#   --demo-analytics renders nothing: runs tests/analytics/up.sh on the stack's demo, the analytics smoke of GUIDE §19
+#                    (a booking reaches the report through Debezium, Kafka and the sink, within 150 s); with --tenancy
+#                    it runs on the demo's tenancy overlay too (tenants' rows isolated)
 #   --messaging      a modifier, with the default mode, --kit-only or --violation: the service also
 #                    publishes or consumes (GUIDE §16). Lays down kit/common/messaging/ then
 #                    kit/<stack>/messaging/ (the messaging/ prefix stripped), applies
@@ -104,7 +107,7 @@ AUDIT=0
 TENANCY=0
 ANALYTICS=0
 ISOLATION=schema
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging|--analytics-service] [--messaging] [--audit] [--tenancy|--tenancy-rls] [--analytics]" >&2; exit 2; }
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging|--demo-analytics|--analytics-service] [--messaging] [--audit] [--tenancy|--tenancy-rls] [--analytics]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -115,6 +118,7 @@ while [ $# -gt 0 ]; do
     --violation) set_mode violation; [ $# -ge 2 ] && [ -n "$2" ] || usage; RULE=$2; shift 2 ;;
     --up) set_mode up; shift ;;
     --demo-messaging) set_mode demo-messaging; shift ;;
+    --demo-analytics) set_mode demo-analytics; shift ;;
     --analytics-service) set_mode analytics-service; shift ;;
     --messaging) MESSAGING=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
@@ -145,7 +149,7 @@ if [ "$MODE" = analytics-service ]; then
 fi
 case $MODE in
   full|kit-only|violation) ;;
-  *) [ "$MESSAGING" = 0 ] || [ "$MODE" = analytics-service ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
+  *) [ "$MESSAGING" = 0 ] || [ "$MODE" = analytics-service ] || [ "$MODE" = demo-analytics ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
 esac
 [ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
 [ "$ANALYTICS" = 0 ] || [ "$MODE" = full ] || [ "$MODE" = violation ] \
@@ -171,6 +175,21 @@ LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
 
 # The demos carry their own build and compose stack: nothing is rendered.
+if [ "$MODE" = demo-analytics ]; then
+  # --tenancy here is the demo's tenancy overlay (docker-compose.tenancy.yml); --messaging, --audit, --analytics and --tenancy-rls mean nothing.
+  [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] && [ "$MESSAGING" = "$TENANCY" ] \
+    || { echo "$0: --demo-analytics takes --stack and --tenancy only" >&2; exit 2; }
+  DEMO=demo
+  [ "$STACK" = servlet ] && DEMO=demo-servlet
+  TEN_ARG=(); PLUS=""
+  [ "$TENANCY" = 1 ] && { TEN_ARG=(--tenancy); PLUS="+tenancy"; }
+  bash "$REPO/tests/analytics/up.sh" "$REPO/$DEMO" ${TEN_ARG[@]+"${TEN_ARG[@]}"} >>"$LOG" 2>&1 || {
+    grep -E '^(==|FAIL)' "$LOG" | tail -3
+    fail "analytics smoke failed ($DEMO$PLUS)"
+  }
+  echo "ok   demo-analytics ($STACK$PLUS)"
+  exit 0
+fi
 if [ "$MODE" = demo-messaging ]; then
   DEMO=demo
   [ "$STACK" = servlet ] && DEMO=demo-servlet
