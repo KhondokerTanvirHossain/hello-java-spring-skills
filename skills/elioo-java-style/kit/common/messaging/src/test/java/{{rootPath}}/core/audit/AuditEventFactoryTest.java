@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -141,6 +142,29 @@ class AuditEventFactoryTest {
                 "VIEW_RECORD", actor, trace).getFirst();
 
         assertThat(event.key()).isEqualTo("appointment:" + PATIENT);
+    }
+
+    @Test
+    @DisplayName("the tenant comes from the supplier, and starts the key (P51); without one the event has none")
+    void tenantFromContext() {
+        AuditEventFactory tenanted = new AuditEventFactory(CLOCK, MAPPER, "appointment", "1.4.2",
+                () -> Optional.of("alpha"));
+
+        AuditEvent changed = tenanted.changed("appointment", APPOINTMENT, null, new AppointmentView(PATIENT, "X"),
+                AuditAction.CREATED, actor, trace);
+        AuditEvent viewed = tenanted.viewed("appointment", APPOINTMENT, new AppointmentView(PATIENT, "X"),
+                "VIEW_RECORD", actor, trace);
+        AuditEvent paged = tenanted.viewedPage("appointment", List.of(new AppointmentView(PATIENT, "X")),
+                "VIEW_RECORD", actor, trace).getFirst();
+
+        assertThat(changed.tenantId()).isEqualTo("alpha");
+        assertThat(viewed.tenantId()).isEqualTo("alpha");
+        assertThat(paged.tenantId()).isEqualTo("alpha");
+        assertThat(changed.key()).isEqualTo("alpha:appointment:" + APPOINTMENT);
+        AuditEvent plain = factory.changed("appointment", APPOINTMENT, null, new AppointmentView(PATIENT, "X"),
+                AuditAction.CREATED, actor, trace);
+        assertThat(plain.tenantId()).isNull();
+        assertThat(plain.key()).isEqualTo("appointment:" + APPOINTMENT);
     }
 
     @Test

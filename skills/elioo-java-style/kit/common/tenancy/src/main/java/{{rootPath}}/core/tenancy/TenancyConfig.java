@@ -2,6 +2,7 @@ package {{root}}.core.tenancy;
 
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +26,7 @@ import org.springframework.kafka.support.ProducerListener;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
+import {{root}}.core.messaging.RepublishTenants;
 import {{root}}.core.migrate.MigrateProperties;
 import {{root}}.core.migrate.MigrationSteps;
 
@@ -41,6 +44,10 @@ public class TenancyConfig {
 
     /** A run with {@code --elioo.migrate=deploy|watch}. */
     private static final String MIGRATE_RUN = "'${elioo.migrate:}' != ''";
+    /** How long a run waits for the tenant directory ({@code application.properties}); {@code MigrateProperties} reads it too. */
+    private static final String DIRECTORY_TIMEOUT = "elioo.migrate.directory-timeout";
+    /** The shared realm's issuer: the one issuer of a service without {@code elioo.tenancy.issuer-base}. */
+    private static final String SHARED_ISSUER = "spring.security.oauth2.resourceserver.jwt.issuer-uri";
 
     @Bean
     TenantRoutes tenantRoutes(TenancyProperties properties) {
@@ -54,8 +61,8 @@ public class TenancyConfig {
 
     /** What a service decides about a caller's tenant; the stack's admission filter asks it on every tenant route. */
     @Bean
-    TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties) {
-        return new TenantAdmission(directory, properties);
+    TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties, Environment environment) {
+        return new TenantAdmission(directory, properties, environment.getProperty(SHARED_ISSUER));
     }
 
     /**
@@ -65,8 +72,7 @@ public class TenancyConfig {
     @Bean
     @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
     TenantIssuers tenantIssuers(TenantDirectory directory, TenancyProperties properties, Environment environment) {
-        return new TenantIssuers(directory, properties,
-                environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"));
+        return new TenantIssuers(directory, properties, environment.getProperty(SHARED_ISSUER));
     }
 
     /** The {@code tenant} tag on the meters {@code elioo.tenancy.tenant-tagged-metrics} lists; Boot registers every {@code ObservationFilter} bean. */
@@ -135,7 +141,7 @@ public class TenancyConfig {
      * The migrate plan across tenant schemas, in place of the one-schema plan; it reports each schema's result and, in
      * watch mode, touches {@code elioo.migrate.ready-file}. The directory's source is a lifecycle bean: the context starts
      * it whether or not anything injects it, so the plan only waits for the directory it fills. The context closes the
-     * plan, which ends a watch.
+     * plan, which ends a watch. A watch starts the export commands' listener once it watches (R21).
      */
     @Bean
     @Primary
@@ -144,10 +150,36 @@ public class TenancyConfig {
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,
             TenancyProperties tenancy, MigrateProperties migrate, TenantMigrationReporter reporter,
-            Environment environment) {
+            ObjectProvider<TenantCommandListener> commands, Environment environment) {
         String readyFile = environment.getProperty("elioo.migrate.ready-file");
         return new TenantMigrationPlan(migrator, directory, tenancy, migrate, reporter,
-                StringUtils.hasText(readyFile) ? Path.of(readyFile) : null);
+                StringUtils.hasText(readyFile) ? Path.of(readyFile) : null,
+                () -> commands.ifAvailable(TenantCommandListener::start));
+    }
+
+    /**
+     * Every listener works in the tenant its record's {@code tenant-id} header names, and a record without one, or for a
+     * tenant the directory holds as {@code removed}, goes to the dead-letter topic ({@link TenantRecordInterceptor}, on
+     * every listener container factory). Static: a post-processor is made before the beans it processes; it asks for the
+     * directory only once records arrive.
+     */
+    @Bean
+    static TenantListenerFactories tenantListenerFactories(ObjectProvider<TenantDirectory> directory) {
+        return new TenantListenerFactories(directory);
+    }
+
+    /**
+     * The tenants a republish runs for ({@code --elioo.messaging.republish}, P51): every tenant the directory holds that
+     * is not {@code removed} and, with {@code isolation=schema}, has a placement for this service's context. With
+     * {@code isolation=rls} (R20) no tenant is placed, so it is every tenant not removed: the republisher runs in each
+     * one's context, and the service's own transaction sets {@code app.tenant} from it, so row-level security shows it
+     * that tenant's rows only. The directory is waited for, at most {@code elioo.migrate.directory-timeout}.
+     */
+    @Bean
+    RepublishTenants republishTenants(TenantDirectory directory, TenancyProperties properties, Environment environment) {
+        return new DirectoryRepublishTenants(directory, properties, () -> Binder.get(environment)
+                .bind(DIRECTORY_TIMEOUT, Duration.class)
+                .orElseThrow(() -> new IllegalStateException(DIRECTORY_TIMEOUT + " is not set")));
     }
 
     /** The readiness indicator {@code tenantRegistry}: the bean's name is the indicator's. */

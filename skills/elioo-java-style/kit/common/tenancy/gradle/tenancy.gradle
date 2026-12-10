@@ -6,6 +6,16 @@
 def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
 
 dependencies {
+    // The tenant export to s3://bucket/prefix (R21). The SDK's default Apache and Netty HTTP clients are excluded: on the
+    // classpath httpclient5 makes Spring's test clients pick Apache and change connection reuse and retries for every
+    // suite; the JDK-only url-connection client leaves the service's HTTP stack as it was.
+    implementation(catalog.findLibrary('awssdk-s3').get()) {
+        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        exclude group: 'software.amazon.awssdk', module: 'apache5-client'
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    runtimeOnly catalog.findLibrary('awssdk-url-connection-client').get()
+    implementation 'org.postgresql:postgresql'               // the tenant export's COPY ... TO STDOUT (CopyManager)
     testImplementation catalog.findLibrary('json-schema-validator').get()   // the tenant event schemas are tested
     integrationTestImplementation catalog.findLibrary('json-schema-validator').get()   // migrate watch checks its reports against them
 }

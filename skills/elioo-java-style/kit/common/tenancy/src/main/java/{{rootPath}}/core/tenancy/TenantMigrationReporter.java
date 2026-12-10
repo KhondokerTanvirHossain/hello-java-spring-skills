@@ -32,13 +32,16 @@ public final class TenantMigrationReporter {
     private final JsonMapper mapper;
     private final String topic;
 
-    /** A report that did not reach the broker in three tries; the cause is the last try's failure, never logged by message. */
+    /**
+     * A report that did not reach the broker in three tries (a migration's result, or a command's answer,
+     * {@link TenantCommandListener}); the cause is the last try's failure, never logged by message.
+     */
     public static final class ReportFailedException extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
 
         ReportFailedException(Throwable cause) {
-            super("The migration result could not be reported", cause);
+            super("The result could not be reported", cause);
         }
     }
 
@@ -59,14 +62,24 @@ public final class TenantMigrationReporter {
      * @throws ReportFailedException three tries failed, or the thread was interrupted (its flag is set again)
      */
     public void report(MigrationResult result) {
+        publish(kafka, topic, result.tenantId(), result.service(), result.toEventJson(mapper));
+    }
+
+    /**
+     * Publishes one tenant's value on {@code topic}, keyed {@code <slug>:<service>} with the {@code tenant-id} header, and
+     * waits for the broker's ack: three tries, each waiting 5 s, 1 s apart. The command results go out the same way.
+     *
+     * @throws ReportFailedException three tries failed, or the thread was interrupted (its flag is set again)
+     */
+    static void publish(KafkaOperations<String, String> kafka, String topic, String tenantId, String service,
+            String value) {
         Throwable last = null;
         for (int attempt = 1; attempt <= TRIES; attempt++) {
             if (attempt > 1) {
                 pause(last);
             }
-            ProducerRecord<String, String> record = new ProducerRecord<>(topic, result.tenantId() + ":" + result.service(),
-                    result.toEventJson(mapper));
-            record.headers().add(TENANT_HEADER, result.tenantId().getBytes(StandardCharsets.UTF_8));
+            ProducerRecord<String, String> record = new ProducerRecord<>(topic, tenantId + ":" + service, value);
+            record.headers().add(TENANT_HEADER, tenantId.getBytes(StandardCharsets.UTF_8));
             try {
                 kafka.send(record).get(ACK_SECONDS, TimeUnit.SECONDS);
                 return;

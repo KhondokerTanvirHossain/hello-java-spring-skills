@@ -7,6 +7,7 @@ import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +22,8 @@ import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.support.GenericApplicationContext;
+
+import {{root}}.core.security.TenantContext;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -82,7 +85,8 @@ class RepublishRunnerTest {
             context.getBeanFactory().registerSingleton("republisher" + registered.incrementAndGet(), republisher);
         }
         ObjectProvider<Republisher> beans = context.getBeanFactory().getBeanProvider(Republisher.class);
-        RepublishRunner runner = new RepublishRunner(republishing(topic), beans, context, code -> {
+        RepublishRunner runner = new RepublishRunner(republishing(topic), beans,
+                context.getBeanFactory().getBeanProvider(RepublishTenants.class), context, code -> {
             exits.incrementAndGet();
             exited.complete(code);
         });
@@ -124,6 +128,7 @@ class RepublishRunnerTest {
         private final RuntimeException failure;
         private final Duration delay;
         private final AtomicInteger runs = new AtomicInteger();
+        private final List<String> tenants = new CopyOnWriteArrayList<>();
 
         CountingRepublisher(String topic, long count) {
             this(topic, count, null, Duration.ofMillis(20));
@@ -147,8 +152,9 @@ class RepublishRunnerTest {
 
         @Override
         public Mono<Long> republishAll() {
-            Mono<Long> answer = Mono.defer(() -> {
+            Mono<Long> answer = TenantContext.current().flatMap(tenant -> {
                 runs.incrementAndGet();
+                tenants.add(tenant.orElse("none"));
                 return failure == null ? Mono.just(count) : Mono.<Long>error(failure);
             });
             return delay.isZero() ? answer : answer.delayElement(delay, Schedulers.parallel());
@@ -156,6 +162,11 @@ class RepublishRunnerTest {
 
         int runs() {
             return runs.get();
+        }
+
+        /** The tenant in the subscriber's context at each run, {@code none} for no tenant. */
+        List<String> tenants() {
+            return tenants;
         }
     }
 
@@ -191,6 +202,7 @@ class RepublishRunnerTest {
         assertThat(exitCode()).isZero();
         assertThat(exits).hasValue(1);
         assertThat(patients.runs()).isEqualTo(1);
+        assertThat(patients.tenants()).containsExactly("none");
         assertThat(appointments.runs()).isZero();
         assertThat(lines(Level.INFO)).containsExactly("Republished: topic=" + PATIENTS + ", count=3");
         assertThat(context.isActive()).isFalse();
@@ -306,5 +318,44 @@ class RepublishRunnerTest {
                 .hasMessageContaining(PATIENTS);
         assertThat(first.runs() + second.runs()).isZero();
         assertThat(exits).hasValue(0);
+    }
+
+    @Test
+    @DisplayName("with tenants (P51): the republisher runs once per tenant, in that tenant, in order; the counts add up")
+    void runsOncePerTenantInsideIt() throws Exception {
+        RepublishTenants tenants = () -> List.of("alpha", "beta");
+        context.getBeanFactory().registerSingleton("republishTenants", tenants);
+        CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
+        RepublishRunner runner = runner(PATIENTS, patients);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
+        ready();
+
+        assertThat(exitCode()).isZero();
+        assertThat(patients.tenants()).containsExactly("alpha", "beta");
+        assertThat(lines(Level.INFO)).containsExactly(
+                "Republished: topic=" + PATIENTS + ", tenant=alpha, count=3",
+                "Republished: topic=" + PATIENTS + ", tenant=beta, count=3",
+                "Republished: topic=" + PATIENTS + ", count=6");
+    }
+
+    @Test
+    @DisplayName("tenants that cannot be listed (the directory not read in time) fail the republish: ERROR by class, exit 1")
+    void tenantsNotListedExitsWith1() throws Exception {
+        RepublishTenants notCaughtUp = () -> {
+            throw new IllegalStateException("not caught up");
+        };
+        context.getBeanFactory().registerSingleton("republishTenants", notCaughtUp);
+        CountingRepublisher patients = new CountingRepublisher(PATIENTS, 3);
+        RepublishRunner runner = runner(PATIENTS, patients);
+        context.refresh();
+
+        runner.run(new DefaultApplicationArguments());
+        ready();
+
+        assertThat(exitCode()).isEqualTo(1);
+        assertThat(patients.runs()).isZero();
+        assertThat(lines(Level.ERROR)).singleElement().asString().contains(PATIENTS, "IllegalStateException");
     }
 }

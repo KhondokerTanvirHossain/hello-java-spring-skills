@@ -538,6 +538,11 @@ if [ "$MODE" = analytics-service ]; then
     grep -qF 'DriverManager.getConnection(postgres.getJdbcUrl(), "migrator_analytics",' "$TT" \
       || fail "TestTenancy.prepare has no superuser connection to patch to migrator_analytics"
     grep -q 'postgres\.getUsername()' "$TT" && fail "TestTenancy still connects as the container's superuser"
+    # Plan 1's final outbox tests (they run under tenancy now) write and read the service's outbox table as the app login.
+    # The analytics service publishes nothing (the relay is off, audit is off) and app_analytics has no grant on it, so
+    # these four have nothing to prove here; the tenancy layer's own renders run them.
+    rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/audit/AuditOutboxIntegrationTest.java" \
+          "$SVC/src/integrationTest/java/$ROOT_PATH/integration/messaging/"{OutboxRelay,OutboxStore,OutboxWriter}IntegrationTest.java
   fi
   # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
   for layer in common "$STACK"; do

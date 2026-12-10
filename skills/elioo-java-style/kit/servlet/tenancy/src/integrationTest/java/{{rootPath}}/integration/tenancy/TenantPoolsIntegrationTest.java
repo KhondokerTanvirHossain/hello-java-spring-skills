@@ -29,6 +29,8 @@ import {{root}}.core.tenancy.TenantDatabases;
 import {{root}}.integration.security.TestJwts;
 import com.zaxxer.hikari.HikariDataSource;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * One pool per database (P51, P36, P38): a tenant placed in its own database runs there, through its own pool; that
  * database being down answers 500 DATABASE_ERROR for its tenants only; work with no tenant runs on the platform
@@ -77,6 +79,8 @@ class TenantPoolsIntegrationTest extends AbstractTenancyIntegrationTest {
         }
     }
 
+    @Autowired
+    private MeterRegistry meters;
     @Autowired
     private DatabaseService service;
     @Autowired
@@ -152,5 +156,16 @@ class TenantPoolsIntegrationTest extends AbstractTenancyIntegrationTest {
                 () -> jdbc.sql("SELECT current_database()").query(String.class).single());
 
         assertThat(database).isEqualTo(TenancySql.OWN_DATABASE);
+    }
+
+    @Test
+    @DisplayName("every database's pool has its meters, named elioo-db-<alias>, sized as its alias says")
+    void everyDatabasePoolHasMeters() {
+        assertThat(meters.find("hikaricp.connections.max").tag("pool", "elioo-db-" + TenancySql.SHARED_ALIAS).gauge())
+                .as("shared-1's pool meter").isNotNull()
+                .extracting(gauge -> gauge.value()).isEqualTo(4.0);
+        assertThat(meters.find("hikaricp.connections.max").tag("pool", "elioo-db-" + TenancySql.OWN_ALIAS).gauge())
+                .as("own-1's pool meter").isNotNull()
+                .extracting(gauge -> gauge.value()).isEqualTo(2.0);
     }
 }

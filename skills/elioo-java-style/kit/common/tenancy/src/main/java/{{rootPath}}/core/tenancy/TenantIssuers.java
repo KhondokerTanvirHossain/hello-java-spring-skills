@@ -25,8 +25,7 @@ public final class TenantIssuers {
      */
     public TenantIssuers(TenantDirectory directory, TenancyProperties properties, String sharedIssuer) {
         this.directory = directory;
-        String issuerBase = properties.issuerBase();
-        this.base = issuerBase == null || issuerBase.isBlank() ? null : issuerBase.endsWith("/") ? issuerBase : issuerBase + "/";
+        this.base = normalisedBase(properties.issuerBase());
         this.shared = sharedIssuer == null || sharedIssuer.isBlank() ? null : sharedIssuer;
     }
 
@@ -60,9 +59,21 @@ public final class TenantIssuers {
                 .noneMatch(tenant -> realm.equals(tenant.identity().realm()))).isPresent();
     }
 
-    /** The realm of an issuer that is exactly the issuer base and one realm segment; empty for any other issuer. */
     private Optional<String> realmOf(String issuer) {
-        if (base == null || !issuer.startsWith(base)) {
+        return realmUnder(base, issuer);
+    }
+
+    /** {@code elioo.tenancy.issuer-base} ending in {@code /}; null when unset. */
+    static String normalisedBase(String issuerBase) {
+        return issuerBase == null || issuerBase.isBlank() ? null : issuerBase.endsWith("/") ? issuerBase : issuerBase + "/";
+    }
+
+    /**
+     * The realm of an issuer that is exactly the (normalised) issuer base and one realm segment; empty for any other issuer,
+     * and when there is no base.
+     */
+    static Optional<String> realmUnder(String base, String issuer) {
+        if (base == null || issuer == null || !issuer.startsWith(base)) {
             return Optional.empty();
         }
         String realm = issuer.substring(base.length());

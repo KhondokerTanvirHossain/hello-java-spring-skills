@@ -7,24 +7,28 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 
+import {{root}}.core.config.DatabaseAliases;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 
 import io.r2dbc.spi.R2dbcException;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
  * The kit's {@link IdempotencyPort} on the table {@code elioo.idempotency.table} names (P44): the
  * service's {@code {{schema}}.idempotency_key}, or {@code platform.idempotency_key} with tenancy (P51),
- * whose key holds the tenant, filled from the transaction's {@code app.tenant}; through R2DBC's
- * {@link DatabaseClient}. Only {@code core.idempotency} uses this class; a use case holds the port.
+ * whose key holds the tenant, filled from the transaction's {@code app.tenant}, and whose row-level
+ * security shows a tenant transaction its own tenant's keys only (R9): no statement here names a
+ * tenant, and a key never replays across tenants; through R2DBC's {@link DatabaseClient}. Only {@code core.idempotency} uses this class; a use case holds the port.
  * Nothing here blocks: every statement joins the use case's reactive transaction.
  *
  * <ul>
@@ -39,7 +43,8 @@ import reactor.core.publisher.Mono;
  *       this transaction claimed, so a stored result is never overwritten, and a key is claimed once
  *       per transaction.</li>
  *   <li>{@link #purgeExpired}: deletes keys older than {@code elioo.idempotency.ttl}, in batches of
- *       {@value #PURGE_BATCH}, skipping rows a running request holds.</li>
+ *       {@value #PURGE_BATCH}, skipping rows a running request holds; with several databases
+ *       ({@link DatabaseAliases}), on each.</li>
  * </ul>
  */
 @Component
@@ -54,14 +59,17 @@ public class IdempotencyStore implements IdempotencyPort {
 
     private final DatabaseClient databaseClient;
     private final IdempotencyProperties properties;
+    private final ObjectProvider<DatabaseAliases> databases;
     private final String insert;
     private final String update;
     private final String purge;
     private final String select;
 
-    public IdempotencyStore(DatabaseClient databaseClient, IdempotencyProperties properties) {
+    public IdempotencyStore(DatabaseClient databaseClient, IdempotencyProperties properties,
+            ObjectProvider<DatabaseAliases> databases) {
         this.databaseClient = Objects.requireNonNull(databaseClient, "databaseClient");
         this.properties = Objects.requireNonNull(properties, "properties");
+        this.databases = Objects.requireNonNull(databases, "databases");
         // The table name is validated (IdempotencyProperties: <schema>.idempotency_key), never a value. The
         // conflict names no columns: it matches the key of either table, (scope, idem_key) or
         // (tenant_id, scope, idem_key). The purge deletes the rows it locked by their ctid, so a key of
@@ -132,11 +140,27 @@ public class IdempotencyStore implements IdempotencyPort {
 
     /**
      * Deletes the keys older than {@code elioo.idempotency.ttl}, {@value #PURGE_BATCH} at a time,
-     * until a batch deletes fewer; rows a running request holds are skipped, never waited for.
+     * until a batch deletes fewer; rows a running request holds are skipped, never waited for. With
+     * several databases ({@link DatabaseAliases}: tenants in schemas of their own, P51) it runs on
+     * each in turn, with no tenant, as the app login; a database that fails does not keep the others
+     * from being purged, and its failure is signalled once all have run.
      *
      * @return how many keys were deleted
      */
     public Mono<Integer> purgeExpired() {
+        return Mono.defer(() -> {
+            DatabaseAliases each = databases.getIfAvailable();
+            if (each == null) {
+                return purgeBatches();
+            }
+            return Flux.fromIterable(each.aliases())
+                    .concatMapDelayError(alias -> each.runOn(alias, purgeBatches()))
+                    .reduce(0, Integer::sum);
+        });
+    }
+
+    /** The purge on one database. */
+    private Mono<Integer> purgeBatches() {
         double ttlSeconds = properties.ttl().toMillis() / 1000.0;
         return deleteBatch(ttlSeconds)
                 .expand(deleted -> deleted >= PURGE_BATCH ? deleteBatch(ttlSeconds) : Mono.empty())

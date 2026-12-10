@@ -19,11 +19,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import {{root}}.core.config.DatabaseAliases;
 import {{root}}.core.idempotency.IdempotencyProperties;
 import {{root}}.core.idempotency.IdempotencyStore;
 import {{root}}.core.security.TenantContext;
@@ -147,7 +149,8 @@ class PlatformRlsIntegrationTest extends AbstractTenancyIntegrationTest {
         DriverManagerDataSource app = new DriverManagerDataSource(
                 TenancySql.jdbcUrl(AbstractIntegrationTest.POSTGRES.getDatabaseName()), TenancySql.APP_LOGIN, TenancySql.APP_PASSWORD);
         IdempotencyStore store = new IdempotencyStore(JdbcClient.create(app),
-                new IdempotencyProperties(Duration.ofHours(24), Duration.ofMinutes(5), "platform.idempotency_key"));
+                new IdempotencyProperties(Duration.ofHours(24), Duration.ofMinutes(5), "platform.idempotency_key"),
+                new StaticListableBeanFactory().getBeanProvider(DatabaseAliases.class));
 
         int purged = store.purgeExpired();
 

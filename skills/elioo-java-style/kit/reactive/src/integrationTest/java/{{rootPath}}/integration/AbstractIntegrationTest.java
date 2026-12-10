@@ -103,16 +103,21 @@ public abstract class AbstractIntegrationTest {
      * requests work ({@code TestTenancy.testDataSettings}): the service's schema without tenancy, the default tenant's
      * schema with it, where the app login reaches tables only inside that tenant's transaction.
      */
-    protected final DatabaseClient testData = DatabaseClient.create(ConnectionFactories.get(
-            ConnectionFactoryOptions.parse(String.format("r2dbc:postgresql://%s:%d/%s", POSTGRES.getHost(),
-                            POSTGRES.getMappedPort(5432), POSTGRES.getDatabaseName())).mutate()
-                    .option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
-                    .option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword())
-                    .option(Option.<Map<String, String>>valueOf("options"), TestTenancy.testDataSettings(SCHEMA))
-                    .build()));
+    protected final DatabaseClient testData = testDataClient();
 
     @Autowired
     private ReactiveTransactionManager transactionManager;
+
+    /** A client on the tests' own connection, as {@link #testData}: for a static {@code @BeforeAll} or {@code @AfterAll}. */
+    protected static DatabaseClient testDataClient() {
+        return DatabaseClient.create(ConnectionFactories.get(
+                ConnectionFactoryOptions.parse(String.format("r2dbc:postgresql://%s:%d/%s", POSTGRES.getHost(),
+                                POSTGRES.getMappedPort(5432), POSTGRES.getDatabaseName())).mutate()
+                        .option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
+                        .option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword())
+                        .option(Option.<Map<String, String>>valueOf("options"), TestTenancy.testDataSettings(SCHEMA))
+                        .build()));
+    }
 
     /** Roles only the kit's own security tests use; never a service's real role. */
     public static final List<String> KIT_TEST_ROLES = List.of("kit-a", "kit-b");

@@ -124,7 +124,8 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** Sends {@code value} under {@code id} with an event id, to {@code partition} or, when null, the key's. */
     private SendResult<String, String> send(Integer partition, UUID id, UUID eventId, String value) {
-        ProducerRecord<String, String> record = new ProducerRecord<>(TOPIC, partition, id.toString(), value);
+        ProducerRecord<String, String> record = withDefaultTenant(
+                new ProducerRecord<>(TOPIC, partition, eventKey(id), value));
         record.headers().add(CloudEventHeaders.ID, eventId.toString().getBytes(StandardCharsets.UTF_8));
         return kafkaTemplate.send(record).orTimeout(SEND_SECONDS, TimeUnit.SECONDS).join();
     }
@@ -160,7 +161,7 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The dead letters of {@code id}'s records. */
     private List<ConsumerRecord<String, String>> deadLettersOf(UUID id) {
-        return consumeAll(deadLetterTopic, READ).stream().filter(record -> id.toString().equals(record.key())).toList();
+        return consumeAll(deadLetterTopic, READ).stream().filter(record -> eventKey(id).equals(record.key())).toList();
     }
 
     private static String header(ConsumerRecord<String, String> record, String name) {
@@ -254,7 +255,8 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(row(id)).isEmpty();
         // P17: a constraint violation is logged by the constraint's name; the driver's text quotes the row.
         assertThat(output.getOut()).doesNotContain("Failing row").doesNotContain("forbidden");
-        assertThat(LogLines.json(output)).filteredOn(line -> line.path("message").asString().contains("key=" + id)
+        assertThat(LogLines.json(output))
+                .filteredOn(line -> line.path("message").asString().contains("key=" + eventKey(id))
                         && "ERROR".equals(line.path("level").asString()))
                 .singleElement()
                 .satisfies(line -> assertThat(line.path("message").asString())
@@ -290,7 +292,7 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(deadLettersOf(id)).isEmpty();
         assertThat(LogLines.json(output)).as("one WARN for the record when it starts pausing")
                 .filteredOn(line -> "WARN".equals(line.path("level").asString())
-                        && line.path("message").asString().contains("key=" + id))
+                        && line.path("message").asString().contains("key=" + eventKey(id)))
                 .hasSize(1);
     }
 
@@ -315,7 +317,7 @@ class ListenerErrorsIntegrationTest extends AbstractMessagingIntegrationTest {
                 "topic=" + TOPIC,
                 "partition=" + sent.getRecordMetadata().partition(),
                 "offset=" + sent.getRecordMetadata().offset(),
-                "key=" + id,
+                "key=" + eventKey(id),
                 "error=InvalidEventException");
         assertThat(output.getOut()).doesNotContain(marker);
     }

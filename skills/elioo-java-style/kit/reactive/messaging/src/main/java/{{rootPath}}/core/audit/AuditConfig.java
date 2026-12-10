@@ -1,6 +1,7 @@
 package {{root}}.core.audit;
 
 import java.time.Clock;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.DependsOn;
 import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.messaging.OutboxWriter;
 import {{root}}.core.messaging.TraceContextCodec;
+import {{root}}.core.security.TenantContext;
 
 import io.micrometer.tracing.Tracer;
 import tools.jackson.databind.json.JsonMapper;
@@ -40,7 +42,8 @@ public class AuditConfig {
         @DependsOn("auditStartupCheck")
         public AuditEventFactory auditEventFactory(Clock clock, JsonMapper jsonMapper,
                 @Value("${spring.application.name}") String serviceName, AuditProperties auditProperties) {
-            return new AuditEventFactory(clock, jsonMapper, serviceName, auditProperties.serviceVersion());
+            return new AuditEventFactory(clock, jsonMapper, serviceName, auditProperties.serviceVersion(),
+                    () -> Optional.ofNullable(TenantContext.accessor().getValue()));
         }
 
         @Bean

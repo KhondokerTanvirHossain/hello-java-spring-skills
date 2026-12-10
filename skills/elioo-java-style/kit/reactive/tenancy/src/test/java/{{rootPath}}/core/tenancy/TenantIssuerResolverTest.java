@@ -3,19 +3,27 @@ package {{root}}.core.tenancy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoderFactory;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken;
@@ -28,9 +36,13 @@ import {{root}}.core.validation.ErrorCode;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
 
 import reactor.core.publisher.Mono;
 
@@ -140,6 +152,50 @@ class TenantIssuerResolverTest {
         assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
 
         assertThat(asked).as("no broken decoder is kept").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("the realm decoder the kit builds checks the service's audience: another audience is refused, its own accepted")
+    void realmDecoderRefusesAnotherAudience() throws Exception {
+        RSAKey key = new RSAKeyGenerator(2048).keyID("realm-key").generate();
+        HttpServer realm = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String issuer = "http://127.0.0.1:" + realm.getAddress().getPort() + "/realms/t-alpha";
+        serve(realm, "/realms/t-alpha/.well-known/openid-configuration",
+                "{\"issuer\": \"" + issuer + "\", \"jwks_uri\": \"" + issuer + "/jwks\"}");
+        serve(realm, "/realms/t-alpha/jwks", new JWKSet(key.toPublicJWK()).toString());
+        realm.start();
+        try {
+            MockEnvironment environment = new MockEnvironment()
+                    .withProperty("spring.security.oauth2.resourceserver.jwt.audiences", "elioo-test");
+            ReactiveJwtDecoder decoder = new TenantAdmissionConfig().tenantIssuerDecoders(environment).createDecoder(issuer);
+
+            assertThat(decoder.decode(audienceToken(key, issuer, "elioo-test")).block().getAudience()).containsExactly("elioo-test");
+            assertThatThrownBy(() -> decoder.decode(audienceToken(key, issuer, "other-service")).block())
+                    .isInstanceOf(JwtValidationException.class)
+                    .hasMessageContaining("aud");
+        } finally {
+            realm.stop(0);
+        }
+    }
+
+    /** A local issuer's document: the realm's discovery and keys, on the loopback, never the network. */
+    private static void serve(HttpServer server, String path, String json) {
+        server.createContext(path, exchange -> {
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+    }
+
+    private static String audienceToken(RSAKey key, String issuer, String audience) throws Exception {
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
+                new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").audience(audience)
+                        .expirationTime(Date.from(Instant.now().plusSeconds(300))).build());
+        jwt.sign(new RSASSASigner(key));
+        return jwt.serialize();
     }
 
     private static String signedToken(String issuer) throws Exception {

@@ -56,7 +56,8 @@ import lombok.extern.slf4j.Slf4j;
  * reported as in deploy; a report that failed is tried again every 10 s until it lands or the watch ends. As the context
  * closes, {@link #close} waits for the watch to end: the watch starts no new migration, lets the running ones end and
  * their reports go out (at most 30 s; a migration cut short there can leave its schema's changelog lock held), then
- * removes the ready file. The reports' producer closes after the plan.
+ * removes the ready file. The reports' producer closes after the plan. Once a watch watches, it starts the export
+ * commands' listener ({@link TenantCommandListener}, R21), which the context stops before it closes the plan.
  */
 @Slf4j
 public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
@@ -73,6 +74,7 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
     private final MigrateProperties migrate;
     private final Consumer<MigrationResult> report;
     private final Path readyFile;
+    private final Runnable onWatching;
 
     /** The record this process last acted on, per tenant: deploy's view of the directory, then each record watched. */
     private final Map<String, TenantRecord> seen = new ConcurrentHashMap<>();
@@ -94,7 +96,8 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
     public TenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenancyProperties tenancy,
             MigrateProperties migrate) {
         this(migrator, directory, tenancy, migrate, result -> {
-        }, null);
+        }, null, () -> {
+        });
     }
 
     /**
@@ -103,17 +106,29 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
      */
     public TenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenancyProperties tenancy,
             MigrateProperties migrate, TenantMigrationReporter reporter, Path readyFile) {
-        this(migrator, directory, tenancy, migrate, Objects.requireNonNull(reporter, "reporter")::report, readyFile);
+        this(migrator, directory, tenancy, migrate, reporter, readyFile, () -> {
+        });
+    }
+
+    /**
+     * @param onWatching run once a watch watches, its ready file touched: it starts the watch's
+     *                   {@link TenantCommandListener}
+     */
+    public TenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenancyProperties tenancy,
+            MigrateProperties migrate, TenantMigrationReporter reporter, Path readyFile, Runnable onWatching) {
+        this(migrator, directory, tenancy, migrate, Objects.requireNonNull(reporter, "reporter")::report, readyFile,
+                onWatching);
     }
 
     private TenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory, TenancyProperties tenancy,
-            MigrateProperties migrate, Consumer<MigrationResult> report, Path readyFile) {
+            MigrateProperties migrate, Consumer<MigrationResult> report, Path readyFile, Runnable onWatching) {
         this.migrator = Objects.requireNonNull(migrator, "migrator");
         this.directory = Objects.requireNonNull(directory, "directory");
         this.tenancy = Objects.requireNonNull(tenancy, "tenancy");
         this.migrate = Objects.requireNonNull(migrate, "migrate");
         this.report = report;
         this.readyFile = readyFile;
+        this.onWatching = Objects.requireNonNull(onWatching, "onWatching");
     }
 
     @Override
@@ -169,6 +184,7 @@ public final class TenantMigrationPlan implements MigrationPlan, AutoCloseable {
             }
             touchReadyFile();
             log.info("Migrate watch: watching for new tenants, context={}", tenancy.context());
+            onWatching.run();
             stop.await();
         } finally {
             stopping.set(true);

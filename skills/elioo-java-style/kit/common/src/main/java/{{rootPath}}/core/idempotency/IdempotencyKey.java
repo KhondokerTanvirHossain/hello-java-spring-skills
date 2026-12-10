@@ -3,6 +3,7 @@ package {{root}}.core.idempotency;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import {{root}}.core.security.Caller;
 import {{root}}.core.util.exception.AppException;
 import {{root}}.core.validation.ErrorCode;
 
@@ -47,6 +48,15 @@ public final class IdempotencyKey {
             throw new AppException(ErrorCode.FIELD_INVALID, "Invalid header: " + HEADER);
         }
         return raw;
+    }
+
+    /**
+     * The scope of a caller's keys: its {@code userId}, and with a tenant (P51) {@code <tenantId>/<userId>}, so a key
+     * never replays across tenants even where the keys' table names no tenant ({@code isolation=rls}) and the user id is
+     * one a client chose ({@code ref:<id>}, T§5.3). A slug holds no {@code /}, so two scopes never read alike.
+     */
+    public static String scopeOf(Caller caller) {
+        return caller.hasTenant() ? caller.tenantId() + "/" + caller.userId() : caller.userId();
     }
 
     public static IdempotencyKey of(String scope, String key, String method, String routePattern,

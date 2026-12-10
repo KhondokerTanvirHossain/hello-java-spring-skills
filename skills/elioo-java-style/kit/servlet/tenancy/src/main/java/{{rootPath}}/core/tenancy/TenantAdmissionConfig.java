@@ -25,11 +25,16 @@ import {{root}}.core.security.SecurityProperties;
 /**
  * Puts the tenant admission into the security chain, right after {@link CallerContextFilter}, and, when
  * {@code elioo.tenancy.issuer-base} is set, the realm issuers beside it (P51): the {@code SecurityConfig} finds the
- * {@link TenantIssuerResolver} and verifies each token against its own issuer instead of the one decoder.
+ * {@link TenantIssuerResolver} and verifies each token against its own issuer instead of the one decoder. The tenant it
+ * binds travels to context-propagating executors ({@link TenantContextAccessor}).
  */
 @Configuration
 @ConditionalOnProperty("elioo.tenancy.enabled")
 class TenantAdmissionConfig {
+
+    TenantAdmissionConfig() {
+        TenantContextAccessor.register();
+    }
 
     @Bean
     SecurityChainCustomizer tenantAdmissionChain(TenantAdmission admission, TenancyProperties properties,
