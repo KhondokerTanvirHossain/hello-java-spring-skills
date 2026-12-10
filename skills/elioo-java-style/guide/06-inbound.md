@@ -304,8 +304,27 @@ A client can get these refusals from the gateway, all in the envelope (§8):
 | `UPSTREAM_UNREACHABLE` | 502 | the service could not be reached |
 | `SERVICE_UNAVAILABLE` | 503 | the service's breaker is open, with `Retry-After: 10` |
 | `UPSTREAM_TIMEOUT` | 504 | the service did not answer in time |
+| `TENANT_NOT_READY` | 503 | the tenant is new, retry; with `Retry-After: 5` |
+| `TENANT_SUSPENDED` | 403 | the tenant is suspended or being offboarded |
+| `TENANT_MODE_MISMATCH` | 403 | the token's mode does not fit the route group's mode |
 
 `AUTH_REQUIRED` (401) and `DOWNSTREAM_UNAVAILABLE` (503) also come from the gateway. The 503 means the auth server could not be asked, so the gateway cannot say whether the token is good: it never means "sign in again", and a client waits and retries after `Retry-After` (10 seconds). Only `AUTH_REQUIRED` means the token is no good. A header block over 16 KB and a request line over 8 KB are answered by the web server with a plain 431 and 414, outside the envelope.
+
+#### Tenancy at the gateway
+
+With tenancy on (`ELIOO_TENANCY_ENABLED=true`, off by default and then nothing below applies; §18, accepted: P51) the gateway tells tenants apart at the door, from an in-memory copy of the registry topic `platform.tenant.v1`. It holds no database and mints no token.
+
+- **Route groups, one mode each.** Every non-public route belongs to one group, and a group names one mode: `realm`, `organization` or `api-client` (or is a platform group, which binds no tenant). A request belongs to the first group, in the order written, whose host side and path side match. An unknown host, or a non-public route in no group, is 404 with no token check.
+- **How each mode finds the tenant.** The token is introspected on every request as before; the answer carries `tenant_id` and `tenant_mode`. `realm`: the realm of the token's issuer. `organization`: the active organization, which introspection returns and which must come from the shared realm. `api-client`: the client id. The tenant found must match `tenant_id`, the group's mode and the host.
+- **Stale or doubtful identities.** A token whose realm or organization belongs to a removed tenant is 401 before introspection. An identity claimed by two tenants resolves to nobody (401, one ERROR per conflict), never "the last record wins".
+- **The token travels unchanged.** The gateway adds no tenant header; each service reads the tenant from the verified token (see Tenants below).
+- **What a service sees.** Never `X-Tenant` or any caller's tenant header (the gateway strips them, in any letter case), and no tenant baggage. `X-Subject-Ref` arrives only on an `api-client` group from a client token, once and valid; from a user token it is dropped, and twice or malformed it is 400 `FIELD_INVALID`.
+- **Refusals.** The three tenant codes in the table above, plus `AUTH_REQUIRED` for a tenant route with no tenant, an unknown tenant or a removed one. A refusal by the tenant gate never ends the web session.
+- **Rate limits.** A tenant layer joins the others, in the order `ip`, `signin`, `tenant`, `user`, `route`; a tenant's `limits.requestsPerSecond` sets its rate.
+- **Readiness.** The gateway is not ready until `platform.tenant.v1` has been read to the end once (health indicator `tenantRegistry`), and never serves a tenant from an empty copy. A Kafka outage after that keeps the copy.
+- **Web sign-in.** Per host: a realm tenant's host signs in to that tenant's realm; any other host to the shared realm, asking for the organization where a group uses that mode. Where no host belongs to one tenant, a tenant-code page (`GET /sign-in`) asks for the code and answers the same for any code it cannot use.
+
+The settings, the groups and the provisioning the gateway needs are in `platform/gateway/README.md`, section `## Tenancy`; the tenant model is §18.
 
 A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
 
@@ -516,3 +535,5 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)
+- **Convention** With tenancy on, every non-public route the gateway serves belongs to one route group, and each group names one mode: realm, organization or api-client; a request in no group is 404. (accepted: P51)
+- **Convention** The gateway takes the tenant only from the introspected token and its copy of the registry; it strips X-Tenant, tenant baggage and X-Subject-Ref from every request, and passes X-Subject-Ref on only on an api-client group from a client token. (accepted: P51)
