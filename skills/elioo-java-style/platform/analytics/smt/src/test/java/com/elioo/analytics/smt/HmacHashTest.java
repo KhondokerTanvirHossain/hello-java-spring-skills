@@ -150,4 +150,47 @@ class HmacHashTest {
         assertThatThrownBy(() -> transform("t.raw", "", KEY_B64).apply(record)).isInstanceOf(DataException.class);
         assertThatThrownBy(() -> transform("t.nested", "", KEY_B64).apply(record)).isInstanceOf(DataException.class);
     }
+
+    @Test
+    void aSchemalessValueOnAHashedTableIsRefused() {
+        HmacHash<SourceRecord> smt = transform("appointment.patient_id", "", KEY_B64);
+        SourceRecord map = new SourceRecord(null, null, "svc.public.appointment", null, KEY_SCHEMA,
+                new Struct(KEY_SCHEMA).put("id", VALUE), null, Map.of("patient_id", "p-1"));
+        SourceRecord text = new SourceRecord(null, null, "svc.public.appointment", null, KEY_SCHEMA,
+                new Struct(KEY_SCHEMA).put("id", VALUE), Schema.STRING_SCHEMA, "p-1");
+
+        assertThatThrownBy(() -> smt.apply(map)).isInstanceOf(DataException.class).hasMessageContaining("value")
+                .hasMessageContaining("not a Struct");
+        assertThatThrownBy(() -> smt.apply(text)).isInstanceOf(DataException.class).hasMessageContaining("value");
+    }
+
+    @Test
+    void aSchemalessKeyOnAHashedTableIsRefused() {
+        HmacHash<SourceRecord> smt = transform("appointment.id", "", KEY_B64);
+        SourceRecord record = new SourceRecord(null, null, "svc.public.appointment", null, null,
+                Map.of("id", VALUE), VALUE_SCHEMA, new Struct(VALUE_SCHEMA).put("id", VALUE));
+
+        assertThatThrownBy(() -> smt.apply(record)).isInstanceOf(DataException.class).hasMessageContaining("key")
+                .hasMessageContaining("not a Struct");
+    }
+
+    @Test
+    void aTombstoneAndANullKeyPassThrough() {
+        HmacHash<SourceRecord> smt = transform("appointment.patient_id", "", KEY_B64);
+        SourceRecord tombstone = new SourceRecord(null, null, "svc.public.appointment", null, KEY_SCHEMA,
+                new Struct(KEY_SCHEMA).put("id", VALUE), null, null);
+
+        SourceRecord out = smt.apply(tombstone);
+
+        assertThat(out.value()).isNull();
+        assertThat(out.key()).isEqualTo(tombstone.key());
+    }
+
+    @Test
+    void aSchemalessRecordOnAnUnlistedTableIsLeftAlone() {
+        HmacHash<SourceRecord> smt = transform("appointment.patient_id", "", KEY_B64);
+        SourceRecord record = new SourceRecord(null, null, "svc.public.doctor", null, null, null, null, Map.of("a", "b"));
+
+        assertThat(smt.apply(record).value()).isEqualTo(Map.of("a", "b"));
+    }
 }

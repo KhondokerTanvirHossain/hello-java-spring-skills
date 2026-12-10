@@ -31,6 +31,10 @@ import org.apache.kafka.connect.transforms.Transformation;
  * <p>With {@code tenant.field} set the key is {@code HMAC-SHA256(systemKey, utf8(tenantId))}, so the
  * same id hashes differently per tenant. A record without a tenant uses the system key only on a
  * {@code *.cdc_heartbeat} topic; any other record is refused.
+ *
+ * <p>A record on a hashed table whose key or value is present but not a {@link Struct} (a schemaless map, a string) is
+ * refused with a {@link DataException}: passing it on would publish the listed columns in clear. A null value (a
+ * tombstone) or a null key carries no column and passes through.
  */
 public class HmacHash<R extends ConnectRecord<R>> implements Transformation<R> {
 
@@ -93,6 +97,8 @@ public class HmacHash<R extends ConnectRecord<R>> implements Transformation<R> {
         }
         Object key = record.key();
         Object value = record.value();
+        requireStruct(topic, "key", key);
+        requireStruct(topic, "value", value);
         byte[] hashKey = hashKeyFor(topic, table, key, value);
 
         Schema keySchema = record.keySchema();
@@ -111,6 +117,14 @@ public class HmacHash<R extends ConnectRecord<R>> implements Transformation<R> {
         }
         return record.newRecord(topic, record.kafkaPartition(), keySchema, newKey, valueSchema, newValue,
                 record.timestamp());
+    }
+
+    private static void requireStruct(String topic, String part, Object holder) {
+        if (holder != null && !(holder instanceof Struct)) {
+            throw new DataException("the " + part + " of a record on " + topic + " is a "
+                    + holder.getClass().getSimpleName() + ", not a Struct: its columns cannot be hashed, so it is refused"
+                    + " rather than published in clear");
+        }
     }
 
     private byte[] hashKeyFor(String topic, String table, Object key, Object value) {
