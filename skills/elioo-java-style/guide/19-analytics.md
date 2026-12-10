@@ -85,12 +85,20 @@ tables:
   the primary key (R1): `FULL` would force every column into the list. The `KeepStoredValues` SMT turns
   a hard delete into key plus `__deleted`, so the sink's upsert leaves the stored values in place.
 - **The CDC login** `cdc_<service>` has `REPLICATION`, column-level `SELECT` on exactly the allowlisted
-  columns (R4), and may write only `platform.cdc_heartbeat`. The migrator creates it, the publication and
-  the grants; Debezium creates the slot on first start. The migrator needs `CREATE` on the database,
-  `CREATEROLE` and `REPLICATION`: the DBA runs `db/analytics/bootstrap-analytics.sql` after §18's
-  bootstrap (R-3b), or, without tenancy, once the migrator login exists. `REPLICATION` is cluster-wide: keep `migrator_*` out of `pg_hba.conf`'s replication
-  entries, or use the stricter option in the script's header, where the DBA creates the login and the
-  publication.
+  columns (R4), `CONNECT` on its own database, and may write only `platform.cdc_heartbeat`. The migrator
+  creates it, the publication and the grants, and sets its password through the driver's
+  `alterUserPassword` (hashed with SCRAM-SHA-256 before it is sent, so no log holds the cleartext);
+  Debezium creates the slot on first start. The migrator needs `CREATE` on the database, `CREATEROLE`,
+  `REPLICATION` and `CONNECT` with the grant option: the DBA runs `db/analytics/bootstrap-analytics.sql`
+  after §18's bootstrap (R-3b), or, without tenancy, once the migrator login exists.
+  **The login is not least-privilege, and the docs do not say it is.** `REPLICATION` is cluster-wide: it
+  lets the login create a slot with a logical-decoding plugin such as `test_decoding` and read every
+  column of every table of any database it can connect to, so the column-level `SELECT` limits only the
+  snapshot and the publication's column list only `pgoutput`. `CONNECT` is on `PUBLIC` by default.
+  The DBA closes the rest once per cluster (`platform/analytics/GO-LIVE.md`): `REVOKE CONNECT ON DATABASE
+  ... FROM PUBLIC` on every database with a `CONNECT` grant per login, and in `pg_hba.conf` no replication
+  entry for `cdc_*` except from the Connect hosts, and none for `migrator_*`. The script's header has the
+  stricter option, where the DBA creates the login and the publication.
 - **The heartbeat.** `platform.cdc_heartbeat(id, beat_at, tenant_id)` (`kit/common/analytics/.../create-cdc-heartbeat-table.sql`,
   §10) holds one row per database alias, `main` by default. Debezium updates it every 30 s, so the slot
   advances on a quiet database, and it flows to `raw` as the lag gauge's source (R7). The gauge (`RawLagGauge`) polls on its own `fixedRate`
@@ -173,6 +181,11 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   `pg_try_advisory_xact_lock` keeps two replicas from running it; days are UTC; a run past
   `elioo.analytics.refresh-timeout-seconds` is cancelled and rolled back, so the last good report stays.
   It is timed and counted (`elioo.analytics.report.refresh.duration`, `.failures`).
+- **Two limits.** The two-minute slack assumes a sink transaction commits within two minutes of the
+  `__ingested_at` it stamps (a row that commits later than that with an older stamp is missed until the
+  next rebuild); a long-running sink transaction or a very slow sink needs a larger slack. And a publishing
+  source with `isolation=rls` (tenant rows in shared tables, not schemas) is not supported and not built: the
+  `TenantId` SMT reads the tenant from the schema of the topic.
 - **The routes** (R13), with §6's role segment: `GET /api/v1/analytics/analytics-viewer/<report>?from&to&…`
   for a client's business team and `…/analytics-admin/<report>` for the operator's. Without tenancy a
   viewer sees the whole system, because the client owns the whole deployment. With tenancy the viewer's
@@ -223,7 +236,11 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Runbook**, `platform/analytics/GO-LIVE.md`: restart a failed connector, re-snapshot a table, drop and
   re-create a slot, rebuild `raw` (truncate first, so rows deleted during a gap do not survive), add a
   table or a column. A stopped connector loses nothing: its changes wait in the slot's WAL, until
-  `max_slot_wal_keep_size` invalidates the slot.
+  `max_slot_wal_keep_size` invalidates the slot. The rebuild also resets the reports: as the migrator,
+  `TRUNCATE report.<report>, report.<report>_src, report.refresh_state` (`TRUNCATE`, because with tenancy
+  `DELETE` by the owner deletes nothing under forced row-level security), and the next refresh builds them from
+  the raw rows. The runbook also covers removing a tenant (its rows stay in Kafka for the topics' 7 days),
+  removing a service from analytics, and spotting an unplanned snapshot.
 - **The checklist** in `GO-LIVE.md` follows `platform/kafka/GO-LIVE.md`: the analytics database and its
   roles, the Kafka secrets (`analytics-hmac`, `analytics-sink`, `analytics-cdc-<service>`; keep the HMAC
   key recoverable: losing it makes every hash unreproducible), the source databases' settings, the

@@ -27,9 +27,21 @@ incremental snapshot of that table.
       `wal_level=logical` (a restart of that database), `max_slot_wal_keep_size=8GB`, `sync_replication_slots=on`,
       `hot_standby_feedback=on`. Postgres 17 or later. Check with `SHOW wal_level;`.
 - [ ] **The source service's migrator** has run with `ANALYTICS_CDC_PASSWORD` set to the `analytics-cdc-<service>` value: the
-      login `cdc_<service>`, the heartbeat row, the grants and the publication `analytics_<service>` exist. Check:
+      login `cdc_<service>`, the heartbeat row, the grants (column-level `SELECT`, `CONNECT` on its own database) and the
+      publication `analytics_<service>` exist. The step sets the password through the driver's `alterUserPassword`, which
+      hashes it (SCRAM-SHA-256) before it is sent, so the cleartext never reaches the server's log. Check:
       `SELECT * FROM pg_publication_tables WHERE pubname = 'analytics_<service>';` lists exactly the allowlisted tables with
       their columns (`attnames`).
+- [ ] **DBA hardening of the source cluster (once, by the DBA, after the migrators ran; the addendum script does not do it).** The CDC login is not
+      a narrow login, whatever its column grants say: `REPLICATION` lets `cdc_<service>` create a replication slot with the
+      `test_decoding` plugin and read **every column of every table** of any database it can connect to (the column-level
+      `SELECT` limits only the snapshot, and the publication's column list limits only `pgoutput`). Two settings close that:
+      (1) `REVOKE CONNECT ON DATABASE <db> FROM PUBLIC;` for every database of the cluster (a managed database does the same through its own setting), then `GRANT CONNECT` per login that needs it (every `app_*` and `migrator_*` login, the monitoring login); the migrator's step already grants
+      `CONNECT` on its own database to `cdc_<service>` (the addendum gives the migrator `CONNECT ... WITH GRANT OPTION`, so
+      it may), so after the revoke `cdc_<service>` reaches that one database and no other; (2) `pg_hba.conf` has **no
+      replication entry for `cdc_*` except from the Connect hosts** (and none for `migrator_*`, which holds `REPLICATION`
+      only to create the login). Check: `\du` shows `REPLICATION` only on the `cdc_*` logins and the migrators, and
+      `psql -h <db> -U cdc_<service> -d <another database>` is refused.
 - [ ] **The analytics service's migrator** has run: `raw` and `report` exist, each raw table is owned by `raw_owner`, and the
       sink can write them.
 - [ ] **The topics** of the service's allowlist (`cdc.<context>.<table>`, `cdc.<context>.cdc_heartbeat`,
@@ -109,9 +121,69 @@ away; the source keeps the truth.
    no longer lists it (`listOffsets` with a ConfigMap shows an empty `offsets` list).
 4. Resume: `curl -X PUT $CONNECT/connectors/analytics-source-<service>/resume` (compose); on Kubernetes set `spec.state: running`. The connector takes the snapshot, creates the
    slot again if it was dropped, and streams.
-5. Check: the row counts of `raw.<context>_<table>` against the source, and the heartbeat. The reports refresh by themselves
-   from the re-ingested rows (`__ingested_at`); a report that kept stale numbers recomputes after
-   `DELETE FROM report.refresh_state WHERE report = '<report>'` (a full re-read), run as the migrator.
+5. Reset the reports built from the truncated tables. A report refresh reads only rows ingested after its watermark, and
+   `<report>_src` remembers where each source row was counted, so a row that was deleted during the gap would stay counted
+   there even after a full re-read. As the migrator (the owner of the report tables):
+   `TRUNCATE report.<report>, report.<report>_src, report.refresh_state;` (for the sample report `<report>` is
+   `appointments_per_doctor_day`; `refresh_state` is shared, so every report re-reads its raw rows once, which is harmless
+   because a refresh is idempotent; name every report's table and `_src` in the one statement). `TRUNCATE` is the right statement and
+   `DELETE` is not: with tenancy the tables have forced row-level security whose only policy is for `app_analytics`, so a
+   `DELETE` by the migrator deletes 0 rows, while `TRUNCATE` is not subject to row-level security. The next refresh (within
+   `elioo.analytics.refresh-interval`) finds an empty watermark, reads every raw row and builds the report from scratch.
+6. Check: the row counts of `raw.<context>_<table>` against the source, the heartbeat, and, after a refresh, the report
+   against a count from the source.
+
+### Detect an unplanned snapshot
+
+`snapshot.mode=when_needed` snapshots again, silently, when the connector finds no usable slot or offset (the slot was
+invalidated or lost in a failover without failover slots, or the offsets were deleted). Nothing fails, but a row that was
+deleted at the source during the gap stays in `raw` and in the reports. Check after any slot loss or failover, and
+whenever `AnalyticsConnectorNotRunning` or `AnalyticsSlotWalRetained` fired for a source (no alert reports a snapshot by
+itself, because Postgres keeps no slot creation time to compare):
+
+- Debezium's snapshot metrics: `kafka.connect:type=connector-metrics,context=snapshot,server=<service>,task=0,connector=<name>`
+  (JMX, `SnapshotCompleted`, `SnapshotRunning`, `SnapshotDurationInSeconds`); a completed snapshot nobody planned is the sign.
+- The connector's log: `Snapshot step 1 - Preparing`.
+- The slot: `SELECT slot_name, active, wal_status, restart_lsn FROM pg_replication_slots;` A `restart_lsn` that jumped far
+  ahead of the one you last saw, or a `wal_status` of `lost`, means the slot was replaced.
+
+Then rebuild: the planned path is *Rebuild raw* from its step 1 for that service's tables.
+
+### Remove a tenant from analytics
+
+With tenancy, on the registry's `removed` event the analytics service deletes that tenant's rows in `raw` and `report`. Before
+the event (§19, tenant removal):
+
+1. A tenant in the shared database: nothing to stop for the connector, which is one per database; stop writes for the tenant
+   first, because a late change would write a raw row again after the delete, and the compacted `platform.tenant.v1`
+   does not fire `removed` twice.
+2. A tenant with a database of its own: stop and delete its source connector `analytics-source-<service>-<alias>`
+   (`DELETE $CONNECT/connectors/...`; on Kubernetes delete the `KafkaConnector`), then drop its slot
+   `analytics_<service>_<alias>` (*Drop and re-create a slot*, step 2). Without the drop the slot retains WAL for ever.
+3. The tenant's rows stay in Kafka for the topics' retention, **7 days** (`retention.ms: 604800000` on the `cdc.*` topics).
+   The sink writes only what its connector still reads, so after the delete a restart of the sink or a lagging consumer group
+   can write old records of the removed tenant into `raw` again. Offboarding that must erase the tenant's data at once either
+   waits seven days, or stops the sink, deletes the tenant's records from the topics (`kafka-delete-records.sh` per
+   partition, to the end offset), and then resumes. The topics are not compacted, so a record is gone only by that or by
+   retention.
+4. After the 7 days (or the delete-records), check: `SELECT count(*) FROM raw.<context>_<table> WHERE tenant_id = '<slug>'`
+   is 0 for every table, as the migrator (`SET app.tenant = '<slug>'` first when the table has row-level security).
+
+### Remove a service from analytics
+
+1. Stop writes to the allowlist: raise the source service's allowlist to a version with no tables (or remove the file), and
+   set `ANALYTICS_ENABLED=false` in the service's next deploy. The migrate step does not drop what it created.
+2. The connectors: delete `analytics-source-<service>` (and every `-<alias>` one) and `analytics-sink-<service>`
+   (`curl -X DELETE $CONNECT/connectors/<name>`; on Kubernetes delete the `KafkaConnector` resources).
+3. The slots, then the publication, on the source database: `SELECT pg_drop_replication_slot('analytics_<service>');` (and the
+   `_<alias>` slots), `DROP PUBLICATION analytics_<service>;`. A slot that stays retains WAL for ever.
+4. The login: `REASSIGN OWNED BY cdc_<service> TO <owner>; DROP OWNED BY cdc_<service>; DROP ROLE cdc_<service>;` and remove
+   its `pg_hba.conf` line and the Secret `analytics-cdc-<service>`.
+5. The topics `cdc.<context>.*`, `cdc.signal.<service>`, `cdc.heartbeat.<service>`: delete the manifests (Strimzi deletes the
+   topics).
+6. The analytics side: remove the source from `sources.yaml` and its allowlist copy, then, as the migrator, drop its raw tables
+   (`DROP TABLE raw.<context>_<table>, ...`) and the report columns or tables that were built from them in a following
+   release. The reports keep their last figures until then.
 
 ### Add a table or a column
 

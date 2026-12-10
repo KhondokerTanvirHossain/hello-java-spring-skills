@@ -13,7 +13,10 @@
 --   raw_owner           NOLOGIN; owns every raw table. It has no CREATE on raw, so no one can use it to
 --                       add a table.
 --   sink_analytics      the Debezium sink's login. A member of raw_owner, so it can add a column to a raw
---                       table (schema.evolution=basic), but it can never create a table.
+--                       table (schema.evolution=basic), but it can never create a table. A member of raw_owner is
+--                       also an owner for Postgres's purposes, so the sink can DROP a raw table or switch off
+--                       (NO FORCE) its row-level security: the sink is trusted with raw, and the pipeline does not
+--                       defend against its own login. Its credentials stay in the Connect secret and nowhere else.
 --   app_analytics       the service's login. It owns nothing; the changelog grants it what it may touch.
 DO $$
 BEGIN
