@@ -369,9 +369,12 @@ With tenancy, events carry the tenant (§16):
 - **Cache** (§9): a `CachedLookup` entry belongs to the tenant that loaded it; another tenant, or a
   call with no tenant, never gets it (`cacheKeyIsTenantScoped`). A call with no tenant shares one key,
   as without tenancy.
-- **Idempotency** (§6, §9): keys live in `platform.idempotency_key`, keyed `(tenant_id, scope,
-  idem_key)` and under row-level security, so a key never replays across tenants
-  (`idempotencyKeyDoesNotReplayAcrossTenants`). The purge runs once per database.
+- **Idempotency** (§6, §9): a key's scope is `<tenantId>/<userId>` for a caller with a tenant
+  (`ref:<id>` included), so a key never replays across tenants, whatever the isolation
+  (`sameUserAndKeyInTwoTenantsAreTwoRequests`). With `isolation=schema` the keys live in
+  `platform.idempotency_key`, keyed `(tenant_id, scope, idem_key)` and under row-level security
+  (`idempotencyKeyDoesNotReplayAcrossTenants`); with `rls` they stay in the service's own table. The
+  purge runs once per database.
 - **Flags** (§15, R11): the ff4j property `tenant.<slug>.<feature>` overrides one feature's on/off for
   that tenant's callers, and only for a feature the snapshot holds: `false` is off; `true` evaluates it
   as an enabled feature, so its permissions and strategy still narrow it. The flags server writes the
@@ -455,6 +458,7 @@ The isolation tests are the kit's, on both stacks with the same names:
 | `kafkaMessageWithoutTenantGoesToDlt` | `kit/<stack>/tenancy/…/tenancy/TenantMessagingIntegrationTest` |
 | `consumerWritesIntoHeaderTenant` | `TenantMessagingIntegrationTest` |
 | `idempotencyKeyDoesNotReplayAcrossTenants` | `kit/<stack>/tenancy/…/tenancy/TenantIdempotencyIntegrationTest` |
+| `sameUserAndKeyInTwoTenantsAreTwoRequests` | `kit/<stack>/tenancy/…/tenancy/TenantIdempotencyScopeIntegrationTest`, with both isolations |
 | `cacheKeyIsTenantScoped` | `kit/servlet/src/test/…/core/cache/CachedLookupTest`, `kit/reactive/src/test/…/core/cache/ReactiveCachedLookupTest` |
 | `callerTenantHeaderIsIgnored` | `kit/<stack>/src/integrationTest/…/security/CallerTenantIntegrationTest` (the kit's half); the gateway's half is `platform/gateway/`'s |
 | `migrateReportsAndSuspendsAStuckSchema` | `kit/<stack>/tenancy/…/tenancy/MigrateWatchIntegrationTest`: a stuck schema is reported `failed`, by the lock exception's class; the registry, plan 2, then suspends it |

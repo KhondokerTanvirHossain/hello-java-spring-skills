@@ -871,6 +871,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
@@ -901,6 +902,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegratio
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
