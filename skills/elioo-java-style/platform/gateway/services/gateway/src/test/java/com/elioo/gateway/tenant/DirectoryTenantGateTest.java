@@ -4,19 +4,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.util.unit.DataSize;
 
 import com.elioo.gateway.auth.TokenClaims;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.GatewayAttributes;
+import com.elioo.gateway.route.RouteTarget;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
@@ -65,6 +69,11 @@ class DirectoryTenantGateTest {
         return exchange;
     }
 
+    private static RouteTarget target(boolean publicRoute) {
+        return new RouteTarget("appointment", URI.create("http://appointment"), Duration.ofSeconds(10),
+                DataSize.ofMegabytes(1), Optional.empty(), publicRoute, false);
+    }
+
     private TenantGate.GateAnswer decide(MockServerWebExchange exchange, TokenVerdict.Active active) {
         return gate.decide(exchange, active).block();
     }
@@ -85,6 +94,26 @@ class DirectoryTenantGateTest {
     @Test
     void publicRouteAdmitsWithoutTenant() {
         assertThat(decide(exchange(null), new TokenVerdict.Active("u1"))).isSameAs(TenantGate.Admit.NONE);
+    }
+
+    /**
+     * A route that needs a token always has a group by the time the gate runs (TenantRouteFilter drops the target of
+     * one that has none). Should that ever break, the gate refuses rather than admit the request with no tenant.
+     */
+    @Test
+    void nonPublicTargetWithoutGroupIsRefused() {
+        MockServerWebExchange exchange = exchange(null);
+        exchange.getAttributes().put(GatewayAttributes.ROUTE_TARGET, target(false));
+
+        assertRefused(decide(exchange, realmUser()), ErrorCode.INTERNAL_ERROR, "no-group");
+    }
+
+    @Test
+    void publicTargetWithoutGroupAdmitsWithoutTenant() {
+        MockServerWebExchange exchange = exchange(null);
+        exchange.getAttributes().put(GatewayAttributes.ROUTE_TARGET, target(true));
+
+        assertThat(decide(exchange, realmUser())).isSameAs(TenantGate.Admit.NONE);
     }
 
     @Test

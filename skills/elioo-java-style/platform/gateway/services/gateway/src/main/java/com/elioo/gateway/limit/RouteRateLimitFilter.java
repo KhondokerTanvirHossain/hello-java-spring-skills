@@ -17,7 +17,7 @@ import reactor.core.publisher.Mono;
 /**
  * Layer 4: a route that is configured with a {@code rate-limit} counts its requests per user (per client IP
  * on a public route). The key carries the limit's own value, so two limits on one service never share a
- * bucket whose size one of them would change.
+ * bucket whose size one of them would change. With a tenant the user is scoped to it, as in the user layer.
  */
 @Component
 @RequiredArgsConstructor
@@ -33,7 +33,8 @@ public class RouteRateLimitFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
         String userId = exchange.getAttribute(GatewayAttributes.USER_ID);
-        String who = userId != null ? userId : ClientKeys.canonical(exchange.getAttribute(GatewayAttributes.CLIENT_IP));
+        String who = userId != null ? UserRateLimitFilter.scoped(exchange, userId)
+                : ClientKeys.canonical(exchange.getAttribute(GatewayAttributes.CLIENT_IP));
         var limit = target.rateLimit().get();
         String key = "route:" + target.routeId() + ":" + limit.perUserPerMinute() + ":" + who;
         return layers.route(limit).check(key)

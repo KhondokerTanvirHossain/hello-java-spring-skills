@@ -30,7 +30,14 @@ import reactor.core.publisher.Mono;
  * Security and the page match them. On a tenant's host, a sign-in start for a tenant that is not active is refused: {@code provisioning} 503 {@code TENANT_NOT_READY}, {@code suspended} or {@code offboarding} 403
  * {@code TENANT_SUSPENDED}. On a host that is no tenant's, {@code tenant-<slug>} asked directly is 404 unless that
  * tenant is active, as for a slug nobody owns, so the tenant-code page's way in tells no one which tenants exist.
- * The callback and logout are never refused here: a suspended tenant's sessions still refresh and log out (R23).
+ * The callback ({@code /login/oauth2/code/{registrationId}}) and logout ({@code /logout}) are 404 on a host nobody
+ * knows, like sign-in start, and never refused otherwise: a suspended tenant's sessions still refresh and log out (R23).
+ *
+ * <p>Until the directory has read the registry to the end once, no host is known to be a tenant's: a route that needs a
+ * token, any sign-in start and the tenant-code page are 503 {@code TENANT_NOT_READY} ({@code Retry-After: 5}), with no
+ * token check, so no realm is judged against a directory that is only partly read. Public routes on a host the settings
+ * name are served; on any other host they are 503 too. One sign-in start goes on: the shared realm's, on the base URL's
+ * host or a host a group names, as it needs no tenant.
  */
 @Slf4j
 public class TenantRouteFilter implements WebFilter, Ordered {
@@ -42,6 +49,8 @@ public class TenantRouteFilter implements WebFilter, Ordered {
     private static final PathPattern SIGN_IN_START = PathPatternParser.defaultInstance
             .parse(DefaultServerOAuth2AuthorizationRequestResolver.DEFAULT_AUTHORIZATION_REQUEST_PATTERN);
     private static final PathPattern TENANT_CODE_PAGE = PathPatternParser.defaultInstance.parse(TenantCodePage.PATH);
+    private static final PathPattern CALLBACK = PathPatternParser.defaultInstance.parse("/login/oauth2/code/{registrationId}");
+    private static final PathPattern LOGOUT = PathPatternParser.defaultInstance.parse("/logout");
 
     private final TenantDirectory directory;
     private final RouteGroups groups;
@@ -59,12 +68,16 @@ public class TenantRouteFilter implements WebFilter, Ordered {
             return chain.filter(exchange);
         }
         String hostName = hostName(exchange);
+        PathContainer path = exchange.getRequest().getPath().pathWithinApplication();
+        PathPattern.PathMatchInfo signInStart = SIGN_IN_START.matchAndExtract(path);
+        boolean codePage = TENANT_CODE_PAGE.matches(path);
+        if (!directory.caughtUp() && notReady(exchange, hostName, signInStart, codePage)) {
+            return writer.write(exchange, ErrorCode.TENANT_NOT_READY);
+        }
         Optional<TenantRecord> tenant = directory.byHost(hostName);
         tenant.ifPresent(record -> exchange.getAttributes().put(GatewayAttributes.HOST_TENANT, record));
         boolean knownHost = groups.knownHost(hostName, tenant.isPresent());
-        PathContainer path = exchange.getRequest().getPath().pathWithinApplication();
-        PathPattern.PathMatchInfo signInStart = SIGN_IN_START.matchAndExtract(path);
-        if (signInStart != null || TENANT_CODE_PAGE.matches(path)) {
+        if (signInStart != null || codePage || CALLBACK.matches(path) || LOGOUT.matches(path)) {
             Optional<Mono<Void>> refused = refuseSignIn(exchange, signInStart, knownHost, tenant);
             if (refused.isPresent()) {
                 return refused.get();
@@ -87,7 +100,31 @@ public class TenantRouteFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
-    /** {@code signInStart}: the sign-in start's match, its registration id decoded; null for the tenant-code page. */
+    /**
+     * Before catch-up: true for a route that needs a token, the tenant-code page, a sign-in start other than the shared
+     * realm's on a named host, and a public route on a host the settings do not know.
+     */
+    private boolean notReady(ServerWebExchange exchange, String hostName, PathPattern.PathMatchInfo signInStart,
+            boolean codePage) {
+        if (codePage) {
+            return true;
+        }
+        if (signInStart != null) {
+            String registrationId = signInStart.getUriVariables()
+                    .get(DefaultServerOAuth2AuthorizationRequestResolver.DEFAULT_REGISTRATION_ID_URI_VARIABLE_NAME);
+            return !groups.namedHost(hostName) || TenantClientRegistrations.slugOf(registrationId).isPresent();
+        }
+        Object target = exchange.getAttribute(GatewayAttributes.ROUTE_TARGET);
+        if (target instanceof RouteTarget chosen) {
+            return !chosen.publicRoute() || !groups.knownHost(hostName, false);
+        }
+        return false;
+    }
+
+    /**
+     * {@code signInStart}: the sign-in start's match, its registration id decoded; null for the tenant-code page, the
+     * callback and logout, which are refused only on a host nobody knows.
+     */
     private Optional<Mono<Void>> refuseSignIn(ServerWebExchange exchange, PathPattern.PathMatchInfo signInStart,
             boolean knownHost, Optional<TenantRecord> hostTenant) {
         if (!knownHost) {

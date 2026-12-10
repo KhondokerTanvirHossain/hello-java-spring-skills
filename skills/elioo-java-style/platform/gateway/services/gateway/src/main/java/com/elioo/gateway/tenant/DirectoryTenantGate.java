@@ -8,16 +8,21 @@ import org.springframework.web.server.ServerWebExchange;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.GatewayAttributes;
+import com.elioo.gateway.route.RouteTarget;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 /**
- * The gate over the tenant directory. A request with no route group, or on a platform group, is admitted with no
- * tenant. Otherwise the resolver decides, and {@code X-Subject-Ref} (Ruling R10) is relayed only for a client token on
- * an {@code api-client} group: exactly one valid value is admitted, anything else there is 400, and on any other
- * request the reference is dropped (counted, never logged).
+ * The gate over the tenant directory. A request on a platform group, or on a public route (no group), is admitted with
+ * no tenant. A route that needs a token and has no group is refused with 500 {@code INTERNAL_ERROR}: TenantRouteFilter
+ * drops the target of such a request, so reaching here is a broken invariant, and the gate fails closed. Otherwise
+ * the resolver decides, and {@code X-Subject-Ref} (Ruling R10) is relayed only for a client token on an
+ * {@code api-client} group: exactly one valid value is admitted, anything else there is 400, and on any other request
+ * the reference is dropped (counted, never logged).
  */
+@Slf4j
 public final class DirectoryTenantGate implements TenantGate {
 
     private final TenantResolver resolver;
@@ -35,7 +40,15 @@ public final class DirectoryTenantGate implements TenantGate {
 
     private GateAnswer judge(ServerWebExchange exchange, TokenVerdict.Active active) {
         RouteGroup group = exchange.getAttribute(GatewayAttributes.ROUTE_GROUP);
-        if (group == null || group.platform()) {
+        if (group == null) {
+            Object target = exchange.getAttribute(GatewayAttributes.ROUTE_TARGET);
+            if (target instanceof RouteTarget chosen && !chosen.publicRoute()) {
+                log.error("Route {} needs a token and reached the tenant gate with no route group", chosen.routeId());
+                return refused(new TenantDecision.Refuse(ErrorCode.INTERNAL_ERROR, null, "no-group"));
+            }
+            return Admit.NONE;
+        }
+        if (group.platform()) {
             return Admit.NONE;
         }
         TenantRecord hostTenant = exchange.getAttribute(GatewayAttributes.HOST_TENANT);

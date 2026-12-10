@@ -129,6 +129,15 @@ class RateLimitIntegrationTest extends AbstractGatewayIntegrationTest {
         get(TOKEN_PATH, second).expectStatus().isOk();
     }
 
+    /** Tenancy off: the user bucket is keyed on the subject alone, as before tenancy. */
+    @Test
+    void userKeyIsTheSubjectAlone() throws Exception {
+        get(TOKEN_PATH, activeToken("user-k")).expectStatus().isOk();
+
+        assertThat(redis.execInContainer("redis-cli", "keys", "*").getStdout())
+                .contains("request_rate_limiter.{user.user:user-k}.tokens");
+    }
+
     @Test
     void routeLayerAppliesOnlyToConfiguredRoute() {
         for (int i = 0; i < 2; i++) {
