@@ -74,7 +74,6 @@ cleanup() {
 }
 trap cleanup EXIT
 CHECK="startup"
-CHECK="startup"
 step() { CHECK=$1; echo "== $1"; }
 # fail DETAIL [SERVICE...]: the services' last 80 log lines (default: analytics), then "FAIL: <check>: <detail>", last.
 fail() {
@@ -339,8 +338,8 @@ if [ "$TENANCY" = 1 ]; then
   DOCTOR_B_ID=$(data_field id) || fail "the beta doctor profile answer has no id: $(head -c 300 "$WORK/body")" appointment gateway
   register_profile "$TENANT_B" "$HOST_B" "$PATIENT_B" patient/me '{"fullName":"Beta Smoke Patient","dateOfBirth":"1991-05-13"}'
   booked=$(book "$TENANT_B" "$HOST_B" "$PATIENT_B" "$DOCTOR_B_ID") || exit 1
-read -r B_APPT_ID B_PATIENT_ID <<<"$booked" || true
-[ -n "${B_APPT_ID:-}" ] && [ -n "${B_PATIENT_ID:-}" ] || fail "booking answer has no id/patientId: $booked" appointment gateway
+  read -r B_APPT_ID B_PATIENT_ID <<<"$booked" || true
+  [ -n "${B_APPT_ID:-}" ] && [ -n "${B_PATIENT_ID:-}" ] || fail "booking answer has no id/patientId: $booked" appointment gateway
   TB=$(token "$TENANT_B" "$VIEWER_B") || exit 1
   until_rows 150 "$VIEWER_B on $HOST_B" analytics-viewer "$HOST_B" "$TB" "$DOCTOR_B_ID 1"
   VT=$(token "$TENANT_A" "$VIEWER_A") || exit 1
