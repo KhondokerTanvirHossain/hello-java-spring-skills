@@ -21,13 +21,18 @@
         <property name="max" value="900"/>
     </module>
 
-    <!-- The one place block() is allowed (P50): a listener class of adapter/in/messaging. -->
+    <!-- The one place an unbounded block() is allowed (P50): a listener class of adapter/in/messaging. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="blockCall"/>
         <property name="files" value="[\\/]adapter[\\/]in[\\/]messaging[\\/][A-Za-z0-9]+Listener\.java$"/>
     </module>
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="blockUnbounded"/>
+        <property name="files" value="[\\/]adapter[\\/]in[\\/]messaging[\\/][A-Za-z0-9]+Listener\.java$"/>
+    </module>
 
-    <!-- The analytics report refresh (P52): a scheduled job of adapter/in/schedule waits for its run on its own thread. -->
+    <!-- The analytics report refresh (P52): a scheduled job of adapter/in/schedule waits for its run on its own thread,
+         with block(Duration) only. Only blockCall is suppressed here; blockUnbounded still applies to the job. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="blockCall"/>
         <property name="files" value="[\\/]adapter[\\/]in[\\/]schedule[\\/][A-Za-z0-9]+Job\.java$"/>
@@ -83,6 +88,15 @@
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Blocking call in a reactive service. Use Mono/Flux composition."/>
+        </module>
+        <!-- An unbounded block() is refused everywhere but a listener class (above), the schedule jobs included:
+             they wait with block(Duration). -->
+        <module name="Regexp">
+            <property name="id" value="blockUnbounded"/>
+            <property name="format" value="\.block\s*\(\s*\)"/>
+            <property name="illegalPattern" value="true"/>
+            <property name="message"
+                      value="Unbounded block(). Only a messaging listener may; a schedule job waits with block(Duration)."/>
         </module>
         <module name="Regexp">
             <property name="id" value="otherBlockingCalls"/>
