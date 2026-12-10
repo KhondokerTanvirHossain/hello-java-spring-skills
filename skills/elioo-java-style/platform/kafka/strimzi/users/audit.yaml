@@ -1,4 +1,4 @@
-# The audit service (GUIDE §17): reads every audit topic and the gateway's activity topic, writes nothing.
+# The audit service (GUIDE §17): reads every audit topic and the gateway's activity topic; writes only its answers to the registry.
 # A new audited service adds its <service>.audit.v1 here (and to AUDIT_TOPICS). Groups: "audit" for the
 # audit topics, "audit-activity" for the activity topic.
 apiVersion: kafka.strimzi.io/v1
@@ -33,3 +33,19 @@ spec:
           name: audit-activity
           patternType: literal
         operations: [Read]
+      # The registry's commands (R4): read in the group audit-tenant-commands, answered on the result topic.
+      - resource:
+          type: topic
+          name: platform.tenant-command.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: audit-tenant-commands
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: topic
+          name: platform.tenant-command-result.v1
+          patternType: literal
+        operations: [Write, Describe]

@@ -1,0 +1,23 @@
+# GUIDE §10, §17, §18. The ordered list of changesets. New work appends one include at the end;
+# never edit an applied file.
+databaseChangeLog:
+  - include:
+      file: db/changelog/create-registry-schema.sql
+  - include:
+      file: db/changelog/create-tenant-table.sql
+  - include:
+      file: db/changelog/create-tenant-host-table.sql
+  - include:
+      file: db/changelog/create-tenant-step-table.sql
+  - include:
+      file: db/changelog/create-migration-report-table.sql
+  - include:
+      file: db/changelog/create-command-result-table.sql
+  - include:
+      file: db/changelog/create-tenant-history-table.sql
+  - include:
+      file: db/changelog/create-outbox-event-table.sql
+  - include:
+      file: db/changelog/grant-runtime-user.sql
+  - include:
+      file: db/changelog/allow-upper-case-history-actions.sql

@@ -416,11 +416,62 @@ of tenants as its detail. Tests and local runs read the same records from JSON i
 
 ### The tenant registry
 
-See `platform/tenant-registry/README.md`.
+`platform/tenant-registry/` is a finished platform service, the one that makes a tenant real and
+removes it again. It is internal (a NetworkPolicy and an internal ingress, never the public gateway),
+every call and console page needs the realm role `platform-admin`, and it has a database of its own.
+
+- **The record** is the contract's JSON: `id`, `name`, `modes`, `identity`, `hosts`, `placements`,
+  `status`, `plan`, `offboarding` and `limits`. Every change is written through the outbox to
+  `platform.tenant.v1` (compacted, key = slug), where the gateway, the audit service, the flags server
+  and every migrator read it. A removed tenant's record stays on the topic as proof; it is never
+  tombstoned.
+- **Provisioning** is six recorded steps: `identity`, `database`, `migrate`, `seed-flags`,
+  `seed-admin`, `activate`. A step that fails waits; `retry` runs again from the failed step. The
+  tenant is first published (as `provisioning`) at `migrate`, after `database` has made its schemas,
+  and the step waits for every service's report on `platform.tenant-migration.v1`. **Suspension** is
+  a status change that needs a reason (kept in the history) and is published as `suspended`; the
+  tenant's requests are refused with 403 `TENANT_SUSPENDED`, while its data and identity stay. A
+  `platform-admin` suspends and resumes; a failed migration report also suspends an `active`
+  tenant, and nothing resumes it automatically. A placement move requires it.
+- **Offboarding** is nine steps. `export` sends one command on `platform.tenant-command.v1`, which
+  every service holding the tenant answers on `platform.tenant-command-result.v1` (Export, above);
+  `handover` waits for a `platform-admin` to confirm the files were handed over; `grace` waits
+  `max(graceDays, dataRetentionDays)` days from the start; then the schemas and roles are dropped and
+  the identity and the tenant's flag overrides deleted. With audit retention `with-data` the audit
+  streams go next, before the tenant is marked `removed`; with a retention period (§17) they go after
+  it, once the period, counted from `removedAt`, has run. An export that keeps failing can be skipped
+  by a `platform-admin` with a reason, which the history keeps; the tenant then leaves without that
+  copy.
+- **The database boundary.** `tenant_provisioner` runs the statements of `provision-tenant.sql`; no
+  service ever holds it. It is made by the registry's `context-db-bootstrap.sql`, run in each context
+  database after `bootstrap.sql` (Moving a tenant to its own database, below).
+- **Identity** goes through the Keycloak overlay (§6): a realm `t-<slug>` for `realm` mode, an
+  organization with alias = slug for `organization`, a client `api-<slug>` for `api-client`. An API
+  client's secret and the first admin's temporary password are returned once and stored nowhere.
+
+The API, the console, the configuration and the step details are in
+`platform/tenant-registry/README.md`; going live is `platform/tenant-registry/GO-LIVE.md`.
 
 ### How many realms
 
-See `platform/tenant-registry/README.md`.
+A tenant in `realm` mode costs Keycloak a realm, so the count is measured, not guessed.
+`scripts/measure-keycloak-realms.sh` starts Keycloak 26.8.2 in production mode with a 2 GiB container
+limit and measures 100 and 300 realms; the table is the run of 2026-12-09 on a machine of 10 CPUs with
+7.7 GiB for Docker. Start-up is the median of three restarts, provisioning is five real overlay runs
+(`--create-realm`) for fresh tenants.
+
+| realms | start-up | memory | heap | provisioning median | provisioning max |
+|---|---|---|---|---|---|
+| 100 | 5.8 s | 576 MiB | 120 MiB | 18.8 s | 19.8 s |
+| 300 | 9.7 s | 678 MiB | 195 MiB | 20.5 s | 21.0 s |
+
+The ceiling is the largest measured count with start-up of 120 s or less, container memory within
+2 GiB (the script counts a reading of 95 % of the limit or more, or an out-of-memory kill, as failing)
+and one tenant's identity provisioning of 120 s or less. One Keycloak holds up to `300` tenant realms
+in this measurement. Above that, put the smaller tenants in `organization` mode.
+
+To measure again, on the system's own Keycloak version and machine:
+`bash scripts/measure-keycloak-realms.sh [--counts 100,300] [--probes 5] [--keep]`.
 
 ### Moving a tenant to its own database
 

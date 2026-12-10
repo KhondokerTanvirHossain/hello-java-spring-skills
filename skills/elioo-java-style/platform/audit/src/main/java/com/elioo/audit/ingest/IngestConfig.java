@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.RunMode;
@@ -20,7 +21,9 @@ import com.elioo.audit.config.AuditServiceProperties;
 import com.elioo.audit.core.messaging.MessagingProperties;
 import com.elioo.audit.store.ActivityStore;
 import com.elioo.audit.store.AuditEventStore;
+import com.elioo.audit.store.JdbcRemovedTenants;
 import com.elioo.audit.store.QuarantineStore;
+import com.elioo.audit.store.RemovedTenants;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -49,11 +52,17 @@ public class IngestConfig {
         return new IngestStartupCheck(audit.topics(), messaging.enabled(), mode);
     }
 
+    /** Always there: a record with a {@code tenant-id} header is a tenant's whatever the tenancy switch says. */
+    @Bean
+    public RemovedTenants removedTenants(JdbcClient jdbcClient) {
+        return new JdbcRemovedTenants(jdbcClient);
+    }
+
     @Bean
     @Conditional(AuditTopicsListed.class)
     public AuditEventListener auditEventListener(AuditServiceProperties audit, AuditRecordReader reader,
-            AuditEventStore store, MeterRegistry registry) {
-        return new AuditEventListener(listed(audit.topics()), reader, store, registry);
+            AuditEventStore store, MeterRegistry registry, RemovedTenants removedTenants) {
+        return new AuditEventListener(listed(audit.topics()), reader, store, registry, removedTenants);
     }
 
     @Bean
@@ -64,8 +73,8 @@ public class IngestConfig {
     /** Always there: its container starts with messaging ({@code spring.kafka.listener.auto-startup}). */
     @Bean
     public ActivityListener activityListener(AuditServiceProperties audit, ActivityRecordReader reader,
-            ActivityStore store, MeterRegistry registry) {
-        return new ActivityListener(audit.activity().topic(), reader, store, registry);
+            ActivityStore store, MeterRegistry registry, RemovedTenants removedTenants) {
+        return new ActivityListener(audit.activity().topic(), reader, store, registry, removedTenants);
     }
 
     /** Read on every publish of the meters: a count of the table, which only grows. */

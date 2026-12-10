@@ -65,8 +65,8 @@ public class AuditConfig {
     }
 
     @Bean
-    public ActivityQueries activityQueries(DataSource dataSource) {
-        return new ActivityQueries(dataSource);
+    public ActivityQueries activityQueries(DataSource dataSource, PlatformTransactionManager transactionManager) {
+        return new ActivityQueries(dataSource, transactionManager);
     }
 
     /** Trace links on the console's pages, from {@code elioo.audit.trace-url-template}. */

@@ -15,15 +15,17 @@ import org.springframework.security.core.Authentication;
 public class SignInAuditListener {
 
     private final ConsoleAuditor auditor;
+    private final boolean tenancy;
 
-    public SignInAuditListener(ConsoleAuditor auditor) {
+    public SignInAuditListener(ConsoleAuditor auditor, boolean tenancy) {
         this.auditor = auditor;
+        this.tenancy = tenancy;
     }
 
     @EventListener
     public void onSignIn(AuthenticationSuccessEvent event) {
         Authentication authentication = event.getAuthentication();
-        if (ConsoleActors.isAuditor(authentication)) {
+        if (ConsoleActors.isAuditor(authentication, tenancy)) {
             auditor.record(ConsoleAuditor.Action.SIGN_IN, ConsoleActors.actor(authentication),
                     ConsoleActors.roles(authentication), null, Map.of());
         }

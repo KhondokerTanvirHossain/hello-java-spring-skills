@@ -1,0 +1,3 @@
+// A single-service project: the tenant registry is one deployable (GUIDE §17). The version
+// catalog is gradle/libs.versions.toml, picked up by Gradle on its own.
+rootProject.name = 'tenant-registry'

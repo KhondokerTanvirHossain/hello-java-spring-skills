@@ -1,0 +1,15 @@
+# The services' answers to a command (P51, R4): where an export went, or why it failed. Key <slug>:<service>. 7 days.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: platform.tenant-command-result.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: platform.tenant-command-result.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    min.insync.replicas: 2

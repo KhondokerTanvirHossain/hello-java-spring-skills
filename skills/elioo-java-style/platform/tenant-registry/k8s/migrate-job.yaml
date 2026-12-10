@@ -1,0 +1,51 @@
+# GUIDE §17. The migrate run mode: Liquibase as the registry database's OWNER, once per release, before the new Deployment
+# rolls out. The owner's credentials live here and nowhere else, never in the Deployment.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: tenant-registry-migrate
+  labels:
+    app.kubernetes.io/name: tenant-registry
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tenant-registry-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: migrate
+          image: registry.example.org/tenant-registry:1.0.0   # the same image as the Deployment
+          args: ["--elioo.tenant-registry.migrate"]
+          env:
+            - name: REGISTRY_DB_URL
+              valueFrom:
+                secretKeyRef: {name: registry-db-runtime, key: url}
+            # The runtime user's name: the changeset grants it its privileges.
+            - name: REGISTRY_DB_USER
+              valueFrom:
+                secretKeyRef: {name: registry-db-runtime, key: username}
+            - name: REGISTRY_DB_MIGRATION_USER
+              valueFrom:
+                secretKeyRef: {name: registry-db-owner, key: username}
+            - name: REGISTRY_DB_MIGRATION_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: registry-db-owner, key: password}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp   # the root filesystem is read-only
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: tmp
+          emptyDir: {}

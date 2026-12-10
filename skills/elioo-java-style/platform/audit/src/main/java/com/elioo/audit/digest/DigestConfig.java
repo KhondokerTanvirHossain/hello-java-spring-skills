@@ -129,7 +129,8 @@ public class DigestConfig {
         }
     }
 
-    private static S3Client s3Client(AuditServiceProperties audit) {
+    /** The S3 client the digests and the tenant export share: endpoint and region from the settings, credentials from the AWS chain. */
+    public static S3Client s3Client(AuditServiceProperties audit) {
         S3ClientBuilder builder = S3Client.builder().credentialsProvider(DefaultCredentialsProvider.builder().build());
         if (audit.digestS3Endpoint() != null && !audit.digestS3Endpoint().isBlank()) {
             // An endpoint of its own (MinIO, another S3-compatible store) addresses buckets by path.

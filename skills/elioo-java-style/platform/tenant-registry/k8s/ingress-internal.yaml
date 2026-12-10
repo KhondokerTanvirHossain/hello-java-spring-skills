@@ -1,0 +1,25 @@
+# GUIDE §17. The console and the API are reached by platform admins and by the platform's own tooling on the internal
+# network only, through an INTERNAL ingress class. The public gateway never routes the registry, and no public ingress
+# class belongs here.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tenant-registry
+  labels:
+    app.kubernetes.io/name: tenant-registry
+spec:
+  ingressClassName: internal   # the cluster's internal-only ingress class; replace with its name
+  tls:
+    - hosts: [tenants.internal.example.org]
+      secretName: tenant-registry-tls
+  rules:
+    - host: tenants.internal.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tenant-registry
+                port:
+                  name: http

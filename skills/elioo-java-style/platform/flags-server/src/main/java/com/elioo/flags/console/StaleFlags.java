@@ -30,6 +30,7 @@ public class StaleFlags {
 
     static final String FEATURE = "FEATURE";
     static final String PROPERTY = "PROPERTY";
+    private static final String TENANT_PREFIX = "tenant.";
     private static final String FEATURES_LINK = ConsoleServletConfig.CONSOLE_PATH + "/features";
     private static final String PROPERTIES_LINK = ConsoleServletConfig.CONSOLE_PATH + "/properties";
 
@@ -50,7 +51,9 @@ public class StaleFlags {
 
     public StaleReport report() {
         Map<String, Feature> featureByUid = features.readAll();
-        Set<String> propertyNames = new TreeSet<>(properties.listPropertyNames());
+        // A tenant's override is written by the tenant registry, never registered by a service: not stale.
+        Set<String> propertyNames = new TreeSet<>(properties.listPropertyNames().stream()
+                .filter(name -> !name.startsWith(TENANT_PREFIX)).toList());
         Map<String, RegisteredFlag> registrations = new HashMap<>();
         registered.all().forEach(flag -> registrations.put(flag.uid(), flag));
         Instant cutoff = Instant.now(clock).minus(settings.staleAfter());
