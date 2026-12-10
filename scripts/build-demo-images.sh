@@ -5,16 +5,18 @@
 # The gateway, the flags server, the audit service and the tenant registry build from a laid-out copy that holds the
 # Gradle wrapper (their Dockerfiles say so), so their own scripts build them: build-gateway.sh --image,
 # build-flags-server.sh --image, build-audit.sh --image and build-tenant-registry.sh --image (no tests: the scripts'
-# other modes prove them). The tenant registry runs only in the tenancy overlay (docker-compose.tenancy.yml). The demo's
-# two services and the Keycloak one-shots' image (kcadm.sh with jq) build through compose itself.
+# other modes prove them). The tenant registry runs only in the tenancy overlay (docker-compose.tenancy.yml), so its image
+# is built only when asked: BUILD_TENANT_REGISTRY=1 (tests/tenancy/up.sh sets it; the plain smoke and a plain
+# `docker compose up` do not need it). The demo's two services and the Keycloak one-shots' image (kcadm.sh with jq) build
+# through compose itself.
 #
 # Usage: bash scripts/build-demo-images.sh <demo dir>        (demo or demo-servlet)
 # Tags, each from the environment as docker-compose.yml reads it:
 #   GATEWAY_IMAGE (elioo-gateway:local), FLAGS_SERVER_IMAGE (elioo-flags-server:local),
 #   AUDIT_IMAGE (elioo-audit:local), IMAGE (appointment:local), REPORTING_IMAGE (reporting:local),
-#   KEYCLOAK_OVERLAY_IMAGE (elioo-keycloak-overlay:local), TENANT_REGISTRY_IMAGE (elioo-tenant-registry:local, read by
-#   docker-compose.tenancy.yml).
-# Then, in the demo's directory: docker compose up -d (with tenants:
+#   KEYCLOAK_OVERLAY_IMAGE (elioo-keycloak-overlay:local), and with BUILD_TENANT_REGISTRY=1 TENANT_REGISTRY_IMAGE
+#   (elioo-tenant-registry:local, read by docker-compose.tenancy.yml).
+# Then, in the demo's directory: docker compose up -d (with tenants, after a build with BUILD_TENANT_REGISTRY=1:
 # docker compose -f docker-compose.yml -f docker-compose.tenancy.yml up -d).
 # Exit 0 with one "ok   ..." line per image; otherwise "FAIL demo-images: <reason>", exit 1; usage errors exit 2.
 #
@@ -41,12 +43,16 @@ export AUDIT_IMAGE=${AUDIT_IMAGE:-elioo-audit:local}
 export IMAGE=${IMAGE:-appointment:local}
 export REPORTING_IMAGE=${REPORTING_IMAGE:-reporting:local}
 export KEYCLOAK_OVERLAY_IMAGE=${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:local}
-export TENANT_REGISTRY_IMAGE=${TENANT_REGISTRY_IMAGE:-elioo-tenant-registry:local}
+if [ "${BUILD_TENANT_REGISTRY:-0}" = 1 ]; then
+  export TENANT_REGISTRY_IMAGE=${TENANT_REGISTRY_IMAGE:-elioo-tenant-registry:local}
+fi
 
 bash scripts/build-gateway.sh --image "$GATEWAY_IMAGE" || fail "the gateway image"
 bash scripts/build-flags-server.sh --image "$FLAGS_SERVER_IMAGE" || fail "the flags server image"
 bash scripts/build-audit.sh --image "$AUDIT_IMAGE" || fail "the audit image"
-bash scripts/build-tenant-registry.sh --image "$TENANT_REGISTRY_IMAGE" || fail "the tenant registry image"
+if [ "${BUILD_TENANT_REGISTRY:-0}" = 1 ]; then
+  bash scripts/build-tenant-registry.sh --image "$TENANT_REGISTRY_IMAGE" || fail "the tenant registry image"
+fi
 
 LOG=$REPO/build/demo-images-logs/${DEMO##*/}.log
 mkdir -p "${LOG%/*}"

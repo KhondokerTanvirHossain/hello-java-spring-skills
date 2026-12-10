@@ -114,7 +114,9 @@ doctor_names() {
   python3 -c 'import json,sys; print(", ".join(sorted(d["fullName"] for d in json.load(open(sys.argv[1]))["data"])))' \
     "$WORK/body" 2>/dev/null || echo "?"
 }
-# token SLUG USER: a fresh token of USER for the tenant SLUG (tests/tenancy/lib/registry.sh), or the step fails.
+# token SLUG USER: a fresh token of USER for the tenant SLUG (tests/tenancy/lib/registry.sh), or the step fails. Take it
+# into a variable first (t=$(token ...)), never inside another command's argument: there its failure would be lost and
+# the call would go out with "Bearer " alone, which an expected 401 would let pass.
 token() {
   local t; t=$(tenant_token "$1" "$2" || true)
   [ -n "$t" ] || fail "no token for $2 of tenant $1" keycloak tenant-registry
@@ -150,7 +152,7 @@ until_status() {
 
 step "1. startup: images, compose up, overlay, seed and tenant-seed exit 0, the gateway ready with 4 tenants"
 if [ "${SMOKE_IMAGES_PREBUILT:-0}" != 1 ]; then
-  bash "$REPO/scripts/build-demo-images.sh" "$PWD" || fail "scripts/build-demo-images.sh failed"
+  BUILD_TENANT_REGISTRY=1 bash "$REPO/scripts/build-demo-images.sh" "$PWD" || fail "scripts/build-demo-images.sh failed"
 fi
 disk_ok
 compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -193,9 +195,10 @@ step "3. isolation: each tenant's doctor, each tenant's patients see their own d
 tenant_token_init demo t-acme t-hosp || fail "could not read the conformance clients' secrets with kcadm.sh" keycloak
 # register SLUG HOST USER NAME: the doctor's profile, through the tenant's door (retried while the services start).
 register() {
-  local slug=$1 host=$2 user=$3 name=$4 _
+  local slug=$1 host=$2 user=$3 name=$4 _ t
   for _ in $(seq 1 60); do
-    status=$(call POST "$host$APPT/doctor/me" -H "Authorization: Bearer $(token "$slug" "$user")" \
+    t=$(token "$slug" "$user")
+    status=$(call POST "$host$APPT/doctor/me" -H "Authorization: Bearer $t" \
       -H 'Content-Type: application/json' -d "{\"fullName\":\"$name\",\"specialty\":\"Cardiology\"}")
     case $status in 502 | 503 | 504) sleep 2 ;; *) break ;; esac
   done
@@ -207,8 +210,9 @@ register hosp "$HOSP" doctor1 "Hosp Doctor"
 register beta "$APP" beta-doctor1 "Beta Doctor"
 # sees SLUG HOST USER NAME [CURL ARGS...]: the tenant's patient lists exactly NAME.
 sees() {
-  local slug=$1 host=$2 user=$3 name=$4; shift 4
-  status=$(call GET "$host$APPT/patient/doctors" -H "Authorization: Bearer $(token "$slug" "$user")" "$@")
+  local slug=$1 host=$2 user=$3 name=$4 t; shift 4
+  t=$(token "$slug" "$user")
+  status=$(call GET "$host$APPT/patient/doctors" -H "Authorization: Bearer $t" "$@")
   expect 200 "GET /patient/doctors as $user of $slug" appointment
   [ "$(doctor_names)" = "$name" ] || fail "$user of $slug sees [$(doctor_names)], not [$name]" appointment
   echo "$user of $slug sees [$name]"
@@ -224,12 +228,14 @@ step "4. the caller's tenant header is ignored: X-Tenant: beta and baggage tenan
 sees acme "$ACME" patient1 "Acme Doctor" -H 'X-Tenant: beta' -H 'baggage: tenantId=beta'
 
 step "5. mismatch: an acme token on hosp is 401; an organization token on the api-client group 403; unknown host 404"
-status=$(call GET "$HOSP$APPT/patient/doctors" -H "Authorization: Bearer $(token acme patient1)")
+ACME_TOKEN=$(token acme patient1)
+BETA_TOKEN=$(token beta beta-patient1)
+status=$(call GET "$HOSP$APPT/patient/doctors" -H "Authorization: Bearer $ACME_TOKEN")
 expect_code 401 AUTH_REQUIRED "an acme token on hosp.localhost"
-status=$(call GET "$APIH$APPT/doctor/me" -H "Authorization: Bearer $(token beta beta-patient1)")
+status=$(call GET "$APIH$APPT/doctor/me" -H "Authorization: Bearer $BETA_TOKEN")
 expect_code 403 TENANT_MODE_MISMATCH "a beta-patient1 token on api.localhost"
 status=$(call GET "http://nope.localhost:$GATEWAY_PORT$APPT/patient/doctors" \
-  --resolve "nope.localhost:$GATEWAY_PORT:127.0.0.1" -H "Authorization: Bearer $(token acme patient1)")
+  --resolve "nope.localhost:$GATEWAY_PORT:127.0.0.1" -H "Authorization: Bearer $ACME_TOKEN")
 expect 404 "an unknown host"
 echo "401 AUTH_REQUIRED, 403 TENANT_MODE_MISMATCH, 404"
 
@@ -252,6 +258,7 @@ expect 201 "POST /doctor/me as api-partner for dr-001" appointment
 # The registration's trace: the service logs the change inside the request, with the caller, on either stack (as
 # tests/gateway/up.sh traces its update); the access lines of the servlet stack carry no caller.
 PARTNER_TRACE=$(header Trace-Id)
+[ -n "$PARTNER_TRACE" ] || fail "no Trace-Id on the POST"
 status=$(call GET "$APIH$APPT/doctor/me" -H "Authorization: Bearer $PT" -H 'X-Subject-Ref: dr-001')
 expect 200 "GET /doctor/me as api-partner for dr-001" appointment
 [ "$(data_field fullName)" = "Partner Doctor One" ] || fail "dr-001's profile is named $(data_field fullName)"
@@ -273,6 +280,7 @@ echo "201, 200 Partner Doctor One, 404, 401; appointment logged userId ref:dr-00
 
 step "7. per-tenant rate: 30 parallel partner calls meet partner's limit (5/s); an acme call meanwhile is 200"
 PT=$(partner_token)
+[ -n "$PT" ] || fail "no client-credentials token for api-partner" keycloak
 ACME_TOKEN=$(token acme patient1)
 mkdir -p "$WORK/burst"
 # Each call gives up after 20 s (000, never counted as a 429), so one lost connection cannot stall the smoke.
@@ -320,8 +328,10 @@ echo "SESSION and XSRF-TOKEN for acme.localhost; GET 200 [Acme Doctor]"
 
 step "9. suspension: hosp suspended at the registry; within 30 s hosp is 403 TENANT_SUSPENDED, acme still 200"
 registry_suspend hosp "tenancy smoke" || fail "registry_suspend hosp" tenant-registry
-until_status 30 403 TENANT_SUSPENDED "hosp" "$HOSP$APPT/patient/doctors" -H "Authorization: Bearer $(token hosp patient1)"
-status=$(call GET "$ACME$APPT/patient/doctors" -H "Authorization: Bearer $(token acme patient1)")
+HOSP_TOKEN=$(token hosp patient1)
+until_status 30 403 TENANT_SUSPENDED "hosp" "$HOSP$APPT/patient/doctors" -H "Authorization: Bearer $HOSP_TOKEN"
+ACME_TOKEN=$(token acme patient1)
+status=$(call GET "$ACME$APPT/patient/doctors" -H "Authorization: Bearer $ACME_TOKEN")
 expect 200 "an acme call with hosp suspended" appointment
 echo "acme 200"
 
