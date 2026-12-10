@@ -57,6 +57,18 @@ class AppointmentsPerDoctorDayRefreshIntegrationTest extends AbstractAnalyticsIn
     }
 
     @Test
+    @DisplayName("a row with no doctor or no start time counts nowhere and does not break the refresh")
+    void rowWithoutDoctorOrStartDoesNotBreakTheRefresh() {
+        raw.appointmentWithoutDoctorOrStart(UUID.randomUUID(), "CONFIRMED");
+        raw.appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
+
+        assertThat(refreshed()).isEqualTo(1);
+        assertThat(refreshed()).isZero();
+
+        assertThat(reportRows()).containsExactly(reportRow("2026-12-10", DOCTOR_A, 1));
+    }
+
+    @Test
     @DisplayName("a reschedule moves the count to the new day")
     void rescheduleMovesTheCount() {
         UUID id = UUID.randomUUID();

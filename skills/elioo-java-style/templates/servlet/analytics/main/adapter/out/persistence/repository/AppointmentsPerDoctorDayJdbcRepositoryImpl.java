@@ -22,13 +22,15 @@ import {{root}}.{{feature}}.domain.AppointmentsPerDoctorDay;
  * {@code raw.{{source_context}}_appointment}.
  *
  * <p>The refresh is the steps of R12, in one transaction at read committed. It does not need one snapshot of raw:
- * the advisory lock is the first statement, so the one run that holds it is the only writer of the source and report
- * tables, and the rows it works on are read once, into a temporary table, after the lock. (At repeatable read the
- * snapshot would be taken before the lock, and a second replica could fail with a serialization error.)
+ * the advisory lock comes before any read of raw (with tenancy only the {@code app.tenant} setting precedes it), so
+ * the one run that holds it is the only writer of the source and report tables, and the rows it works on are read
+ * once, into a temporary table, after the lock. (At repeatable read the snapshot would be taken before the lock, and
+ * a second replica could fail with a serialization error.)
  * <ol>
  *   <li>try the advisory lock; without it, answer 0;</li>
  *   <li>read the raw rows ingested after the watermark minus two minutes, into a temporary table that counts or does
- *       not count each (live, not hard-deleted, status not CANCELLED or DECLINED);</li>
+ *       not count each (live, not hard-deleted, with a doctor and a start time, status not CANCELLED or DECLINED; a
+ *       row missing either counts nowhere, so it cannot fail the run);</li>
  *   <li>the affected (doctor, day) pairs: where those rows were counted before, and where they count now;</li>
  *   <li>upsert the counted rows into the source table, delete the others;</li>
  *   <li>recount the affected pairs from the source table: upsert the changed counts, delete the pairs with none;</li>
@@ -84,7 +86,8 @@ public class AppointmentsPerDoctorDayJdbcRepositoryImpl implements AppointmentsP
         this.changed = """
                 CREATE TEMPORARY TABLE apdd_changed ON COMMIT DROP AS
                 SELECT %1$sid, doctor_id, (starts_at AT TIME ZONE 'UTC')::date AS day,
-                       coalesce(deleted_at IS NULL AND NOT __deleted AND status NOT IN ('CANCELLED', 'DECLINED'), false) AS counts,
+                       coalesce(deleted_at IS NULL AND NOT __deleted AND doctor_id IS NOT NULL AND starts_at IS NOT NULL
+                                AND status NOT IN ('CANCELLED', 'DECLINED'), false) AS counts,
                        __ingested_at
                 FROM %2$s
                 WHERE __ingested_at > coalesce((SELECT watermark FROM %3$s WHERE report = CAST(:report AS text)),

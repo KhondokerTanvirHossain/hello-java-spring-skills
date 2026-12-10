@@ -75,6 +75,21 @@ final class RawRows {
         });
     }
 
+    /**
+     * A row that arrived with no doctor and no start time (the allowlist's columns are nullable in raw): an
+     * appointment that would count, but has nowhere to count.
+     */
+    void appointmentWithoutDoctorOrStart(UUID id, String status) {
+        run("""
+                INSERT INTO %s (%sid, status, __op, __source_ts_ms)
+                VALUES (%s?, ?, 'c', 0)
+                """.formatted(APPOINTMENT, tenantColumn(), tenantMark()), ps -> {
+            int i = bindTenant(ps);
+            ps.setObject(i, id);
+            ps.setString(i + 1, status);
+        });
+    }
+
     /** The source hard-deleted the row: the sink upserts the key and {@code __deleted}, nothing else changes (R1). */
     void hardDelete(UUID id) {
         run("UPDATE %s SET __deleted = true, __op = 'd' WHERE id = ?%s".formatted(APPOINTMENT,
