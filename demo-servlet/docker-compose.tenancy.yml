@@ -41,6 +41,26 @@
 #   gateway           ELIOO_TENANCY_ENABLED=true and the route groups of gateway/application-tenancy.yml
 #   audit             tenant streams, and the registry's remove-audit and export commands
 #   tenant-seed       the one-shot above
+#
+# The analytics pipeline (GUIDE §19, P52, R18), marked "analytics" below: everything the plain demo's analytics services do,
+# now per tenant. The overlay is the one tenancy file: the documented two-file run starts the pipeline too.
+#   postgres, hosp-postgres   logical decoding (wal_level=logical, a 1 GB cap on retained WAL) and, after the tenancy
+#                     bootstrap, the analytics addendum for appointment on its database (tenancy/postgres-init/
+#                     init-z-analytics.sh): migrator_appointment may create the publication and the CDC login
+#   overlay           realm demo also gets the roles analytics-viewer and analytics-admin (the tenant realms get them from
+#                     tenancy/overlay.env); analyst1 (analytics-admin) is seeded by keycloak/seed.sh in realm demo, beside
+#                     platform-admin1; tenancy/seed-tenants.sh adds viewer-acme (realm t-acme) and viewer-beta (organization beta)
+#   appointment-migrate   the watch run also keeps the publication of every database and tenant schema (ANALYTICS_ENABLED
+#                     and the CDC password); connect-register waits for its ready file (service_healthy), not for an exit
+#   connect-register  registers analytics/connectors-tenancy/: the source of the shared database (all tenant schemas), the source
+#                     of hosp's own database (slot analytics_appointment_appointment_hosp, heartbeat id appointment-hosp) and
+#                     the one sink
+#   analytics-migrate, analytics   the context tenancy (a tenant column and row-level security on every raw and report
+#                     table); the service runs with the tenancy layer in its identity-only mode (isolation=rls): tokens of
+#                     every tenant realm, the viewer route a tenant route, the admin route a platform route (declared in the
+#                     service's analytics.properties); messaging on, for the tenant-removed listener, which deletes a removed
+#                     tenant's rows (R19)
+# The gateway's platform group for the admin route is in gateway/application-tenancy.yml (first in the list).
 # The passwords below are for throw-away databases on a developer's machine.
 
 x-service-tenancy: &service-tenancy
@@ -81,8 +101,12 @@ x-migrator-health: &migrator-health
 services:
   # --- the databases ---------------------------------------------------------------------------------------------
   postgres:
+    # analytics: logical decoding for the connector
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     environment:
       TENANCY_DATABASES: appointment:appointment
+      # analytics: "<database>:<service>", read by tenancy/postgres-init/init-z-analytics.sh after the tenancy bootstrap.
+      ANALYTICS_DATABASES: appointment:appointment
     volumes:
       - ./tenancy/postgres-init:/docker-entrypoint-initdb.d:ro
     # Over TCP: the image's init runs on the socket alone, so TCP answers only once the bootstrap is done.
@@ -100,12 +124,15 @@ services:
   # The tenant hosp's own databases (placements appointment-hosp and reporting-hosp), one per context (R11).
   hosp-postgres:
     image: postgres:17-alpine
+    # analytics: logical decoding for the connector
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: elioo
       POSTGRES_PASSWORD: elioo            # local only
       TENANCY_CREATE_DATABASES: "true"
       TENANCY_DATABASES: appointment:appointment reporting:reporting
+      ANALYTICS_DATABASES: appointment:appointment   # analytics
     volumes:
       - ./tenancy/postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
@@ -119,7 +146,7 @@ services:
   overlay:
     environment:
       TENANCY: shared-realm
-      ROLES: patient,doctor,admin,platform-admin
+      ROLES: patient,doctor,admin,analytics-viewer,analytics-admin,platform-admin   # analytics: the two analytics roles
 
   seed:
     environment:
@@ -267,6 +294,9 @@ services:
       MIGRATOR_DB_USERNAME: migrator_appointment
       MIGRATOR_DB_PASSWORD: migrator_appointment_local   # local only
       TENANCY_PLATFORM_DATABASE: appointment-shared
+      # analytics: the publication of every database and tenant schema (the same as docker-compose.yml's migrator)
+      ANALYTICS_ENABLED: "true"
+      ANALYTICS_CDC_PASSWORD: local-only-cdc-password   # local only: the same as analytics/secrets/appointment.properties
     volumes:
       - ./tenancy/appointment-databases.properties:/config/tenancy-databases.properties:ro
       - tenant-exports:/exports
@@ -353,6 +383,39 @@ services:
       AUDIT_TENANT_ORGANIZATION_SCOPE: "true"
     volumes:
       - tenant-exports:/exports
+
+  # --- analytics (GUIDE §19, P52): the pipeline per tenant ------------------------------------------------------------
+  # Registers analytics/connectors-tenancy/ against the watch migrator, which never exits: its ready file, not its exit.
+  connect-register:
+    volumes: !override
+      - ../skills/elioo-java-style/platform/kafka/connect/register-connectors.sh:/register-connectors.sh:ro
+      - ./analytics/connectors-tenancy:/connectors:ro
+    depends_on:
+      appointment-migrate:
+        condition: service_healthy
+
+  # The deploy applies the master changelog in the context tenancy, as the one-schema plan (R18); it needs no tenancy layer.
+  analytics-migrate:
+    environment:
+      ANALYTICS_MODE: tenancy
+
+  analytics:
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+      keycloak-issuer:
+        condition: service_started
+    environment:
+      ELIOO_TENANCY_ENABLED: "true"
+      ELIOO_TENANCY_ISOLATION: rls
+      ANALYTICS_MODE: tenancy
+      # Realm tenants' tokens (t-acme, t-hosp) are verified against their own realm's keys, looked up by their issuer; the
+      # directory (platform.tenant.v1) and the tenant-removed listener read Kafka.
+      TENANCY_ISSUER_BASE: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/
+      # Netty's resolver answers every *.localhost name with the loopback address itself (RFC 6761); a reactive service
+      # asks Docker's DNS instead, which knows keycloak-issuer's alias. The servlet stack ignores it.
+      JAVA_TOOL_OPTIONS: -Dio.netty.resolver.dns.resolveLocalhostWithoutDns=false
+      MESSAGING_ENABLED: "true"
 
   # --- the four tenants --------------------------------------------------------------------------------------------
   tenant-seed:

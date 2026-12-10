@@ -150,7 +150,7 @@ GET http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per
 
 `analyst1` (role `analytics-admin`) reads the same report under `/api/v1/analytics/analytics-admin/...`. The connectors are
 rendered files (`platform/analytics/render-connector.sh`, checked by `scripts/check-skill.sh`); with tenants,
-`docker-compose.analytics-tenancy.yml` is laid over the tenancy overlay (its header says how).
+the tenancy overlay `docker-compose.tenancy.yml` carries the analytics pieces too (its header says how).
 
 ## Stop
 

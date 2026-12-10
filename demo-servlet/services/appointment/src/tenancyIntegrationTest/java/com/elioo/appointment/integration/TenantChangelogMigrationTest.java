@@ -173,18 +173,21 @@ class TenantChangelogMigrationTest {
         assertThat(first).isEqualTo(second).isPositive();
         for (String alias : List.of(FIRST, SECOND)) {
             assertThat(tables(alias, "platform")).as(alias)
-                    .containsExactly("databasechangelog", "databasechangeloglock", "idempotency_key", "outbox_event");
+                    .containsExactly("cdc_heartbeat", "databasechangelog", "databasechangeloglock", "idempotency_key",
+                            "outbox_event");
             assertThat(strings(alias, "SELECT filename FROM platform.databasechangelog ORDER BY orderexecuted")).as(alias)
                     .containsExactly("db/changelog/platform/create-outbox-event-table.sql",
-                            "db/changelog/platform/create-idempotency-key-table.sql");
+                            "db/changelog/platform/create-idempotency-key-table.sql",
+                            "db/changelog/platform/create-cdc-heartbeat-table.sql",
+                            "db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql");
             // The service's own ref tables may be there (the ref template's), but none of platform's.
             assertThat(tables(alias, "ref")).as(alias).contains("databasechangelog", "databasechangeloglock")
                     .doesNotContain("outbox_event", "idempotency_key");
             // Row-level security on both platform tables, with R9's two policies.
             assertThat(strings(alias, "SELECT relname FROM pg_class WHERE relnamespace = 'platform'::regnamespace"
-                    + " AND relrowsecurity ORDER BY relname")).as(alias).containsExactly("idempotency_key", "outbox_event");
+                    + " AND relrowsecurity ORDER BY relname")).as(alias).containsExactly("cdc_heartbeat", "idempotency_key", "outbox_event");
             assertThat(strings(alias, "SELECT tablename || ':' || policyname FROM pg_policies WHERE schemaname = 'platform'"
-                    + " ORDER BY 1")).as(alias).containsExactly("idempotency_key:service_jobs", "idempotency_key:tenant_rows",
+                    + " ORDER BY 1")).as(alias).containsExactly("cdc_heartbeat:cdc_heartbeat_tenant", "idempotency_key:service_jobs", "idempotency_key:tenant_rows",
                             "outbox_event:service_jobs", "outbox_event:tenant_rows");
             // Liquibase's own tables in ref are no tenant's to read, nor the import jobs' to write.
             assertThat(strings(alias, "SELECT has_table_privilege('ref_reader', 'ref.databasechangelog', 'SELECT')::text"
@@ -192,7 +195,7 @@ class TenantChangelogMigrationTest {
                     .as(alias).containsExactly("falsefalse");
         }
         for (String schema : List.of("t_alpha", "t_beta")) {
-            assertThat(tables(FIRST, schema)).as(schema).doesNotContain("outbox_event", "idempotency_key");
+            assertThat(tables(FIRST, schema)).as(schema).doesNotContain("outbox_event", "idempotency_key", "cdc_heartbeat");
         }
         assertThat(tables(SECOND, "t_delta")).doesNotContain("outbox_event", "idempotency_key");
     }

@@ -393,7 +393,7 @@ services:
   # The analytics service (GUIDE §19, P52): reports of appointments per doctor and day, from raw tables the connector fills.
   # Its migrate run creates the schemas, the raw and report tables as migrator_analytics, which owns the database; the service
   # runs as app_analytics, which owns nothing, with Liquibase off at start-up. Single tenant here: no tenancy, no messaging,
-  # no flags (the tenancy overlay, docker-compose.analytics-tenancy.yml, turns the tenancy on).
+  # no flags (the tenancy overlay, docker-compose.tenancy.yml, turns the tenancy on).
   analytics-migrate:
     image: ${ANALYTICS_IMAGE:-analytics:local}
     command: ["--elioo.migrate=deploy"]

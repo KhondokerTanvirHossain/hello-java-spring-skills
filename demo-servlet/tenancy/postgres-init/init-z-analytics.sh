@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local only: the analytics addendum of a demo database server's bootstrap (P52), run once by the Postgres image on its first
-# start, after init-tenancy.sh (docker-compose.analytics-tenancy.yml sets ANALYTICS_DATABASES; without it this script does
-# nothing, which is what the plain tenancy overlay gets). GUIDE §19, "The migrator's rights".
+# start, after init-tenancy.sh (docker-compose.tenancy.yml sets ANALYTICS_DATABASES; without it this script does
+# nothing). GUIDE §19, "The migrator's rights".
 #
 # For each "<database>:<service>" in ANALYTICS_DATABASES, connected to that database as the superuser:
 #   sql/analytics-bootstrap-<service>.sql: a copy of the service's db/analytics/bootstrap-analytics.sql. It gives
