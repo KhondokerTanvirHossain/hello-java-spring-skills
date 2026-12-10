@@ -1,0 +1,3 @@
+# P51: the migrate run mode (core/migrate/MigrateModeEnvironment).
+org.springframework.boot.EnvironmentPostProcessor=\
+com.elioo.reporting.core.migrate.MigrateModeEnvironment

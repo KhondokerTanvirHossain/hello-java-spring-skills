@@ -1,6 +1,6 @@
 package com.elioo.gateway.limit;
 
-import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpMethod;
@@ -9,7 +9,6 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 
-import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.GatewayAttributes;
 import com.elioo.gateway.error.Refusals;
@@ -27,9 +26,10 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class IpRateLimitFilter implements WebFilter, Ordered {
 
+    private static final Pattern CREDENTIALS = Pattern.compile("^/realms/[^/]+/login-actions/");
+
     private final RateLayers layers;
     private final Refusals refusals;
-    private final Optional<KeycloakEndpoints> keycloak;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -55,8 +55,7 @@ public class IpRateLimitFilter implements WebFilter, Ordered {
                 || !HttpMethod.POST.equals(exchange.getRequest().getMethod())) {
             return false;
         }
-        return keycloak.map(k -> exchange.getRequest().getURI().getRawPath()
-                .startsWith("/realms/" + k.realm() + "/login-actions/")).orElse(false);
+        return CREDENTIALS.matcher(exchange.getRequest().getURI().getRawPath()).find();
     }
 
     @Override

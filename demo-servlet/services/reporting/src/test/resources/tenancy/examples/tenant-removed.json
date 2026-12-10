@@ -1,0 +1,24 @@
+{
+  "id": "north-clinic",
+  "name": "North Clinic",
+  "status": "removed",
+  "modes": ["organization"],
+  "identity": {
+    "realm": null,
+    "organizationId": "5b1d3c0e-8a52-4d0e-9a47-0c0f1d6c2a11",
+    "clientIds": []
+  },
+  "hosts": [],
+  "placements": {
+    "appointment": { "database": "main", "schema": "t_north_clinic" }
+  },
+  "offboarding": {
+    "exportRequired": false,
+    "graceDays": 0,
+    "dataRetentionDays": 0,
+    "auditRetention": "with-data"
+  },
+  "plan": "standard",
+  "limits": { "requestsPerSecond": 10 },
+  "updatedAt": "2026-12-08T10:15:00Z"
+}

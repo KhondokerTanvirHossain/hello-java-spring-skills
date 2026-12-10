@@ -1488,7 +1488,9 @@ check_platform_kafka() {
     # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
-               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml; do
+               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml \
+               topics/platform.tenant.v1.yaml topics/platform.tenant-migration.v1.yaml \
+               topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done
@@ -1624,6 +1626,7 @@ check_platform_gateway() {
       config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
       src/main/java/*)                    dest=services/gateway/src/main/java/${in#src/main/java/} ;;
       src/main/resources/*)               dest=services/gateway/src/main/resources/${in#src/main/resources/} ;;
+      *src/test/resources/*)              dest=services/gateway/src/test/resources/${in#*src/test/resources/} ;;
       *) fail platform "kit-files.txt: no destination for $rel"; continue ;;
     esac
     dest=$(printf '%s' "$dest" | gateway_render)
@@ -1658,6 +1661,9 @@ check_platform_gateway() {
   cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
     "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
     || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
+    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
   # The image, the manifests and the README (the rest of the gateway's delivery).
   for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
     [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
@@ -1674,6 +1680,94 @@ check_platform_gateway() {
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
+# platform/tenant-registry/ (P51): the kit files it copies must equal the kit's, rendered with its kit-values.env
+# (kit-files.txt lists them; a copy lives at its path without the layer prefix). The Keycloak overlay's two scripts
+# and the four event JSON Schemas are byte copies; the catalog is a superset of the kit's. The Kubernetes rules are
+# the audit service's (one writer, no owner credentials, secrets by reference), and the README names its contract.
+# scripts/build-tenant-registry.sh does not run this part; check-skill.sh platform does.
+check_platform_tenant_registry() {
+  local before=$FAILS p=$S/platform/tenant-registry rel in dest line f schema
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-tenant-registry.sh ] || fail platform "scripts/build-tenant-registry.sh missing"
+  for rel in kit-values.env kit-files.txt settings.gradle build.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle \
+             gradle/spotless.gradle config/checkstyle/checkstyle.xml compose/init-users.sql docker/context-db-bootstrap.sql \
+             src/main/resources/application.properties src/main/resources/application-owner.properties \
+             src/main/resources/logback-spring.xml src/main/resources/db/changelog/db.changelog-master.yaml \
+             src/main/resources/db/changelog/create-registry-schema.sql src/main/resources/db/changelog/create-tenant-table.sql \
+             src/main/resources/db/changelog/create-tenant-host-table.sql src/main/resources/db/changelog/create-tenant-step-table.sql \
+             src/main/resources/db/changelog/create-migration-report-table.sql src/main/resources/db/changelog/create-command-result-table.sql \
+             src/main/resources/db/changelog/create-tenant-history-table.sql src/main/resources/db/changelog/grant-runtime-user.sql; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f "$p/kit-values.env" ] && [ -f "$p/kit-files.txt" ] || return
+  # Kit drift: each listed file, rendered with kit-values.env, equals the copy.
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=$(printf '%s' "$rel" | sed -E 's#^(common/messaging|servlet/messaging|common|servlet)/##')
+    case $in in
+      src/main/*) dest=$in ;;
+      *) fail platform "tenant-registry kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | GW_VALUES=$p/kit-values.env gateway_render)
+    if [ ! -f "$p/$dest" ]; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/} (missing)"
+    elif ! GW_VALUES=$p/kit-values.env gateway_render "$S/kit/$rel" | diff -q - "$p/$dest" >/dev/null 2>&1; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/}"
+    fi
+  done < "$p/kit-files.txt"
+  # The Keycloak overlay's scripts the registry runs from its own image: byte copies.
+  for f in apply-overlay.sh overlay-lib.sh; do
+    cmp -s "$S/platform/keycloak/$f" "$p/overlay/$f" \
+      || fail platform "tenant-registry overlay/$f is not a copy of platform/keycloak/$f"
+  done
+  # The four event JSON Schemas (R-C): byte copies of the kit's test resources, so producer and consumers never drift.
+  for schema in platform.tenant.v1 platform.tenant-migration.v1 platform.tenant-command.v1 platform.tenant-command-result.v1; do
+    cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
+      || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
+  done
+  # The catalog: every line of the kit's, unchanged, and the registry's own on top.
+  if [ -f "$p/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$p/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "tenant-registry catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  # The image, the compose stack and the documents (the registry's delivery), and the manifests: one writer, and never the
+  # owner's credentials.
+  for rel in Dockerfile .dockerignore compose.yml README.md GO-LIVE.md compose/tenant-registry.yaml compose/overlay.env \
+             k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml k8s/migrate-job.yaml \
+             k8s/configmap.yaml; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f tests/tenant-registry/up.sh ] || fail platform "tests/tenant-registry/up.sh missing"
+  if [ -f "$p/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 1$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'replicas: 1' (one engine)"
+    grep -qE '^    type: Recreate$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'type: Recreate'"
+    grep -q 'REGISTRY_DB_MIGRATION' "$p/k8s/deployment.yaml" && fail platform "tenant-registry deployment.yaml: the service never holds the owner's credentials"
+    grep -q 'REGISTRY_CONFIG' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: REGISTRY_CONFIG (the mounted config file) is not set"
+    for var in REGISTRY_OIDC_ISSUER_URI REGISTRY_CONSOLE_CLIENT_ID REGISTRY_CONSOLE_CLIENT_SECRET REGISTRY_COOKIE_SECURE REGISTRY_SESSION_IDLE \
+               REGISTRY_JWT_ISSUER_URI REGISTRY_JWT_AUDIENCE; do
+      grep -q "name: $var\$" "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: $var is not set"
+    done
+  fi
+  if [ -f "$p/k8s/migrate-job.yaml" ]; then
+    grep -q 'REGISTRY_DB_MIGRATION_PASSWORD' "$p/k8s/migrate-job.yaml" || fail platform "tenant-registry migrate-job.yaml: the owner's password is not set"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
+  for f in "$p"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
+  done
+  # The README names what the other plans and the operators look for.
+  if [ -f "$p/README.md" ]; then
+    for phrase in platform-admin tenant_provisioner platform.tenant.v1 platform.tenant-command.v1; do
+      grep -qF -- "$phrase" "$p/README.md" || fail platform "tenant-registry README.md does not mention $phrase"
+    done
+  fi
+  [ $FAILS -eq $before ] && ok platform_tenant_registry
+}
+
 # A platform service's ErrorCode.java may differ from the kit's in its codes, never in the fields
 # and constructor the kit's copied files call (e.g. getRetryAfterSeconds). Every field the kit's
 # enum declares must be declared in each platform copy.
@@ -1682,6 +1776,7 @@ check_platform_error_codes() {
   kit=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
   for f in "$S"/platform/flags-server/src/main/java/com/elioo/flags/core/validation/ErrorCode.java \
            "$S"/platform/audit/src/main/java/com/elioo/audit/core/validation/ErrorCode.java \
+           "$S"/platform/tenant-registry/src/main/java/com/elioo/tenants/core/validation/ErrorCode.java \
            "$S"/platform/gateway/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java; do
     [ -f "$f" ] || { fail platform "missing $f"; continue; }
     while IFS= read -r field; do
@@ -1690,6 +1785,48 @@ check_platform_error_codes() {
     done < <(sed -nE 's/^[[:space:]]+private final [A-Za-z]+ ([A-Za-z]+);.*/\1/p' "$kit")
   done
   [ $FAILS -eq $before ] && ok platform_error_codes
+}
+
+# The demos' tenancy overlay (P51, R21): docker-compose.tenancy.yml laid over docker-compose.yml. The two demos' overlays
+# differ only in their image lines, and what they mount (tenancy/, gateway/application-tenancy.yml) is the same in both.
+# The Postgres init folder holds copies: each service's tenancy bootstrap.sql and the registry's context-db-bootstrap.sql.
+# The tenants' create bodies are JSON (checked when jq is installed).
+check_platform_demo_tenancy() {
+  local d svc f
+  for d in demo demo-servlet; do
+    [ -f "$d/docker-compose.tenancy.yml" ] || { fail platform "$d/docker-compose.tenancy.yml missing"; continue; }
+    for f in gateway/application-tenancy.yml tenancy/seed-tenants.sh tenancy/overlay.env tenancy/tenant-registry.yaml \
+             tenancy/postgres-init/init-tenancy.sh tenancy/postgres-init/sql/hosp-databases.sql \
+             tenancy/tenants/acme.json tenancy/tenants/beta.json tenancy/tenants/hosp.json tenancy/tenants/partner.json; do
+      [ -f "$d/$f" ] || fail platform "$d/$f missing"
+    done
+    for svc in appointment reporting; do
+      cmp -s "$d/services/$svc/src/main/resources/db/tenancy/bootstrap.sql" "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql" \
+        || fail platform "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql is not a copy of services/$svc/src/main/resources/db/tenancy/bootstrap.sql"
+    done
+    cmp -s "$S/platform/tenant-registry/docker/context-db-bootstrap.sql" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
+      || fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql is not a copy of platform/tenant-registry/docker/context-db-bootstrap.sql"
+    for f in "$d"/tenancy/seed-tenants.sh "$d"/tenancy/postgres-init/init-tenancy.sh; do
+      [ -f "$f" ] || continue
+      [ -x "$f" ] || fail platform "$f is not executable"
+      bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"
+      grep -q '^set -u -o pipefail' "$f" || fail platform "$f lacks 'set -u -o pipefail'"
+    done
+    if command -v jq >/dev/null 2>&1; then
+      for f in "$d"/tenancy/tenants/*.json; do
+        [ -f "$f" ] && { jq -e 'type == "object" and (.id | type == "string") and (.name | type == "string")' "$f" >/dev/null 2>&1 \
+          || fail platform "$f is not a tenant create body (JSON with id and name)"; }
+      done
+    fi
+  done
+  [ -f demo/docker-compose.tenancy.yml ] && [ -f demo-servlet/docker-compose.tenancy.yml ] || return
+  diff -q <(sed -E '/^[[:space:]]*image:/d' demo/docker-compose.tenancy.yml) \
+          <(sed -E '/^[[:space:]]*image:/d' demo-servlet/docker-compose.tenancy.yml) >/dev/null \
+    || fail platform "demo/ and demo-servlet/ docker-compose.tenancy.yml differ in more than their image lines"
+  diff -rq demo/tenancy demo-servlet/tenancy >/dev/null 2>&1 \
+    || fail platform "demo/tenancy and demo-servlet/tenancy differ (one overlay, laid over each demo)"
+  cmp -s demo/gateway/application-tenancy.yml demo-servlet/gateway/application-tenancy.yml \
+    || fail platform "demo/ and demo-servlet/ gateway/application-tenancy.yml differ"
 }
 
 # platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
@@ -1757,12 +1894,14 @@ check_platform_analytics() {
 check_platform() {
   local before=$FAILS
   check_platform_error_codes
+  check_platform_demo_tenancy
   check_platform_kafka
   check_platform_auth
   check_platform_audit
   check_platform_flags_server
   check_platform_gateway
   check_platform_analytics
+  check_platform_tenant_registry
   [ $FAILS -eq $before ] && ok platform
 }
 
@@ -1770,7 +1909,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_analytics) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac

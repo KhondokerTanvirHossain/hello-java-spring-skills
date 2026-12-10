@@ -8,12 +8,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 
 import com.elioo.gateway.auth.keycloak.KeycloakEndpoints;
+import com.elioo.gateway.auth.keycloak.KnownRealms;
 import com.elioo.gateway.edge.Hosts;
 import com.elioo.gateway.route.GatewayProperties.RouteRateLimit;
 import com.elioo.gateway.route.GatewayProperties.ServiceRoute;
@@ -32,18 +34,25 @@ public class RouteTable {
 
     private final GatewayProperties gateway;
     private final Optional<KeycloakEndpoints> keycloak;
+    private final KnownRealms realms;
     private final Map<String, ParsedService> services = new LinkedHashMap<>();
 
     public RouteTable(GatewayProperties gateway, Optional<KeycloakEndpoints> keycloak) {
+        this(gateway, keycloak, keycloak.map(k -> KnownRealms.only(k.realm())).orElse(realm -> false));
+    }
+
+    @Autowired
+    public RouteTable(GatewayProperties gateway, Optional<KeycloakEndpoints> keycloak, KnownRealms realms) {
         this.gateway = gateway;
         this.keycloak = keycloak;
+        this.realms = realms;
         gateway.services().forEach((name, route) -> services.put(name, new ParsedService(route)));
     }
 
     public Optional<RouteTarget> resolve(ServerHttpRequest request) {
         String rawPath = request.getURI().getRawPath();
         if (Hosts.isAuthHost(request, keycloak)) {
-            return keycloak.filter(k -> AuthHostAllowlist.allowed(rawPath, k.realm()))
+            return keycloak.filter(k -> AuthHostAllowlist.allowed(rawPath, realms))
                     .map(k -> authHostTarget(k, gateway.maxBodySize()));
         }
         return ApiPath.parse(rawPath)

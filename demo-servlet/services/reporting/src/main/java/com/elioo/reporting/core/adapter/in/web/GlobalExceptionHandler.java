@@ -8,11 +8,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.ErrorResponseException;
@@ -85,6 +87,21 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * No database connection (a pool with none free, a database that is down) or no transaction
+     * start: 500 {@code DATABASE_ERROR}, whichever layer met it first (accepted: P38). Nothing else
+     * logged it, so this logs it once, with the exception; the body carries the code's own text and
+     * never the driver's or the pool's.
+     */
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class})
+    public ResponseEntity<ApiResponse<Void>> handleDatabaseUnavailable(Exception ex, HttpServletRequest request) {
+        String path = request.getRequestURI();
+        log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
+        ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
+            Instant.now(clock));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
+    }
+
+    /**
      * Unreadable body, wrong parameter type, missing header, parameter or part. A 5xx binding error
      * (a missing path variable: the route and the method disagree) is not the client's fault and
      * keeps its status, as {@code HTTP_500}.
@@ -152,7 +169,11 @@ public class GlobalExceptionHandler {
             log.warn("Application error at {}: {} {}", path, status, errorCode.name());
         }
         ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
-        return json(ResponseEntity.status(status), problem);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (errorCode.getRetryAfterSeconds() > 0) {
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+        }
+        return json(response, problem);
     }
 
     /**

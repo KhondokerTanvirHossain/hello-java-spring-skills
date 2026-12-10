@@ -33,6 +33,8 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
 
     private static final Pattern SERVICE = Pattern.compile("^[a-z][a-z0-9-]{0,62}$");
     private static final String ROUTE_PREFIX = "route.";
+    /** The name of the tenant overrides' properties ({@code tenant.<slug>.<route>}): no service may take it. */
+    private static final String RESERVED_SERVICE = "tenant";
 
     /** A route flag ({@code route.<METHOD>.<pattern>}); {@code released} is false while the route is {@code @Unreleased}. */
     public record Route(String flag, Boolean released) {
@@ -51,6 +53,8 @@ public record RegistrationRequest(String service, List<Route> routes, List<Switc
         List<String> violations = new ArrayList<>();
         if (service == null || !SERVICE.matcher(service).matches()) {
             violations.add("service: must be a lower-case letter, then up to 62 of a-z, 0-9 and -");
+        } else if (RESERVED_SERVICE.equals(service)) {
+            violations.add("service: reserved");
         }
         if (routes == null) {
             violations.add("routes: must not be null");

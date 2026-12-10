@@ -22,6 +22,7 @@ public class RateLayers {
     private final RateLayer signIn;
     private final RateLayer user;
     private final Map<Integer, RateLayer> routes = new ConcurrentHashMap<>();
+    private final Map<Rate, RateLayer> tenants = new ConcurrentHashMap<>();
 
     public RateLayers(ApplicationContext context, MeterRegistry meters, LimitProperties limits) {
         this.context = context;
@@ -47,6 +48,15 @@ public class RateLayers {
     public RateLayer route(RouteRateLimit limit) {
         return routes.computeIfAbsent(limit.perUserPerMinute(),
                 n -> create("route", LimitProperties.perMinute(n)));
+    }
+
+    /**
+     * The tenant layer: one limiter per distinct rate. The rates are few (the default and what the registry's
+     * records set), and a tenant changing its limit only adds one more; like the route layer's, the map is not
+     * trimmed.
+     */
+    public RateLayer tenant(Rate rate) {
+        return tenants.computeIfAbsent(rate, r -> create("tenant", r));
     }
 
     private RateLayer create(String layer, Rate rate) {

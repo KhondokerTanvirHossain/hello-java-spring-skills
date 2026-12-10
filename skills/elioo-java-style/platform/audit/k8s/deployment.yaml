@@ -63,6 +63,14 @@ spec:
             - name: AUDIT_CONSOLE_CLIENT_SECRET
               valueFrom:
                 secretKeyRef: {name: audit-console-client, key: secret}
+            # Multi-tenant systems only (README, "Tenants"): off by default. Needs the three variables below.
+            - name: AUDIT_TENANCY_ENABLED
+              value: "false"
+            - name: AUDIT_TENANT_ISSUER_BASE_URI
+              value: https://auth.example.org/realms/
+            - name: AUDIT_TENANT_EXPORT_DESTINATION
+              valueFrom:
+                secretKeyRef: {name: audit-tenant-export, key: destination, optional: true}
             # Kafka (platform/kafka/GO-LIVE.md): the audit user's Secret and the cluster CA, copied into this namespace.
             - name: MESSAGING_ENABLED
               value: "true"

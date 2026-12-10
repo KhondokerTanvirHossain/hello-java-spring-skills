@@ -13,8 +13,10 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
  */
 public final class ConsoleActors {
 
-    /** The role the console requires. */
+    /** The role the console requires: of a tenant's realm, or the platform's. */
     public static final String AUDITOR = "ROLE_AUDITOR";
+    /** The platform realm's auditor, who reads across tenants (R8). */
+    public static final String PLATFORM_AUDITOR = "ROLE_PLATFORM-AUDITOR";
 
     private ConsoleActors() {
     }
@@ -35,7 +37,17 @@ public final class ConsoleActors {
                 .toList();
     }
 
+    /** Whether the user holds {@code ROLE_AUDITOR}: the console's one role with tenancy off. */
     public static boolean isAuditor(Authentication authentication) {
-        return authentication.getAuthorities().stream().anyMatch(authority -> AUDITOR.equals(authority.getAuthority()));
+        return isAuditor(authentication, false);
+    }
+
+    /**
+     * Whether the user may use the console: {@code ROLE_AUDITOR}, and with {@code tenancy} on also the platform realm's
+     * {@code ROLE_PLATFORM-AUDITOR}. With tenancy off the platform-auditor role means nothing, as before tenancy.
+     */
+    public static boolean isAuditor(Authentication authentication, boolean tenancy) {
+        return authentication.getAuthorities().stream().anyMatch(authority -> AUDITOR.equals(authority.getAuthority())
+                || (tenancy && PLATFORM_AUDITOR.equals(authority.getAuthority())));
     }
 }

@@ -96,4 +96,49 @@ class FlagsServerPropertiesTest {
                     .containsExactly("staleAfter");
         }
     }
+
+    private static final String TENANT = "x".repeat(40);
+
+    @Test
+    @DisplayName("tenant tokens are optional: none, one or two; the old constructor has none")
+    void tenantTokensOptional() {
+        assertThat(properties(List.of(READ_1), List.of(REGISTER)).tenantTokens()).isEmpty();
+        assertThat(new FlagsServerProperties(List.of(READ_1), List.of(REGISTER), null, ADMIN, THIRTY_DAYS)
+                .tenantTokens()).isEmpty();
+        assertThat(withTenant(List.of(TENANT)).tenantTokens()).containsExactly(TENANT);
+        assertThat(withTenant(List.of(TENANT, "y".repeat(32))).tenantTokens()).hasSize(2);
+        assertThatThrownBy(() -> withTenant(List.of(TENANT, "y".repeat(32), "z".repeat(32))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.flags-server.tenant-tokens");
+        assertThatThrownBy(() -> withTenant(List.of("tiny-secret-value")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.flags-server.tenant-tokens")
+                .message().doesNotContain("tiny-secret-value");
+    }
+
+    @Test
+    @DisplayName("a tenant token that is also a read or register token is refused, and the message never shows it")
+    void tenantTokenInAnotherListRefused() {
+        assertThatThrownBy(() -> withTenant(List.of(READ_2)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.flags-server.tenant-tokens")
+                .message().doesNotContain(READ_2);
+        assertThatThrownBy(() -> withTenant(List.of(TENANT, REGISTER)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("elioo.flags-server.tenant-tokens")
+                .message().doesNotContain(REGISTER);
+    }
+
+    @Test
+    @DisplayName("toString shows *** for every tenant token")
+    void toStringMasksTenantTokens() {
+        String text = withTenant(List.of(TENANT)).toString();
+
+        assertThat(text).doesNotContain(TENANT).contains("tenantTokens=[***]");
+    }
+
+    private static FlagsServerProperties withTenant(List<String> tenantTokens) {
+        return new FlagsServerProperties(List.of(READ_1, READ_2), List.of(REGISTER), tenantTokens, ADMIN,
+                THIRTY_DAYS);
+    }
 }

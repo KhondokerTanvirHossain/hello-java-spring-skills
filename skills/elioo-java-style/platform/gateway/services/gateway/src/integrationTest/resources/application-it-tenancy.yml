@@ -1,0 +1,12 @@
+# Tenancy on, for the tests that extend AbstractTenancyIntegrationTest. The feed is off: those tests load the
+# directory by hand (tenant(...)); the feed's own tests switch it on with a real broker.
+elioo:
+  tenancy:
+    enabled: true
+  gateway:
+    tenancy:
+      feed-enabled: false
+      groups:
+        - { name: staff,   mode: realm,        tenant-hosts: true,         paths: ["/api/**"] }
+        - { name: members, mode: organization, hosts: ["app.it.example"], paths: ["/api/**"] }
+        - { name: partner, mode: api-client,   hosts: ["api.it.example"], paths: ["/api/*/appointment/doctor/**"] }

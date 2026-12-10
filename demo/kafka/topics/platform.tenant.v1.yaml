@@ -1,0 +1,20 @@
+# Data topic, owned by the tenant registry (P51). Compacted: it holds every tenant's latest record, keyed by
+# the tenant's slug, and a removed tenant's record stays as proof (it is never tombstoned). Every tenancy
+# service and the gateway read it to the end before they are ready.
+# min.compaction.lag.ms = delete.retention.ms (7 days): compaction leaves a record alone for 7 days, so a
+# consumer away up to 7 days still reads each key's last state, as on the other data topics.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: platform.tenant.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: platform.tenant.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2
+    delete.retention.ms: 604800000
+    min.compaction.lag.ms: 604800000

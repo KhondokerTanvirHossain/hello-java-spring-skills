@@ -1,0 +1,25 @@
+{
+  "id": "alpha",
+  "name": "Alpha",
+  "status": "active",
+  "modes": ["realm", "api-client"],
+  "identity": {
+    "realm": "alpha",
+    "organizationId": null,
+    "clientIds": ["alpha-integration"]
+  },
+  "hosts": ["alpha.example.test"],
+  "placements": {
+    "appointment": { "database": "main", "schema": "t_alpha" },
+    "reporting": { "database": "main", "schema": "t_alpha" }
+  },
+  "offboarding": {
+    "exportRequired": true,
+    "graceDays": 30,
+    "dataRetentionDays": 90,
+    "auditRetention": "P7Y"
+  },
+  "plan": "standard",
+  "limits": { "requestsPerSecond": 50 },
+  "updatedAt": "2026-12-08T09:30:00Z"
+}

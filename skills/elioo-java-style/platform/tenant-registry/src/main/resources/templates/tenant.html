@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Tenant - Tenant registry</title>
+</head>
+<body>
+<main>
+    <h1 th:text="${tenant.id()}">acme</h1>
+    <p th:if="${notice}" role="status" th:text="${notice}">notice</p>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+
+    <section th:if="${secret}">
+        <h2>Shown once</h2>
+        <p th:text="${secret.what()} + ' for ' + ${secret.account()} + '. Copy it now: it is not kept and cannot be shown again.'">secret</p>
+        <p><code th:text="${secret.value()}">value</code></p>
+    </section>
+
+    <section>
+        <h2>Record</h2>
+        <dl>
+            <dt>Name</dt><dd th:text="${tenant.name()}">Acme</dd>
+            <dt>Status</dt><dd th:text="${tenant.status()}">active</dd>
+            <dt th:if="${tenant.statusReason()}">Reason</dt><dd th:if="${tenant.statusReason()}" th:text="${tenant.statusReason()}">reason</dd>
+            <dt>Modes</dt><dd th:text="${#strings.listJoin(tenant.modes(), ', ')}">realm</dd>
+            <dt>Hosts</dt><dd th:text="${#strings.listJoin(tenant.hosts(), ', ')}">acme.example.org</dd>
+            <dt>Plan</dt><dd th:text="${tenant.plan()}">standard</dd>
+            <dt th:if="${firstAdmin}">First admin</dt><dd th:if="${firstAdmin}" th:text="${firstAdmin.username()}">admin</dd>
+            <dt>Placements</dt>
+            <dd><span th:each="placement : ${tenant.placements()}" th:text="${placement.key + ': ' + placement.value.database() + ' / ' + placement.value.schema() + ' '}">clinic: main / t_acme</span></dd>
+            <dt>Created</dt><dd th:text="${tenant.createdAt()}">time</dd>
+            <dt>Updated</dt><dd th:text="${tenant.updatedAt()}">time</dd>
+            <dt th:if="${tenant.offboardingStartedAt()}">Offboarding began</dt><dd th:if="${tenant.offboardingStartedAt()}" th:text="${tenant.offboardingStartedAt()}">time</dd>
+            <dt th:if="${tenant.handedOverAt()}">Handed over</dt><dd th:if="${tenant.handedOverAt()}" th:text="${tenant.handedOverAt()}">time</dd>
+            <dt th:if="${tenant.removedAt()}">Removed</dt><dd th:if="${tenant.removedAt()}" th:text="${tenant.removedAt()}">time</dd>
+        </dl>
+    </section>
+
+    <section>
+        <h2>Actions</h2>
+        <form th:if="${actions.retry()}" method="post" th:action="@{/tenants/{id}/retry(id=${tenant.id()})}">
+            <button type="submit">Retry failed steps</button>
+        </form>
+        <form th:if="${actions.suspend()}" method="post" th:action="@{/tenants/{id}/suspend(id=${tenant.id()})}">
+            <label for="reason">Reason</label>
+            <input id="reason" name="reason" type="text" maxlength="500" required>
+            <button type="submit">Suspend</button>
+        </form>
+        <form th:if="${actions.resume()}" method="post" th:action="@{/tenants/{id}/resume(id=${tenant.id()})}">
+            <button type="submit">Resume</button>
+        </form>
+        <form th:if="${actions.handover()}" method="post" th:action="@{/tenants/{id}/handover(id=${tenant.id()})}">
+            <label for="note">Note</label>
+            <input id="note" name="note" type="text" maxlength="500">
+            <button type="submit">Confirm hand-over</button>
+        </form>
+        <form th:if="${actions.skipExport()}" method="post" th:action="@{/tenants/{id}/export/skip(id=${tenant.id()})}">
+            <p>The export failed. Skipping it removes the tenant's data on schedule without a copy for the tenant: only when the
+                tenant has agreed, or a service cannot export at all. The reason is kept in the history.</p>
+            <label for="skip-reason">Why the export is skipped</label>
+            <input id="skip-reason" name="reason" type="text" maxlength="500" required>
+            <button type="submit">Skip export</button>
+        </form>
+        <form th:if="${actions.credential()}" method="post" th:action="@{/tenants/{id}/credential(id=${tenant.id()})}">
+            <button type="submit">Issue API credential (the old secret stops working)</button>
+        </form>
+        <form th:if="${actions.password()}" method="post" th:action="@{/tenants/{id}/first-admin/password(id=${tenant.id()})}">
+            <button type="submit">Reset first admin password</button>
+        </form>
+        <form th:if="${actions.offboard()}" method="post" th:action="@{/tenants/{id}/offboard(id=${tenant.id()})}">
+            <label for="confirm">Type the tenant's id to offboard it</label>
+            <input id="confirm" name="confirm" type="text" autocomplete="off" required>
+            <button type="submit">Offboard</button>
+        </form>
+    </section>
+
+    <section>
+        <h2>Steps</h2>
+        <table>
+            <thead>
+            <tr><th>Process</th><th>Step</th><th>State</th><th>Attempt</th><th>Error</th><th>Waiting for</th><th>Started</th><th>Finished</th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="step : ${detail.steps()}">
+                <td th:text="${step.process()}">provision</td>
+                <td th:text="${step.step()}">identity</td>
+                <td th:text="${step.state()}">done</td>
+                <td th:text="${step.attempt()}">1</td>
+                <td th:text="${step.error()}">error</td>
+                <td th:text="${step.waitingReason()}">reason</td>
+                <td th:text="${step.attemptStartedAt()}">time</td>
+                <td th:text="${step.finishedAt()}">time</td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>Exports</h2>
+        <p th:if="${detail.exports().isEmpty()}">No export has been answered.</p>
+        <p th:unless="${detail.exports().isEmpty()}">Tell the recipient the files expire: the export bucket deletes them on a
+            schedule (GO-LIVE, "The export bucket"), so they must be copied out as soon as they are handed over.</p>
+        <table th:unless="${detail.exports().isEmpty()}">
+            <thead>
+            <tr><th>Service</th><th>Context</th><th>Status</th><th>Location</th><th>Bytes</th><th>SHA-256</th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="export : ${detail.exports()}">
+                <td th:text="${export.service()}">appointment</td>
+                <td th:text="${export.context()}">clinic</td>
+                <td th:text="${export.status()}">succeeded</td>
+                <td th:text="${export.location()}">file:/exports/x.zip</td>
+                <td th:text="${export.bytes()}">2048</td>
+                <td th:text="${export.sha256()}">hash</td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>History</h2>
+        <table>
+            <thead>
+            <tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="row : ${detail.history()}">
+                <td th:text="${row.at()}">time</td>
+                <td th:text="${row.actor()}">alice</td>
+                <td th:text="${row.action()}">created</td>
+                <td th:text="${row.detail()}">detail</td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+</main>
+</body>
+</html>

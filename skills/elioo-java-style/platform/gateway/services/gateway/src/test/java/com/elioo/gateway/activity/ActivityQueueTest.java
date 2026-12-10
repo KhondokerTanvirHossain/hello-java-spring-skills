@@ -14,7 +14,7 @@ class ActivityQueueTest {
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
     private static ActivityRecord record(String path) {
-        return new ActivityRecord(Instant.EPOCH, null, "GET", path, 200, 1, "t", "10.0.0.1", null, null, "g");
+        return new ActivityRecord(Instant.EPOCH, null, "GET", path, 200, 1, "t", "10.0.0.1", null, null, "g", null);
     }
 
     @Test
@@ -37,7 +37,7 @@ class ActivityQueueTest {
     @Test
     void keyIsTheUserElseTheAddress() {
         assertThat(record("/a").key()).isEqualTo("10.0.0.1");
-        assertThat(new ActivityRecord(Instant.EPOCH, "u1", "GET", "/", 200, 1, "t", "10.0.0.1", null, null, "g").key())
+        assertThat(new ActivityRecord(Instant.EPOCH, "u1", "GET", "/", 200, 1, "t", "10.0.0.1", null, null, "g", null).key())
                 .isEqualTo("u1");
     }
 }

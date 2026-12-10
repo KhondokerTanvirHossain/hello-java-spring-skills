@@ -50,7 +50,7 @@ public final class UserIdBaggage {
 
     /**
      * The service's propagator, except that reading an inbound HTTP request (a carrier of type
-     * serverRequest: the stack's server request) drops its {@code userId} baggage entry: only the
+     * serverRequest: the stack's server request) drops its {@code userId} and {@code tenantId} baggage entries (P51): only the
      * token's subject, put after authentication, is ever the request's {@code userId} baggage. Every
      * other carrier, every other entry, and everything sent downstream are unchanged.
      */
@@ -70,10 +70,11 @@ public final class UserIdBaggage {
             public <C> Context extract(Context context, C carrier, TextMapGetter<C> getter) {
                 Context extracted = propagator.extract(context, carrier, getter);
                 Baggage baggage = Baggage.fromContext(extracted);
-                if (!serverRequest.isInstance(carrier) || baggage.getEntryValue(MDCKeys.USER_ID) == null) {
+                if (!serverRequest.isInstance(carrier)
+                        || (baggage.getEntryValue(MDCKeys.USER_ID) == null && baggage.getEntryValue(MDCKeys.TENANT_ID) == null)) {
                     return extracted;
                 }
-                return extracted.with(baggage.toBuilder().remove(MDCKeys.USER_ID).build());
+                return extracted.with(baggage.toBuilder().remove(MDCKeys.USER_ID).remove(MDCKeys.TENANT_ID).build());
             }
         };
     }

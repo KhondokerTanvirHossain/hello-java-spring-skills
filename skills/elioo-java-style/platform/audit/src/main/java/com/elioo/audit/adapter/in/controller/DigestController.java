@@ -5,6 +5,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +23,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import com.elioo.audit.console.ConsoleActors;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.digest.DigestDestination;
 import com.elioo.audit.digest.DigestJob;
 import com.elioo.audit.digest.HeadDigest;
@@ -44,20 +47,34 @@ public class DigestController {
     private final ConsoleAuditor auditor;
     private final DigestDestination destination;
     private final DigestJob digestJob;
+    private final boolean tenancy;
 
     public DigestController(ConsoleAuditor auditor, DigestDestination destination, DigestJob digestJob) {
+        this(auditor, destination, digestJob, false);
+    }
+
+    /**
+     * @param tenancy {@code elioo.audit.tenancy.enabled}: the digests hold every tenant's stream heads, so with it on only
+     *                the platform-auditor reads or writes them
+     */
+    @Autowired
+    public DigestController(ConsoleAuditor auditor, DigestDestination destination, DigestJob digestJob,
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
+        this.tenancy = tenancy;
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.destination = Objects.requireNonNull(destination, "destination");
         this.digestJob = Objects.requireNonNull(digestJob, "digestJob");
     }
 
     @GetMapping("/digests")
-    public ModelAndView list() {
+    public ModelAndView list(Authentication authentication) {
+        ConsoleScope.requirePlatform(authentication, tenancy);
         return page(HttpStatus.OK);
     }
 
     @GetMapping("/digests/{name}")
     public ResponseEntity<byte[]> download(@PathVariable String name, Authentication authentication) {
+        ConsoleScope.requirePlatform(authentication, tenancy);
         if (!HeadDigest.isName(name)) {
             return ResponseEntity.notFound().build();
         }
@@ -76,6 +93,7 @@ public class DigestController {
     /** Writes a digest now. One already written in the same second is a 409 with a message, not an error. */
     @PostMapping("/digests")
     public Object write(Authentication authentication, RedirectAttributes redirect) {
+        ConsoleScope.requirePlatform(authentication, tenancy);
         auditor.record(ConsoleAuditor.Action.DIGEST_WRITE, ConsoleActors.actor(authentication),
                 ConsoleActors.roles(authentication), null, Map.of());
         HeadDigest written;

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
@@ -45,11 +46,28 @@ public class SecurityErrorWriter {
         return respond(exchange, errorCode);
     }
 
+    /** As {@link #write(ServerWebExchange, ErrorCode)}, with a detail for the body (never logged). */
+    public Mono<Void> write(ServerWebExchange exchange, ErrorCode errorCode, String detail) {
+        String path = exchange.getRequest().getPath().value();
+        log.warn("Request refused at {}: {} {}", path, errorCode.getHttpStatus(), errorCode.name());
+        retryAfter(exchange, errorCode);
+        return send(exchange, errorCode.getHttpStatus(),
+            ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock)));
+    }
+
     /** Writes the envelope only: for a caller that has logged the error itself. */
     public Mono<Void> respond(ServerWebExchange exchange, ErrorCode errorCode) {
         String path = exchange.getRequest().getPath().value();
+        retryAfter(exchange, errorCode);
         return send(exchange, errorCode.getHttpStatus(),
             ProblemDetail.of(errorCode, null, path, problemBaseUri, Instant.now(clock)));
+    }
+
+    /** A code that says when to try again ({@link ErrorCode#getRetryAfterSeconds()}) puts it in {@code Retry-After}. */
+    private static void retryAfter(ServerWebExchange exchange, ErrorCode errorCode) {
+        if (errorCode.getRetryAfterSeconds() > 0) {
+            exchange.getResponse().getHeaders().set(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+        }
     }
 
     /** Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1). */

@@ -77,6 +77,13 @@ spec:
               value: PEM
             - name: ELIOO_GATEWAY_ACTIVITY_KAFKA_SSL_TRUSTSTORE_LOCATION
               value: /etc/kafka-ca/ca.crt
+            # Tenancy is opt-in (README, Tenancy). Turning it on also needs the route groups in ConfigMap
+            # gateway-config and the gateway user's Read on platform.tenant.v1. The registry feed is a Kafka consumer:
+            # give it the same SASL settings as the activity producer above, under ELIOO_GATEWAY_TENANCY_KAFKA_<CONSUMER_PROPERTY>.
+            - name: ELIOO_TENANCY_ENABLED
+              value: "false"
+            - name: TENANT_TOPIC
+              value: platform.tenant.v1
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://otel-collector.observability:4318
           volumeMounts:

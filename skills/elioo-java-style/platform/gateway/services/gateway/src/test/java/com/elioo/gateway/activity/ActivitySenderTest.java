@@ -36,7 +36,11 @@ class ActivitySenderTest {
     }
 
     private static ActivityRecord record(String user) {
-        return new ActivityRecord(Instant.EPOCH, user, "GET", "/x", 200, 1, "t", "10.0.0.1", null, null, "g");
+        return new ActivityRecord(Instant.EPOCH, user, "GET", "/x", 200, 1, "t", "10.0.0.1", null, null, "g", null);
+    }
+
+    private static ActivityRecord tenantRecord(String user) {
+        return new ActivityRecord(Instant.EPOCH, user, "GET", "/x", 200, 1, "t", "10.0.0.1", null, null, "g", "acme");
     }
 
     private ActivitySender sender(MockProducer<String, String> producer) {
@@ -180,5 +184,39 @@ class ActivitySenderTest {
 
         assertThat(took).isLessThan(Duration.ofMillis(7500));
         await().atMost(Duration.ofSeconds(2)).until(() -> !senderThreadAlive());
+    }
+
+    private ProducerRecord<String, String> sentOne(MockProducer<String, String> producer, ActivityRecord record) {
+        ActivitySender started = sender(producer);
+        started.start();
+        queue.offer(record);
+        await().atMost(Duration.ofSeconds(2)).until(() -> !producer.history().isEmpty());
+        return producer.history().get(0);
+    }
+
+    @Test
+    void tenantHeaderAndKey() {
+        ProducerRecord<String, String> sent = sentOne(mock(true), tenantRecord("u1"));
+
+        assertThat(new String(sent.headers().lastHeader("tenant-id").value(), StandardCharsets.UTF_8))
+                .isEqualTo("acme");
+        assertThat(sent.key()).isEqualTo("acme:u1");
+        assertThat(sent.value()).contains("\"tenantId\":\"acme\"");
+    }
+
+    @Test
+    void noTenantNoHeader() {
+        ProducerRecord<String, String> sent = sentOne(mock(true), record("u1"));
+
+        assertThat(sent.headers().lastHeader("tenant-id")).isNull();
+        assertThat(sent.key()).isEqualTo("u1");
+        assertThat(sent.value()).doesNotContain("tenantId");
+    }
+
+    @Test
+    void noUserKeyIsTenantAndIp() {
+        ProducerRecord<String, String> sent = sentOne(mock(true), tenantRecord(null));
+
+        assertThat(sent.key()).isEqualTo("acme:10.0.0.1");
     }
 }

@@ -277,18 +277,21 @@ class ArchitectureTest {
     /** A data change reaches Kafka through the outbox only (P50); the kit's messaging package is the one sender. */
     @ArchTest
     static final ArchRule kafka_producers_only_in_core_messaging =
-            noClasses().that().resideOutsideOfPackage(ROOT + ".core.messaging..")
+            noClasses().that().resideOutsideOfPackages(ROOT + ".core.messaging..", ROOT + ".core.tenancy..")
                     .should().dependOnClassesThat().resideInAnyPackage(
                             "org.springframework.kafka.core..", "org.apache.kafka.clients.producer..")
-                    .because("a data change reaches Kafka only through the outbox (P50)");
+                    .because("a data change reaches Kafka only through the outbox (P50), and the tenancy layer's"
+                            + " directory and migration reports (P51)");
 
     /** Kafka types stay in the kit's messaging package and the inbound messaging adapters (P50). */
     @ArchTest
     static final ArchRule kafka_types_only_in_core_and_inbound_messaging =
-            noClasses().that().resideOutsideOfPackages(ROOT + ".core.messaging..", "..adapter.in.messaging..")
+            noClasses().that().resideOutsideOfPackages(ROOT + ".core.messaging..", ROOT + ".core.tenancy..",
+                            "..adapter.in.messaging..")
                     .should().dependOnClassesThat().resideInAnyPackage(
                             "org.springframework.kafka..", "org.apache.kafka..")
-                    .because("Kafka stays in the kit and the inbound messaging adapters (P50)");
+                    .because("Kafka stays in the kit and the inbound messaging adapters (P50), and the tenancy layer's"
+                            + " directory and migration reports (P51)");
 
     /**
      * The audit trail is written by the outbound messaging adapters only (P46): a use case holds its

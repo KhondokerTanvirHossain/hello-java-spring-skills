@@ -11,7 +11,11 @@ import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +32,12 @@ import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.GatewayAttributes;
 import com.elioo.gateway.error.Refusals;
 import com.elioo.gateway.route.RouteTarget;
+import com.elioo.gateway.tenant.TenantDecision;
+import com.elioo.gateway.tenant.TenantGate;
+import com.elioo.gateway.tenant.TenantHeaders;
+import com.elioo.gateway.tenant.TenantMode;
+import com.elioo.gateway.tenant.TenantRecord;
+import com.elioo.gateway.tenant.TenantStatus;
 
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -225,5 +235,118 @@ class TokenCheckWebFilterTest {
                 .verifyErrorMessage("downstream");
 
         verify(refusals, never()).refuse(any(), any(), any());
+    }
+
+    // ---- the tenant gate ----
+
+    private static final TenantRecord ACME = new TenantRecord("acme", Set.of(TenantMode.REALM),
+            new TenantRecord.Identity("t-acme", null, List.of()), List.of(), TenantStatus.ACTIVE,
+            OptionalInt.empty(), Instant.parse("2026-12-08T10:00:00Z"));
+
+    private void runGated(TenantGate gate, TokenSource source, ServerWebExchange exchange) {
+        StepVerifier.create(new TokenCheckWebFilter(tokenCheck, refusals, source, gate).filter(exchange, chain))
+                .verifyComplete();
+    }
+
+    private final AtomicReference<String> mdcTenant = new AtomicReference<>();
+    private final WebFilterChain tenantChain = exchange -> Mono.deferContextual(context -> {
+        passed.set(exchange);
+        mdcUser.set(context.getOrDefault(MDCKeys.USER_ID, null));
+        mdcTenant.set(context.getOrDefault(MDCKeys.TENANT_ID, null));
+        return Mono.empty();
+    });
+
+    @Test
+    void gateRefusalIs403WithoutEndingSession() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("u1")));
+        AtomicReference<ServerWebExchange> told = new AtomicReference<>();
+        TokenSource session = new TokenSource() {
+            @Override
+            public Mono<Optional<String>> token(ServerWebExchange exchange) {
+                return Mono.just(Optional.of("t1"));
+            }
+
+            @Override
+            public Mono<Void> rejected(ServerWebExchange exchange) {
+                return Mono.fromRunnable(() -> told.set(exchange));
+            }
+        };
+        TenantGate gate = (exchange, active) ->
+                Mono.just(new TenantDecision.Refuse(ErrorCode.TENANT_SUSPENDED, null, "suspended"));
+
+        runGated(gate, session, exchange(TOKEN_ROUTE, null));
+
+        verify(refusals).refuse(any(), eq(ErrorCode.TENANT_SUSPENDED));
+        verify(refusals, never()).refuse(any(), eq(ErrorCode.AUTH_REQUIRED));
+        assertThat(told.get()).as("TokenSource.rejected is never called for a gate refusal").isNull();
+        assertThat(passed.get()).isNull();
+    }
+
+    @Test
+    void notReadyHasRetryAfter5() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("u1")));
+        TenantGate gate = (exchange, active) -> Mono.just(
+                new TenantDecision.Refuse(ErrorCode.TENANT_NOT_READY, Duration.ofSeconds(5), "not-ready"));
+
+        runGated(gate, bearer(), exchange(TOKEN_ROUTE, "Bearer t1"));
+
+        verify(refusals).refuse(any(), eq(ErrorCode.TENANT_NOT_READY), eq(Duration.ofSeconds(5)));
+        assertThat(passed.get()).isNull();
+    }
+
+    @Test
+    void admitSetsTenantAndUserRef() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("svc")));
+        TenantGate gate = (exchange, active) -> Mono.just(new TenantGate.Admit(ACME, Optional.of("dr-001")));
+        MockServerWebExchange exchange = exchange(TOKEN_ROUTE, "Bearer t1");
+
+        StepVerifier.create(new TokenCheckWebFilter(tokenCheck, refusals, bearer(), gate).filter(exchange, tenantChain))
+                .verifyComplete();
+
+        assertThat((String) exchange.getAttribute(GatewayAttributes.USER_ID)).isEqualTo("ref:dr-001");
+        assertThat((TenantRecord) exchange.getAttribute(GatewayAttributes.TENANT)).isSameAs(ACME);
+        HttpHeaders headers = passed.get().getRequest().getHeaders();
+        assertThat(headers.get(HttpHeaders.AUTHORIZATION)).containsExactly("Bearer t1");
+        assertThat(headers.get(TenantHeaders.SUBJECT_REF)).containsExactly("dr-001");
+        assertThat(mdcUser.get()).isEqualTo("ref:dr-001");
+        assertThat(mdcTenant.get()).isEqualTo("acme");
+    }
+
+    @Test
+    void admitWithoutTenantLeavesNoTenantTrace() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("u1")));
+        MockServerWebExchange exchange = exchange(TOKEN_ROUTE, "Bearer t1");
+
+        StepVerifier.create(new TokenCheckWebFilter(tokenCheck, refusals, bearer(), TenantGate.OFF)
+                .filter(exchange, tenantChain)).verifyComplete();
+
+        assertThat((TenantRecord) exchange.getAttribute(GatewayAttributes.TENANT)).isNull();
+        assertThat(mdcTenant.get()).isNull();
+        assertThat(passed.get().getRequest().getHeaders().containsHeader(TenantHeaders.SUBJECT_REF)).isFalse();
+        assertThat(mdcUser.get()).isEqualTo("u1");
+    }
+
+    @Test
+    void gateErrorIs503() {
+        when(tokenCheck.check("t1")).thenReturn(Mono.just(new TokenVerdict.Active("u1")));
+        TenantGate gate = (exchange, active) -> Mono.error(new IllegalStateException("boom"));
+        AtomicReference<ServerWebExchange> told = new AtomicReference<>();
+        TokenSource session = new TokenSource() {
+            @Override
+            public Mono<Optional<String>> token(ServerWebExchange exchange) {
+                return Mono.just(Optional.of("t1"));
+            }
+
+            @Override
+            public Mono<Void> rejected(ServerWebExchange exchange) {
+                return Mono.fromRunnable(() -> told.set(exchange));
+            }
+        };
+
+        runGated(gate, session, exchange(TOKEN_ROUTE, null));
+
+        verify(refusals).refuse(any(), eq(ErrorCode.DOWNSTREAM_UNAVAILABLE), eq(Duration.ofSeconds(10)));
+        assertThat(told.get()).isNull();
+        assertThat(passed.get()).isNull();
     }
 }

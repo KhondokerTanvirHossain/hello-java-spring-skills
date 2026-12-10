@@ -20,6 +20,11 @@ public record Actor(String name, ActorType type) {
         return new Actor("registration:" + service, ActorType.REGISTRATION);
     }
 
+    /** The tenant registry, when it writes a tenant's overrides through the API. */
+    public static Actor tenantRegistry() {
+        return new Actor("tenant-registry", ActorType.SYSTEM);
+    }
+
     /** The bound actor; else the authenticated, non-anonymous console user; else {@link #SYSTEM}. */
     public static Actor current() {
         if (BOUND.isBound()) {

@@ -4,8 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,14 +27,19 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.elioo.appointment.core.security.TenantContext;
 import com.elioo.appointment.integration.security.TestJwts;
+import com.elioo.appointment.integration.security.TestPublicRoute;
 import com.elioo.appointment.integration.security.TestSecurityConfig;
 
 /**
@@ -44,7 +60,7 @@ import com.elioo.appointment.integration.security.TestSecurityConfig;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
-@Import(TestSecurityConfig.class)
+@Import({TestSecurityConfig.class, TestPublicRoute.class})
 @AutoConfigureTracing
 @TestPropertySource(properties = {
     "management.tracing.export.otlp.enabled=false",
@@ -56,17 +72,22 @@ import com.elioo.appointment.integration.security.TestSecurityConfig;
 })
 public abstract class AbstractIntegrationTest {
 
-    /** The service's schema; cleanup sweeps every base table in it. */
+    /** The service's schema; cleanup sweeps every base table in it (and, with tenancy, in the tenant schemas). */
     protected static final String SCHEMA = "appointment";
 
-    // Singleton container: started once, shared by every subclass.
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+    // Singleton container: started once, shared by every subclass. Public: the migrate test makes its
+    // own databases on it. A test may pause it to take the database away for a while, and unpauses it
+    // in a finally block.
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("appointment_test")
             .withUsername("test")
             .withPassword("test");
 
     static {
         POSTGRES.start();
+        // The tenancy layer makes the tenant schemas here, as the migrator does; without tenancy Liquibase makes the
+        // schema at start-up (P51, R14).
+        TestTenancy.prepare(POSTGRES);
     }
 
     @Autowired
@@ -74,6 +95,17 @@ public abstract class AbstractIntegrationTest {
 
     @Autowired
     protected JdbcClient jdbcClient;
+
+    /**
+     * The tests' own connection for seeding rows and reading them back, as the container's superuser and never the
+     * application's pool: it joins none of the service's transactions. Its session works where the default caller's
+     * requests work ({@code TestTenancy.testDataSettings}): the service's schema without tenancy, the default tenant's
+     * schema with it, where the app login reaches tables only inside that tenant's transaction.
+     */
+    protected final JdbcClient testData = testDataClient();
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     /** Roles only the kit's own security tests use; never a service's real role. */
     public static final List<String> KIT_TEST_ROLES = List.of("kit-a", "kit-b");
@@ -89,6 +121,57 @@ public abstract class AbstractIntegrationTest {
         }
     }
 
+    /** A client on the tests' own connection, as {@link #testData}: for a static {@code @BeforeAll} or {@code @AfterAll}. */
+    protected static JdbcClient testDataClient() {
+        return JdbcClient.create(testDataSource());
+    }
+
+    private static DriverManagerDataSource testDataSource() {
+        Properties connection = new Properties();
+        connection.setProperty("user", POSTGRES.getUsername());
+        connection.setProperty("password", POSTGRES.getPassword());
+        StringBuilder options = new StringBuilder();
+        TestTenancy.testDataSettings(SCHEMA).forEach((name, value) -> options.append("-c ").append(name).append('=')
+                .append(value).append(' '));
+        connection.setProperty("options", options.toString().strip());
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl());
+        dataSource.setConnectionProperties(connection);
+        return dataSource;
+    }
+
+    /**
+     * The bean, called as the default caller's request would call it: with tenancy each call runs in the default
+     * tenant's transaction (its schema and role, P51), as only a transaction reaches a tenant's tables; without tenancy
+     * the bean itself. For a test that calls an adapter or a repository directly, not through a route.
+     */
+    @SuppressWarnings("unchecked")
+    protected <T> T inDefaultTenant(T bean, Class<T> type) {
+        Optional<String> tenant = TestTenancy.defaultTenant();
+        if (tenant.isEmpty()) {
+            return bean;
+        }
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+            try (TenantContext.Scope scope = TenantContext.open(tenant.get())) {
+                return transaction.execute(status -> {
+                    try {
+                        return method.invoke(bean, args);
+                    } catch (InvocationTargetException e) {
+                        if (e.getCause() instanceof RuntimeException runtime) {
+                            throw runtime;
+                        }
+                        if (e.getCause() instanceof Error error) {
+                            throw error;
+                        }
+                        throw new IllegalStateException(e.getCause());
+                    } catch (IllegalAccessException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+            }
+        });
+    }
+
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -102,33 +185,55 @@ public abstract class AbstractIntegrationTest {
         // The service's own roles, from application.properties, plus two roles only the kit's own
         // tests use: a slice route under a role the service forgot to list still fails to start here.
         registry.add("elioo.security.roles", () -> String.join(",", serviceRoles()) + "," + String.join(",", KIT_TEST_ROLES));
+        // The tenancy layer points the tenant directory at a file here; without tenancy this registers nothing (P51, R14).
+        TestTenancy.properties(registry);
     }
 
     /**
-     * Empties every base table in the schema, read from information_schema, so a table added by
-     * a later changeset is never missed (P7). The schema itself must exist: a misspelt SCHEMA
-     * would otherwise sweep nothing and pass for the wrong reason. An existing schema with no
-     * tables (a new project before its first slice) has nothing to clean.
+     * Empties every base table of each schema {@code TestTenancy.schemasToClean} names (the service's own without
+     * tenancy), read from information_schema, so a table added by a later changeset is never missed (P7). It works
+     * through a connection of its own, as the container's superuser, never the application's pool: with tenancy the
+     * app login reaches a tenant's tables only inside that tenant's transaction. Each schema must exist: a misspelt
+     * SCHEMA would otherwise sweep nothing and pass for the wrong reason. An existing schema with no tables (a new
+     * project before its first slice) has nothing to clean.
      */
     @BeforeEach
-    void cleanDatabase() {
-        Long schemas = jdbcClient.sql("SELECT count(*) FROM information_schema.schemata WHERE schema_name = :schema")
-                .param("schema", SCHEMA)
-                .query(Long.class)
-                .single();
-        assertThat(schemas).as("schema " + SCHEMA + " exists").isEqualTo(1L);
-        List<String> tables = jdbcClient.sql("""
-                SELECT table_name FROM information_schema.tables
-                WHERE table_schema = :schema AND table_type = 'BASE TABLE'
-                  AND table_name NOT LIKE 'databasechangelog%'
-                """)
-                .param("schema", SCHEMA)
-                .query(String.class)
-                .list();
-        if (tables.isEmpty()) {
-            return;
+    void cleanDatabase() throws SQLException {
+        try (Connection superuser = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+                POSTGRES.getPassword())) {
+            List<String> tables = new ArrayList<>();
+            for (String schema : TestTenancy.schemasToClean(SCHEMA)) {
+                assertThat(count(superuser, "SELECT count(*) FROM information_schema.schemata WHERE schema_name = ?", schema))
+                        .as("schema " + schema + " exists").isEqualTo(1L);
+                try (PreparedStatement query = superuser.prepareStatement("""
+                        SELECT table_name FROM information_schema.tables
+                        WHERE table_schema = ? AND table_type = 'BASE TABLE'
+                          AND table_name NOT LIKE 'databasechangelog%'
+                        """)) {
+                    query.setString(1, schema);
+                    try (ResultSet rows = query.executeQuery()) {
+                        while (rows.next()) {
+                            tables.add(schema + "." + rows.getString(1));
+                        }
+                    }
+                }
+            }
+            if (tables.isEmpty()) {
+                return;
+            }
+            try (Statement truncate = superuser.createStatement()) {
+                truncate.execute("TRUNCATE " + String.join(", ", tables) + " CASCADE");
+            }
         }
-        jdbcClient.sql("TRUNCATE " + String.join(", ",
-                tables.stream().map(table -> SCHEMA + "." + table).toList()) + " CASCADE").update();
+    }
+
+    private static long count(Connection connection, String sql, String parameter) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            query.setString(1, parameter);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        }
     }
 }

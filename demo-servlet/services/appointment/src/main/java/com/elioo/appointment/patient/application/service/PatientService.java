@@ -59,6 +59,7 @@ public class PatientService implements PatientUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public PatientResponseDto getOwn(Caller caller) {
         log.debug("Reading own patient profile");
@@ -106,6 +107,7 @@ public class PatientService implements PatientUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public PatientRefDto findByIdentity(String userId) {
         return new PatientRefDto(patientPersistencePort.findLiveByUserId(userId)

@@ -9,6 +9,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
 
 import com.elioo.audit.core.messaging.Quarantine;
+import com.elioo.audit.ingest.InvalidAuditRecordException;
 import com.elioo.audit.store.QuarantineStore;
 import com.elioo.audit.store.QuarantinedRecord;
 
@@ -32,7 +33,16 @@ public class RecordQuarantine implements Quarantine {
             headers.add(new QuarantinedRecord.Header(header.key(), header.value()));
         }
         store.quarantine(new QuarantinedRecord(record.topic(), record.partition(), record.offset(),
-                bytes(record.key()), bytes(record.value()), headers), failure.getClass());
+                bytes(record.key()), bytes(record.value()), headers), failure.getClass(), tenantOf(record));
+    }
+
+    /** The record's tenant when its header is a valid one; an invalid header leaves the tenant unset. */
+    private static String tenantOf(ConsumerRecord<?, ?> record) {
+        try {
+            return TenantHeader.of(record).orElse(null);
+        } catch (InvalidAuditRecordException e) {
+            return null;
+        }
     }
 
     /** The raw bytes; a deserialized key or value (a listener on other deserializers) as its UTF-8 text. */

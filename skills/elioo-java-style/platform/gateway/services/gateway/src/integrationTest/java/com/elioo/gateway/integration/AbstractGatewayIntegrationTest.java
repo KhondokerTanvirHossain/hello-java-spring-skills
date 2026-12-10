@@ -67,7 +67,8 @@ public abstract class AbstractGatewayIntegrationTest {
 
     /**
      * A token Keycloak calls active for {@code sub}: signed by the realm's key (published, for the local
-     * pre-check) and answered {@code active: true} by introspection. Stub again after a reset.
+     * pre-check) and answered {@code active: true} by introspection (with the realm's {@code iss},
+     * which a tenancy gateway demands). Stub again after a reset.
      */
     protected static String activeToken(String sub) {
         String token = fakeKeycloak.signAccessToken(sub);
@@ -75,7 +76,7 @@ public abstract class AbstractGatewayIntegrationTest {
         keycloak.stubFor(post(urlEqualTo(FakeKeycloak.INTROSPECT_PATH))
                 .withRequestBody(containing("token=" + token))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
-                        .withBody("{\"active\":true,\"sub\":\"" + sub + "\"}")));
+                        .withBody("{\"active\":true,\"sub\":\"" + sub + "\",\"iss\":\"" + ISSUER + "\"}")));
         return token;
     }
 

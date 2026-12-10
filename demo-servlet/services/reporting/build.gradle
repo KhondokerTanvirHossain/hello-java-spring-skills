@@ -148,3 +148,7 @@ jacocoTestCoverageVerification {
 tasks.named('check') {
     dependsOn jacocoTestCoverageVerification
 }
+
+// Tenancy (P51, GUIDE §18): the layer's build, then the suite that runs the service with it on.
+apply from: rootProject.file('gradle/tenancy.gradle')
+apply from: rootProject.file('gradle/tenancy-integration-test-suite.gradle')

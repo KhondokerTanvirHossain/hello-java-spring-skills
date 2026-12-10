@@ -43,6 +43,21 @@ class ActivityRecordReaderTest {
     }
 
     @Test
+    @DisplayName("a record that carries a tenant is accepted, the tenant not yet stored")
+    void tenantRecordIsAccepted() throws IOException {
+        ObjectNode event;
+        try (InputStream in = ActivityRecordReaderTest.class.getResourceAsStream("/contract/activity-record-v1-tenant.json")) {
+            event = (ObjectNode) JSON.readTree(in);
+        }
+
+        ActivityRecord record = reader.read(bytes(event)).record();
+
+        assertThat(event.get("tenantId").asText()).isEqualTo("acme");
+        assertThat(record.userId()).isEqualTo("8d2c4e6f-1a3b-7c5d-9e7f-0a1b2c3d4e5f");
+        assertThat(record.method()).isEqualTo("GET");
+    }
+
+    @Test
     @DisplayName("a public route's record has no user, and the optional fields may be absent or null")
     void optionalFieldsMayBeAbsent() {
         ObjectNode event = example();

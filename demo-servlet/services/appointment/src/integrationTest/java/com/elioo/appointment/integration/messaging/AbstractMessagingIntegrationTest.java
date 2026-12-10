@@ -1,9 +1,11 @@
 package com.elioo.appointment.integration.messaging;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -14,6 +16,7 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.TopicConfig;
@@ -24,7 +27,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.kafka.KafkaContainer;
 
+import com.elioo.appointment.core.messaging.CloudEventHeaders;
+import com.elioo.appointment.core.messaging.EventKey;
+import com.elioo.appointment.core.security.TenantContext;
 import com.elioo.appointment.integration.AbstractIntegrationTest;
+import com.elioo.appointment.integration.TestTenancy;
 
 /**
  * Base for the messaging integration tests (GUIDE §16, accepted: P50): the Postgres of
@@ -37,6 +44,10 @@ import com.elioo.appointment.integration.AbstractIntegrationTest;
  * on its own schedule. The relay tests build their relays and run each round themselves; a test
  * class that needs the wired relay turns it back on with its own {@code @TestPropertySource} (a
  * dynamic property here would outrank it).
+ *
+ * <p>With tenancy (P51) a test reaches its records and outbox rows as the default tenant's ({@code TestTenancy}): it
+ * writes in that tenant ({@link #bindDefaultTenant()}), keys its records with {@link #eventKey} and gives them the
+ * tenant's header ({@link #withDefaultTenant}); without tenancy each of these is as it always was.
  */
 @TestPropertySource(properties = "elioo.messaging.relay.enabled=false")
 public abstract class AbstractMessagingIntegrationTest extends AbstractIntegrationTest {
@@ -59,6 +70,26 @@ public abstract class AbstractMessagingIntegrationTest extends AbstractIntegrati
     static void configureMessaging(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("elioo.messaging.enabled", () -> "true");
+    }
+
+    /**
+     * Binds the default tenant on this thread until the scope is closed (P51): a transaction begun inside it is that
+     * tenant's. Without tenancy it binds none.
+     */
+    protected static TenantContext.Scope bindDefaultTenant() {
+        return TenantContext.open(TestTenancy.defaultTenant().orElse(null));
+    }
+
+    /** The record key of {@code id}'s events as the default tenant's change writes it: {@code <tenant>:<id>}, or the id. */
+    protected static String eventKey(UUID id) {
+        return new EventKey(TestTenancy.defaultTenant().orElse(null), id).value();
+    }
+
+    /** {@code record} with the default tenant's {@code tenant-id} header, as its relay sends it; unchanged without tenancy. */
+    protected static <V> ProducerRecord<String, V> withDefaultTenant(ProducerRecord<String, V> record) {
+        TestTenancy.defaultTenant().ifPresent(tenant ->
+                record.headers().add(CloudEventHeaders.TENANT_ID, tenant.getBytes(StandardCharsets.UTF_8)));
+        return record;
     }
 
     /**

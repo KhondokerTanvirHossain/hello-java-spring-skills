@@ -1,0 +1,161 @@
+package com.elioo.appointment.integration.tenancy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The database side of tenancy (P51): the bootstrap a DBA runs once and the SQL that provisions a tenant. Plain
+ * JDBC on the shared container, in a database of its own. The kit's two stacks run the same test.
+ */
+@DisplayName("Database roles and schemas")
+class DatabaseRolesIntegrationTest {
+
+    private static final String SERVICE = "appointment";
+    private static final String APP = "app_" + SERVICE;
+    private static final String MIGRATOR = "migrator_" + SERVICE;
+    private static final String PASSWORD = "secret";
+    private static final String ALPHA_RW = "t_alpha__" + SERVICE + "_rw";
+    private static final String ALPHA_RO = "t_alpha__" + SERVICE + "_ro";
+    private static final String DATABASE = "tenancy_roles_test";
+
+    @BeforeAll
+    static void prepare() throws SQLException {
+        TenancySql.createDatabase(DATABASE);
+        try (Connection superuser = TenancySql.superuser(DATABASE); Statement statement = superuser.createStatement()) {
+            TenancySql.bootstrap(superuser);
+            TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
+            TenancySql.provision(superuser, "beta", SERVICE, SERVICE);
+            // Passwords are set out of band; the test sets its own.
+            statement.execute("ALTER ROLE " + APP + " PASSWORD '" + PASSWORD + "'");
+            statement.execute("SET ROLE tenant_owner");
+            statement.execute("CREATE TABLE t_alpha.vital_sign (id int PRIMARY KEY, reading text)");
+            statement.execute("CREATE TABLE t_beta.vital_sign (id int PRIMARY KEY, reading text)");
+            statement.execute("RESET ROLE");
+            statement.execute("SET ROLE " + MIGRATOR);
+            statement.execute("CREATE TABLE ref.code (id int PRIMARY KEY, label text)");
+            statement.execute("RESET ROLE");
+        }
+    }
+
+    private static Connection app() throws SQLException {
+        return TenancySql.connect(DATABASE, APP, PASSWORD);
+    }
+
+    /** The SQLState the statement fails with; the statement must fail. */
+    private static String sqlState(Connection connection, String sql) {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException e) {
+            return e.getSQLState();
+        }
+        throw new AssertionError("Expected a failure: " + sql);
+    }
+
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    @Test
+    @DisplayName("the app login starts in no_tenant, where there is nothing to read")
+    void appLoginDefaultsToNoTenant() throws SQLException {
+        try (Connection app = app(); Statement statement = app.createStatement();
+                ResultSet path = statement.executeQuery("SHOW search_path")) {
+            assertThat(path.next()).isTrue();
+            assertThat(path.getString(1)).isEqualTo("no_tenant");
+            assertThat(sqlState(app, "SELECT * FROM vital_sign")).isEqualTo("42P01");
+        }
+    }
+
+    @Test
+    @DisplayName("both tenant roles are granted to the app login to switch to, not to inherit")
+    void grantsAreSetOnlyNotInherited() throws SQLException {
+        try (Connection superuser = TenancySql.superuser(DATABASE); Statement statement = superuser.createStatement();
+                ResultSet grants = statement.executeQuery("""
+                        SELECT r.rolname, m.inherit_option, m.set_option
+                          FROM pg_auth_members m
+                          JOIN pg_roles r ON r.oid = m.roleid
+                          JOIN pg_roles member ON member.oid = m.member
+                         WHERE member.rolname = '%s' AND r.rolname IN ('%s', '%s')
+                         ORDER BY r.rolname""".formatted(APP, ALPHA_RW, ALPHA_RO))) {
+            int rows = 0;
+            while (grants.next()) {
+                rows++;
+                assertThat(grants.getBoolean("inherit_option")).as(grants.getString("rolname")).isFalse();
+                assertThat(grants.getBoolean("set_option")).as(grants.getString("rolname")).isTrue();
+            }
+            assertThat(rows).isEqualTo(2);
+        }
+    }
+
+    @Test
+    @DisplayName("the app login cannot read a tenant table until it switches role")
+    void appLoginCannotReadATenantTableWithoutSetRole() throws SQLException {
+        try (Connection app = app()) {
+            assertThat(sqlState(app, "SELECT * FROM t_alpha.vital_sign")).isEqualTo("42501");
+        }
+    }
+
+    @Test
+    @DisplayName("a tenant's role cannot reach another tenant's schema")
+    void schemaQualifiedQueryToOtherTenantIsDenied() throws SQLException {
+        try (Connection app = app()) {
+            execute(app, "SET ROLE " + ALPHA_RW);
+            execute(app, "SELECT * FROM t_alpha.vital_sign");
+            assertThat(sqlState(app, "SELECT * FROM t_beta.vital_sign")).isEqualTo("42501");
+        }
+    }
+
+    @Test
+    @DisplayName("ref is readable by a tenant's role and writable by ref_writer only")
+    void refTableReadableNotWritable() throws SQLException {
+        try (Connection app = app()) {
+            execute(app, "SET ROLE " + ALPHA_RW);
+            execute(app, "SELECT * FROM ref.code");
+            assertThat(sqlState(app, "INSERT INTO ref.code VALUES (9, 'x')")).isEqualTo("42501");
+        }
+        try (Connection superuser = TenancySql.superuser(DATABASE)) {
+            execute(superuser, "SET ROLE ref_writer");
+            assertThatCode(() -> execute(superuser, "INSERT INTO ref.code VALUES (1, 'one')")).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("a table the owner creates later is readable by _ro and writable by _rw with no grant")
+    void newTableNeedsNoGrant() throws SQLException {
+        try (Connection superuser = TenancySql.superuser(DATABASE)) {
+            execute(superuser, "SET ROLE tenant_owner");
+            execute(superuser, "CREATE TABLE t_alpha.later (id int PRIMARY KEY)");
+            execute(superuser, "RESET ROLE");
+        }
+        try (Connection app = app()) {
+            execute(app, "SET ROLE " + ALPHA_RO);
+            execute(app, "SELECT * FROM t_alpha.later");
+            assertThat(sqlState(app, "INSERT INTO t_alpha.later VALUES (1)")).isEqualTo("42501");
+            execute(app, "RESET ROLE");
+            execute(app, "SET ROLE " + ALPHA_RW);
+            assertThatCode(() -> execute(app, "INSERT INTO t_alpha.later VALUES (2)")).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("running the bootstrap and a provision again makes no error")
+    void bootstrapIsIdempotent() throws SQLException {
+        try (Connection superuser = TenancySql.superuser(DATABASE)) {
+            assertThatCode(() -> {
+                TenancySql.bootstrap(superuser);
+                TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
+            }).doesNotThrowAnyException();
+        }
+    }
+}

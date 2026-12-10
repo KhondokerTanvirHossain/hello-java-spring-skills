@@ -19,6 +19,7 @@ testing {
                 implementation catalog.findLibrary('testcontainers-postgres').get()
                 implementation catalog.findLibrary('testcontainers-junit').get()
                 implementation catalog.findLibrary('testcontainers-kafka').get()   // apache/kafka, the one Kafka image (A11)
+                implementation catalog.findLibrary('json-schema-validator').get()  // the registry's result schema, checked on what the service answers (T§5.7)
                 compileOnly 'org.projectlombok:lombok'
                 annotationProcessor 'org.projectlombok:lombok'
             }

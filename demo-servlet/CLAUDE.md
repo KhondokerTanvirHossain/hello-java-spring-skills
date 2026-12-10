@@ -7,6 +7,8 @@ JDBC + `JdbcClient`, built with the elioo-java-style skill from `kit/common` + `
 `templates/common` + `templates/servlet`. Same endpoints, error codes, changesets and test
 scenarios as the reactive `demo/`.
 
+It runs with or without the tenancy layer (GUIDE §18, P51): off by default; `ELIOO_TENANCY_ENABLED=true`, which `docker-compose.tenancy.yml` sets (`docker compose -f docker-compose.yml -f docker-compose.tenancy.yml up -d`), turns it on.
+
 ## Audit
 
 The service records an audit trail (GUIDE §17, accepted: P46): `elioo.audit.enabled=true` in the service's own

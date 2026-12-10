@@ -17,6 +17,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -24,11 +26,13 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -42,8 +46,9 @@ import lombok.extern.slf4j.Slf4j;
  * The console's security (GUIDE §6, §17).
  *
  * <p>On ({@code elioo.audit.console.enabled}, the default): {@code oauth2Login} with registration
- * {@code keycloak}; every path but {@code /actuator/health} needs {@code ROLE_AUDITOR}, which
- * {@link RealmRolesMapper} reads from the ID token. A signed-in user without it gets 403 with
+ * {@code keycloak} (and, in tenancy mode, {@code tenant-<slug>}, checked by {@link TenantSignInCheck}); every path
+ * but {@code /actuator/health} needs {@code ROLE_AUDITOR} (in tenancy mode also {@code ROLE_PLATFORM-AUDITOR}; with tenancy
+ * off that role means nothing), which {@link RealmRolesMapper} reads from the ID token; {@link ConsoleScope} then says whose rows. A signed-in user without it gets 403 with
  * {@code refused.html} and, once per session, a {@code SIGN_IN_REFUSED} row. CSRF is on. The session cookie
  * is {@code HttpOnly}, {@code Secure} by setting and {@code SameSite=Lax} (the redirect back from the
  * identity provider is cross-site), and ends after the idle time: all in {@code application.properties}.
@@ -81,19 +86,22 @@ public class ConsoleSecurityConfig {
         @Bean
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
         SecurityFilterChain consoleChain(HttpSecurity http, ClientRegistrationRepository registrations,
-                ConsoleAuditor auditor, ThymeleafViewResolver views) throws Exception {
+                ConsoleAuditor auditor, ThymeleafViewResolver views, Environment environment) throws Exception {
+            boolean tenancy = tenancy(environment);
             OidcClientInitiatedLogoutSuccessHandler logout = new OidcClientInitiatedLogoutSuccessHandler(registrations);
             logout.setPostLogoutRedirectUri("{baseUrl}/");
             http.authorizeHttpRequests(requests -> requests
                             .requestMatchers(HEALTH, HEALTH + "/**").permitAll()
-                            .anyRequest().hasRole("AUDITOR"))
+                            .anyRequest().access(auditors(tenancy)))
                     .oauth2Login(login -> login
                             .loginPage(LOGIN_PATH)
-                            .userInfoEndpoint(userInfo -> userInfo.userAuthoritiesMapper(new RealmRolesMapper()))
+                            .userInfoEndpoint(userInfo -> userInfo
+                                    .oidcUserService(new TenantSignInCheck(new OidcUserService(), auditor))
+                                    .userAuthoritiesMapper(new RealmRolesMapper()))
                             .failureHandler(Web::signInFailed))
                     .logout(out -> out.logoutSuccessHandler(logout))
                     .csrf(Customizer.withDefaults())
-                    .exceptionHandling(handling -> handling.accessDeniedHandler(new RefusedHandler(auditor, views)))
+                    .exceptionHandling(handling -> handling.accessDeniedHandler(new RefusedHandler(auditor, views, tenancy)))
                     .headers(headers -> headers
                             .frameOptions(frame -> frame.deny())
                             .contentTypeOptions(Customizer.withDefaults())
@@ -104,8 +112,18 @@ public class ConsoleSecurityConfig {
 
         @Bean
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
-        SignInAuditListener signInAuditListener(ConsoleAuditor auditor) {
-            return new SignInAuditListener(auditor);
+        SignInAuditListener signInAuditListener(ConsoleAuditor auditor, Environment environment) {
+            return new SignInAuditListener(auditor, tenancy(environment));
+        }
+
+        private static boolean tenancy(Environment environment) {
+            return environment.getProperty("elioo.audit.tenancy.enabled", Boolean.class, false);
+        }
+
+        /** {@code ROLE_AUDITOR}; with tenancy on also the platform-auditor. With it off the latter means nothing. */
+        private static AuthorizationManager<RequestAuthorizationContext> auditors(boolean tenancy) {
+            return tenancy ? AuthorityAuthorizationManager.hasAnyRole("AUDITOR", "PLATFORM-AUDITOR")
+                    : AuthorityAuthorizationManager.hasRole("AUDITOR");
         }
 
         @Bean
@@ -151,10 +169,12 @@ public class ConsoleSecurityConfig {
 
         private final ConsoleAuditor auditor;
         private final ThymeleafViewResolver views;
+        private final boolean tenancy;
 
-        RefusedHandler(ConsoleAuditor auditor, ThymeleafViewResolver views) {
+        RefusedHandler(ConsoleAuditor auditor, ThymeleafViewResolver views, boolean tenancy) {
             this.auditor = auditor;
             this.views = views;
+            this.tenancy = tenancy;
         }
 
         @Override
@@ -165,7 +185,7 @@ public class ConsoleSecurityConfig {
                 response.setStatus(HttpStatus.FORBIDDEN.value());
                 return;
             }
-            if (!ConsoleActors.isAuditor(authentication)) {
+            if (!ConsoleActors.isAuditor(authentication, tenancy)) {
                 recordOnce(request, authentication);
             }
             response.setStatus(HttpStatus.FORBIDDEN.value());

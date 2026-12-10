@@ -12,13 +12,13 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * The reporting.appointment_view row (GUIDE §9, §16, accepted: P50): a copy of appointment's
- * Appointment, not a {@code BaseEntity}. Its id is the owner's, it has no audit columns, and it is
+ * The appointment_view row (GUIDE §9, §16, accepted: P50; with tenancy in the tenant's schema, P51):
+ * a copy of appointment's Appointment, not a {@code BaseEntity}. Its id is the owner's, it has no audit columns, and it is
  * written only by the listener's version-conditional statements ({@code ViewSql}), never saved.
  * {@code deleted} marks a {@code DELETED} event until its tombstone removes the row; the data
  * columns are then null.
  */
-@Table(schema = "reporting", name = "appointment_view")
+@Table(name = "appointment_view")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

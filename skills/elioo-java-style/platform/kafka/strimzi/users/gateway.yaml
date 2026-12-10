@@ -1,4 +1,5 @@
-# The gateway (GUIDE §17): writes its activity records to gateway.activity.v1, consumes nothing.
+# The gateway (GUIDE §17): writes its activity records to gateway.activity.v1. With tenancy on it also consumes
+# platform.tenant.v1 without a group (it reads the topic from the start and keeps no offsets), and nothing else.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -16,3 +17,8 @@ spec:
           name: gateway.activity.v1
           patternType: literal
         operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant.v1
+          patternType: literal
+        operations: [Read, Describe]

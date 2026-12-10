@@ -477,6 +477,56 @@ class ChainVerifierIntegrationTest {
      * November and December, so the stream's rows straddle two partitions out of seq order; row 2 carries a
      * 22-digit fraction.
      */
+    @Test
+    @DisplayName("the owner changing the tenant_id of seq 2 of a tenant's stream to another tenant is reported as"
+            + " TENANT_MISMATCH at 2")
+    void tenantColumnTamperingIsReported() throws SQLException {
+        appendTenantRows("acme/" + STREAM, "acme", 3);
+        appendTenantRows("beta/" + STREAM, "beta", 2);
+
+        asOwner("UPDATE audit.audit_event SET tenant_id = 'beta' WHERE stream = 'acme/" + STREAM + "' AND seq = 2");
+
+        VerificationReport report = verifier.verifyAll();
+
+        assertThat(report.intact()).isFalse();
+        assertThat(report.streams()).containsExactly(
+                new StreamResult("acme/" + STREAM, 2, 2L, Problem.TENANT_MISMATCH),
+                new StreamResult("beta/" + STREAM, 2, null, null));
+    }
+
+    @Test
+    @DisplayName("a tenant set on a row of a stream of no tenant, or unset on a tenant's stream, is TENANT_MISMATCH too")
+    void tenantColumnOnTheWrongStreamIsReported() throws SQLException {
+        appendRows(STREAM, 2, UUID.randomUUID());
+        appendTenantRows("acme/" + STREAM, "acme", 2);
+
+        asOwner("UPDATE audit.audit_event SET tenant_id = 'acme' WHERE stream = '" + STREAM + "' AND seq = 1");
+        asOwner("UPDATE audit.audit_event SET tenant_id = NULL WHERE stream = 'acme/" + STREAM + "' AND seq = 2");
+
+        assertThat(verifier.verifyAll().streams()).containsExactly(
+                new StreamResult("acme/" + STREAM, 2, 2L, Problem.TENANT_MISMATCH),
+                new StreamResult(STREAM, 1, 1L, Problem.TENANT_MISMATCH));
+    }
+
+    @Test
+    @DisplayName("verifyTenant checks the streams of that tenant only, not another's whose slug starts the same;"
+            + " a name that is not a slug is refused")
+    void verifyTenantChecksOneTenantsStreams() throws SQLException {
+        appendTenantRows("acme/" + STREAM, "acme", 3);
+        appendTenantRows("acme/" + OTHER, "acme", 1);
+        appendTenantRows("acme-eu/" + STREAM, "acme-eu", 2);
+        appendRows(STREAM, 2, UUID.randomUUID());
+
+        VerificationReport report = verifier.verifyTenant("acme");
+
+        assertThat(report.streams()).containsExactly(
+                new StreamResult("acme/" + STREAM, 3, null, null),
+                new StreamResult("acme/" + OTHER, 1, null, null));
+        assertThat(verifier.verifyTenant("nobody").streams()).isEmpty();
+        assertThatThrownBy(() -> verifier.verifyTenant("%")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> verifier.verifyTenant(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static void appendRows(String stream, int count, UUID entityId) {
         for (int i = 1; i <= count; i++) {
             String changes = i == 2
@@ -486,6 +536,15 @@ class ChainVerifierIntegrationTest {
             store.append(stream, new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", "Booking", entityId,
                     UUID.randomUUID(), "UPDATED", "user-7", "USER", List.of("patient"), occurredAt,
                     "4bf92f3577b34da6a3ce929d0e0e4736", null, DECIMALS.readTree(changes), null));
+        }
+    }
+
+    private static void appendTenantRows(String stream, String tenant, int count) {
+        for (int i = 1; i <= count; i++) {
+            store.append(stream, tenant, new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", "Booking",
+                    UUID.randomUUID(), UUID.randomUUID(), "UPDATED", "user-7", "USER", List.of("patient"),
+                    DECEMBER.plusSeconds(i), "4bf92f3577b34da6a3ce929d0e0e4736", null,
+                    DECIMALS.readTree("{\"status\": {\"before\": null, \"after\": \"BOOKED-" + i + "\"}}"), null));
         }
     }
 

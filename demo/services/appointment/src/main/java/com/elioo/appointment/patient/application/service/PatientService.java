@@ -59,6 +59,7 @@ public class PatientService implements PatientUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<PatientResponseDto> getOwn(Caller caller) {
         log.debug("Reading own patient profile");
         return own(caller)
@@ -97,6 +98,7 @@ public class PatientService implements PatientUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<PatientRefDto> findByIdentity(String userId) {
         return patientPersistencePort.findLiveByUserId(userId)
                 .map(patient -> new PatientRefDto(patient.getId()));

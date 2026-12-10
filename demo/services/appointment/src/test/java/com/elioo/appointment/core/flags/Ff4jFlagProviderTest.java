@@ -140,6 +140,29 @@ class Ff4jFlagProviderTest {
     }
 
     @Test
+    @DisplayName("the caller's tenant travels as the attribute 'tenantId' and reaches the tenant override")
+    void contextCarriesTenant() {
+        load(List.of(new Feature("x", true)), Map.of("tenant.beta.x", "false"));
+        Caller beta = new Caller("u2", Set.of(), "beta");
+
+        assertThat(Ff4jFlagProvider.contextOf(beta).getValue(Ff4jFlagProvider.TENANT_ID).asString()).isEqualTo("beta");
+        assertThat(Ff4jFlagProvider.contextOf(A_DOCTOR).getValue(Ff4jFlagProvider.TENANT_ID)).isNull();
+        assertThat(client.getBooleanValue("x", true, Ff4jFlagProvider.contextOf(beta))).isFalse();
+        assertThat(client.getBooleanValue("x", false, Ff4jFlagProvider.contextOf(new Caller("u1", Set.of(), "alpha"))))
+                .isTrue();
+        assertThat(client.getBooleanValue("x", false, Ff4jFlagProvider.contextOf(A_DOCTOR))).isTrue();
+    }
+
+    @Test
+    @DisplayName("a tenant attribute that is not a slug is ignored: the global state applies")
+    void tenantAttributeThatIsNotASlugIsIgnored() {
+        load(List.of(new Feature("x", true)), Map.of("tenant.beta.x", "false"));
+        EvaluationContext odd = new ImmutableContext("u1", Map.of(Ff4jFlagProvider.TENANT_ID, new Value("Not A Slug!")));
+
+        assertThat(provider.getBooleanEvaluation("x", false, odd).getValue()).isTrue();
+    }
+
+    @Test
     @DisplayName("ff4j flags are booleans or strings: other types answer the default with TYPE_MISMATCH")
     void otherTypesAreAMismatch() {
         load(List.of(new Feature("n", true)), Map.of("n", "1"));

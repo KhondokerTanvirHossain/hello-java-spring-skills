@@ -38,7 +38,7 @@ public class AppointmentJdbcRepositoryImpl extends OwnedRepositoryCustomImpl<App
     private static final String STATUS = "status";
     private static final Sort BY_ID = Sort.by(ID);
     /** One republish page of live rows by id, locked until the caller's transaction ends (P50). */
-    private static final String LOCK_PAGE = "SELECT id FROM appointment.appointment"
+    private static final String LOCK_PAGE = "SELECT id FROM appointment"
             + " WHERE deleted_at IS NULL AND id > :after ORDER BY id LIMIT :size FOR SHARE";
 
     private final JdbcClient jdbcClient;

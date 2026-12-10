@@ -1,0 +1,197 @@
+# GUIDE §17, §18. Local only: the tenant registry with what it needs, in one stack. Run it from the copy that
+# scripts/build-tenant-registry.sh makes (build/tenant-registry/): the script puts into that copy's compose/ what this file
+# mounts and the source tree does not hold, so nothing drifts from the sources it comes from: plan 1's bootstrap.sql
+# rendered for the service "appointment" (compose/bootstrap-appointment.sql), the four platform.tenant* topic definitions
+# (compose/topics/) and the two topic scripts of platform/kafka/compose/.
+#   bash scripts/build-tenant-registry.sh --image                      the image elioo-tenant-registry:local
+#   cd build/tenant-registry && docker compose up -d registry          the stack, in dependency order
+#   docker compose down -v
+# tests/tenant-registry/up.sh runs the same file in compose project elioo-tenant-registry-smoke.
+#
+# What runs:
+#   registry-postgres   the registry's own database; compose/init-users.sql makes registry_owner and registry_app
+#   context-postgres    a bounded context's database "clinic", the one the registry provisions tenants' schemas in
+#   context-bootstrap   once: plan 1's bootstrap.sql, then docker/context-db-bootstrap.sql (tenant_provisioner)
+#   kafka               one node; kafka-topics-render and kafka-topics make the four platform.tenant* topics
+#   keycloak            start-dev, hostname fixed to http://keycloak:8080 so a token's issuer is the same from the host
+#                       and from inside the network. The browser must resolve "keycloak" too: add
+#                       "127.0.0.1 keycloak" to /etc/hosts to use the console in a browser.
+#   registry-migrate    once: Liquibase as registry_owner (the only place the owner's credentials are)
+#   registry            the service; the config file and the system's overlay values are mounted from compose/
+#
+# The realm for the platform admins ("demo", with the overlay's TENANCY=shared-realm and REGISTRY_CONSOLE_*) is made by hand
+# or by the smoke; see README.md "Running it locally". The passwords below are for throw-away databases on a developer's
+# machine; production secrets come from the platform's secret store.
+name: ${COMPOSE_PROJECT_NAME:-elioo-tenant-registry}
+
+services:
+  registry-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres         # local only
+    volumes:
+      - ./compose/init-users.sql:/docker-entrypoint-initdb.d/init-users.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d registry"]
+      interval: 2s
+      retries: 30
+
+  context-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: clinic
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres         # local only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d clinic"]
+      interval: 2s
+      retries: 30
+
+  # Once, on a new database: the tenancy bootstrap for the service "appointment", then the registry's login. The second
+  # script is not idempotent (it creates the role), and its one variable is the database's name.
+  context-bootstrap:
+    image: postgres:17-alpine
+    restart: "no"
+    depends_on:
+      context-postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: postgres                # local only
+    volumes:
+      - ./compose/bootstrap-appointment.sql:/sql/bootstrap-appointment.sql:ro
+      - ./docker/context-db-bootstrap.sql:/sql/context-db-bootstrap.sql:ro
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        psql -v ON_ERROR_STOP=1 -h context-postgres -U postgres -d clinic -f /sql/bootstrap-appointment.sql &&
+        psql -v ON_ERROR_STOP=1 -h context-postgres -U postgres -d clinic -v DBNAME=clinic -f /sql/context-db-bootstrap.sql
+
+  kafka:
+    image: apache/kafka:4.2.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  # The topics: the platform's own definitions (platform/kafka/strimzi/topics/, the four platform.tenant* ones), rendered
+  # to one line each and created by the platform's create-topics.sh, as platform/kafka/compose.yml does.
+  kafka-topics-render:
+    image: mikefarah/yq:4.54.3
+    entrypoint: ["/bin/sh", "-c", "/compose/render-topics.sh /topics > /out/topics.txt"]
+    user: "0:0"
+    volumes:
+      - ./compose/topics:/topics:ro
+      - ./compose:/compose:ro
+      - topic-list:/out
+
+  kafka-topics:
+    image: apache/kafka:4.2.2
+    entrypoint: ["/bin/sh", "/compose/create-topics.sh", "/out/topics.txt"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-topics-render:
+        condition: service_completed_successfully
+    volumes:
+      - ./compose:/compose:ro
+      - topic-list:/out:ro
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}   # local only
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: http://keycloak:8080
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-18081}:8080"
+    # The image has no curl: read the management port with bash.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"
+      start_period: 60s
+      interval: 5s
+      retries: 40
+
+  # The migrate run mode: Liquibase as the owner, once, then exit. Only this container holds the owner's credentials.
+  registry-migrate:
+    image: ${REGISTRY_IMAGE:-elioo-tenant-registry:local}
+    command: ["--elioo.tenant-registry.migrate"]
+    restart: "no"
+    depends_on:
+      registry-postgres:
+        condition: service_healthy
+    environment:
+      REGISTRY_DB_URL: jdbc:postgresql://registry-postgres:5432/registry
+      REGISTRY_DB_USER: registry_app
+      REGISTRY_DB_MIGRATION_USER: registry_owner
+      REGISTRY_DB_MIGRATION_PASSWORD: registry_owner_local   # local only
+
+  registry:
+    image: ${REGISTRY_IMAGE:-elioo-tenant-registry:local}
+    depends_on:
+      registry-migrate:
+        condition: service_completed_successfully
+      context-bootstrap:
+        condition: service_completed_successfully
+      kafka-topics:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    volumes:
+      - ./compose/tenant-registry.yaml:/config/tenant-registry.yaml:ro
+      - ./compose/overlay.env:/config/overlay.env:ro
+    environment:
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+      REGISTRY_CONFIG: /config/tenant-registry.yaml
+      REGISTRY_DB_URL: jdbc:postgresql://registry-postgres:5432/registry
+      REGISTRY_DB_USER: registry_app
+      REGISTRY_DB_PASSWORD: registry_app_local   # local only
+      # The config file's secrets, by name (compose/tenant-registry.yaml reads them).
+      REGISTRY_CLINIC_DB_PASSWORD: tenant_provisioner_local   # local only
+      REGISTRY_KEYCLOAK_ADMIN_PASSWORD: ${REGISTRY_KEYCLOAK_ADMIN_PASSWORD:-admin}   # local only; the master realm's admin
+      REGISTRY_GATEWAY_CLIENT_SECRET: ${REGISTRY_GATEWAY_CLIENT_SECRET:-local-gateway-secret-0123456789}   # local only
+      # The API: tokens of the platform realm whose aud holds the system audience (the overlay's SYSTEM_AUDIENCE).
+      REGISTRY_JWT_ISSUER_URI: http://keycloak:8080/realms/demo
+      REGISTRY_JWT_AUDIENCE: demo-api
+      # The console: the confidential client the overlay makes (REGISTRY_CONSOLE_CLIENT_ID), and its session.
+      REGISTRY_OIDC_ISSUER_URI: http://keycloak:8080/realms/demo
+      REGISTRY_CONSOLE_CLIENT_ID: demo-registry
+      REGISTRY_CONSOLE_CLIENT_SECRET: ${REGISTRY_CONSOLE_CLIENT_SECRET:-local-console-secret-0123456789}   # local only
+      REGISTRY_COOKIE_SECURE: "false"   # plain HTTP locally
+      REGISTRY_SESSION_IDLE: 30m
+      MESSAGING_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # The engine looks at its waiting steps this often (default 5s); a smoke run shortens it.
+      REGISTRY_STEP_POLL: ${REGISTRY_STEP_POLL:-5s}
+    ports:
+      - "127.0.0.1:${REGISTRY_PORT:-8086}:8080"
+
+volumes:
+  topic-list:

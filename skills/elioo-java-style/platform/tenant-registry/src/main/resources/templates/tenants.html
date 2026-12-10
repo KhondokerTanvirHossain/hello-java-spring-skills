@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Tenants - Tenant registry</title>
+</head>
+<body>
+<main>
+    <h1>Tenants</h1>
+    <p th:if="${error}" role="alert" th:text="${error}">error</p>
+    <form method="get" th:action="@{/tenants}">
+        <label for="status">Status</label>
+        <select id="status" name="status">
+            <option value="" th:selected="${selected == ''}">all</option>
+            <option th:each="status : ${statuses}" th:value="${status}" th:text="${status}"
+                    th:selected="${status == selected}">active</option>
+        </select>
+        <button type="submit">Filter</button>
+    </form>
+    <p th:if="${rows.isEmpty()}">No tenant.</p>
+    <table th:unless="${rows.isEmpty()}">
+        <thead>
+        <tr>
+            <th>Id</th><th>Name</th><th>Modes</th><th>Status</th><th>Step</th><th>Step state</th><th>Updated</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row : ${rows}">
+            <td><a th:href="@{/tenants/{id}(id=${row.tenant().id()})}" th:text="${row.tenant().id()}">acme</a></td>
+            <td th:text="${row.tenant().name()}">Acme</td>
+            <td th:text="${#strings.listJoin(row.tenant().modes(), ', ')}">realm</td>
+            <td th:text="${row.tenant().status()}">active</td>
+            <td th:text="${row.step()}">identity</td>
+            <td th:text="${row.state()}">done</td>
+            <td th:text="${row.tenant().updatedAt()}">2026-01-01T00:00:00Z</td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>

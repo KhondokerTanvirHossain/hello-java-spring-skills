@@ -16,7 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.reactive.TransactionalOperator;
 
 import com.elioo.appointment.appointment.adapter.out.messaging.AppointmentChangedV1;
-import com.elioo.appointment.appointment.application.service.AppointmentRepublishService;
+import com.elioo.appointment.appointment.application.republish.AppointmentRepublishService;
 import com.elioo.appointment.core.messaging.ChangeType;
 import com.elioo.appointment.core.messaging.OutboxWriter;
 import com.elioo.appointment.integration.ApiSteps;

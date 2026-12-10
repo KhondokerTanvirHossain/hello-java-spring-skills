@@ -1,0 +1,64 @@
+# GUIDE §18. The registry's config file (REGISTRY_CONFIG=/config/tenant-registry.yaml) and the system's overlay values
+# (/config/overlay.env), mounted from here. No secret: each secret is an environment variable the file names with ${...},
+# which deployment.yaml fills from a Secret. Change a value here, then restart the pod: the file is read at start.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-registry
+  labels:
+    app.kubernetes.io/name: tenant-registry
+data:
+  tenant-registry.yaml: |
+    elioo:
+      tenant-registry:
+        # The domain whose subdomains are the tenants' hosts: <slug>.<base-domain>.
+        base-domain: example.org
+        # One entry per context database, each the login tenant_provisioner (platform/tenant-registry/GO-LIVE.md).
+        # The password variable is named here and set in deployment.yaml.
+        databases:
+          clinic:
+            url: jdbc:postgresql://clinic-db.databases:5432/clinic
+            username: tenant_provisioner
+            password: ${REGISTRY_CLINIC_DB_PASSWORD}
+        # One entry per bounded context: the database a tenant's schema goes to unless it is placed elsewhere, and the
+        # services that use the schema (each reports its migration on platform.tenant-migration.v1).
+        contexts:
+          clinic:
+            default-database: clinic
+            services: [appointment]
+        keycloak:
+          url: https://auth.example.org
+          admin-realm: master
+          admin-user: tenant-registry
+          admin-password: ${REGISTRY_KEYCLOAK_ADMIN_PASSWORD}
+          shared-realm: elioo
+          realm-prefix: t-
+          organization-domain-suffix: tenants.internal
+          overlay-env: /config/overlay.env
+          kcadm: ${KCADM}
+          gateway-client-secret: ${REGISTRY_GATEWAY_CLIENT_SECRET}
+          audit-console-client-secret: ${REGISTRY_AUDIT_CONSOLE_CLIENT_SECRET:}
+          first-admin-role: admin
+          api-client-roles: [doctor]
+          # A tenant host's origin; {host} is the host.
+          gateway-origin: https://{host}
+        # The flags server's tenant endpoint; blank turns the seeding off.
+        flags:
+          url: http://flags-server.flags
+          token: ${REGISTRY_FLAGS_TOKEN:}
+          defaults:
+            appointment-booking: true
+        # true when the audit service holds tenant streams: an offboarding then exports and removes them.
+        audit:
+          enabled: true
+  overlay.env: |
+    # The system's own overlay values: what is the same in every tenant's realm. No password and no secret.
+    SYSTEM_AUDIENCE=elioo-api
+    ROLES=patient,doctor,admin
+    GATEWAY_CLIENT_ID=elioo-gateway
+    GATEWAY_BASE_URL=https://app.example.org
+    MOBILE_CLIENT_ID=elioo-mobile
+    MOBILE_REDIRECT_URIS=com.example.elioo:/oauth2redirect
+    ENVIRONMENT=prod
+    AUDIT_CONSOLE_CLIENT_ID=elioo-audit
+    AUDIT_CONSOLE_BASE_URL=https://audit.internal.example.org

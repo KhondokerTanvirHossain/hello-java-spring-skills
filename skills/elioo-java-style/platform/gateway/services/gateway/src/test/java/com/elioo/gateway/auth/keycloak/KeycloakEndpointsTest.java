@@ -26,6 +26,20 @@ class KeycloakEndpointsTest {
     }
 
     @Test
+    void forRealmKeepsHostsAndChangesRealm() {
+        KeycloakEndpoints k = KeycloakEndpoints.of(URI.create("https://auth.example/realms/demo"),
+                URI.create("http://keycloak:8080"));
+
+        KeycloakEndpoints tenant = k.forRealm("t-acme");
+
+        assertThat(tenant.realm()).isEqualTo("t-acme");
+        assertThat(tenant.authHost()).isEqualTo("auth.example");
+        assertThat(tenant.publicIssuer()).hasToString("https://auth.example/realms/t-acme");
+        assertThat(tenant.introspection())
+                .hasToString("http://keycloak:8080/realms/t-acme/protocol/openid-connect/token/introspect");
+    }
+
+    @Test
     void keepsAPortAndIgnoresTrailingSlashes() {
         KeycloakEndpoints k = KeycloakEndpoints.of(URI.create("http://localhost:8180/realms/demo/"),
                 URI.create("http://keycloak:8080/"));

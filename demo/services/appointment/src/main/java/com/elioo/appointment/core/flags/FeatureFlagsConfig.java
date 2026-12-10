@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 
+import com.elioo.appointment.core.migrate.NotMigrating;
 import com.elioo.appointment.core.security.SecurityErrorWriter;
 
 import dev.openfeature.sdk.Client;
@@ -132,6 +133,7 @@ public class FeatureFlagsConfig {
      * switches {@link FeatureSwitches} made.
      */
     @Bean
+    @NotMigrating
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public FlagRegistrar flagRegistrar(FlagsProperties properties,
                                        ObjectProvider<RequestMappingHandlerMapping> controllerMappings,
@@ -159,6 +161,7 @@ public class FeatureFlagsConfig {
     }
 
     @Bean
+    @NotMigrating
     @ConditionalOnBooleanProperty("elioo.flags.enabled")
     public ReactiveFlagRefresher reactiveFlagRefresher(FlagsProperties properties,
                                                        FlagSnapshotUpdater flagSnapshotUpdater,

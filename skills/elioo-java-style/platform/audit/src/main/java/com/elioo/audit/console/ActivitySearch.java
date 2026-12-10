@@ -14,8 +14,10 @@ import java.util.Map;
  * @param clientIp an address literal
  * @param to       exclusive; null for none
  * @param page     from 0, {@link #PAGE_SIZE} rows each
+ * @param tenant   as {@link AuditSearch#tenant()}: a slug, {@link AuditSearch#NO_TENANT} or null for every row
  */
-public record ActivitySearch(String userId, String clientIp, String traceId, Instant from, Instant to, int page) {
+public record ActivitySearch(String userId, String clientIp, String traceId, Instant from, Instant to, int page,
+        String tenant) {
 
     public static final int PAGE_SIZE = AuditSearch.PAGE_SIZE;
     private static final Duration DEFAULT_RANGE = Duration.ofDays(30);
@@ -36,7 +38,12 @@ public record ActivitySearch(String userId, String clientIp, String traceId, Ins
         int page = read.page();
         read.check();
         return new ActivitySearch(userId, clientIp, traceId, from == null ? Instant.now(clock).minus(DEFAULT_RANGE) : from,
-                to, page);
+                to, page, null);
+    }
+
+    /** The same search of {@code scoped}'s rows only: a slug, {@link AuditSearch#NO_TENANT}, or null for every row. */
+    public ActivitySearch withTenant(String scoped) {
+        return new ActivitySearch(userId, clientIp, traceId, from, to, page, scoped);
     }
 
     /** What the self-audit row records: {@code tab=activity}, the filters set, the range and the page. */
@@ -48,6 +55,7 @@ public record ActivitySearch(String userId, String clientIp, String traceId, Ins
         put(query, "traceId", traceId);
         put(query, "from", from);
         put(query, "to", to);
+        put(query, "tenant", tenant);
         if (page > 0) {
             query.put("page", Integer.toString(page));
         }

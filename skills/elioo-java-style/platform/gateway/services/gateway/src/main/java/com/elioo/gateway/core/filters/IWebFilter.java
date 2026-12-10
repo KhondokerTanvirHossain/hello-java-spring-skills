@@ -2,6 +2,7 @@ package com.elioo.gateway.core.filters;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +25,7 @@ import com.elioo.gateway.activity.ActivityRecorder;
 import com.elioo.gateway.activity.RouteMasks;
 import com.elioo.gateway.edge.GatewayAttributes;
 import com.elioo.gateway.route.RouteTarget;
+import com.elioo.gateway.tenant.TenantRecord;
 import com.elioo.gateway.trace.CurrentTrace;
 
 import lombok.extern.slf4j.Slf4j;
@@ -144,11 +146,19 @@ public class IWebFilter implements WebFilter {
         }
     }
 
+    private static Object[] withTenant(Object[] fields, String tenantId) {
+        Object[] all = Arrays.copyOf(fields, fields.length + 1);
+        all[fields.length] = tenantId;
+        return all;
+    }
+
     private void accessLine(ServerWebExchange exchange, String traceId, String clientRequestId, long startedAtNanos) {
         RouteTarget target = exchange.getAttribute(GatewayAttributes.ROUTE_TARGET);
         HttpStatusCode status = exchange.getResponse().getStatusCode();
         String userId = exchange.getAttribute(GatewayAttributes.USER_ID);
         String clientIp = exchange.getAttribute(GatewayAttributes.CLIENT_IP);
+        TenantRecord tenant = exchange.getAttribute(GatewayAttributes.TENANT);
+        String tenantId = tenant != null ? tenant.id() : null;
         // The ids go in the MDC for this one call, so each JSON field appears once, whichever thread
         // writes the line (an error is written on one the request's context never reached).
         Map<String, String> previous = new HashMap<>();
@@ -156,14 +166,23 @@ public class IWebFilter implements WebFilter {
         putMdc(previous, MDCKeys.REQUEST_TRACE_ID, traceId);
         putMdc(previous, MDCKeys.CLIENT_REQUEST_ID, clientRequestId);
         putMdc(previous, MDCKeys.USER_ID, userId);
+        // Like userId: the request's tenant or nothing (null clears a stale one a thread was left holding),
+        // and the thread's own value is put back below. With tenancy off nothing is ever there to clear.
+        putMdc(previous, MDCKeys.TENANT_ID, tenantId);
         try {
-            log.info("access {} {} {} {} {} traceId={} client-request-id={} userId={} {}",
-                    kv("method", exchange.getRequest().getMethod().name()),
-                    kv("routeId", target != null ? target.routeId() : NONE),
-                    kv("path", RouteMasks.mask(exchange.getRequest().getPath().value())),
-                    kv("status", status != null ? status.value() : 0),
-                    kv("durationMs", (System.nanoTime() - startedAtNanos) / 1_000_000),
-                    traceId, clientRequestId, userId, kv("clientIp", clientIp));
+            Object[] fields = {
+                kv("method", exchange.getRequest().getMethod().name()),
+                kv("routeId", target != null ? target.routeId() : NONE),
+                kv("path", RouteMasks.mask(exchange.getRequest().getPath().value())),
+                kv("status", status != null ? status.value() : 0),
+                kv("durationMs", (System.nanoTime() - startedAtNanos) / 1_000_000),
+                traceId, clientRequestId, userId, kv("clientIp", clientIp)};
+            if (tenantId == null) {
+                log.info("access {} {} {} {} {} traceId={} client-request-id={} userId={} {}", fields);
+            } else {
+                log.info("access {} {} {} {} {} traceId={} client-request-id={} userId={} {} tenantId={}",
+                        withTenant(fields, tenantId));
+            }
         } finally {
             previous.forEach((key, value) -> {
                 if (value == null) {

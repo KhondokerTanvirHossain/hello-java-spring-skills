@@ -29,8 +29,11 @@ public final class TransientFailures {
     /**
      * True when the cause chain holds a {@link TransientDataAccessException}, a
      * {@link DataAccessResourceFailureException}, a {@link CannotCreateTransactionException}, or an
-     * {@link AppException} with {@code DATABASE_ERROR} or {@code DOWNSTREAM_UNAVAILABLE} (P38); or a
-     * connection lost under the transaction:
+     * {@link AppException} with {@code DATABASE_ERROR} or {@code DOWNSTREAM_UNAVAILABLE} (P38), or with
+     * {@code TENANT_NOT_READY} (P51: the record's tenant is not in the tenant directory yet, or not placed
+     * on a database this service holds; the partition waits until it is; a tenant the directory holds as
+     * {@code removed} is refused before the listener runs, never retried); or a connection lost under the
+     * transaction:
      * <ul>
      *   <li>an {@link SQLException} with an SQLSTATE of class {@code 08} (connection exception), as a commit
      *       on a dropped connection fails, or {@code 57P01} to {@code 57P03} (the server shutting down or
@@ -57,7 +60,8 @@ public final class TransientFailures {
             }
             if (cause instanceof AppException app
                     && (app.getErrorCode() == ErrorCode.DATABASE_ERROR
-                        || app.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE)) {
+                        || app.getErrorCode() == ErrorCode.DOWNSTREAM_UNAVAILABLE
+                        || app.getErrorCode() == ErrorCode.TENANT_NOT_READY)) {
                 return true;
             }
         }

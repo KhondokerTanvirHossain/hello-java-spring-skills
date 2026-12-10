@@ -1,6 +1,8 @@
 package com.elioo.appointment.core.security;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -13,11 +15,14 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 
 import com.elioo.appointment.core.filters.HeaderNames;
 import com.elioo.appointment.core.filters.MDCKeys;
 import com.elioo.appointment.core.filters.UserIdBaggage;
+import com.elioo.appointment.core.validation.ErrorCode;
 
+import io.micrometer.common.KeyValue;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -39,14 +44,33 @@ import lombok.extern.slf4j.Slf4j;
  * sent none logs its own subject. Baggage never authenticates; this filter reads it only after a
  * token has, and the caller's entry never enters the trace context ({@code core/config/BaggageConfig}),
  * so a request with no token never carries one.
+ *
+ * <p>The filter builds the request's {@link Caller} once and stores it in the request attribute
+ * {@link #CALLER_ATTRIBUTE}, which {@link CallerArgumentResolver} reads first. That is where
+ * {@code X-Subject-Ref} applies (P51, R16), only with tenancy on: an {@code api-client} token's valid
+ * header makes {@code userId} {@code ref:<value>} (roles and tenant stay the token's), its malformed
+ * one is 400 {@code FIELD_INVALID}, and any other token's header is ignored with one WARN
+ * ({@link SubjectRef#WARNING}). The value is never logged.
+ *
+ * <p>A token that names a tenant (P51) puts {@code tenantId} in the MDC, the baggage and the span attribute
+ * {@code tenant.id}, except a service token's: it carries no tenant (R5), so whatever its claims name is
+ * dropped from the {@link Caller}, the logs, the baggage and the span.
  */
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
 
-    private final String serviceAuthority;
+    /** The span attribute holding the caller's tenant (P51). */
+    static final String SPAN_TENANT_ID = "tenant.id";
 
-    public CallerContextFilter(SecurityProperties properties) {
+    /** Request attribute holding the request's {@link Caller}; absent for an anonymous request. */
+    public static final String CALLER_ATTRIBUTE = Caller.class.getName();
+
+    private final String serviceAuthority;
+    private final SecurityErrorWriter errorWriter;
+
+    public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter) {
         this.serviceAuthority = properties.serviceAuthority();
+        this.errorWriter = errorWriter;
     }
 
     /** The authenticated caller's id (the token's subject), or null for none or an anonymous caller. */
@@ -57,6 +81,19 @@ public class CallerContextFilter extends OncePerRequestFilter {
             return null;
         }
         return authentication.getName();
+    }
+
+    /**
+     * The tenant the verified token names, or null: none, an anonymous caller, a service token (R5: it
+     * carries no tenant, so it never logs one) or tenancy off (the converter that reads the claims is
+     * only registered with tenancy on). Never read from a header or from baggage.
+     */
+    static String tenantIdOf(String serviceAuthority) {
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        return authentication instanceof TenantJwtAuthenticationToken tenant && authentication.isAuthenticated()
+                && !isServiceToken(authentication, serviceAuthority)
+                ? tenant.tenantId()
+                : null;
     }
 
     /** True for a JWT-authenticated caller whose token holds the service role (read from the verified token only). */
@@ -74,6 +111,9 @@ public class CallerContextFilter extends OncePerRequestFilter {
         if (subject == null) {
             return null;
         }
+        if (request.getAttribute(CALLER_ATTRIBUTE) instanceof Caller caller && !subject.equals(caller.userId())) {
+            return caller.userId();
+        }
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
         return isServiceToken(authentication, serviceAuthority)
                 ? UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE)).orElse(subject)
@@ -88,17 +128,47 @@ public class CallerContextFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        MDC.put(MDCKeys.USER_ID, userIdOf(request, serviceAuthority));
+        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        if (!subject.isBlank()) {
+            Caller caller = CallerArgumentResolver.toCaller(authentication);
+            if (caller.hasTenant() && isServiceToken(authentication, serviceAuthority)) {
+                // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
+                caller = new Caller(caller.userId(), caller.roles(), null);
+            }
+            List<String> subjectRefs = Collections.list(request.getHeaders(HeaderNames.SUBJECT_REF));
+            if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
+                if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
+                    String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
+                    if (ref == null) {
+                        errorWriter.write(request, response, ErrorCode.FIELD_INVALID, SubjectRef.INVALID);
+                        return;
+                    }
+                    caller = new Caller(ref, caller.roles(), caller.tenantId());
+                } else {
+                    log.warn(SubjectRef.WARNING);
+                }
+            }
+            request.setAttribute(CALLER_ATTRIBUTE, caller);
+        }
+        String userId = userIdOf(request, serviceAuthority);
+        MDC.put(MDCKeys.USER_ID, userId);
+        String tenantId = tenantIdOf(serviceAuthority);
+        if (tenantId != null) {
+            MDC.put(MDCKeys.TENANT_ID, tenantId);
+            // The server span carries the tenant (P51); a high-cardinality key never becomes a metric tag.
+            ServerHttpObservationFilter.findObservationContext(request)
+                .ifPresent(context -> context.addHighCardinalityKeyValue(KeyValue.of(SPAN_TENANT_ID, tenantId)));
+        }
         try {
-            Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
             if (!isServiceToken(authentication, serviceAuthority)) {
                 UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
-                    .filter(claimed -> !claimed.equals(subject))
+                    .filter(claimed -> !claimed.equals(userId))
                     .ifPresent(claimed -> log.warn(UserIdBaggage.WARNING));
             }
             chain.doFilter(request, response);
         } finally {
             MDC.remove(MDCKeys.USER_ID);
+            MDC.remove(MDCKeys.TENANT_ID);
         }
     }
 }

@@ -12,12 +12,13 @@
 <body>
 <header>
     <strong>Audit console</strong>
+    <span th:if="${scopeLabel != null}" th:text="${scopeLabel}">Tenant: acme</span>
     <nav>
         <a th:href="@{/audit}">Audit</a>
         <a th:href="@{/activity}">Activity</a>
         <a th:href="@{/verify}">Verify</a>
-        <a th:href="@{/digests}">Digests</a>
-        <a th:href="@{/quarantine}">Quarantine</a>
+        <a th:if="${platformPages == null or platformPages}" th:href="@{/digests}">Digests</a>
+        <a th:if="${platformPages == null or platformPages}" th:href="@{/quarantine}">Quarantine</a>
     </nav>
     <form method="post" th:action="@{/logout}">
         <button type="submit">Sign out</button>

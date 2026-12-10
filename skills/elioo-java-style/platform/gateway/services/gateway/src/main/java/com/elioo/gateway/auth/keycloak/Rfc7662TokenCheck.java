@@ -8,6 +8,7 @@ import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import com.elioo.gateway.auth.TokenCheck;
+import com.elioo.gateway.auth.TokenClaims;
 import com.elioo.gateway.auth.TokenVerdict;
 
 import lombok.extern.slf4j.Slf4j;
@@ -30,9 +31,17 @@ public final class Rfc7662TokenCheck implements TokenCheck {
     private final String clientId;
     private final String clientSecret;
     private final LocalJwtPreCheck preCheck;
+    private final boolean readTenantClaims;
 
     public Rfc7662TokenCheck(WebClient introspectionClient, KeycloakEndpoints endpoints, String clientId,
             String clientSecret, LocalJwtPreCheck preCheck) {
+        this(introspectionClient, endpoints, clientId, clientSecret, preCheck, false);
+    }
+
+    /** With {@code readTenantClaims}, an active verdict carries the answer's tenant claims. */
+    public Rfc7662TokenCheck(WebClient introspectionClient, KeycloakEndpoints endpoints, String clientId,
+            String clientSecret, LocalJwtPreCheck preCheck, boolean readTenantClaims) {
+        this.readTenantClaims = readTenantClaims;
         this.client = introspectionClient;
         this.endpoints = endpoints;
         this.clientId = clientId;
@@ -57,20 +66,21 @@ public final class Rfc7662TokenCheck implements TokenCheck {
                         String statusClass = response.statusCode().value() / 100 + "xx";
                         return response.releaseBody().then(Mono.just(unavailable("status " + statusClass)));
                     }
-                    return response.bodyToMono(MAP).map(Rfc7662TokenCheck::verdictOf)
+                    return response.bodyToMono(MAP).map(this::verdictOf)
                             .switchIfEmpty(Mono.fromSupplier(() -> unavailable("empty body")));
                 })
                 .onErrorResume(e -> Mono.just(unavailable(e.getClass().getSimpleName())));
     }
 
-    private static TokenVerdict verdictOf(Map<String, Object> body) {
+    private TokenVerdict verdictOf(Map<String, Object> body) {
         Object active = body.get("active");
         if (Boolean.FALSE.equals(active)) {
             return new TokenVerdict.Inactive("inactive");
         }
         if (Boolean.TRUE.equals(active)) {
             return body.get("sub") instanceof String sub && !sub.isBlank()
-                    ? new TokenVerdict.Active(sub) : new TokenVerdict.Inactive("no-subject");
+                    ? new TokenVerdict.Active(sub, readTenantClaims
+                            ? TokenClaims.fromIntrospection(body) : TokenClaims.NONE) : new TokenVerdict.Inactive("no-subject");
         }
         return unavailable("no active flag");
     }

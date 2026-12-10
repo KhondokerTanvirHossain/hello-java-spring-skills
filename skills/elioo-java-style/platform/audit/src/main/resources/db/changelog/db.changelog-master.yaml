@@ -19,3 +19,11 @@ databaseChangeLog:
       file: db/changelog/grant-runtime-user.sql
   - include:
       file: db/changelog/revoke-runtime-anchor-insert.sql
+  - include:
+      file: db/changelog/add-tenant-columns.sql
+  - include:
+      file: db/changelog/create-tenant-removal-table.sql
+  - include:
+      file: db/changelog/create-remove-tenant-function.sql
+  - include:
+      file: db/changelog/create-removed-tenant-table.sql
