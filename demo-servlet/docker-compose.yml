@@ -59,6 +59,15 @@ x-service-environment: &service-environment
   FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
   FLAGS_REFRESH_INTERVAL: 2s
 
+# What the analytics service and its migrate run share. The migrator's login is in analytics-migrate's own environment only.
+x-analytics-environment: &analytics-environment
+  <<: *service-environment
+  DB_JDBC_URL: jdbc:postgresql://analytics-postgres:5432/analytics
+  DB_USERNAME: app_analytics
+  DB_PASSWORD: app_analytics            # local only
+  FLAGS_ENABLED: "false"
+  MESSAGING_ENABLED: "false"
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -399,15 +408,11 @@ services:
     depends_on:
       analytics-postgres:
         condition: service_healthy
-    environment: &analytics-environment
-      <<: *service-environment
-      DB_JDBC_URL: jdbc:postgresql://analytics-postgres:5432/analytics
-      DB_USERNAME: app_analytics
-      DB_PASSWORD: app_analytics            # local only
+    environment:
+      <<: *analytics-environment
+      # Only the migrate run holds the database owner's login; the service never gets it.
       MIGRATOR_DB_USERNAME: migrator_analytics
       MIGRATOR_DB_PASSWORD: migrator_analytics   # local only
-      FLAGS_ENABLED: "false"
-      MESSAGING_ENABLED: "false"
 
   analytics:
     build:
@@ -424,7 +429,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *analytics-environment
-      # The migrate run made the schema; the migrator's credentials stay out of the service.
+      # The migrate run made the schema; the migrator's credentials are not in this environment.
       LIQUIBASE_AT_STARTUP: "false"
 
   # --- the flags server (P47) -------------------------------------------------------------------------------------
