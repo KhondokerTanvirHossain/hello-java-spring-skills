@@ -351,9 +351,10 @@ With tenancy, events carry the tenant (§16):
   interceptor, binds the header's tenant on the container's thread for the record, so the use case's
   transaction is that tenant's (`consumerWritesIntoHeaderTenant`). A record without `tenant-id`, or
   with one that is no slug, goes to the dead-letter topic at its first attempt
-  (`MissingTenantException`, `kafkaMessageWithoutTenantGoesToDlt`). A record for a tenant the
-  directory does not hold yet is `TENANT_NOT_READY`, a transient failure: the partition pauses and
-  retries until the directory has it.
+  (`MissingTenantException`, `kafkaMessageWithoutTenantGoesToDlt`), as does one for a tenant the
+  directory holds as `removed` (`RemovedTenantException`, `removedTenantRecordGoesToDlt`): retried, it
+  would stall the partition for every tenant. A record for a tenant the directory does not hold yet is
+  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it.
 - **The interceptor is on the factories only.** A container built by hand, and a batch listener, get
   no tenant bound and no dead letter for a missing one: under tenancy every listener is a
   `@KafkaListener` on a kit factory, one record at a time.
@@ -501,7 +502,7 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** A record without a `tenant-id` slug goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)

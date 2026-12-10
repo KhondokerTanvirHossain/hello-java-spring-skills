@@ -158,13 +158,14 @@ public class TenancyConfig {
     }
 
     /**
-     * Every listener works in the tenant its record's {@code tenant-id} header names, and a record without one goes to
-     * the dead-letter topic ({@link TenantRecordInterceptor}, on every listener container factory). Static: a
-     * post-processor is made before the beans it processes.
+     * Every listener works in the tenant its record's {@code tenant-id} header names, and a record without one, or for a
+     * tenant the directory holds as {@code removed}, goes to the dead-letter topic ({@link TenantRecordInterceptor}, on
+     * every listener container factory). Static: a post-processor is made before the beans it processes; it asks for the
+     * directory only once records arrive.
      */
     @Bean
-    static TenantListenerFactories tenantListenerFactories() {
-        return new TenantListenerFactories();
+    static TenantListenerFactories tenantListenerFactories(ObjectProvider<TenantDirectory> directory) {
+        return new TenantListenerFactories(directory);
     }
 
     /**

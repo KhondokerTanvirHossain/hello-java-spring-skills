@@ -68,6 +68,7 @@ import {{root}}.core.messaging.TopicName;
 import {{root}}.core.messaging.TraceContextCodec;
 import {{root}}.core.messaging.ViewSql;
 import {{root}}.core.security.TenantContext;
+import {{root}}.core.tenancy.RemovedTenantException;
 import {{root}}.core.tenancy.TenantDirectory;
 import {{root}}.core.tenancy.TenantNames;
 import {{root}}.core.util.Ids;
@@ -412,6 +413,38 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
 
         await().atMost(Duration.ofSeconds(90)).untilAsserted(() -> assertThat(view("epsilon", id))
                 .containsExactly("epsilon's"));
+    }
+
+    @Test
+    @DisplayName("a record for a tenant the directory holds as removed goes to the dead-letter topic at once, never retried in place")
+    void removedTenantRecordGoesToDlt() {
+        directory.apply("theta", """
+                {"id": "theta", "name": "Theta", "status": "removed", "modes": ["organization"],
+                 "identity": {"realm": null, "organizationId": null, "clientIds": []},
+                 "hosts": [], "placements": {},
+                 "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0, "auditRetention": "with-data"},
+                 "plan": "standard", "limits": {"requestsPerSecond": 10}, "updatedAt": "2026-12-08T09:00:00Z"}
+                """);
+        String deadLetters = TopicName.deadLetter(service, TOPIC);
+        UUID id = Ids.newId();
+        String key = new EventKey("theta", id).value();
+        double transientRetries = retries("transient");
+        double poisonRetries = retries("poison");
+
+        sendChange("theta", id, 1, ChangeType.CREATED, "theta's");
+
+        List<ConsumerRecord<String, String>> letters = new ArrayList<>();
+        await().atMost(WAIT).until(() -> {
+            letters.clear();
+            consumeAll(deadLetters, Integer.MAX_VALUE, Duration.ofSeconds(1)).stream()
+                    .filter(letter -> key.equals(letter.key())).forEach(letters::add);
+            return !letters.isEmpty();
+        });
+        assertThat(letters).singleElement().satisfies(letter -> assertThat(header(letter, KafkaHeaders.DLT_EXCEPTION_FQCN))
+                .isEqualTo(RemovedTenantException.class.getName()));
+        assertThat(retries("transient")).as("never retried in place").isEqualTo(transientRetries);
+        assertThat(retries("poison")).as("no retry").isEqualTo(poisonRetries);
+        assertThat(listener.keys()).as("the listener never ran").doesNotContain(key);
     }
 
     /** The relays as the kit wires them, running in the service's context. */

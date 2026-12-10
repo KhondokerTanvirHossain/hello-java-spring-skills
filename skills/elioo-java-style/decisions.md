@@ -1089,6 +1089,8 @@ tenant export; R22 watch readiness. Build rulings that change that text:
   tables; an rls deploy needs a migrator-owned database; republish under rls runs per non-removed
   tenant.
 - `--elioo.export` without the tenancy layer exits 2 (base `ExportRefusal`).
+- A Kafka record for a tenant the directory holds as `removed` is dead-lettered at once
+  (`RemovedTenantException`, a `MissingTenantException`), never retried in place.
 - `platform.tenant.v1` carries `name` (required), by the contract.
 - Base-kit pieces inert without tenancy: `Caller.tenantId`, `TenantContext`, `SubjectRef`,
   `core/migrate`, `RouteTenancy`, `TenantClaimsConverter`, `TenantJwtAuthenticationToken`,

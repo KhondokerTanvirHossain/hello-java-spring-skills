@@ -1,6 +1,7 @@
 package {{root}}.core.tenancy;
 
 import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import org.apache.kafka.clients.consumer.Consumer;
@@ -21,9 +22,11 @@ import {{root}}.core.security.TenantContext;
  * {@link MissingTenantException}: the container hands it to the error handler, which sends it to the dead-letter topic
  * at once ({@code DeadLetters}).
  *
- * <p>The slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's
- * transaction with {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it.
- * Registered on every listener container factory by {@code TenancyConfig}, before any interceptor of the service's own.
+ * <p>A tenant the directory holds as {@code removed} is refused with {@link RemovedTenantException}, dead-lettered the
+ * same way: it will never be served again, so retrying it in place would stall the partition for every tenant. Any other
+ * slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's transaction with
+ * {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it. Registered on every
+ * listener container factory by {@code TenancyConfig}, before any interceptor of the service's own.
  */
 public final class TenantRecordInterceptor implements RecordInterceptor<String, String> {
 
@@ -31,11 +34,21 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
 
     /** The binding of the record in flight on this container thread, closed when the record is done. */
     private final ThreadLocal<TenantContext.Scope> bound = new ThreadLocal<>();
+    private final Supplier<TenantDirectory> directory;
+
+    /**
+     * @param directory the tenant directory, asked on each record (a post-processor makes this interceptor before the
+     *                  directory exists)
+     */
+    public TenantRecordInterceptor(Supplier<TenantDirectory> directory) {
+        this.directory = directory;
+    }
 
     /**
      * Binds the record's tenant.
      *
      * @throws MissingTenantException the record has no {@code tenant-id} header, or it is not a slug
+     * @throws RemovedTenantException  the directory holds the record's tenant as {@code removed}
      */
     @Override
     public ConsumerRecord<String, String> intercept(ConsumerRecord<String, String> record,
@@ -46,6 +59,9 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
                 : new String(header.value(), StandardCharsets.UTF_8);
         if (tenant == null || !SLUG.matcher(tenant).matches()) {
             throw new MissingTenantException();
+        }
+        if (directory.get().find(tenant).filter(known -> known.status() == TenantStatus.REMOVED).isPresent()) {
+            throw new RemovedTenantException();
         }
         bound.set(TenantContext.open(tenant));
         return record;

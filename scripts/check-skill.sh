@@ -795,6 +795,7 @@ src/main/java/{{rootPath}}/core/tenancy/TenantRecord.java
 src/main/java/{{rootPath}}/core/tenancy/TenantStatus.java
 src/main/java/{{rootPath}}/core/tenancy/TenantMode.java
 src/main/java/{{rootPath}}/core/tenancy/InvalidTenantRecordException.java
+src/main/java/{{rootPath}}/core/tenancy/RemovedTenantException.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectory.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
