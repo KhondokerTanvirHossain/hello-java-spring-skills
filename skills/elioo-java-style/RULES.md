@@ -105,6 +105,8 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)
+- **Convention** With tenancy on, every non-public route the gateway serves belongs to one route group, and each group names one mode: realm, organization or api-client; a request in no group is 404. (accepted: P51)
+- **Convention** The gateway takes the tenant only from the introspected token and its copy of the registry; it strips X-Tenant, tenant baggage and X-Subject-Ref from every request, and passes X-Subject-Ref on only on an api-client group from a client token. (accepted: P51)
 
 ## §7 Logging (`guide/07-logging.md`)
 
