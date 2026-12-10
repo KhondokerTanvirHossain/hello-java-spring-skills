@@ -18,35 +18,44 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.messaging.Backlog;
+import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.messaging.OutboxRow;
 import {{root}}.core.messaging.OutboxStore;
 import {{root}}.core.util.Ids;
 
 /**
  * {@link OutboxStore} on the servlet stack against real Postgres (P50, spec §5.3): the relay's
- * reads and writes of {@code outbox_event}. The reactive stack's test of the same name asks the
- * same questions and expects the same answers.
+ * reads and writes of {@code outbox_event}. The rows are put and read through the tests' own connection
+ * ({@code testData}); with tenancy (P51) the table is {@code platform.outbox_event}, its rows the
+ * default tenant's, and the store reads, marks and deletes them as the relay does, with no tenant
+ * (R9). The reactive stack's test of the same name asks the same questions and expects the same
+ * answers.
  */
 @DisplayName("OutboxStore on the servlet stack")
 class OutboxStoreIntegrationTest extends AbstractMessagingIntegrationTest {
 
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
     private static final String TOPIC = "{{service}}.probe.v1";
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
     @Autowired
     private TransactionTemplate transaction;
 
+    @Autowired
+    private MessagingProperties messagingProperties;
+
     private OutboxStore store;
+    /** {@code elioo.messaging.outbox-table}: the service's own, or {@code platform.outbox_event} with tenancy. */
+    private String outbox;
 
     @BeforeEach
     void store() {
-        store = new OutboxStore(jdbcClient, transaction, OUTBOX, Clock.fixed(NOW, ZoneOffset.UTC));
+        outbox = messagingProperties.outboxTable();
+        store = new OutboxStore(jdbcClient, transaction, outbox, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     /** Inserts one row as the writer would, with the times given; returns its seq. */
     private long insert(String key, String payload, Instant createdAt, Instant publishedAt) {
-        return jdbcClient.sql("INSERT INTO " + OUTBOX
+        return testData.sql("INSERT INTO " + outbox
                         + " (id, topic, event_key, headers, payload, created_at, published_at)"
                         + " VALUES (:id, :topic, :key, CAST(:headers AS jsonb), CAST(:payload AS jsonb),"
                         + " :createdAt, :publishedAt) RETURNING seq")
@@ -68,13 +77,13 @@ class OutboxStoreIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The seqs still waiting, in order. */
     private List<Long> waiting() {
-        return jdbcClient.sql("SELECT seq FROM " + OUTBOX + " WHERE published_at IS NULL ORDER BY seq")
+        return testData.sql("SELECT seq FROM " + outbox + " WHERE published_at IS NULL ORDER BY seq")
                 .query(Long.class)
                 .list();
     }
 
     private List<Long> allSeqs() {
-        return jdbcClient.sql("SELECT seq FROM " + OUTBOX + " ORDER BY seq").query(Long.class).list();
+        return testData.sql("SELECT seq FROM " + outbox + " ORDER BY seq").query(Long.class).list();
     }
 
     @Test
@@ -109,7 +118,7 @@ class OutboxStoreIntegrationTest extends AbstractMessagingIntegrationTest {
 
         assertThat(marked).isEqualTo(2L);
         assertThat(waiting()).containsExactly(second);
-        OffsetDateTime publishedAt = jdbcClient.sql("SELECT published_at FROM " + OUTBOX + " WHERE seq = :seq")
+        OffsetDateTime publishedAt = testData.sql("SELECT published_at FROM " + outbox + " WHERE seq = :seq")
                 .param("seq", first)
                 .query(OffsetDateTime.class)
                 .single();

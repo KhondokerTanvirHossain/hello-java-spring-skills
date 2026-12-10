@@ -1,5 +1,6 @@
 {
   "id": "alpha",
+  "name": "Alpha",
   "status": "active",
   "modes": ["realm", "api-client"],
   "identity": {

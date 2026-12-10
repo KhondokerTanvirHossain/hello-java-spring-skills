@@ -126,7 +126,8 @@ class {{Feature}}OutboxIntegrationTest extends AbstractMessagingIntegrationTest 
                 .jsonPath("$.data.id").value(value -> id.set(value.toString()));
 
         assertThat(outbox()).containsExactly(
-                new OutboxRow("{{service}}.{{feature}}.v1", id.get(), "1", "CREATED", id.get()));
+                new OutboxRow("{{service}}.{{feature}}.v1", eventKey(UUID.fromString(id.get())), "1", "CREATED",
+                        id.get()));
     }
 
     @Test

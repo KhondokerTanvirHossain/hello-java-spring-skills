@@ -1,0 +1,8 @@
+# The kit's own tests' tenant changelog (P51): the service's tenant changelog, then one probe table, so a test that
+# migrates tenant schemas has a changeset to apply, count and roll back even while the service's has none. A service's
+# tests never use it.
+databaseChangeLog:
+  - include:
+      file: db/changelog/tenant/db.changelog-tenant.yaml
+  - include:
+      file: db/changelog/tenant-test/create-migrate-probe-table.sql

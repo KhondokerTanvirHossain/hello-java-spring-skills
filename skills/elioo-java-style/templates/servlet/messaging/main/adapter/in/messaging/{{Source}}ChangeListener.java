@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import {{root}}.core.messaging.ChangeType;
 import {{root}}.core.messaging.CloudEventHeaders;
 import {{root}}.core.messaging.EventEnvelope;
+import {{root}}.core.messaging.EventKey;
 import {{root}}.core.messaging.InvalidEventException;
 import {{root}}.{{feature}}.adapter.in.messaging.dto.{{Source}}ChangedV1;
 import {{root}}.{{feature}}.application.port.in.Apply{{Source}}ChangeUseCase;
@@ -25,7 +26,9 @@ import tools.jackson.databind.json.JsonMapper;
  * partition, on the container's thread: a plain {@code void} method that returns once the use case's
  * write has committed, so the offset is committed only after it.
  *
- * <p>A tombstone (null value) removes a copy marked deleted. Anything else is read with
+ * <p>The record key is the {{Source}}'s id, after its tenant's slug when the services serve tenants
+ * ({@link EventKey}: {@code <tenant>:<id>}); a tenancy service applies the record in the tenant its
+ * {@code tenant-id} header names. A tombstone (null value) removes a copy marked deleted. Anything else is read with
  * {@link EventEnvelope#read} and Boot's {@code JsonMapper}, which ignores a field this service does
  * not declare. A record that cannot be read ({@link InvalidEventException}) or that the rule refuses
  * goes to the dead-letter topic after its attempts; a database that is down pauses the partition
@@ -49,7 +52,7 @@ public class {{Source}}ChangeListener {
     public void on(ConsumerRecord<String, String> record) {
         log.debug("{{Source}} change received: topic={}, partition={}, offset={}, key={}, eventId={}",
                 record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record));
-        UUID id = idOf(record);
+        UUID id = EventKey.parse(record.key()).id();
         if (record.value() == null) {
             apply{{Source}}ChangeUseCase.removeTombstoned(id);
             return;
@@ -67,18 +70,6 @@ public class {{Source}}ChangeListener {
         return new Apply{{Source}}ChangeRequestDto(event.id(), event.version(), deleted,
                 deleted ? null : data.{{ownerCamel}}Id(),
                 deleted ? null : data.type());
-    }
-
-    /** The record key, the {{Source}}'s id. */
-    private static UUID idOf(ConsumerRecord<String, String> record) {
-        if (record.key() == null) {
-            throw new InvalidEventException("key is missing");
-        }
-        try {
-            return UUID.fromString(record.key());
-        } catch (IllegalArgumentException notUuid) {
-            throw new InvalidEventException("key is not a UUID");
-        }
     }
 
     private static String eventIdOf(ConsumerRecord<String, String> record) {

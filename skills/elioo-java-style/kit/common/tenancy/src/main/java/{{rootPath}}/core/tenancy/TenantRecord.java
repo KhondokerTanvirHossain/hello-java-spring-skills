@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
  * the tenant transaction and the migrator read them.
  *
  * @param id         the slug, immutable
- * @param name       a display name, when the record has one
+ * @param name       the display name (the schema requires it; reading stays lenient)
  * @param modes      how this tenant's callers prove it
  * @param identity   the realm, organization and clients that name it
  * @param hosts      the host names the gateway maps to it

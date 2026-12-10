@@ -16,6 +16,7 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import {{root}}.core.filters.MDCKeys;
 import {{root}}.core.messaging.ChangeType;
 import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.messaging.MessagingProperties;
 import {{root}}.core.messaging.OutboxWriter;
 import {{root}}.core.util.Ids;
 
@@ -41,7 +42,6 @@ import tools.jackson.databind.json.JsonMapper;
 class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String TOPIC = "{{service}}.probe.v1";
-    private static final String OUTBOX = SCHEMA + ".outbox_event";
     private static final JsonMapper JSON = new JsonMapper();
 
     @Autowired
@@ -56,6 +56,9 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
     @Autowired
     private Tracer tracer;
 
+    @Autowired
+    private MessagingProperties messagingProperties;
+
     /** A topic's public view in miniature. */
     record ProbeChanged(String label) { }
 
@@ -69,8 +72,8 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     private List<StoredRow> rows() {
-        return databaseClient.sql("SELECT seq, id, topic, event_key, headers::text AS headers, payload::text AS payload,"
-                        + " created_at, published_at FROM " + OUTBOX + " ORDER BY seq")
+        return testData.sql("SELECT seq, id, topic, event_key, headers::text AS headers, payload::text AS payload,"
+                        + " created_at, published_at FROM " + messagingProperties.outboxTable() + " ORDER BY seq")
                 .map(row -> new StoredRow(row.get("seq", Long.class), row.get("id", UUID.class),
                         row.get("topic", String.class), row.get("event_key", String.class),
                         row.get("headers", String.class), row.get("payload", String.class),
@@ -87,13 +90,14 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
     void writesInTheCallersTransaction() {
         UUID key = Ids.newId();
 
-        write(key, ChangeType.CREATED, new ProbeChanged("a")).as(transaction::transactional).block();
+        write(key, ChangeType.CREATED, new ProbeChanged("a")).as(transaction::transactional)
+                .contextWrite(defaultTenant()).block();
 
         assertThat(rows()).singleElement().satisfies(row -> {
             assertThat(row.seq()).isNotNull();
             assertThat(row.id()).isNotNull();
             assertThat(row.topic()).isEqualTo(TOPIC);
-            assertThat(row.eventKey()).isEqualTo(key.toString());
+            assertThat(row.eventKey()).isEqualTo(eventKey(key));
             assertThat(row.headersJson().path(CloudEventHeaders.ID).asString()).isEqualTo(row.id().toString());
             assertThat(JSON.readTree(row.payload()).path("data").path("label").asString()).isEqualTo("a");
             assertThat(row.createdAt()).isNotNull();
@@ -107,7 +111,7 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
         Mono<Void> failing = write(Ids.newId(), ChangeType.CREATED, new ProbeChanged("a"))
                 .then(Mono.error(new IllegalStateException("the use case failed after the write")));
 
-        assertThatThrownBy(() -> failing.as(transaction::transactional).block())
+        assertThatThrownBy(() -> failing.as(transaction::transactional).contextWrite(defaultTenant()).block())
                 .hasMessage("the use case failed after the write");
 
         assertThat(rows()).isEmpty();
@@ -128,7 +132,8 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
     void deletedWritesTwoRowsInOrder() {
         UUID key = Ids.newId();
 
-        write(key, ChangeType.DELETED, null).as(transaction::transactional).block();
+        write(key, ChangeType.DELETED, null).as(transaction::transactional)
+                .contextWrite(defaultTenant()).block();
 
         List<StoredRow> rows = rows();
         assertThat(rows).hasSize(2);
@@ -136,7 +141,7 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
         StoredRow tombstone = rows.get(1);
         assertThat(JSON.readTree(deleted.payload()).path("change").asString()).isEqualTo("DELETED");
         assertThat(tombstone.seq()).isGreaterThan(deleted.seq());
-        assertThat(tombstone.eventKey()).isEqualTo(key.toString());
+        assertThat(tombstone.eventKey()).isEqualTo(eventKey(key));
         assertThat(tombstone.payload()).isNull();
     }
 
@@ -154,6 +159,7 @@ class OutboxWriterIntegrationTest extends AbstractMessagingIntegrationTest {
         try {
             write(Ids.newId(), ChangeType.CREATED, new ProbeChanged("a"))
                     .as(transaction::transactional)
+                    .contextWrite(defaultTenant())
                     .contextWrite(ReactorBaggage.append(Map.of(MDCKeys.USER_ID, "u-42")))
                     .contextWrite(Context.of(ObservationThreadLocalAccessor.KEY, request))
                     .block();

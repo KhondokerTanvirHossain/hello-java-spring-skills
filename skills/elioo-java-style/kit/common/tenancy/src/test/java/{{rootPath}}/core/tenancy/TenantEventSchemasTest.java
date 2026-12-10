@@ -14,6 +14,7 @@ import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 
 /**
@@ -23,7 +24,9 @@ import com.networknt.schema.SpecificationVersion;
 @DisplayName("Tenant event schemas")
 class TenantEventSchemasTest {
 
-    private static final SchemaRegistry REGISTRY = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+    private static final SchemaRegistry REGISTRY = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+            // Draft 2020-12 only annotates format; the contract asserts it (date-time, uuid, hostname).
+            registry -> registry.schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()));
     private static final Schema TENANT = schema("platform.tenant.v1.schema.json");
     private static final Schema MIGRATION = schema("platform.tenant-migration.v1.schema.json");
     private static final Schema COMMAND = schema("platform.tenant-command.v1.schema.json");
@@ -47,6 +50,15 @@ class TenantEventSchemasTest {
         String json = example("tenant-active").replace("\"id\": \"alpha\"", "\"id\": \"Alpha\"");
 
         assertThat(json).contains("\"Alpha\"");
+        assertThat(errors(TENANT, json)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("a tenant without a name is refused")
+    void missingNameIsRefused() {
+        String json = example("tenant-active").replaceFirst("\\s*\"name\": \"[^\"]*\",", "");
+
+        assertThat(json).doesNotContain("\"name\"");
         assertThat(errors(TENANT, json)).isNotEmpty();
     }
 
@@ -116,6 +128,33 @@ class TenantEventSchemasTest {
 
         assertThat(json).contains("\"sha256\": null");
         assertThat(errors(RESULT, json)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("an at that is no date-time is refused: format is asserted, not only annotated")
+    void atThatIsNoDateTimeIsRefused() {
+        String json = example("migration-succeeded").replaceFirst("\"at\": \"[^\"]*\"", "\"at\": \"yesterday\"");
+
+        assertThat(json).contains("\"yesterday\"");
+        assertThat(errors(MIGRATION, json)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("a commandId that is no UUID is refused")
+    void commandIdThatIsNoUuidIsRefused() {
+        String json = example("command-export").replaceFirst("\"commandId\": \"[^\"]*\"", "\"commandId\": \"cmd-1\"");
+
+        assertThat(json).contains("\"cmd-1\"");
+        assertThat(errors(COMMAND, json)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("an empty name is refused")
+    void emptyNameIsRefused() {
+        String json = example("tenant-active").replaceFirst("\"name\": \"[^\"]*\"", "\"name\": \"\"");
+
+        assertThat(json).contains("\"name\": \"\"");
+        assertThat(errors(TENANT, json)).isNotEmpty();
     }
 
     private static List<Error> errors(Schema schema, String json) {

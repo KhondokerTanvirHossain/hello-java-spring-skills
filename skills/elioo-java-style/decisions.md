@@ -1043,4 +1043,86 @@ history per data topic on disk. The relay's lock session sets TCP keepalives (30
 apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
 kernel's two hours.
 
-## Next id: P51
+## P51 Multi-tenancy: schema per tenant, three access modes
+
+Status: accepted
+Decided: 2026-12-08
+Proposed: 2026-12-08
+Evidence: discussion 2026-12-08: the platform's customers are software teams now and hospitals
+later, hundreds of them; one tenant's data must never reach another's; today a service has one
+shared schema and a `Caller` with no tenant, so every query would have to remember a filter.
+Today: no tenant in the guide or the kit; data is one shared schema per service.
+Change: as the spec (§3 table). Tenants are customers, hundreds of them; data is a schema per
+tenant on shared databases, or its own database for a tenant that needs it, with the same code; a
+person belongs to one tenant (the same human in two tenants is two people); callers reach a tenant
+through three modes (`realm`, `organization`, `api-client`), mixed per route group, and a tenant
+lists its modes; offboarding is configurable per tenant (default export, then delete after a grace
+period), and so is the audit trail when a tenant leaves (default: it leaves with the tenant,
+exported with its proof, then deleted); shared data (SNOMED codes, drug lists) lives in a `ref`
+schema beside tenant data, readable and not writable. The kit sets the tenant on every transaction
+(`SET LOCAL search_path`, `SET LOCAL ROLE`, `SET LOCAL app.tenant`) on both stacks, carries it
+through Kafka, the outbox, idempotency keys, caches, flags, audit and telemetry, and migrates every
+tenant schema itself (`--elioo.migrate=deploy|watch`). Plan rulings R1 to R22: R1 transaction hook;
+R2 the placement read model is in memory; R3 an unknown tenant in a service is 503
+`TENANT_NOT_READY`; R4 tenant and platform routes; R5 service tokens carry no tenant; R6 Liquibase
+at start-up; R7 migrate parallelism and report; R8 watch migrates a tenant; R9 infrastructure
+tables; R10 idempotency key; R11 per-tenant flag override (client); R12 reads under tenancy; R13
+REMOVES and REPLACES; R14 test seam; R15 context; R16 `X-Subject-Ref`; R17 JSON Schemas; R18
+Postgres 17; R19 `MigrationStep`; R20 identity-only tenancy (`elioo.tenancy.isolation=rls`); R21
+tenant export; R22 watch readiness. Build rulings that change that text:
+- Idempotency platform table: the app login has SELECT, UPDATE and DELETE (the purge runs FOR
+  UPDATE); both platform tables carry CHECK (tenant_id <> '').
+- Migrate and export runs set seven properties (adds `spring.main.lazy-initialization=true`).
+- `MigrationStep.afterTenantSchema` runs concurrently; migrate deploy honours
+  `spring.liquibase.contexts` (ported from P52).
+- A tenant transaction refuses a tenant change inside it (`IllegalTransactionStateException`); a
+  tenant placed on an alias the service lacks is 503 `TENANT_NOT_READY`.
+- Read-only tenant transactions: Postgres answers 25006 before the `_ro` role (42501) on both
+  stacks.
+- Realm admission fails closed (no realm in issuer or record: 401); an unreachable issuer is 503
+  on both stacks.
+- `Retry-After` is carried by `ErrorCode` (generic), so plain renders name no `TENANT_` code
+  outside `ErrorCode`.
+- R5 extends to telemetry: a service token's tenant is never logged or put in baggage.
+- `isolation=rls` is set by the rendered `tenancy.properties` default (`application.properties`
+  cannot, the import outranks it); start-up refuses rls with a platform database or `platform.*`
+  tables; an rls deploy needs a migrator-owned database; republish under rls runs per non-removed
+  tenant.
+- `--elioo.export` without the tenancy layer exits 2 (base `ExportRefusal`).
+- A Kafka record for a tenant the directory holds as `removed` is dead-lettered at once
+  (`RemovedTenantException`, a `MissingTenantException`), never retried in place.
+- A Kafka record whose `<slug>:<uuid>` key names another tenant than its `tenant-id` header is
+  dead-lettered at once (`TenantKeyMismatchException`); other key forms are not compared.
+- `platform.tenant.v1` carries `name` (required), by the contract.
+- Base-kit pieces inert without tenancy: `Caller.tenantId`, `TenantContext`, `SubjectRef`,
+  `core/migrate`, `RouteTenancy`, `TenantClaimsConverter`, `TenantJwtAuthenticationToken`,
+  `KitJwtConverter`, `CodedAuthenticationException`, `core/config/DatabaseAliases` and
+  `DatabaseAliasesCondition`, `core/config/TenancyFile`, `ExportRefusal`, and the `TestTenancy`
+  seam (serves identity-only renders). One base-kit change acts without tenancy too: `UserIdBaggage`
+  drops an inbound `tenantId` baggage entry as it drops `userId` (tenant baggage is never trusted).
+- Flags: the tenant override applies only to a feature the snapshot holds; `true` is evaluated as
+  an enabled feature (permissions and strategy still narrow it).
+Cost: a database role pair per tenant and context, a registry topic every service reads before it
+is ready, a migrator run per deploy, a tenant argument in every test, and the idempotency, outbox
+and cache tables keyed by tenant.
+Lean: accept.
+Guide section: 6, 9, 10, 16, 17, 18
+Spec: `docs/superpowers/specs/2026-12-08-multi-tenancy-design.md`
+Versions: `com.networknt:json-schema-validator` 3.0.9 (Jackson 3; test classpath). Docker image
+`postgres:17-alpine` (Testcontainers and images). `software.amazon.awssdk` at the audit service's
+version, 2.60.0 (`s3` and `url-connection-client`), applied only from `tenancy.gradle`.
+Measured: migrating 300 schemas (servlet, 10 CPUs, Testcontainers on a laptop, one run per value):
+`parallelism=1` 25368 ms (p50 80, p95 117); `parallelism=4` 12787 ms (p50 168, p95 197);
+`parallelism=8` 9577 ms (p50 244, p95 301); `parallelism=16` 7436 ms (p50 380, p95 522). Chosen
+default: 16 (`MIGRATE_PARALLELISM`), the fastest measured; higher values not measured; within the
+kit's per-database connection budget (`DB_POOL_MAX_SIZE` 20; the migrator opens one connection per
+running schema, no pool).
+Accepted limitation: a kit bug that sets the wrong tenant is covered by tests, not by the
+database; injection can run `SET ROLE`. On the servlet stack `TenantContext` reaches another
+thread only through a context-propagating executor (the layer registers its accessor): on a plain
+executor work runs with no tenant and fails closed, and a `CachedLookup` there keys by the caller's
+tenant when the security context came along, else shares the no-tenant key (a platform route keys
+by the caller's tenant on both stacks). Hand-built Kafka containers and batch listeners bypass the
+tenant interceptor.
+
+## Next id: P52

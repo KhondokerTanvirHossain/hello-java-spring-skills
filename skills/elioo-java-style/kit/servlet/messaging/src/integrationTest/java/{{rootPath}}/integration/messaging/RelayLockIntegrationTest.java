@@ -99,16 +99,21 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
                 .single();
     }
 
-    /** Ends the lock holder's session from a test session, as a DBA or a failover would. */
-    private void terminateHolder() {
+    /**
+     * Ends the lock holder's session from a session of the container's superuser, as a DBA or a failover would: the
+     * app's own login may end only its own role's sessions, and with tenancy the app login is not the lock's.
+     */
+    private void terminateHolder() throws SQLException {
         Integer pid = holderPid();
         assertThat(pid).as("a session holds the lock").isNotNull();
         // With a timeout, pg_terminate_backend waits until the session has ended and its locks are gone.
-        Boolean terminated = jdbcClient.sql("SELECT pg_terminate_backend(:pid, 5000)")
-                .param("pid", pid)
-                .query(Boolean.class)
-                .single();
-        assertThat(terminated).isTrue();
+        try (Connection dba = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+                        POSTGRES.getPassword());
+                Statement statement = dba.createStatement();
+                ResultSet terminated = statement.executeQuery("SELECT pg_terminate_backend(" + pid + ", 5000)")) {
+            assertThat(terminated.next()).isTrue();
+            assertThat(terminated.getBoolean(1)).isTrue();
+        }
         assertThat(holderPid()).isNull();
     }
 
@@ -212,7 +217,7 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a lock connection the server ends loses the leadership: never two holders, over 20 alternating calls")
-    void terminatedLockConnectionLosesLeadership() {
+    void terminatedLockConnectionLosesLeadership() throws SQLException {
         assertThat(lockA.holdOrTry()).isTrue();
         assertThat(lockB.holdOrTry()).isFalse();
 

@@ -1,5 +1,6 @@
 package {{root}}.core.flags;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +29,8 @@ import dev.openfeature.sdk.Value;
  * {@link ErrorCode#FLAG_NOT_FOUND}, which is how the route gate tells "no flag" from "flag off".
  *
  * <p>The caller travels in the {@link EvaluationContext}: the targeting key is the user id and the
- * attribute {@value #ROLES} the role names ({@link #contextOf}). No targeting key is an anonymous
+ * attribute {@value #ROLES} the role names and, for a caller with a tenant, {@value #TENANT_ID} its slug
+ * ({@link #contextOf}). No targeting key is an anonymous
  * caller.
  *
  * <p>Each application context registers it on its own isolated OpenFeature API
@@ -40,6 +42,9 @@ public final class Ff4jFlagProvider implements FeatureProvider {
 
     /** Evaluation-context attribute holding the caller's role names, as a list of strings. */
     public static final String ROLES = "roles";
+
+    /** Evaluation-context attribute holding the caller's tenant slug (P51); absent for a caller with no tenant. */
+    public static final String TENANT_ID = "tenantId";
 
     private static final Metadata METADATA = () -> "ff4j";
     private static final String ONLY_BOOLEAN_AND_STRING = "ff4j flags are booleans (features) or strings (properties)";
@@ -56,7 +61,12 @@ public final class Ff4jFlagProvider implements FeatureProvider {
             return new ImmutableContext();
         }
         List<Value> roles = caller.roles().stream().sorted().map(Value::new).toList();
-        return new ImmutableContext(caller.userId(), Map.of(ROLES, new Value(roles)));
+        Map<String, Value> attributes = new HashMap<>();
+        attributes.put(ROLES, new Value(roles));
+        if (caller.tenantId() != null) {
+            attributes.put(TENANT_ID, new Value(caller.tenantId()));
+        }
+        return new ImmutableContext(caller.userId(), attributes);
     }
 
     @Override
@@ -120,6 +130,13 @@ public final class Ff4jFlagProvider implements FeatureProvider {
                 }
             }
         }
-        return new Caller(ctx.getTargetingKey(), roles);
+        return new Caller(ctx.getTargetingKey(), roles, tenantFrom(ctx));
+    }
+
+    /** The tenant slug in {@code ctx}; {@code null} when absent or not a slug, so the global state applies. */
+    private static String tenantFrom(EvaluationContext ctx) {
+        Value tenant = ctx.getValue(TENANT_ID);
+        return tenant != null && tenant.isString() && Caller.TENANT_SLUG.matcher(tenant.asString()).matches()
+                ? tenant.asString() : null;
     }
 }

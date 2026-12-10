@@ -270,6 +270,15 @@ leaves the last token valid until it expires. The rule in the guide:
 | `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
 | provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
 
+**Machine identities: the two exceptions.** No service acts as a machine of its own; a call made
+for a user carries the user's token. There are two exceptions, and only two. A trusted internal
+service's own client-credentials token holding `elioo.security.service-role` (`internal-service`)
+may call another service and relays the `userId` baggage it was sent (§7, P42 option b); with tenancy
+it carries no tenant and reaches platform routes only. And with tenancy, a tenant's own system calls
+with an `api-client` token, a client-credentials token whose `tenant_id` its client sets: it is that
+tenant's caller, on tenant routes, and may name the person it acts for in `X-Subject-Ref` (Tenants,
+below; §18, P51).
+
 Setting up: Keycloak is set up with the overlay and proven with conformance, as `platform/keycloak/README.md` and `platform/keycloak/GO-LIVE.md` describe; Firebase is set up as `platform/firebase/README.md` describes, which also covers the role tool.
 
 ### Behind the gateway
@@ -301,6 +310,29 @@ A client can get these refusals from the gateway, all in the envelope (§8):
 A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
 
 How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
+
+### Tenants
+
+A service that serves tenants (§18, accepted: P51) reads the tenant from the verified token, as it
+reads the subject, and from nowhere else:
+
+- **`Caller.tenantId`.** `Caller` is `Caller(userId, roles, tenantId)`: the token's `tenant_id` claim
+  (a slug), or `null` without tenancy. A header, path, query, body or baggage never sets it. Unit tests
+  build one: `new Caller("user-a", Set.of("PATIENT"), "alpha")`.
+- **Tenant routes and platform routes.** Every `/api` route is one or the other:
+  `elioo.tenancy.tenant-routes` (default `/api/**`) need a caller with a tenant, and
+  `elioo.tenancy.platform-routes` serve shared data or operations and never bind one. `RouteRoleCheck`
+  refuses the start when a route is neither or both, a `public` route is a tenant route, or a platform
+  pattern matches no route. A service token (P42) is 401 on a tenant route.
+- **The modes, as a service sees them.** The token's `tenant_mode` is `realm` (the tenant's own realm
+  issued it: `elioo.tenancy.issuer-base`, §18), `organization` (the shared realm, the active
+  organisation) or `api-client` (the tenant's own system). The service admits a mode only when the
+  tenant's record lists it: otherwise 403 `TENANT_MODE_MISMATCH`. An unknown tenant is 503
+  `TENANT_NOT_READY` with `Retry-After: 5`, a suspended one 403 `TENANT_SUSPENDED`.
+- **`X-Subject-Ref`.** With an `api-client` token, the header (`[A-Za-z0-9._-]{1,128}`) names the
+  person the client acts for: `userId` becomes `ref:<value>`, roles and tenant stay the token's; a
+  malformed one is 400 `FIELD_INVALID`. From any other token it is ignored with one WARN. Its value is
+  never logged.
 
 ### In a functional repo
 
@@ -480,7 +512,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 - **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
-- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b); work with no user behind it goes through event messaging. (accepted: P48, P42)
+- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b), and with tenancy the one other is a tenant's `api-client` token (§18, P51); work with no user behind it goes through event messaging. (accepted: P48, P42, P51)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)

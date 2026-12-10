@@ -4,6 +4,7 @@ import java.util.Optional;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -65,7 +66,7 @@ public class TenantAdmissionFilter implements WebFilter {
     }
 
     private static String issuerOf(Authentication authentication) {
-        return authentication instanceof JwtAuthenticationToken jwt ? String.valueOf(jwt.getToken().getIssuer()) : null;
+        return authentication instanceof JwtAuthenticationToken jwt ? jwt.getToken().getClaimAsString(JwtClaimNames.ISS) : null;
     }
 
     private boolean isService(Authentication authentication) {

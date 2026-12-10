@@ -32,8 +32,10 @@ import reactor.core.publisher.Mono;
  */
 @DisplayName("Database unavailable")
 @Import({DatabaseUnavailableIntegrationTest.Probe.class, DatabaseUnavailableIntegrationTest.ProbeService.class})
+// With tenancy the pool a connection with no tenant comes from is the platform database's (P51).
 @TestPropertySource(properties = {
     "spring.r2dbc.pool.max-size=1",
+    "elioo.tenancy.databases.shared-1.max-pool-size=1",
     "spring.r2dbc.pool.initial-size=1",
     "spring.r2dbc.pool.max-acquire-time=1s"
 })

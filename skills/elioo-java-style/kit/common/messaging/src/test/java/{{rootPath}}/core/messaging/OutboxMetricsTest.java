@@ -109,4 +109,23 @@ class OutboxMetricsTest {
 
         assertThat(registry.get("elioo.outbox.send.failures").counter().count()).isEqualTo(2.0);
     }
+
+    @Test
+    @DisplayName("a relay of one database among several (P51) tags its meters database=<alias>, so the relays' meters stay apart")
+    void eachDatabasesRelayTagsItsMeters() {
+        SimpleMeterRegistry shared = new SimpleMeterRegistry();
+        OutboxMetrics first = new OutboxMetrics(shared, clock, "shared-1");
+        OutboxMetrics second = new OutboxMetrics(shared, clock, "own-1");
+
+        first.backlog(new Backlog(2, Duration.ofSeconds(30)));
+        second.backlog(new Backlog(5, Duration.ofSeconds(60)));
+        second.sendFailed();
+
+        assertThat(shared.get("elioo.outbox.backlog").tag("database", "shared-1").gauge().value()).isEqualTo(2.0);
+        assertThat(shared.get("elioo.outbox.backlog").tag("database", "own-1").gauge().value()).isEqualTo(5.0);
+        assertThat(shared.get("elioo.outbox.send.failures").tag("database", "own-1").counter().count()).isEqualTo(1.0);
+        assertThat(shared.get("elioo.outbox.send.failures").tag("database", "shared-1").counter().count()).isZero();
+        assertThat(registry.get("elioo.outbox.backlog").gauge().getId().getTag("database"))
+                .as("one database: no tag, as before").isNull();
+    }
 }

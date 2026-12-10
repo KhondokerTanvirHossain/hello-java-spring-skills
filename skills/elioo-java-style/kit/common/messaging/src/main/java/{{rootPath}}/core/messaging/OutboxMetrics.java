@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
 
 /**
  * The relay's meters (spec §5.5):
@@ -25,6 +26,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * Only the leader reports the backlog: an instance that does not lead (a follower, one that lost
  * the lock, one stopping) reports no rows and no age, never a count it made earlier, whose age would
  * keep growing. So a dashboard takes the maximum across instances, and that is the leader's.
+ *
+ * <p>A service with several databases (P51) runs one relay per database, and each relay's meters carry the tag
+ * {@code database=<alias>}; a service with one database tags nothing, as before.
  */
 public final class OutboxMetrics {
 
@@ -34,26 +38,42 @@ public final class OutboxMetrics {
     private final Counter sendFailures;
 
     /**
+     * The meters of a service with one database: no tag.
+     *
      * @param registry where the meters go
      * @param clock    the clock the backlog's age is counted on, the outbox store's
      */
     public OutboxMetrics(MeterRegistry registry, Clock clock) {
+        this(registry, clock, null);
+    }
+
+    /**
+     * @param registry where the meters go
+     * @param clock    the clock the backlog's age is counted on, the outbox store's
+     * @param database the alias of the database this relay works on, its meters' {@code database} tag; null for none
+     */
+    public OutboxMetrics(MeterRegistry registry, Clock clock, String database) {
         Objects.requireNonNull(registry, "registry");
         this.clock = Objects.requireNonNull(clock, "clock");
+        Tags tags = database == null ? Tags.empty() : Tags.of("database", database);
         // The gauges read these fields, which live as long as this object.
         Gauge.builder("elioo.outbox.backlog", waiting, current -> current.get().rows())
                 .description("Outbox rows waiting to be sent")
                 .baseUnit("rows")
+                .tags(tags)
                 .register(registry);
         Gauge.builder("elioo.outbox.oldest.age", this, OutboxMetrics::oldestAgeSeconds)
                 .description("How long the oldest waiting outbox row has waited")
                 .baseUnit("seconds")
+                .tags(tags)
                 .register(registry);
         Gauge.builder("elioo.outbox.relay.leader", leader, AtomicInteger::get)
                 .description("1 while this instance relays the outbox, else 0")
+                .tags(tags)
                 .register(registry);
         this.sendFailures = Counter.builder("elioo.outbox.send.failures")
                 .description("Relay rounds ended by a failed send")
+                .tags(tags)
                 .register(registry);
     }
 

@@ -1,16 +1,33 @@
 package {{root}}.core.tenancy;
 
+import java.util.List;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoderFactory;
 
 import {{root}}.core.security.CallerContextFilter;
+import {{root}}.core.security.KitJwtConverter;
 import {{root}}.core.security.SecurityChainCustomizer;
 import {{root}}.core.security.SecurityErrorWriter;
 import {{root}}.core.security.SecurityProperties;
 
-/** Puts the tenant admission into the security chain, right after {@link CallerContextFilter} (P51). */
+/**
+ * Puts the tenant admission into the security chain, right after {@link CallerContextFilter}, and, when
+ * {@code elioo.tenancy.issuer-base} is set, the realm issuers beside it (P51): the {@code SecurityConfig} finds the
+ * {@link TenantIssuerResolver} and verifies each token against its own issuer instead of the one decoder.
+ */
 @Configuration
 @ConditionalOnProperty("elioo.tenancy.enabled")
 class TenantAdmissionConfig {
@@ -21,5 +38,33 @@ class TenantAdmissionConfig {
         // Filters of one order keep the order they were added in: this one is added after the caller filter.
         return http -> http.addFilterAfter(new TenantAdmissionFilter(admission, properties, security, errorWriter),
                 SecurityWebFiltersOrder.AUTHENTICATION);
+    }
+
+    /**
+     * The decoder of an issuer: its own keys (discovered on first use), the default validators with the issuer, and the
+     * service's audience ({@code spring.security.oauth2.resourceserver.jwt.audiences}), as Boot's decoder does for the
+     * single issuer. The resolver builds each issuer's decoder once. A test replaces it with a {@code @Primary} bean.
+     */
+    @Bean
+    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    ReactiveJwtDecoderFactory<String> tenantIssuerDecoders(Environment environment) {
+        List<String> audiences = Binder.get(environment)
+                .bind("spring.security.oauth2.resourceserver.jwt.audiences", Bindable.listOf(String.class))
+                .orElse(List.of());
+        return issuer -> {
+            NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withIssuerLocation(issuer).build();
+            decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                    JwtValidators.createDefaultWithIssuer(issuer),
+                    new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
+                            token -> token != null && token.stream().anyMatch(audiences::contains))));
+            return decoder;
+        };
+    }
+
+    @Bean
+    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    TenantIssuerResolver tenantIssuerResolver(TenantIssuers issuers, ReactiveJwtDecoderFactory<String> decoders,
+            SecurityProperties security) {
+        return new TenantIssuerResolver(issuers, decoders, new KitJwtConverter(security, true));
     }
 }
