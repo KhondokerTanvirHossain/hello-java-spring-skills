@@ -1835,6 +1835,76 @@ check_platform_demo_tenancy() {
 
 # platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
 # postgres_exporter and the CloudNativePG metric names (R-M2). promtool, when installed, validates the file.
+# The demos' copies of the analytics kit and templates equal what the skill renders (P52). Part one: appointment's kit-analytics
+# files (the kit's common and stack folders, without tenancy/ and without MigrateAnalyticsIntegrationTest, which build-sample.sh
+# patches) equal the kit with {{root}}, {{rootPath}}, {{schema}} and {{service}} replaced. Part two: the analytics service's
+# template-rendered files equal the templates with tests/sample/values.env and tests/sample/analytics/service.env laid in
+# (sources.yaml without its published: line). A copy edited by hand in a demo fails here.
+check_demo_analytics_drift() {
+  local S=$S d stack layer k f rel dest t tf sub n kv args=() dst
+  local appt_args=(-e 's|{{root}}|com.elioo.appointment|g' -e 's|{{rootPath}}|com/elioo/appointment|g'
+                   -e 's|{{schema}}|appointment|g' -e 's|{{service}}|appointment|g')
+  kv=$(mktemp)
+  # service.env wins over values.env, as in build-sample.sh
+  awk -F= '/^[A-Za-z_][A-Za-z_0-9-]*=/{a[$1]=substr($0,index($0,"=")+1)} END{for(k in a)print k "=" a[k]}' \
+    tests/sample/values.env tests/sample/analytics/service.env > "$kv"
+  while IFS='=' read -r k f; do args+=(-e "s|{{$k}}|$f|g"); done < "$kv"
+  rm -f "$kv"
+  for d in demo demo-servlet; do
+    case $d in demo) stack=reactive ;; *) stack=servlet ;; esac
+    n=0
+    for layer in common "$stack"; do
+      k=$S/kit/$layer/analytics
+      [ -d "$k" ] || continue
+      while IFS= read -r f; do
+        f=${f#./}
+        case $f in tenancy/*|*/MigrateAnalyticsIntegrationTest.java) continue ;; esac
+        rel=${f//\{\{rootPath\}\}/com/elioo/appointment}
+        case $f in
+          identifying-columns.txt) dest=$d/services/appointment/src/test/resources/analytics/$f ;;
+          gradle/*) dest=$d/$f ;;
+          *) dest=$d/services/appointment/$rel ;;
+        esac
+        n=$((n + 1))
+        [ -f "$dest" ] || { fail platform_analytics "$dest is missing (kit $layer/analytics/$f)"; continue; }
+        sed "${appt_args[@]}" "$k/$f" | cmp -s - "$dest" \
+          || fail platform_analytics "$dest differs from the kit's $layer/analytics/$f (rendered for appointment)"
+      done < <(cd "$k" && find . -type f | sort)
+    done
+    [ $n -gt 0 ] || fail platform_analytics "no kit analytics files compared for $d"
+    t=$S/templates/common/analytics
+    while IFS= read -r tf; do
+      tf=${tf#./}
+      sub=$(printf '%s' "$tf" | sed "${args[@]}")
+      case $tf in
+        resources/analytics/sources.yaml)
+          dst=$d/services/analytics/src/main/resources/analytics/sources.yaml
+          [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
+          diff <(sed "${args[@]}" "$t/$tf" | grep -v '^[[:space:]]*published:') <(grep -v '^[[:space:]]*published:' "$dst") >/dev/null \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (the published: line aside)"
+          ;;
+        resources/db/changelog/analytics/*|resources/analytics.properties|test-resources/*)
+          case $sub in
+            resources/*) dst=$d/services/analytics/src/main/resources/${sub#resources/} ;;
+            test-resources/*) dst=$d/services/analytics/src/test/resources/${sub#test-resources/} ;;
+          esac
+          [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
+          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
+          ;;
+        main/*.java|test/*.java)
+          # the feature folders sit between the root and the layer: find the one file of that name
+          dst=$(find "$d/services/analytics/src" -name "$(basename "$sub")" -not -path '*/build/*' 2>/dev/null)
+          [ -n "$dst" ] && [ "$(printf '%s\n' "$dst" | wc -l)" -eq 1 ] \
+            || { fail platform_analytics "$d/services/analytics: not exactly one $(basename "$sub") (template $tf)"; continue; }
+          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
+          ;;
+      esac
+    done < <(cd "$t" && find . -type f | sort)
+  done
+}
+
 check_platform_analytics() {
   local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp
   for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
@@ -1866,6 +1936,7 @@ check_platform_analytics() {
   # The demos' committed connector files equal a fresh render of their allowlist: the plain pair, the tenancy pair and the source of
   # the tenant's own database (tests/analytics/tenancy.env names its alias; its host is the demo's second Postgres).
   own=$(sed -n 's/^TENANT_OWN_DB_ALIAS=//p' tests/analytics/tenancy.env 2>/dev/null)
+  local unset_render=(env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER)
   for d in demo demo-servlet; do
     rel=$d/services/appointment/src/main/resources/analytics/allowlist.yaml
     [ -f "$rel" ] || { fail platform_analytics "missing $rel"; continue; }
@@ -1880,10 +1951,12 @@ check_platform_analytics() {
     if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
       tmp=$(mktemp -d)
       mkdir -p "$tmp/plain" "$tmp/tenancy"
-      "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
-        && "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
-        && CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy --database "${own:-appointment-hosp}" \
-          --out "$tmp/tenancy" >/dev/null 2>&1 \
+      # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
+      # except the one the own-database source deliberately sets.
+      "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
+        && "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
+        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
+          --database "${own:-appointment-hosp}" --out "$tmp/tenancy" >/dev/null 2>&1 \
         || fail platform_analytics "render-connector.sh failed on $rel"
       diff -r "$tmp/plain" "$d/analytics/connectors" >/dev/null 2>&1 \
         || fail platform_analytics "$d/analytics/connectors is not a fresh render of $rel (render-connector.sh $rel appointment appointment)"
@@ -1894,6 +1967,7 @@ check_platform_analytics() {
       echo "skipped: the demos' connector re-render needs python3 with PyYAML"
     fi
   done
+  check_demo_analytics_drift
   # The identifying-column list names the columns the guide promises (P52).
   al=$S/kit/common/analytics/identifying-columns.txt
   if [ -f "$al" ]; then

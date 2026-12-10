@@ -1,3 +1,5 @@
+# NOTE: until this file is folded into docker-compose.tenancy.yml (at the final plan 3 merge), a tenancy run of a demo with
+# analytics must use all three files: docker-compose.yml, docker-compose.tenancy.yml and this one.
 # GUIDE §18 and §19 (P51, P52, R18). Local only: the analytics pipeline in the tenancy demo, laid over docker-compose.yml and
 # docker-compose.tenancy.yml. A third file beside the tenancy overlay (plan 3's R21 allows it), so the tenancy overlay stays
 # plan 3's own and this one is whole by itself:

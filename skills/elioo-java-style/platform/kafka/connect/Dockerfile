@@ -27,7 +27,10 @@ RUN set -eu; \
 
 COPY elioo-analytics-smt.jar /opt/kafka/plugins/elioo-analytics-smt/elioo-analytics-smt.jar
 
-# The compose healthcheck needs curl.
+# The compose healthcheck needs curl; the one-shot that registers the connectors (register-connectors.sh) needs jq.
+# The base ships curl; jq is not guaranteed, so it is installed (microdnf is the base's package tool) and checked.
 RUN command -v curl
+RUN microdnf install -y jq && microdnf clean all
+RUN command -v jq
 
 USER 1001

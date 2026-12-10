@@ -1158,7 +1158,8 @@ Connect base image `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2`, matching Strimzi `
 `047-Crd-kafkaconnector`, both at tag `1.3.1`. `postgres:17-alpine`, `mikefarah/yq:4.54.3`,
 connect-api `4.2.2`. The Connect image's Java runtime is 21 (OpenJDK 21.0.13); the SMT jar is compiled
 `--release 17`. The base image already ships `curl` (`/usr/bin/curl`), so the Dockerfile only checks
-for it.
+for it; `jq` (needed by `register-connectors.sh`) is not guaranteed there, so the Dockerfile installs it
+with `microdnf` and checks for it.
 Rulings:
 - R1 replica identity: stays `DEFAULT` (the primary key) with column lists, because Postgres 17 needs
   every replica identity column in the list for `UPDATE`/`DELETE`, and `FULL` would put every column in

@@ -30,6 +30,36 @@
 # services' issuer all read it. The audit console's redirect URI reads AUDIT_PORT the same way.
 # IDE runs: application-local.properties points a service at this Keycloak (issuer as above, keys on
 # localhost:18080); stop the container first (docker compose stop appointment).
+
+# What appointment, reporting and the migrate runs share; appointment adds its own LIQUIBASE_AT_STARTUP.
+x-service-environment: &service-environment
+  SERVICE_VERSION: local
+  DEPLOYMENT_ENVIRONMENT: local
+  DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/appointment
+  DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
+  DB_USERNAME: elioo
+  DB_PASSWORD: elioo
+  # Every token is checked here too (standard mode): the issuer as the browser sees it (the iss of every token),
+  # its keys from Keycloak's internal address, the system's audience, Keycloak's realm roles.
+  SECURITY_MODE: standard
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
+  JWT_AUDIENCE: demo-api
+  ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+  MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+  MESSAGING_ENABLED: "true"
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
+  # its local tokens; a 2 s refresh so a console change shows within seconds.
+  FLAGS_ENABLED: "true"
+  FLAGS_SERVER_BASE_URL: http://flags-server:8080
+  FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
+  FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
+  FLAGS_REFRESH_INTERVAL: 2s
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -317,33 +347,10 @@ services:
         condition: service_completed_successfully
       flags-server:
         condition: service_started
-    environment: &service-environment
-      SERVICE_VERSION: local
-      DEPLOYMENT_ENVIRONMENT: local
-      DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/appointment
-      DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
-      DB_USERNAME: elioo
-      DB_PASSWORD: elioo
-      # Every token is checked here too (standard mode): the issuer as the browser sees it (the iss of every token),
-      # its keys from Keycloak's internal address, the system's audience, Keycloak's realm roles.
-      SECURITY_MODE: standard
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
-      JWT_AUDIENCE: demo-api
-      ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
-      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
-      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
-      MESSAGING_ENABLED: "true"
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
-      # its local tokens; a 2 s refresh so a console change shows within seconds.
-      FLAGS_ENABLED: "true"
-      FLAGS_SERVER_BASE_URL: http://flags-server:8080
-      FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
-      FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
-      FLAGS_REFRESH_INTERVAL: 2s
+    environment:
+      <<: *service-environment
+      # plan 1 R6: a deployment that has a migrator turns start-up Liquibase off (appointment-migrate applies the changelog).
+      LIQUIBASE_AT_STARTUP: "false"
 
   # Keeps its copy of appointment.appointment.v1 (appointment_view) and serves the admin reports.
   # The same Dockerfile, its own database; flags off (it registers no route flags).
