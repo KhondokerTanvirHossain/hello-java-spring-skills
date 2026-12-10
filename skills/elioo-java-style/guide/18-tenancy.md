@@ -54,7 +54,8 @@ unbinds it as the request ends. The first refusal that applies wins:
 | `suspended` or `offboarding` | 403 `TENANT_SUSPENDED` |
 | `provisioning` | 503 `TENANT_NOT_READY` |
 | a `tenant_mode` the tenant's `modes` do not hold | 403 `TENANT_MODE_MISMATCH` |
-| mode `realm` from an issuer that is not the tenant's own realm | 401 `AUTH_REQUIRED` |
+| a token from a realm under `issuer-base` that is not the tenant's own, in any mode | 401 `AUTH_REQUIRED` |
+| mode `realm` from the shared issuer, or from an issuer that is not the tenant's own realm | 401 `AUTH_REQUIRED` |
 | no placement for this service's context (`isolation=schema`) | 503 `TENANT_NOT_READY` |
 
 A service cannot tell an unknown tenant from one it has not read yet; the gateway has already refused
