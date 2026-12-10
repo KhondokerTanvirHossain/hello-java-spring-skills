@@ -4,7 +4,9 @@
 #
 #   1. The demo users, each with one realm role and the password DEMO_USER_PASSWORD (not temporary, no required
 #      action, complete for the realm's User Profile): patient1 (patient), doctor1 (doctor), admin1 (admin, for
-#      reporting's admin route) and auditor1 (auditor, and nothing else: the audit console).
+#      reporting's admin route) and auditor1 (auditor, and nothing else: the audit console). SEED_EXTRA_USERS adds
+#      more, each "<username>:<realm role>:<first name>", separated by spaces (docker-compose.tenancy.yml:
+#      platform-admin1:platform-admin:Platform, the tenant registry's admin); unset, nothing more.
 #   2. The client secrets the gateway and the audit console sign in with, read from Keycloak (the overlay makes the
 #      clients and prints only a hint; it never writes a secret to a file) and written to the shared volume at
 #      /secrets: gateway/GATEWAY_CLIENT_SECRET and audit/AUDIT_CONSOLE_CLIENT_SECRET, owned by uid 10001 (the two
@@ -14,7 +16,8 @@
 # Idempotent: an existing user keeps its password (it is set on creation only) and gets its role if it lacks it;
 # the secrets are written again on every run. Prints one line per user and per secret, never a secret.
 # Environment: KC_URL, KC_ADMIN_USER, KC_ADMIN_PASSWORD (the master admin), KC_REALM, GATEWAY_CLIENT_ID,
-# AUDIT_CONSOLE_CLIENT_ID, DEMO_USER_PASSWORD; SECRETS_DIR (default /secrets); SECRET_OWNER (default 10001:10001).
+# AUDIT_CONSOLE_CLIENT_ID, DEMO_USER_PASSWORD; SECRETS_DIR (default /secrets); SECRET_OWNER (default 10001:10001);
+# SEED_EXTRA_USERS (default none).
 set -u -o pipefail
 
 for v in KC_URL KC_ADMIN_USER KC_ADMIN_PASSWORD KC_REALM GATEWAY_CLIENT_ID AUDIT_CONSOLE_CLIENT_ID DEMO_USER_PASSWORD; do
@@ -76,6 +79,11 @@ user patient1 patient Patient
 user doctor1 doctor Doctor
 user admin1 admin Admin
 user auditor1 auditor Auditor
+for extra in ${SEED_EXTRA_USERS:-}; do
+  IFS=: read -r name role first <<<"$extra"
+  [ -n "$name" ] && [ -n "${role:-}" ] && [ -n "${first:-}" ] || die "SEED_EXTRA_USERS: '$extra' is not <username>:<role>:<first name>"
+  user "$name" "$role" "$first"
+done
 secret "$GATEWAY_CLIENT_ID" gateway GATEWAY_CLIENT_SECRET
 secret "$AUDIT_CONSOLE_CLIENT_ID" audit AUDIT_CONSOLE_CLIENT_SECRET
 echo "seed: done"

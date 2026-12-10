@@ -36,7 +36,8 @@ export DEMO_USER_PASSWORD=${DEMO_USER_PASSWORD:-Demo-Local-Pass-1}
 if [ "${SMOKE_IMAGES_PREBUILT:-0}" != 1 ]; then
   export GATEWAY_IMAGE=elioo-gw-smoke-gateway:$DEMO FLAGS_SERVER_IMAGE=elioo-gw-smoke-flags-server:$DEMO \
     AUDIT_IMAGE=elioo-gw-smoke-audit:$DEMO IMAGE=elioo-gw-smoke-appointment:$DEMO \
-    REPORTING_IMAGE=elioo-gw-smoke-reporting:$DEMO KEYCLOAK_OVERLAY_IMAGE=elioo-gw-smoke-keycloak-overlay:$DEMO
+    REPORTING_IMAGE=elioo-gw-smoke-reporting:$DEMO KEYCLOAK_OVERLAY_IMAGE=elioo-gw-smoke-keycloak-overlay:$DEMO \
+    TENANT_REGISTRY_IMAGE=elioo-gw-smoke-tenant-registry:$DEMO
 fi
 
 APP=http://app.localhost:$GATEWAY_PORT
@@ -55,7 +56,7 @@ cleanup() {
   [ "${SMOKE_KEEP_STACK:-0}" = 1 ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   if [ "${SMOKE_IMAGES_PREBUILT:-0}" != 1 ] && [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
     docker image rm -f "$GATEWAY_IMAGE" "$FLAGS_SERVER_IMAGE" "$AUDIT_IMAGE" "$IMAGE" "$REPORTING_IMAGE" \
-      "$KEYCLOAK_OVERLAY_IMAGE" >/dev/null 2>&1 || true
+      "$KEYCLOAK_OVERLAY_IMAGE" "$TENANT_REGISTRY_IMAGE" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
 }

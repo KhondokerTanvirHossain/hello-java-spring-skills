@@ -11,7 +11,10 @@
 #   demo_token USER    prints a fresh access token for USER (tokens live 5 minutes: ask for one per call)
 # Environment: KEYCLOAK_PORT (Keycloak's host port; the token endpoint is http://localhost:$KEYCLOAK_PORT/...),
 #   DEMO_USER_PASSWORD (default Demo-Local-Pass-1, as docker-compose.yml), DEMO_TOKEN_URL (another token
-#   endpoint, such as the gateway's auth host) and DEMO_TOKEN_RESOLVE (a curl --resolve entry for it).
+#   endpoint, such as the gateway's auth host) and DEMO_TOKEN_RESOLVE (a curl --resolve entry for it),
+#   DEMO_REALM (default demo: the realm whose conformance client demo_token_init reads and whose token endpoint is
+#   the default URL; t-acme for a tenant realm of docker-compose.tenancy.yml) and DEMO_TOKEN_SCOPE (default openid;
+#   "openid organization" for an organization member's tenant claims).
 # The secret and the password reach curl on its standard input (a -K config), never its command line.
 #
 # Sign-in through Keycloak's own login form (the gateway's web sign-in, the audit console's):
@@ -29,7 +32,7 @@ demo_token_init() {
   local cfg=/tmp/demo-token-kcadm.config
   compose exec -T keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 \
     --realm master --user admin --password admin --config "$cfg" >/dev/null 2>&1 || return 1
-  DEMO_TOKEN_SECRET=$(compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients -r demo \
+  DEMO_TOKEN_SECRET=$(compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients -r "${DEMO_REALM:-demo}" \
     -q "clientId=$DEMO_CONFORMANCE_CLIENT" --fields secret --format csv --noquotes --config "$cfg" 2>/dev/null \
     | tr -d '\r\n')
   [ -n "$DEMO_TOKEN_SECRET" ]
@@ -37,13 +40,13 @@ demo_token_init() {
 
 # demo_token_answer USER: the token endpoint's whole JSON answer (empty on a transport error).
 demo_token_answer() {
-  local url=${DEMO_TOKEN_URL:-http://localhost:${KEYCLOAK_PORT:?}/realms/demo/protocol/openid-connect/token}
+  local url=${DEMO_TOKEN_URL:-http://localhost:${KEYCLOAK_PORT:?}/realms/${DEMO_REALM:-demo}/protocol/openid-connect/token}
   local args=(-s -X POST "$url" -K -)
   [ -z "${DEMO_TOKEN_RESOLVE:-}" ] || args+=(--resolve "$DEMO_TOKEN_RESOLVE")
   # A curl config on stdin; a double quote or backslash in a value is escaped for it.
   esc() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
-  printf 'data-urlencode = "grant_type=password"\ndata-urlencode = "scope=openid"\ndata-urlencode = "client_id=%s"\ndata-urlencode = "client_secret=%s"\ndata-urlencode = "username=%s"\ndata-urlencode = "password=%s"\n' \
-    "$(esc "$DEMO_CONFORMANCE_CLIENT")" "$(esc "$DEMO_TOKEN_SECRET")" "$(esc "$1")" \
+  printf 'data-urlencode = "grant_type=password"\ndata-urlencode = "scope=%s"\ndata-urlencode = "client_id=%s"\ndata-urlencode = "client_secret=%s"\ndata-urlencode = "username=%s"\ndata-urlencode = "password=%s"\n' \
+    "$(esc "${DEMO_TOKEN_SCOPE:-openid}")" "$(esc "$DEMO_CONFORMANCE_CLIENT")" "$(esc "$DEMO_TOKEN_SECRET")" "$(esc "$1")" \
     "$(esc "${DEMO_USER_PASSWORD:-Demo-Local-Pass-1}")" | curl "${args[@]}" || true
 }
 

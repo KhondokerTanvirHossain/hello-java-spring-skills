@@ -1,0 +1,7 @@
+{
+  "id": "hosp",
+  "name": "Hosp General",
+  "modes": ["realm"],
+  "placements": {"appointment": "appointment-hosp", "reporting": "reporting-hosp"},
+  "firstAdmin": {"username": "admin-hosp", "email": "admin@hosp.demo.invalid"}
+}

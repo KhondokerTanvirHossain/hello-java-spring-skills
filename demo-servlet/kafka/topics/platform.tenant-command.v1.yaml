@@ -1,0 +1,15 @@
+# Commands to the services that hold a tenant's data (P51, R4): export and remove-audit. Key slug. Only the registry writes it. 7 days.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: platform.tenant-command.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: platform.tenant-command.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    min.insync.replicas: 2

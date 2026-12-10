@@ -1,0 +1,68 @@
+# The tenant registry's config file in the demo's tenancy overlay (REGISTRY_CONFIG; docker-compose.tenancy.yml mounts it), the
+# shape of platform/tenant-registry/compose/tenant-registry.yaml. Map keys with a dash (the database aliases) cannot be set
+# from environment variables, so they live here. No secret is written here: each is a ${...} the container's environment,
+# or the gateway's secret file, gives.
+spring:
+  config:
+    # GATEWAY_CLIENT_SECRET: the gateway client's secret in realm demo, the file keycloak/seed.sh wrote to the volume
+    # demo-secrets (configtree: the file name is the property). Every tenant realm's gateway client gets the same one.
+    import: configtree:/run/secrets/gateway/
+elioo:
+  tenant-registry:
+    # Realm tenants' hosts are <slug>.localhost (acme.localhost, hosp.localhost): a browser resolves *.localhost to
+    # 127.0.0.1, and the gateway listens there.
+    base-domain: localhost
+    # One alias per database, each holding one bounded context (R11). The services' elioo.tenancy.databases keys are the
+    # same names (tenancy/<service>-databases.properties). The registry signs in as tenant_provisioner
+    # (tenancy/postgres-init/sql/context-db-bootstrap.sql; its local password is tenant_provisioner_local).
+    databases:
+      appointment-shared:
+        url: jdbc:postgresql://postgres:5432/appointment
+        username: tenant_provisioner
+        password: ${REGISTRY_APPOINTMENT_SHARED_DB_PASSWORD}
+      appointment-hosp:
+        url: jdbc:postgresql://hosp-postgres:5432/appointment
+        username: tenant_provisioner
+        password: ${REGISTRY_APPOINTMENT_HOSP_DB_PASSWORD}
+      reporting-shared:
+        url: jdbc:postgresql://reporting-postgres:5432/reporting
+        username: tenant_provisioner
+        password: ${REGISTRY_REPORTING_SHARED_DB_PASSWORD}
+      reporting-hosp:
+        url: jdbc:postgresql://hosp-postgres:5432/reporting
+        username: tenant_provisioner
+        password: ${REGISTRY_REPORTING_HOSP_DB_PASSWORD}
+    # A context's default database, and the services whose migrators report on it.
+    contexts:
+      appointment:
+        default-database: appointment-shared
+        services: [appointment]
+      reporting:
+        default-database: reporting-shared
+        services: [reporting]
+    keycloak:
+      url: http://keycloak:8080
+      admin-realm: master
+      admin-user: admin
+      admin-password: ${REGISTRY_KEYCLOAK_ADMIN_PASSWORD}
+      # The demo's realm is the shared realm: organization tenants and api-client tenants without a realm of their own.
+      shared-realm: demo
+      realm-prefix: t-
+      organization-domain-suffix: tenants.internal
+      # tenancy/overlay.env: the demo realm's values the registry runs the overlay with in every tenant realm.
+      overlay-env: /config/overlay.env
+      kcadm: ${KCADM}
+      gateway-client-secret: ${GATEWAY_CLIENT_SECRET}
+      first-admin-role: admin
+      api-client-roles: [doctor]
+      # Each realm tenant's host becomes an origin on its realm's gateway client: the redirect URI
+      # <origin>/login/oauth2/code/tenant-<slug> and the post-logout URI <origin>/, exactly, on the port the browser uses.
+      gateway-origin: http://{host}:${GATEWAY_PORT}
+    # No flags server here: the seed-flags step is skipped (the demo's flags server keeps its own flags).
+    flags:
+      url: ""
+      token: ""
+      defaults: {}
+    # The audit service holds tenant streams: an offboarding asks it to export them and to remove them.
+    audit:
+      enabled: true

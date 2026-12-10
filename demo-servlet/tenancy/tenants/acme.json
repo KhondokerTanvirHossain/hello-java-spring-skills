@@ -1,0 +1,7 @@
+{
+  "id": "acme",
+  "name": "Acme Clinic",
+  "modes": ["realm"],
+  "placements": {"appointment": "appointment-shared", "reporting": "reporting-shared"},
+  "firstAdmin": {"username": "admin-acme", "email": "admin@acme.demo.invalid"}
+}

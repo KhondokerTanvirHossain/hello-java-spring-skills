@@ -1,0 +1,19 @@
+# The gateway's tenancy for this demo (P51, the gateway README "Tenancy"), mounted into the gateway container as
+# config/application-tenancy.yml and read with SPRING_PROFILES_ACTIVE=demo,tenancy (docker-compose.tenancy.yml only; the
+# plain demo never reads it). The gateway keeps a copy of the tenant registry from platform.tenant.v1 and tells tenants
+# apart at the door; it still relays the caller's own token and adds no tenant header.
+elioo:
+  tenancy:
+    enabled: true
+  gateway:
+    tenancy:
+      # The feed (platform.tenant.v1) reads the demo's Kafka.
+      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+      # Tried in this order; the first group whose host side and path side both match decides.
+      groups:
+        # A realm tenant's own users on the tenant's own host (acme.localhost, hosp.localhost), tokens of realm t-<slug>.
+        - { name: staff,   mode: realm,        tenant-hosts: true,          paths: ["/api/**"] }
+        # Members of an organization of the shared realm demo (beta), on the shared host.
+        - { name: members, mode: organization, hosts: ["app.localhost"],    paths: ["/api/**"] }
+        # Machine callers with a client token (api-partner), on the API host, the doctor routes only.
+        - { name: partner, mode: api-client,   hosts: ["api.localhost"],    paths: ["/api/*/appointment/doctor/**"] }

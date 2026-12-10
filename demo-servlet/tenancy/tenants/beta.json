@@ -1,0 +1,8 @@
+{
+  "id": "beta",
+  "name": "Beta Practice",
+  "modes": ["organization"],
+  "placements": {"appointment": "appointment-shared", "reporting": "reporting-shared"},
+  "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0},
+  "firstAdmin": {"username": "admin-beta", "email": "admin@beta.demo.invalid"}
+}

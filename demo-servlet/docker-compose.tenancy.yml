@@ -1,0 +1,381 @@
+# GUIDE §18 (P51, R21). Local only: the demo with four tenants, laid over docker-compose.yml, which stays the single-tenant
+# demo (unchanged; the plain demo and its smokes never read this file).
+#   bash scripts/build-demo-images.sh <this demo's directory>   once, from the repository root: every image, the tenant
+#                                                              registry's (elioo-tenant-registry:local) among them
+#   docker compose -f docker-compose.yml -f docker-compose.tenancy.yml up -d       in this directory, on new volumes
+#   docker compose -f docker-compose.yml -f docker-compose.tenancy.yml down -v     stops it and removes its volumes
+# The databases are bootstrapped on their first start only: start from "down -v" when the plain demo ran before.
+# tenant-seed exits 0 once the four tenants are active and their users exist (docker compose ... logs tenant-seed).
+#
+# Then open, in a browser (*.localhost resolves to 127.0.0.1 there, with no /etc/hosts entry; curl needs --resolve):
+#   http://acme.localhost:8080/oauth2/authorization/keycloak   tenant acme (realm t-acme): patient1 or doctor1
+#   http://hosp.localhost:8080/oauth2/authorization/keycloak   tenant hosp (realm t-hosp, its own databases): the same users
+#   http://app.localhost:8080/oauth2/authorization/keycloak    tenant beta (organization beta in realm demo):
+#                                                              beta-patient1 or beta-doctor1, who pick the organization
+# and api.localhost:8080 for the API client api-partner (client credentials in realm demo; its secret is issued once by
+# POST /api/tenants/partner/credential at the registry). Every password is DEMO_USER_PASSWORD (Demo-Local-Pass-1).
+#
+# The tenants (tenancy/tenants/*.json, created by tenancy/seed-tenants.sh through the registry's API):
+#   acme     realm         host acme.localhost, realm t-acme          appointment-shared, reporting-shared
+#   beta     organization  organization beta in realm demo            appointment-shared, reporting-shared; leaves at once
+#                                                                     (no export, no grace, no retention)
+#   hosp     realm         host hosp.localhost, realm t-hosp          appointment-hosp, reporting-hosp (hosp-postgres)
+#   partner  api-client    client api-partner in realm demo, 5 req/s  appointment-shared, reporting-shared
+#
+# What this file adds or changes:
+#   postgres, reporting-postgres, hosp-postgres   each bootstrapped for tenancy on first start (tenancy/postgres-init/:
+#                     plan 1's bootstrap.sql for its service, then the registry's tenant_provisioner); hosp-postgres holds
+#                     hosp's own databases appointment and reporting; port 5437           HOSP_POSTGRES_PORT
+#   kafka-topics      also the four platform.tenant* topics (their copies are in kafka/topics/, so the plain demo has them
+#                     too, unused)
+#   overlay, seed     realm demo becomes the shared realm (TENANCY=shared-realm: organizations, the organization scope, the
+#                     roles platform-admin and platform-auditor); platform-admin1 (role platform-admin) is seeded
+#   keycloak-issuer   auth.localhost:<GATEWAY_PORT> inside the network, forwarded to Keycloak: every token's issuer is that
+#                     browser address (KC_HOSTNAME), and the registry, the services and the audit service look an issuer
+#                     up by it (realm tenants' keys, the registry's API tokens)
+#   tenant-registry   the registry and its database; its API and console on localhost:18295    TENANT_REGISTRY_PORT
+#   appointment-migrate, reporting-migrate   each service's image in --elioo.migrate=watch: migrates every tenant schema,
+#                     reports to the registry, answers exports to the volume tenant-exports (file:/exports)
+#   appointment, reporting   ELIOO_TENANCY_ENABLED=true, the app logins, the database aliases (tenancy/<service>-databases
+#                     .properties: an alias with a dash cannot be named by an environment variable)
+#   gateway           ELIOO_TENANCY_ENABLED=true and the route groups of gateway/application-tenancy.yml
+#   audit             tenant streams, and the registry's remove-audit and export commands
+#   tenant-seed       the one-shot above
+# The passwords below are for throw-away databases on a developer's machine.
+
+x-service-tenancy: &service-tenancy
+  ELIOO_TENANCY_ENABLED: "true"
+  # The aliases' file, mounted below (a properties file: Spring binds a map key with a dash from it).
+  SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/tenancy-databases.properties
+  # Realm tenants' tokens (t-acme, t-hosp) are verified against their own realm's keys, looked up by their issuer.
+  TENANCY_ISSUER_BASE: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/
+
+# The migrators' settings beside their service's: the service's image in a run mode, with no web server, messaging, flags
+# or audit (the run mode turns them off); it reads platform.tenant.v1 and writes platform.tenant-migration.v1.
+x-migrator: &migrator
+  SERVICE_VERSION: local
+  DEPLOYMENT_ENVIRONMENT: local
+  SECURITY_MODE: standard
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
+  JWT_AUDIENCE: demo-api
+  ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  FLAGS_ENABLED: "false"
+  # A tenant's export (the registry's offboarding): <slug>/<commandId>/<service>-<context>.zip on the shared volume.
+  ELIOO_EXPORT_DESTINATION: file:/exports
+  <<: *service-tenancy
+
+x-migrator-health: &migrator-health
+  # watch has no web server: it touches this file once its deploy phase succeeded (plan 1 R22).
+  test: ["CMD-SHELL", "test -f /tmp/elioo-migrate.ready"]
+  interval: 3s
+  timeout: 3s
+  retries: 100
+  start_period: 30s
+
+services:
+  # --- the databases ---------------------------------------------------------------------------------------------
+  postgres:
+    environment:
+      TENANCY_DATABASES: appointment:appointment
+    volumes:
+      - ./tenancy/postgres-init:/docker-entrypoint-initdb.d:ro
+    # Over TCP: the image's init runs on the socket alone, so TCP answers only once the bootstrap is done.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U elioo -d appointment"]
+
+  reporting-postgres:
+    environment:
+      TENANCY_DATABASES: reporting:reporting
+    volumes:
+      - ./tenancy/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U elioo -d reporting"]
+
+  # The tenant hosp's own databases (placements appointment-hosp and reporting-hosp), one per context (R11).
+  hosp-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: elioo
+      POSTGRES_PASSWORD: elioo            # local only
+      TENANCY_CREATE_DATABASES: "true"
+      TENANCY_DATABASES: appointment:appointment reporting:reporting
+    volumes:
+      - ./tenancy/postgres-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${HOSP_POSTGRES_PORT:-5437}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U elioo -d reporting"]
+      interval: 2s
+      retries: 30
+
+  # --- Keycloak: the shared realm, its platform admin, and the issuer's address inside the network ----------------
+  overlay:
+    environment:
+      TENANCY: shared-realm
+      ROLES: patient,doctor,admin,platform-admin
+
+  seed:
+    environment:
+      SEED_EXTRA_USERS: platform-admin1:platform-admin:Platform
+
+  # Inside the network auth.localhost:<GATEWAY_PORT> reaches Keycloak, as the browser reaches it through the gateway's
+  # auth host: one TCP forwarder (busybox nc) under the network alias auth.localhost.
+  keycloak-issuer:
+    image: postgres:17-alpine
+    entrypoint: ["sh", "-c", "exec nc -lk -p ${GATEWAY_PORT:-8080} -e nc keycloak 8080"]
+    networks:
+      default:
+        aliases: [auth.localhost]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # --- the tenant registry (GUIDE §18, platform/tenant-registry) -------------------------------------------------
+  tenant-registry-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres         # local only
+    volumes:
+      - ../skills/elioo-java-style/platform/tenant-registry/compose/init-users.sql:/docker-entrypoint-initdb.d/init-users.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d registry"]
+      interval: 2s
+      retries: 30
+
+  # The migrate run mode: Liquibase as the owner, once; only this container holds the owner's credentials.
+  tenant-registry-migrate:
+    image: ${TENANT_REGISTRY_IMAGE:-elioo-tenant-registry:local}
+    command: ["--elioo.tenant-registry.migrate"]
+    restart: "no"
+    depends_on:
+      tenant-registry-postgres:
+        condition: service_healthy
+    environment:
+      REGISTRY_DB_URL: jdbc:postgresql://tenant-registry-postgres:5432/registry
+      REGISTRY_DB_USER: registry_app
+      REGISTRY_DB_MIGRATION_USER: registry_owner
+      REGISTRY_DB_MIGRATION_PASSWORD: registry_owner_local   # local only
+
+  # One replica (one engine). Its config file is tenancy/tenant-registry.yaml (the database aliases, the contexts, the
+  # base domain localhost, Keycloak, the gateway origin); the overlay values for tenant realms are tenancy/overlay.env.
+  tenant-registry:
+    image: ${TENANT_REGISTRY_IMAGE:-elioo-tenant-registry:local}
+    depends_on:
+      tenant-registry-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      reporting-postgres:
+        condition: service_healthy
+      hosp-postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+      keycloak-issuer:
+        condition: service_started
+    volumes:
+      - ./tenancy/tenant-registry.yaml:/config/tenant-registry.yaml:ro
+      - ./tenancy/overlay.env:/config/overlay.env:ro
+      # GATEWAY_CLIENT_SECRET, the gateway client's secret the seed wrote: every tenant realm's gateway client gets it.
+      - type: volume
+        source: demo-secrets
+        target: /run/secrets/gateway
+        read_only: true
+        volume:
+          subpath: gateway
+    environment:
+      SERVICE_VERSION: local
+      DEPLOYMENT_ENVIRONMENT: local
+      REGISTRY_CONFIG: /config/tenant-registry.yaml
+      REGISTRY_DB_URL: jdbc:postgresql://tenant-registry-postgres:5432/registry
+      REGISTRY_DB_USER: registry_app
+      REGISTRY_DB_PASSWORD: registry_app_local   # local only
+      # tenant_provisioner in each alias's database (tenancy/postgres-init/sql/context-db-bootstrap.sql).
+      REGISTRY_APPOINTMENT_SHARED_DB_PASSWORD: tenant_provisioner_local   # local only
+      REGISTRY_APPOINTMENT_HOSP_DB_PASSWORD: tenant_provisioner_local     # local only
+      REGISTRY_REPORTING_SHARED_DB_PASSWORD: tenant_provisioner_local     # local only
+      REGISTRY_REPORTING_HOSP_DB_PASSWORD: tenant_provisioner_local       # local only
+      # Keycloak's master admin, which creates the tenant realms (the config file: http://keycloak:8080, admin).
+      REGISTRY_KEYCLOAK_ADMIN_PASSWORD: admin   # local only
+      # The API: platform-admin tokens of realm demo whose aud holds the system audience (the overlay's SYSTEM_AUDIENCE).
+      REGISTRY_JWT_ISSUER_URI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+      REGISTRY_JWT_AUDIENCE: demo-api
+      REGISTRY_COOKIE_SECURE: "false"   # plain HTTP locally
+      MESSAGING_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # The realm tenants' origins: keycloak.gateway-origin is http://{host}:${GATEWAY_PORT}, the port the browser uses.
+      GATEWAY_PORT: ${GATEWAY_PORT:-8080}
+      # An offboarding runs its waiting steps within seconds (default 5s).
+      REGISTRY_STEP_POLL: 2s
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    # The image has no curl: read the health endpoint with bash.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/localhost/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"
+      start_period: 30s
+      interval: 3s
+      retries: 60
+    ports:
+      - "127.0.0.1:${TENANT_REGISTRY_PORT:-18295}:8080"
+
+  # --- the migrators (one replica each) and the services ------------------------------------------------------------
+  # The exports' directory, writable by the images' user (uid 10001): the migrators and the audit service write there.
+  tenant-exports-init:
+    image: postgres:17-alpine
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["sh", "-c", "chown 10001:10001 /exports && chmod 0750 /exports"]
+    volumes:
+      - tenant-exports:/exports
+
+  appointment-migrate:
+    image: ${IMAGE:-appointment:local}
+    command: ["--elioo.migrate=watch"]
+    deploy:
+      replicas: 1
+    # A watch ends its running migrations and reports within 35 s (GUIDE §18).
+    stop_grace_period: 45s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hosp-postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      tenant-exports-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *migrator
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
+      DB_R2DBC_URL: r2dbc:postgresql://postgres:5432/appointment
+      DB_USERNAME: app_appointment
+      DB_PASSWORD: app_appointment_local          # local only
+      MIGRATOR_DB_USERNAME: migrator_appointment
+      MIGRATOR_DB_PASSWORD: migrator_appointment_local   # local only
+      TENANCY_PLATFORM_DATABASE: appointment-shared
+    volumes:
+      - ./tenancy/appointment-databases.properties:/config/tenancy-databases.properties:ro
+      - tenant-exports:/exports
+    healthcheck: *migrator-health
+
+  reporting-migrate:
+    image: ${REPORTING_IMAGE:-reporting:local}
+    command: ["--elioo.migrate=watch"]
+    deploy:
+      replicas: 1
+    stop_grace_period: 45s
+    depends_on:
+      reporting-postgres:
+        condition: service_healthy
+      hosp-postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      tenant-exports-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *migrator
+      DB_JDBC_URL: jdbc:postgresql://reporting-postgres:5432/reporting
+      DB_R2DBC_URL: r2dbc:postgresql://reporting-postgres:5432/reporting
+      DB_USERNAME: app_reporting
+      DB_PASSWORD: app_reporting_local            # local only
+      MIGRATOR_DB_USERNAME: migrator_reporting
+      MIGRATOR_DB_PASSWORD: migrator_reporting_local     # local only
+      TENANCY_PLATFORM_DATABASE: reporting-shared
+    volumes:
+      - ./tenancy/reporting-databases.properties:/config/tenancy-databases.properties:ro
+      - tenant-exports:/exports
+    healthcheck: *migrator-health
+
+  # The services: their tables are in each tenant's schema; the app login reaches one only through the tenant's role.
+  appointment:
+    depends_on:
+      appointment-migrate:
+        condition: service_healthy
+      keycloak-issuer:
+        condition: service_started
+    environment:
+      <<: *service-tenancy
+      DB_USERNAME: app_appointment
+      DB_PASSWORD: app_appointment_local          # local only
+      TENANCY_PLATFORM_DATABASE: appointment-shared
+    volumes:
+      - ./tenancy/appointment-databases.properties:/config/tenancy-databases.properties:ro
+
+  reporting:
+    depends_on:
+      reporting-migrate:
+        condition: service_healthy
+      keycloak-issuer:
+        condition: service_started
+    environment:
+      <<: *service-tenancy
+      DB_USERNAME: app_reporting
+      DB_PASSWORD: app_reporting_local            # local only
+      TENANCY_PLATFORM_DATABASE: reporting-shared
+    volumes:
+      - ./tenancy/reporting-databases.properties:/config/tenancy-databases.properties:ro
+
+  # --- the gateway and the audit service ---------------------------------------------------------------------------
+  gateway:
+    environment:
+      ELIOO_TENANCY_ENABLED: "true"
+      SPRING_PROFILES_ACTIVE: demo,tenancy
+    volumes:
+      - ./gateway/application-tenancy.yml:/app/config/application-tenancy.yml:ro
+
+  audit:
+    depends_on:
+      tenant-exports-init:
+        condition: service_completed_successfully
+      keycloak-issuer:
+        condition: service_started
+    environment:
+      AUDIT_TENANCY_ENABLED: "true"
+      # A tenant auditor's sign-in: the tenant realm's issuer is this plus t-<slug>, looked up through keycloak-issuer.
+      AUDIT_TENANT_ISSUER_BASE_URI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/
+      AUDIT_TENANT_EXPORT_DESTINATION: file:/exports
+      # Realm demo has organizations: an organization tenant's auditor signs in with openid organization.
+      AUDIT_TENANT_ORGANIZATION_SCOPE: "true"
+    volumes:
+      - tenant-exports:/exports
+
+  # --- the four tenants --------------------------------------------------------------------------------------------
+  tenant-seed:
+    image: ${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:local}
+    restart: "no"
+    entrypoint: ["/bin/bash", "/tenancy/seed-tenants.sh"]
+    depends_on:
+      tenant-registry:
+        condition: service_healthy
+      appointment-migrate:
+        condition: service_healthy
+      reporting-migrate:
+        condition: service_healthy
+    environment:
+      KCADM: /opt/keycloak/bin/kcadm.sh
+      KC_URL: http://keycloak:8080
+      KC_ADMIN_USER: admin
+      KC_ADMIN_PASSWORD: admin            # local only
+      REGISTRY_URL: http://tenant-registry:8080
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Demo-Local-Pass-1}   # local only
+      # The registry's keycloak.gateway-origin: the realm tenants' origins the overlay is run with again.
+      GATEWAY_ORIGIN: http://{host}:${GATEWAY_PORT:-8080}
+    volumes:
+      - ./tenancy:/tenancy:ro
+      - ../skills/elioo-java-style/platform/keycloak:/overlay:ro
+
+volumes:
+  # Tenants' exports: the migrators' and the audit service's answers to the registry's export commands.
+  tenant-exports:

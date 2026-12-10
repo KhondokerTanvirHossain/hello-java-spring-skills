@@ -1404,7 +1404,9 @@ check_platform_kafka() {
     # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
-               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml; do
+               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml \
+               topics/platform.tenant.v1.yaml topics/platform.tenant-migration.v1.yaml \
+               topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done
@@ -1695,9 +1697,52 @@ check_platform_error_codes() {
   [ $FAILS -eq $before ] && ok platform_error_codes
 }
 
+# The demos' tenancy overlay (P51, R21): docker-compose.tenancy.yml laid over docker-compose.yml. The two demos' overlays
+# differ only in their image lines, and what they mount (tenancy/, gateway/application-tenancy.yml) is the same in both.
+# The Postgres init folder holds copies: each service's tenancy bootstrap.sql and the registry's context-db-bootstrap.sql.
+# The tenants' create bodies are JSON (checked when jq is installed).
+check_platform_demo_tenancy() {
+  local d svc f
+  for d in demo demo-servlet; do
+    [ -f "$d/docker-compose.tenancy.yml" ] || { fail platform "$d/docker-compose.tenancy.yml missing"; continue; }
+    for f in gateway/application-tenancy.yml tenancy/seed-tenants.sh tenancy/overlay.env tenancy/tenant-registry.yaml \
+             tenancy/postgres-init/init-tenancy.sh tenancy/postgres-init/sql/hosp-databases.sql \
+             tenancy/tenants/acme.json tenancy/tenants/beta.json tenancy/tenants/hosp.json tenancy/tenants/partner.json; do
+      [ -f "$d/$f" ] || fail platform "$d/$f missing"
+    done
+    for svc in appointment reporting; do
+      cmp -s "$d/services/$svc/src/main/resources/db/tenancy/bootstrap.sql" "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql" \
+        || fail platform "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql is not a copy of services/$svc/src/main/resources/db/tenancy/bootstrap.sql"
+    done
+    cmp -s "$S/platform/tenant-registry/docker/context-db-bootstrap.sql" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
+      || fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql is not a copy of platform/tenant-registry/docker/context-db-bootstrap.sql"
+    for f in "$d"/tenancy/seed-tenants.sh "$d"/tenancy/postgres-init/init-tenancy.sh; do
+      [ -f "$f" ] || continue
+      [ -x "$f" ] || fail platform "$f is not executable"
+      bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"
+      grep -q '^set -u -o pipefail' "$f" || fail platform "$f lacks 'set -u -o pipefail'"
+    done
+    if command -v jq >/dev/null 2>&1; then
+      for f in "$d"/tenancy/tenants/*.json; do
+        [ -f "$f" ] && { jq -e 'type == "object" and (.id | type == "string") and (.name | type == "string")' "$f" >/dev/null 2>&1 \
+          || fail platform "$f is not a tenant create body (JSON with id and name)"; }
+      done
+    fi
+  done
+  [ -f demo/docker-compose.tenancy.yml ] && [ -f demo-servlet/docker-compose.tenancy.yml ] || return
+  diff -q <(sed -E '/^[[:space:]]*image:/d' demo/docker-compose.tenancy.yml) \
+          <(sed -E '/^[[:space:]]*image:/d' demo-servlet/docker-compose.tenancy.yml) >/dev/null \
+    || fail platform "demo/ and demo-servlet/ docker-compose.tenancy.yml differ in more than their image lines"
+  diff -rq demo/tenancy demo-servlet/tenancy >/dev/null 2>&1 \
+    || fail platform "demo/tenancy and demo-servlet/tenancy differ (one overlay, laid over each demo)"
+  cmp -s demo/gateway/application-tenancy.yml demo-servlet/gateway/application-tenancy.yml \
+    || fail platform "demo/ and demo-servlet/ gateway/application-tenancy.yml differ"
+}
+
 check_platform() {
   local before=$FAILS
   check_platform_error_codes
+  check_platform_demo_tenancy
   check_platform_kafka
   check_platform_auth
   check_platform_audit
