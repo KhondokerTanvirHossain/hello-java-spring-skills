@@ -54,6 +54,11 @@ java -jar app.jar --elioo.migrate=deploy
   2 on a usage error (`watch`, which needs tenancy, or an unknown value). `MigrationStep` beans run after
   the changelog, on the migrator's connection (§18).
 - With tenancy it is the only way changelogs are applied (§18, Migrations and the migrator).
+- A service that publishes to analytics (§19, accepted: P52) has one more step after the changelog,
+  `CdcMigrationStep`: it makes the CDC login, its column grants, the heartbeat row and the publication
+  `analytics_<service>` equal the allowlist, on a fresh auto-commit connection, and serialises with an
+  advisory lock because tenant schemas migrate in parallel (`elioo.migrate.parallelism`). With
+  `ANALYTICS_ENABLED` off (the default) it does nothing.
 
 ### Under tenancy: the split changelogs
 
@@ -77,6 +82,20 @@ src/main/resources/db/changelog/
   code still runs, so a `tenant/` changeset only adds (a table, a nullable column, an index). A column
   or table is removed in a later release, once no running code reads it. Without tenancy it is the
   same good practice for a migrate run before a rolling deploy.
+
+### With analytics
+
+Two more places carry a changeset (§19, accepted: P52):
+
+- **The heartbeat table.** A service that publishes to analytics includes the kit's
+  `platform/create-cdc-heartbeat-table.sql` (`platform.cdc_heartbeat`), after the platform schema exists:
+  at the end of its master changelog without tenancy, in `platform/db.changelog-platform.yaml` with it.
+  The table is in the publication, never in the allowlist.
+- **The analytics service's own changelog** holds `raw` and `report`. A changeset header with
+  `context:single,tenancy` runs always; one for tenancy only (the `tenant_id` column and forced row-level
+  security) says `context:tenancy`. A migrate deploy honours `spring.liquibase.contexts`, which the service sets
+  from `ANALYTICS_MODE`. A service's database also runs `wal_level=logical` (a setting of the database,
+  not a changeset: `platform/analytics/k8s/source-database-settings.yaml`, the kit's compose files).
 
 ### The model changeset
 

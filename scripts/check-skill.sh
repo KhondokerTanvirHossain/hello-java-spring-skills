@@ -86,7 +86,8 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 15. Feature flags
 ## 16. Messaging
 ## 17. Audit and activity
-## 18. Tenancy'
+## 18. Tenancy
+## 19. Analytics'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -107,6 +108,7 @@ guide_phrases() {
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
     17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit|<slug>/<topic>:<partition>' ;;
+    19) echo 'analytics_<service>|allowlist.yaml|allowlist.lock|reason-identifying|identifying-columns.txt|wal_level=logical|Replica identity|KeepStoredValues|HmacHash|TenantId|render-connector.sh|cdc.signal|connect.configs|sources.yaml|analytics-viewer|analytics-admin|FORCE ROW LEVEL SECURITY|DOWNSTREAM_UNAVAILABLE|ANALYTICS_ENABLED|ANALYTICS_CDC_PASSWORD|AnalyticsAllowlistTest|GO-LIVE.md|accepted: P52' ;;
     18) echo 'TenantContext|SET LOCAL search_path|WITH INHERIT FALSE|no_tenant|platform.tenant.v1|platform.tenant-migration.v1|platform.tenant-command.v1|--elioo.migrate=deploy|--elioo.export|MigrationStep|elioo.tenancy.isolation=rls|X-Subject-Ref|TENANT_NOT_READY|tenant_entities_name_no_schema|tenantRegistry|accepted: P51' ;;
   esac
 }
@@ -139,11 +141,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 19 (§0–§18), in order:"
+    fail guide "level-2 headings differ from the required 20 (§0–§19), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15 16 17 18; do
+  for n in $(seq 1 13) 15 16 17 18 19; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -158,7 +160,7 @@ check_guide() {
         printf '%s\n' "$rl" | grep -qE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*' || continue
         tag=$(printf '%s\n' "$rl" | sed -nE 's/^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\* \[([^]]*)\].*/\2/p')
         if [ -n "$tag" ]; then
-          [ "$tag" = reactive ] || [ "$tag" = servlet ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
+          [ "$tag" = reactive ] || [ "$tag" = servlet ] || [ "$tag" = tenancy ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
         elif printf '%s\n' "$rl" | grep -qE 'Mono|Flux|R2dbc|R2DBC|WebFlux|WebClient|ServerHttpSecurity|StepVerifier|WebTestClient|reactive chain|JdbcClient|JdbcAggregateTemplate|RestClient|HikariCP|MockMvc|virtual thread'; then
           fail guide "§$n rule names a stack type but has no [reactive]/[servlet] tag: ${rl:0:60}"
         fi
@@ -1176,7 +1178,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' '19-analytics.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
@@ -1416,19 +1418,19 @@ check_platform_kafka() {
         # Connect's own storage topics (P52): compacted, 1/25/5 partitions by name.
         case $name in connect.configs) n=1 ;; connect.offsets) n=25 ;; connect.status) n=5 ;; *) n=0 ;; esac
         [ "$n" -gt 0 ] || fail platform "$f: unknown Connect topic $name"
-        for t in 'cleanup.policy: compact' "partitions: $n" '  replicas: 3' 'min.insync.replicas: 2'; do
+        for t in 'cleanup.policy: compact' "partitions: $n\$" '  replicas: 3' 'min.insync.replicas: 2'; do
           grep -q "$t" "$f" || fail platform "$f: Connect topic lacks '$t'"
         done ;;
       cdc.signal.*)
-        for t in 'cleanup.policy: delete' 'partitions: 1' 'retention.ms: 604800000'; do
+        for t in 'cleanup.policy: delete' 'partitions: 1$' 'retention.ms: 604800000'; do
           grep -q "$t" "$f" || fail platform "$f: signal topic lacks '$t'"
         done ;;
       cdc.heartbeat.*)
-        for t in 'cleanup.policy: delete' 'partitions: 1' 'retention.ms: 86400000'; do
+        for t in 'cleanup.policy: delete' 'partitions: 1$' 'retention.ms: 86400000'; do
           grep -q "$t" "$f" || fail platform "$f: heartbeat topic lacks '$t'"
         done ;;
       cdc.*.*)
-        for t in 'cleanup.policy: delete' 'partitions: 6' 'retention.ms: 604800000' '  replicas: 3' 'min.insync.replicas: 2'; do
+        for t in 'cleanup.policy: delete' 'partitions: 6$' 'retention.ms: 604800000' '  replicas: 3' 'min.insync.replicas: 2'; do
           grep -q "$t" "$f" || fail platform "$f: CDC topic lacks '$t'"
         done ;;
       *.dlt.*)
@@ -1498,7 +1500,7 @@ check_platform_kafka() {
     grep -qE "^FROM quay\.io/strimzi/kafka:[0-9.]+-kafka-$kv\$" "$k/connect/Dockerfile" \
       || fail platform "connect/Dockerfile FROM must name strimzi/kafka:<strimzi>-kafka-$kv (the apache/kafka tag)"
   fi
-  for f in "$k"/*.sh "$k"/compose/*.sh; do
+  for f in "$k"/*.sh "$k"/compose/*.sh "$k"/connect/*.sh; do
     [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
   done
   # dlt_replay_refuses_compacted_without_key
@@ -1693,12 +1695,46 @@ check_platform_error_codes() {
 # platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
 # postgres_exporter and the CloudNativePG metric names (R-M2). promtool, when installed, validates the file.
 check_platform_analytics() {
-  local before=$FAILS f=$S/platform/analytics/k8s/prometheus-rules.yaml a expr
+  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d demos=0
+  for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
+             compose/init-analytics.sql compose/secrets/system.properties compose/secrets/sink.properties \
+             k8s/analytics-cluster.yaml k8s/source-database-settings.yaml k8s/prometheus-rules.yaml \
+             smt/build.gradle smt/settings.gradle tests/render-test.sh tests/pipeline.sh tests/pipeline-compose.yml \
+             tests/golden/allowlist.yaml; do
+    [ -f "$a/$rel" ] || fail platform_analytics "missing platform/analytics/$rel"
+  done
+  [ -f "$S/guide/19-analytics.md" ] || fail platform_analytics "missing guide/19-analytics.md"
+  for rel in kit/common/analytics/identifying-columns.txt kit/common/analytics/gradle/analytics.gradle \
+             kit/common/analytics/src/main/resources/db/analytics/bootstrap-analytics.sql; do
+    [ -f "$S/$rel" ] || fail platform_analytics "missing $rel"
+  done
+  # Every script parses.
+  while IFS= read -r c; do
+    bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"
+  done < <(find "$a" "$S/platform/kafka/connect" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' | sort)
+  # The renderer against its golden files (needs Python 3 with PyYAML).
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+    [ ! -f "$a/tests/render-test.sh" ] || bash "$a/tests/render-test.sh" >/dev/null 2>&1 || fail platform_analytics "tests/render-test.sh fails"
+  else
+    echo "skipped: render-test.sh needs python3 with PyYAML"
+  fi
+  # The demos' committed connector files equal a fresh render (completed by the demos' task).
+  for d in demo demo-servlet; do
+    [ -d "$d/analytics/connectors" ] && demos=1
+  done
+  [ $demos -eq 1 ] || echo "skipped: no demo connectors yet"
+  # The identifying-column list names the columns the guide promises (P52).
+  al=$S/kit/common/analytics/identifying-columns.txt
+  if [ -f "$al" ]; then
+    for c in full_name email phone mobile address notes date_of_birth; do
+      grep -v '^#' "$al" | tr -s ' \t' '\n\n' | grep -qxF "$c" || fail platform_analytics "identifying-columns.txt lacks $c"
+    done
+  fi
   if [ ! -f "$f" ]; then fail platform_analytics "missing $f"; return; fi
   for a in AnalyticsConnectorNotRunning AnalyticsSlotWalRetained AnalyticsSinkLag AnalyticsRawStale AnalyticsReportRefreshFailing; do
     grep -qE "^[[:space:]]*- alert: $a\$" "$f" || fail platform_analytics "prometheus-rules.yaml: no alert $a"
   done
-  expr=$(awk '/- alert: AnalyticsSlotWalRetained$/{f=1;next} /- alert: /{f=0} f' "$f")
+  expr=$(awk '/- alert: AnalyticsSlotWalRetained$/{f=1;next} /- alert: /{f=0} f && /^[[:space:]]*expr:/{e=1} f && /^[[:space:]]*(for|labels|annotations|keep_firing_for):/{e=0} f && e' "$f")
   printf '%s\n' "$expr" | grep -qE '(^|[^_[:alnum:]])pg_replication_slots_pg_wal_lsn_diff' \
     || fail platform_analytics "AnalyticsSlotWalRetained: no unprefixed pg_replication_slots_pg_wal_lsn_diff"
   printf '%s\n' "$expr" | grep -qF 'cnpg_pg_replication_slots_pg_wal_lsn_diff' \

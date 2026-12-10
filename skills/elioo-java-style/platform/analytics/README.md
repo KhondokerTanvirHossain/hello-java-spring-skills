@@ -1,6 +1,6 @@
 # platform/analytics
 
-The analytics pipeline's platform side (P52, spec `docs/superpowers/specs/2026-12-08-analytics-cdc-design.md`): each
+The analytics pipeline's platform side (P52, GUIDE [§19](../../guide/19-analytics.md), spec `docs/superpowers/specs/2026-12-08-analytics-cdc-design.md`): each
 service database streams the allowlisted columns of its allowlisted tables through Debezium and Kafka into one separate
 Postgres, `analytics`, where an analytics service builds reports. This directory holds what renders and checks that
 pipeline; Kafka Connect itself is in `../kafka/` (the image, the compose service, the Strimzi resources).
@@ -29,6 +29,12 @@ pipeline; Kafka Connect itself is in `../kafka/` (the image, the compose service
 | `k8s/` | the CloudNativePG `Cluster` for analytics, the settings a service database needs, the alert rules, and a Strimzi render of the demo allowlist for reference (`connectors/`) |
 | `tests/pipeline.sh [--tenancy]` | the end-to-end proof, below |
 | `GO-LIVE.md` | the checklist and the runbook |
+
+Where each part is explained in the guide: [the allowlist](../../guide/19-analytics.md#the-allowlist) (what leaves, hashing,
+the lock), [the source database](../../guide/19-analytics.md#the-source-database) (publication, login, heartbeat),
+[the pipeline](../../guide/19-analytics.md#the-pipeline) (connectors, SMTs, `render-connector.sh`),
+[with tenancy](../../guide/19-analytics.md#with-tenancy), [the analytics service](../../guide/19-analytics.md#the-analytics-service),
+[the deploy order](../../guide/19-analytics.md#deploy-order) and [operations](../../guide/19-analytics.md#operations).
 
 ## Secrets
 

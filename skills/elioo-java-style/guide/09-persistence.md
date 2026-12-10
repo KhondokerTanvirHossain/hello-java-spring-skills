@@ -194,6 +194,10 @@ public interface VitalSignResponseMapper {
   transaction sets the tenant's schema and role, and a call outside one runs in `no_tenant` and fails.
   Every public method of an application service is `@Transactional`, `readOnly = true` for a read
   (ArchUnit `tenant_use_cases_are_transactional`, R12; §18). The plain templates keep their text.
+- **The analytics database is the exception** (§19, accepted: P52). Its service opens no tenant
+  transaction, even with tenancy: each read or refresh sets `app.tenant` with `set_config(…, true)` as its
+  first statement, and row-level security bounds the rows; `*` is the all-tenants marker, set only by kit
+  code. It owns no entity and writes only report tables.
 
 ### Published entities
 

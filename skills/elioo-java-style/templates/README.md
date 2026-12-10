@@ -235,6 +235,8 @@ when the slice is not audited (§17).
 
 ## Analytics service
 
+The design and the rules are GUIDE [§19](../guide/19-analytics.md); `platform/analytics/` is the platform side.
+
 The analytics service kind (GUIDE P52, analytics through CDC) is a service of its own, not a slice: it reads
 the raw copies the Debezium sink writes, and serves reports from them. It adds the files under
 `templates/{common,<stack>}/analytics/`, copied to the same destinations as the files above without `analytics/`

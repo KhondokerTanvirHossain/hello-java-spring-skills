@@ -319,3 +319,14 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** [servlet] Tenant work stays on the request thread, runs on an executor decorated with `ContextPropagatingTaskDecorator`, or the other thread opens `TenantContext` itself: a plain executor runs with no tenant. (accepted: P51)
 - **Convention** `elioo.tenancy.isolation=rls` is set in the service's own `tenancy.properties`, never in `application.properties`, with the `isolation=schema only` blocks removed. (accepted: P51)
 - **Convention** The migrator runs with `terminationGracePeriodSeconds` of 40 or more, so a watch ends its running migrations and reports. (accepted: P51)
+
+## §19 Analytics (`guide/19-analytics.md`)
+
+- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, the primary key is listed, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
+- **Enforced (kit)** An identifying column leaves only hashed or with a written `reason-identifying` (`identifyingColumnsNeedAReason`).
+- **Enforced (kit)** Renaming, dropping or un-hashing an allowlisted column raises the allowlist version in the same change (`renamedOrDroppedColumnNeedsVersionBump`, `unhashingAColumnNeedsAVersionBump`).
+- **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
+- **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
+- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
+- **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
+- **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).

@@ -344,6 +344,12 @@ created by whoever runs Kafka, never by a service.
 - Cluster defaults: `default.replication.factor=3`, `min.insync.replicas=2`,
   `auto.create.topics.enable=false`. A one-node environment overrides every topic to one replica and
   `min.insync.replicas` 1.
+- Kafka Connect (accepted: P52, §19) runs beside the brokers for analytics: one image, a `KafkaConnect`
+  with `KafkaUser` `kafka-connect`, and its own compacted topics `connect.configs` (1 partition),
+  `connect.offsets` (25) and `connect.status` (5). Debezium writes `cdc.<context>.<table>`
+  (`delete`, 7 days, 6 partitions), `cdc.signal.<service>` and `cdc.heartbeat.<service>`, all declared
+  in `strimzi/topics/`. **A service never produces to or consumes a `cdc.*` topic**: they belong to the
+  analytics pipeline, and a service's events stay on the outbox.
 - Erasure: delete at the owner publishes `DELETED` and a tombstone. Copies elsewhere expire on their
   own clocks: published outbox rows after 7 days, a data topic's older records of a key after 7 days
   (then compacted), its tombstone 7 days after that, domain-event topics after 7 days, dead-letter

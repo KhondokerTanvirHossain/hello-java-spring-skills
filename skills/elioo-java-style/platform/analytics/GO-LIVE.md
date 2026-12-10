@@ -1,6 +1,6 @@
 # Go-live checklist and runbook: analytics through CDC (P52)
 
-Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a change, always: the source service's migrator
+The design is GUIDE [§19](../../guide/19-analytics.md), operations in [§19 Operations](../../guide/19-analytics.md#operations). Do `../kafka/GO-LIVE.md` first (Kafka and Kafka Connect). Deploy order for a change, always: the source service's migrator
 (publication and grants), then the analytics migrator (`raw`), then the pipeline (connectors), then, for a new column, an
 incremental snapshot of that table.
 

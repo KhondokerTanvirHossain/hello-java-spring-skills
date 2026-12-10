@@ -2,7 +2,8 @@
 
 Kafka for the event messaging of GUIDE §16: Strimzi manifests for Kubernetes, a compose file for
 development and demos, a read-only Kafka UI, and the dead-letter replay script. Services never create
-topics; the files here do.
+topics; the files here do. Kafka Connect, for analytics through CDC (GUIDE [§19](../../guide/19-analytics.md), `../analytics/`), runs
+beside it: its image, its compose service and its Strimzi resources are here.
 
 Pinned versions (decisions P50): Kafka 4.2.2 (`apache/kafka:4.2.2`, the same image in every test and
 compose file), Strimzi 1.3.1 (CRDs `kafka.strimzi.io/v1`; KRaft and node pools are the only mode),
