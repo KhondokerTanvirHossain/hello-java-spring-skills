@@ -117,5 +117,8 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   `KitJwtConverter` and `CodedAuthenticationException`, `core/config/DatabaseAliases` with
   `DatabaseAliasesCondition`, `core/config/TenancyFile`, `core/migrate` (the migrate run mode, which
   also serves a service without tenancy, §10; `ExportRefusal` refuses `--elioo.export` there), and the
-  integration tests' `TestTenancy` seam. Tenancy also scopes cache entries by tenant, and the flag
-  engine reads a per-tenant override (`tenant.<slug>.<feature>`).
+  integration tests' `TestTenancy` seam. `UserIdBaggage` drops inbound `tenantId` baggage as it drops
+  `userId`, with tenancy or without. Tenancy also scopes cache entries by tenant, and the flag
+  engine reads a per-tenant override (`tenant.<slug>.<feature>`). The branch that brings P51,
+  `feat/tenancy-analytics`, merges to `main` only after plans 2 and 3 (registry, gateway) have
+  landed on it: §17 and §18 describe their behaviour.

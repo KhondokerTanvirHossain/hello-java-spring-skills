@@ -10,8 +10,10 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -71,6 +73,7 @@ public final class TenantCommandListener implements SmartLifecycle {
     private final KafkaOperations<String, String> results;
     private final JsonMapper mapper;
     private final Clock clock;
+    private final Function<Map<String, Object>, Consumer<String, String>> consumers;
     private final AtomicBoolean running = new AtomicBoolean();
     private volatile CountDownLatch stopped = new CountDownLatch(0);
     private volatile Thread thread;
@@ -91,6 +94,16 @@ public final class TenantCommandListener implements SmartLifecycle {
     public TenantCommandListener(Map<String, Object> consumerProperties, String topic, String resultTopic,
             TenantDirectory directory, TenantExporter exporter, ExportDestination destination,
             KafkaOperations<String, String> results, JsonMapper mapper, Clock clock) {
+        this(consumerProperties, topic, resultTopic, directory, exporter, destination, results, mapper, clock,
+                KafkaConsumer::new);
+    }
+
+    /** As the public constructor, with the consumer made by {@code consumers} (tests). */
+    TenantCommandListener(Map<String, Object> consumerProperties, String topic, String resultTopic,
+            TenantDirectory directory, TenantExporter exporter, ExportDestination destination,
+            KafkaOperations<String, String> results, JsonMapper mapper, Clock clock,
+            Function<Map<String, Object>, Consumer<String, String>> consumers) {
+        this.consumers = Objects.requireNonNull(consumers, "consumers");
         this.exporter = Objects.requireNonNull(exporter, "exporter");
         Map<String, Object> properties = new HashMap<>(consumerProperties);
         properties.remove(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG);
@@ -154,9 +167,23 @@ public final class TenantCommandListener implements SmartLifecycle {
         return running.get();
     }
 
+    /**
+     * The reading thread. An {@link Error} ends it: the listener says so once, by the error's class (D17), and no longer
+     * reports itself running; the error is not rethrown, so no default handler prints its message.
+     */
     private void run() {
+        try {
+            readUntilStopped();
+        } catch (Error e) {
+            running.set(false);
+            stopped.countDown();
+            log.error("Tenant commands stopped: error={}", e.getClass().getSimpleName());
+        }
+    }
+
+    private void readUntilStopped() {
         while (running.get()) {
-            try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProperties)) {
+            try (Consumer<String, String> consumer = consumers.apply(consumerProperties)) {
                 consumer.subscribe(List.of(topic));
                 while (running.get()) {
                     for (ConsumerRecord<String, String> record : consumer.poll(POLL)) {

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 
 import tools.jackson.databind.JsonNode;
@@ -27,7 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
 class MigrationResultTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Schema MIGRATION = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+    private static final Schema MIGRATION = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                    registry -> registry.schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()))
             .getSchema(read("/tenancy/platform.tenant-migration.v1.schema.json"));
     private static final Instant AT = Instant.parse("2026-12-08T09:31:00Z");
 

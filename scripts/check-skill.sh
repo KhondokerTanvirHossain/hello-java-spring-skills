@@ -796,6 +796,7 @@ src/main/java/{{rootPath}}/core/tenancy/TenantStatus.java
 src/main/java/{{rootPath}}/core/tenancy/TenantMode.java
 src/main/java/{{rootPath}}/core/tenancy/InvalidTenantRecordException.java
 src/main/java/{{rootPath}}/core/tenancy/RemovedTenantException.java
+src/main/java/{{rootPath}}/core/tenancy/TenantKeyMismatchException.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectory.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
@@ -848,7 +849,9 @@ src/test/java/{{rootPath}}/core/tenancy/TenantMigrationReporterTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantMigrationPlanTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java
 src/test/java/{{rootPath}}/core/tenancy/ExportDestinationTest.java
-src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java'
+src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantExportConfigTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantCommandListenerTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java

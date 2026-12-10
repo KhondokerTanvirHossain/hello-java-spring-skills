@@ -27,9 +27,12 @@ import tools.jackson.databind.json.JsonMapper;
  * replaces {@link ExportRunner} with one that records its exit instead of ending the JVM.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnExpression("'${elioo.export:}' != '' or '${elioo.migrate:}' == 'watch'")
+@ConditionalOnExpression("'${elioo.export:}' != '' or " + TenantExportConfig.WATCH)
 @EnableConfigurationProperties(MigrateProperties.class)
 public class TenantExportConfig {
+
+    /** A watch run, {@code elioo.migrate} read as {@code MigrateMode} reads it: stripped, any case. */
+    static final String WATCH = "'${elioo.migrate:}'.strip().toLowerCase() == 'watch'";
 
     /** Reads a tenant's schema as the migrator and writes its zip. */
     @Bean
@@ -58,7 +61,7 @@ public class TenantExportConfig {
      * settings. A destination of neither form refuses the watch's start; an empty one answers each export failed.
      */
     @Bean
-    @ConditionalOnExpression("'${elioo.migrate:}' == 'watch'")
+    @ConditionalOnExpression(WATCH)
     @ConditionalOnProperty("elioo.tenancy.enabled")
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)

@@ -10,6 +10,8 @@ import org.apache.kafka.common.header.Header;
 import org.springframework.kafka.listener.RecordInterceptor;
 
 import {{root}}.core.messaging.CloudEventHeaders;
+import {{root}}.core.messaging.EventKey;
+import {{root}}.core.messaging.InvalidEventException;
 import {{root}}.core.messaging.MissingTenantException;
 import {{root}}.core.security.TenantContext;
 
@@ -22,7 +24,10 @@ import {{root}}.core.security.TenantContext;
  * {@link MissingTenantException}: the container hands it to the error handler, which sends it to the dead-letter topic
  * at once ({@code DeadLetters}).
  *
- * <p>A tenant the directory holds as {@code removed} is refused with {@link RemovedTenantException}, dead-lettered the
+ * <p>A record whose key is an {@link EventKey} naming another tenant than the header is refused with
+ * {@link TenantKeyMismatchException}, dead-lettered the same way; a key of any other form (a bare id, the audit trail's
+ * {@code <slug>:<entityType>:<id>}) is not compared. A tenant the directory holds as {@code removed} is refused with
+ * {@link RemovedTenantException}, dead-lettered the
  * same way: it will never be served again, so retrying it in place would stall the partition for every tenant. Any other
  * slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's transaction with
  * {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it. Registered on every
@@ -48,6 +53,7 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
      * Binds the record's tenant.
      *
      * @throws MissingTenantException the record has no {@code tenant-id} header, or it is not a slug
+     * @throws TenantKeyMismatchException the record's key is {@code <slug>:<uuid>} with another slug than the header's
      * @throws RemovedTenantException  the directory holds the record's tenant as {@code removed}
      */
     @Override
@@ -60,11 +66,24 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
         if (tenant == null || !SLUG.matcher(tenant).matches()) {
             throw new MissingTenantException();
         }
+        String keyTenant = keyTenantOf(record.key());
+        if (keyTenant != null && !keyTenant.equals(tenant)) {
+            throw new TenantKeyMismatchException();
+        }
         if (directory.get().find(tenant).filter(known -> known.status() == TenantStatus.REMOVED).isPresent()) {
             throw new RemovedTenantException();
         }
         bound.set(TenantContext.open(tenant));
         return record;
+    }
+
+    /** The tenant a key names when it is an {@link EventKey} ({@code <slug>:<uuid>}); null for any other key. */
+    private static String keyTenantOf(String key) {
+        try {
+            return EventKey.parse(key).tenantId();
+        } catch (InvalidEventException notAnEventKey) {
+            return null;
+        }
     }
 
     /** The record is done, applied or not: its tenant is unbound. */

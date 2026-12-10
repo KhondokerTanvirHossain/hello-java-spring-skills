@@ -314,6 +314,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** A `tenant/` changeset only adds (expand, then contract); a column or table is removed in a later release, once no running code reads it. (accepted: P51)
 - **Convention** A `MigrationStep` is safe to run again, and one whose `afterTenantSchema` touches an object shared between schemas serialises itself. (accepted: P51)
 - **Convention** Under tenancy every Kafka listener is a `@KafkaListener` on a kit container factory, one record at a time: a hand-built container or a batch listener binds no tenant. (accepted: P51)
+- **Convention** With `isolation=schema` a route that takes an `Idempotency-Key` is a tenant route: on a platform route the claim has no tenant transaction and fails. (accepted: P51)
 - **Convention** Each database alias states its own `max-pool-size`; a tenant's own database is onboarded with its size (P36). (accepted: P51)
 - **Convention** [servlet] Tenant work stays on the request thread, runs on an executor decorated with `ContextPropagatingTaskDecorator`, or the other thread opens `TenantContext` itself: a plain executor runs with no tenant. (accepted: P51)
 - **Convention** `elioo.tenancy.isolation=rls` is set in the service's own `tenancy.properties`, never in `application.properties`, with the `isolation=schema only` blocks removed. (accepted: P51)

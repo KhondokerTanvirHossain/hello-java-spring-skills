@@ -3,9 +3,11 @@ package {{root}}.core.tenancy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcProperties;
+import org.springframework.boot.r2dbc.metrics.ConnectionPoolMetrics;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -17,6 +19,8 @@ import org.springframework.util.StringUtils;
 
 import {{root}}.core.config.DatabaseAliasesCondition;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.ConnectionFactories;
@@ -38,10 +42,12 @@ public class TenancyDataConfig {
      * login. The size is the alias's own (P36); the rest of the pool's settings ({@code max-acquire-time},
      * {@code validation-depth}: {@code remote} in the kit, P50) are the service's {@code spring.r2dbc.pool.*}, the same
      * for every pool. A pool opens its connections when first asked, as the service's one pool does without tenancy: a
-     * database being down keeps no other tenant from being served (P38).
+     * database being down keeps no other tenant from being served (P38). Each pool has Boot's {@code r2dbc.pool.*} meters,
+     * tagged {@code name=elioo-db-<alias>}: Boot instruments only pool beans, and these are not.
      */
     @Bean(destroyMethod = "close")
-    TenantDatabases tenantDatabases(TenancyProperties properties, Environment environment) {
+    TenantDatabases tenantDatabases(TenancyProperties properties, Environment environment,
+            ObjectProvider<MeterRegistry> meters) {
         Assert.state(properties.databases().containsKey(properties.platformDatabase()),
                 "elioo.tenancy.platform-database names no alias of elioo.tenancy.databases");
         R2dbcProperties.Pool settings = new R2dbcProperties.Pool();
@@ -57,6 +63,8 @@ public class TenancyDataConfig {
             pools.values().forEach(ConnectionPool::dispose);
             throw e;
         }
+        meters.ifAvailable(registry -> pools.forEach((alias, pool) ->
+                new ConnectionPoolMetrics(pool, "elioo-db-" + alias, Tags.empty()).bindTo(registry)));
         return new TenantDatabases(pools);
     }
 

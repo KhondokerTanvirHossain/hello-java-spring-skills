@@ -74,6 +74,18 @@ class TenancyStartupCheckTest {
                 });
     }
 
+    @Test
+    @DisplayName("an issuer base that does not end in /realms/ is refused, naming the setting and not the value; one that does starts")
+    void issuerBaseNotEndingInRealmsRefused() {
+        runner.withPropertyValues("elioo.tenancy.issuer-base=https://id.example.org/auth/")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.tenancy.issuer-base must end in /realms/");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("id.example.org");
+                });
+        runner.withPropertyValues("elioo.tenancy.issuer-base=https://id.example.org/realms/")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
     /** An identity-only service's settings (R20): no platform database, its own outbox and idempotency tables. */
     private final ApplicationContextRunner rls = new ApplicationContextRunner()
             .withUserConfiguration(TenancyStartupCheck.class)

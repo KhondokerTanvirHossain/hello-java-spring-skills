@@ -1091,12 +1091,15 @@ tenant export; R22 watch readiness. Build rulings that change that text:
 - `--elioo.export` without the tenancy layer exits 2 (base `ExportRefusal`).
 - A Kafka record for a tenant the directory holds as `removed` is dead-lettered at once
   (`RemovedTenantException`, a `MissingTenantException`), never retried in place.
+- A Kafka record whose `<slug>:<uuid>` key names another tenant than its `tenant-id` header is
+  dead-lettered at once (`TenantKeyMismatchException`); other key forms are not compared.
 - `platform.tenant.v1` carries `name` (required), by the contract.
 - Base-kit pieces inert without tenancy: `Caller.tenantId`, `TenantContext`, `SubjectRef`,
   `core/migrate`, `RouteTenancy`, `TenantClaimsConverter`, `TenantJwtAuthenticationToken`,
   `KitJwtConverter`, `CodedAuthenticationException`, `core/config/DatabaseAliases` and
   `DatabaseAliasesCondition`, `core/config/TenancyFile`, `ExportRefusal`, and the `TestTenancy`
-  seam (serves identity-only renders).
+  seam (serves identity-only renders). One base-kit change acts without tenancy too: `UserIdBaggage`
+  drops an inbound `tenantId` baggage entry as it drops `userId` (tenant baggage is never trusted).
 - Flags: the tenant override applies only to a feature the snapshot holds; `true` is evaluated as
   an enabled feature (permissions and strategy still narrow it).
 Cost: a database role pair per tenant and context, a registry topic every service reads before it

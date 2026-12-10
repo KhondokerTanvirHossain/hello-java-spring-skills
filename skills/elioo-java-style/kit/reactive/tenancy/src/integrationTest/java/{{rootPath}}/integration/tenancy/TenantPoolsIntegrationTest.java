@@ -24,6 +24,7 @@ import {{root}}.core.security.TenantContext;
 import {{root}}.core.tenancy.TenantDatabases;
 import {{root}}.integration.security.TestJwts;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.r2dbc.pool.PoolMetrics;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -76,6 +77,8 @@ class TenantPoolsIntegrationTest extends AbstractTenancyIntegrationTest {
         }
     }
 
+    @Autowired
+    private MeterRegistry meters;
     @Autowired
     private DatabaseService service;
     @Autowired
@@ -145,5 +148,16 @@ class TenantPoolsIntegrationTest extends AbstractTenancyIntegrationTest {
         StepVerifier.create(currentDatabase(databaseClient).contextWrite(TenantDatabases.on(TenancySql.OWN_ALIAS)))
                 .expectNext(TenancySql.OWN_DATABASE)
                 .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("every database's pool has its meters, named elioo-db-<alias>, sized as its alias says")
+    void everyDatabasePoolHasMeters() {
+        assertThat(meters.find("r2dbc.pool.max.allocated").tag("name", "elioo-db-" + TenancySql.SHARED_ALIAS).gauge())
+                .as("shared-1's pool meter").isNotNull()
+                .extracting(gauge -> gauge.value()).isEqualTo(4.0);
+        assertThat(meters.find("r2dbc.pool.max.allocated").tag("name", "elioo-db-" + TenancySql.OWN_ALIAS).gauge())
+                .as("own-1's pool meter").isNotNull()
+                .extracting(gauge -> gauge.value()).isEqualTo(2.0);
     }
 }

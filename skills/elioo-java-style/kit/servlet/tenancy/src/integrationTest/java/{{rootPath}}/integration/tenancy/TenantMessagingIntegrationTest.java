@@ -70,6 +70,7 @@ import {{root}}.core.messaging.ViewSql;
 import {{root}}.core.security.TenantContext;
 import {{root}}.core.tenancy.RemovedTenantException;
 import {{root}}.core.tenancy.TenantDirectory;
+import {{root}}.core.tenancy.TenantKeyMismatchException;
 import {{root}}.core.tenancy.TenantNames;
 import {{root}}.core.util.Ids;
 import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
@@ -445,6 +446,31 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(retries("transient")).as("never retried in place").isEqualTo(transientRetries);
         assertThat(retries("poison")).as("no retry").isEqualTo(poisonRetries);
         assertThat(listener.keys()).as("the listener never ran").doesNotContain(key);
+    }
+
+    @Test
+    @DisplayName("a record whose key names beta under a tenant-id header of alpha goes to the dead-letter topic at once; neither tenant gets it")
+    void headerAndKeyTenantMismatchGoesToDlt() throws SQLException {
+        String deadLetters = TopicName.deadLetter(service, TOPIC);
+        UUID id = Ids.newId();
+        String key = new EventKey("beta", id).value();
+        double poisonRetries = retries("poison");
+
+        send("alpha", key, event(id, 1, ChangeType.CREATED, "mismatched"));
+
+        List<ConsumerRecord<String, String>> letters = new ArrayList<>();
+        await().atMost(WAIT).until(() -> {
+            letters.clear();
+            consumeAll(deadLetters, Integer.MAX_VALUE, Duration.ofSeconds(1)).stream()
+                    .filter(letter -> key.equals(letter.key())).forEach(letters::add);
+            return !letters.isEmpty();
+        });
+        assertThat(letters).singleElement().satisfies(letter -> assertThat(header(letter, KafkaHeaders.DLT_EXCEPTION_FQCN))
+                .isEqualTo(TenantKeyMismatchException.class.getName()));
+        assertThat(retries("poison")).as("no retry").isEqualTo(poisonRetries);
+        assertThat(listener.keys()).as("the listener never ran").doesNotContain(key);
+        assertThat(view("alpha", id)).isEmpty();
+        assertThat(view("beta", id)).isEmpty();
     }
 
     /** The relays as the kit wires them, running in the service's context. */

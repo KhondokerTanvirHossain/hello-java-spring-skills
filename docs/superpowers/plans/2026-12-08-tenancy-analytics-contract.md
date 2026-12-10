@@ -21,6 +21,9 @@ All work happens on one feature branch, `feat/tenancy-analytics`, cut from `main
 `../hjss-worktrees/tenancy-analytics`. Plan 2 may use a second worktree on
 `feat/tenant-registry`, merged back before plan 3 starts.
 
+Merge gate: `feat/tenancy-analytics` merges to `main` only after plans 2 and 3 have landed on it
+(guide §17 and §18 describe their behaviour in the present tense).
+
 ## Switches and run modes
 
 - `elioo.tenancy.enabled` (default `false`). Off means today's behaviour, byte for byte.
