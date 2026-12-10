@@ -17,7 +17,8 @@
 # and the tenant seed need): the audit service and the telemetry stack are not started, so the audit image is not built. On
 # exit the stack and its volumes are removed, then the images (SMOKE_KEEP_IMAGES=1 keeps them; SMOKE_KEEP_STACK=1 leaves the
 # stack up to look into a failure; SMOKE_PRUNE_BUILD_CACHE=1 also prunes Docker's build cache). Pulled base images are never
-# removed. The 5 GB free-disk floor is checked first, before each build and in every wait.
+# removed. The 5 GB free-disk floor is checked first, before each build and in every wait. SMOKE_TELEMETRY=1 also starts
+# the telemetry backend (lgtm, otel-collector) and the Kafka UI, which nothing here reads and which are left out by default.
 # Each check prints "== <name>"; a failure prints "FAIL: <name>: <detail>" and the last 80 lines of the service's log.
 set -euo pipefail
 TENANCY=0
@@ -73,6 +74,7 @@ cleanup() {
 }
 trap cleanup EXIT
 CHECK="startup"
+CHECK="startup"
 step() { CHECK=$1; echo "== $1"; }
 # fail DETAIL [SERVICE...]: the services' last 80 log lines (default: analytics), then "FAIL: <check>: <detail>", last.
 fail() {
@@ -123,7 +125,8 @@ token() {
   [ -n "$t" ] || fail "no token for $2" keycloak gateway
   printf '%s' "$t"
 }
-# analyst1 is a user of the shared realm, in no tenant.
+# analyst1 is a user of the shared realm, in no tenant; plan 3's registry library has no public admin helper, so this uses its
+# _tenancy_token.
 admin_token() {
   local t
   if [ "$TENANCY" = 1 ]; then t=$(_tenancy_token "$TENANCY_SHARED_REALM" analyst1 || true); else t=$(demo_token analyst1 || true); fi
@@ -149,17 +152,27 @@ wait_exit0() {  # $1 the one-shot service, $2 seconds
   fail "$1 did not finish in $2 s ($state)" "$1"
 }
 
-# report ROLE HOST TOKEN [DOCTOR]: the report's status; the body in $WORK/body.
+# report ROLE HOST TOKEN: the report's status; the body in $WORK/body.
 report() {
   local url; url="http://$2:$GATEWAY_PORT$(printf "$REPORT" "$1")?from=$DAY&to=$DAY"
   call GET "$url" -H "Authorization: Bearer $3"
 }
-# rows: the last report's rows, one line each: "<doctorId> <appointments> <tenantId or ->".
+# rows: the last report's rows, one line each: "<doctorId> <appointments> <tenantId or ->". A body that is not
+# {"data": [...]} prints "!bad-body <start of the body>" instead (never an empty answer by accident).
 rows() {
   python3 -c '
 import json, sys
-for r in json.load(open(sys.argv[1]))["data"]:
-    print(r["doctorId"], r["appointments"], r.get("tenantId", "-"))' "$WORK/body" 2>/dev/null || true
+body = ""
+try:
+    body = open(sys.argv[1]).read()
+    data = json.loads(body)["data"]
+    if not isinstance(data, list):
+        raise ValueError("data is not a list")
+    out = ["%s %s %s" % (r["doctorId"], r["appointments"], r.get("tenantId", "-")) for r in data]
+except Exception:
+    out = ["!bad-body " + " ".join(body[:100].split())]
+if out:
+    print("\n".join(out))' "$WORK/body" 2>/dev/null || echo "!bad-body"
 }
 # until_rows SECONDS WHAT ROLE HOST TOKEN WANT...: the viewer's rows for DAY equal WANT (lines "<doctorId> <appointments>
 # [<tenantId>]", any order; none: an empty report) within SECONDS (polled every 5 s); prints the seconds taken.
@@ -170,6 +183,7 @@ until_rows() {
   while :; do
     status=$(report "$role" "$host" "$tok")
     got=$(rows | sed 's/ -$//' | sort)
+    case $got in "!bad-body"*) status="$status (bad body)" ;; esac
     if [ "$status" = 200 ] && [ "$got" = "$want" ]; then
       REACHED=$(( ($(now_ms) - from) / 1000 ))
       echo "$what: [$(printf '%s' "$want" | tr '\n' ';')] after $REACHED s"; return
@@ -187,32 +201,37 @@ import json, sys
 s = json.load(sys.stdin)
 print(s["connector"]["state"], *[t["state"] for t in s["tasks"]])' 2>/dev/null || echo "none"
 }
-# register NAME SLUG HOST USER BODY: POST of a profile through the gateway (retried while the services start).
+# register_profile SLUG HOST USER PATH BODY: POST of a profile through the gateway (retried for up to 180 s while the services start).
 register_profile() {
-  local slug=$1 host=$2 user=$3 path=$4 body=$5 _ t
-  for _ in $(seq 1 90); do
-    t=$(token "$slug" "$user")
+  local slug=$1 host=$2 user=$3 path=$4 body=$5 t from; from=$(now_ms)
+  while :; do
+    t=$(token "$slug" "$user") || exit 1
     status=$(call POST "http://$host:$GATEWAY_PORT$APPT/$path" -H "Authorization: Bearer $t" \
       -H 'Content-Type: application/json' -d "$body")
-    case $status in 000 | 502 | 503 | 504) sleep 2 ;; *) break ;; esac
+    case $status in 000 | 502 | 503 | 504) ;; *) break ;; esac
+    [ $(( $(now_ms) - from )) -lt 180000 ] || break
+    disk_ok
+    sleep 2
   done
   [ "$status" = 201 ] || fail "POST /$path as $user answered $status: $(head -c 300 "$WORK/body")" appointment gateway
 }
 # book SLUG HOST PATIENT DOCTOR: prints "<appointment id> <patient id>".
 book() {
-  local t; t=$(token "$1" "$3")
+  local t; t=$(token "$1" "$3") || exit 1
   status=$(call POST "http://$2:$GATEWAY_PORT$APPT/patient/appointments" -H "Authorization: Bearer $t" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" \
     -d "{ \"doctorId\": \"$4\", \"startsAt\": \"${DAY}T10:00:00Z\", \"reason\": \"Analytics smoke\" }")
   [ "$status" = 201 ] || fail "booking as $3 answered $status: $(head -c 300 "$WORK/body")" appointment gateway
-  printf '%s %s' "$(data_field id)" "$(data_field patientId)"
+  local id pid
+  id=$(data_field id) || true; pid=$(data_field patientId) || true
+  printf '%s %s' "$id" "$pid"
 }
 
-CHECK="startup"
 echo "== startup: images, compose up, one-shots, the gateway ready"
 if [ "${SMOKE_KEEP_STACK:-0}" != 1 ]; then compose down -v --remove-orphans >/dev/null 2>&1 || true; fi
 build() { "$@" >>"$WORK/build.log" 2>&1 || { tail -30 "$WORK/build.log" >&2; fail "build failed: $*" gateway; }; }
 build bash "$REPO/scripts/build-gateway.sh" --image "$GATEWAY_IMAGE"
+disk_ok
 build bash "$REPO/scripts/build-flags-server.sh" --image "$FLAGS_SERVER_IMAGE"
 disk_ok
 build bash "$REPO/scripts/build-connect-image.sh" --image "$CONNECT_IMAGE"
@@ -226,6 +245,7 @@ fi
 disk_ok
 services=(gateway appointment analytics connect-register)
 [ "$TENANCY" = 0 ] || services+=(tenant-seed)
+[ "${SMOKE_TELEMETRY:-0}" != 1 ] || services+=(lgtm otel-collector kafka-ui)
 compose up -d --no-build "${services[@]}" >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log" >&2; fail "compose up failed" gateway seed overlay; }
 wait_exit0 overlay 240
 wait_exit0 seed 120
@@ -233,7 +253,7 @@ wait_exit0 seed 120
 wait_exit0 connect-register 420
 from=$(now_ms) health=""
 while :; do
-  health=$(curl -s "http://localhost:$GATEWAY_MANAGEMENT_PORT/actuator/health/readiness" || true)
+  health=$(curl -s --max-time 5 "http://localhost:$GATEWAY_MANAGEMENT_PORT/actuator/health/readiness" || true)
   if python3 -c '
 import json, sys
 h = json.loads(sys.argv[1]); t = h.get("components", {}).get("tenantRegistry", {})
@@ -253,50 +273,62 @@ else
 fi
 
 step connectors_running
-sources="analytics-source-appointment"
-[ "$TENANCY" = 0 ] || sources="$sources analytics-source-appointment-$TENANT_OWN_DB_ALIAS"
+sources="analytics-source-appointment"; NSOURCES=1
+[ "$TENANCY" = 0 ] || { sources="$sources analytics-source-appointment-$TENANT_OWN_DB_ALIAS"; NSOURCES=2; }
 for name in $sources analytics-sink-appointment; do
   state=$(connector_state "$name")
-  case $state in
-    "RUNNING RUNNING"*) ;;
-    *) fail "connector $name is [$state], not RUNNING with its tasks RUNNING" kafka-connect connect-register ;;
-  esac
   case $state in *FAILED* | *PAUSED*) fail "connector $name is [$state]" kafka-connect ;; esac
+  # the connector and at least one task, every word RUNNING
+  # shellcheck disable=SC2086 # one word per state
+  set -- $state
+  [ $# -ge 2 ] || fail "connector $name is [$state], not RUNNING with a RUNNING task" kafka-connect connect-register
+  for word in "$@"; do
+    [ "$word" = RUNNING ] || fail "connector $name is [$state], not RUNNING with its tasks RUNNING" kafka-connect connect-register
+  done
   echo "$name: $state"
 done
 
 step booking_reaches_the_report
 register_profile "${TENANT_A:-}" "$HOST_A" "$DOCTOR_A" doctor/me '{"fullName":"Dr. Analytics Smoke","specialty":"Cardiology"}'
-DOCTOR_ID=$(data_field id)
+DOCTOR_ID=$(data_field id) || fail "the doctor profile answer has no id: $(head -c 300 "$WORK/body")" appointment gateway
 register_profile "${TENANT_A:-}" "$HOST_A" "$PATIENT_A" patient/me '{"fullName":"Analytics Smoke Patient","dateOfBirth":"1990-04-12"}'
-booked=$(book "${TENANT_A:-}" "$HOST_A" "$PATIENT_A" "$DOCTOR_ID")
-read -r APPT_ID PATIENT_ID <<<"$booked"
+booked=$(book "${TENANT_A:-}" "$HOST_A" "$PATIENT_A" "$DOCTOR_ID") || exit 1
+read -r APPT_ID PATIENT_ID <<<"$booked" || true
+[ -n "${APPT_ID:-}" ] && [ -n "${PATIENT_ID:-}" ] || fail "booking answer has no id/patientId: $booked" appointment gateway
 echo "doctor=$DOCTOR_ID patient=$PATIENT_ID appointment=$APPT_ID day=$DAY"
-VT=$(token "${TENANT_A:-}" "$VIEWER_A")
+VT=$(token "${TENANT_A:-}" "$VIEWER_A") || exit 1
 until_rows 150 "$VIEWER_A on $HOST_A" analytics-viewer "$HOST_A" "$VT" "$DOCTOR_ID 1"
 echo "booking_reaches_the_report: $REACHED s"
 
 if [ "$TENANCY" = 1 ]; then
   step tenant_rows_are_isolated
-  TB=$(token "$TENANT_B" "$VIEWER_B")
-  until_rows 150 "$VIEWER_B on $HOST_B sees none of $TENANT_A's rows" analytics-viewer "$HOST_B" "$TB"
+  TB=$(token "$TENANT_B" "$VIEWER_B") || exit 1
+  # A negative check: one request, not polled.
+  status=$(report analytics-viewer "$HOST_B" "$TB")
+  [ "$status" = 200 ] || fail "$VIEWER_B on $HOST_B answered $status, not 200: $(head -c 300 "$WORK/body")" gateway analytics
+  got=$(rows)
+  [ -z "$got" ] || fail "$VIEWER_B on $HOST_B: rows [$(printf '%s' "$got" | tr '\n' ';')], not an empty data list" analytics
+  echo "$VIEWER_B on $HOST_B: 200, data []"
 fi
 
 step patient_cannot_read_analytics
-PT=$(token "${TENANT_A:-}" "$PATIENT_A")
+PT=$(token "${TENANT_A:-}" "$PATIENT_A") || exit 1
 status=$(report analytics-viewer "$HOST_A" "$PT")
 [ "$status" = 403 ] || fail "$PATIENT_A on the viewer route answered $status, not 403: $(head -c 300 "$WORK/body")" gateway analytics
 echo "$PATIENT_A: 403"
 
 step raw_has_no_unlisted_column
-cols=$(psql_a "select count(*) from information_schema.columns where table_schema = 'raw' and table_name = 'appointment_appointment'")
+cols=$(psql_a "select count(*) from information_schema.columns where table_schema = 'raw' and table_name = 'appointment_appointment'") \
+  || fail "psql on the analytics database failed (columns)" analytics-postgres
 [ "${cols:-0}" -gt 0 ] || fail "raw.appointment_appointment has no columns [$cols]: the table is missing" analytics-postgres kafka-connect
-reason=$(psql_a "select count(*) from information_schema.columns where table_schema = 'raw' and table_name = 'appointment_appointment' and column_name = 'reason'")
+reason=$(psql_a "select count(*) from information_schema.columns where table_schema = 'raw' and table_name = 'appointment_appointment' and column_name = 'reason'") \
+  || fail "psql on the analytics database failed (reason)" analytics-postgres
 [ "$reason" = 0 ] || fail "raw.appointment_appointment has a column reason" analytics-postgres
 echo "raw.appointment_appointment: $cols columns, none named reason"
 
 step patient_id_is_hashed
-stored=$(psql_a "select patient_id from raw.appointment_appointment where id::text = '$APPT_ID'")
+stored=$(psql_a "select patient_id from raw.appointment_appointment where id::text = '$APPT_ID'") \
+  || fail "psql on the analytics database failed (patient_id)" analytics-postgres
 printf '%s' "$stored" | grep -Eq '^[0-9a-f]{64}$' || fail "raw patient_id is [$stored], not 64 lowercase hex characters" analytics-postgres
 [ "$stored" != "$PATIENT_ID" ] || fail "raw patient_id equals the patient's id" analytics-postgres
 echo "patient_id $stored (the patient's id is $PATIENT_ID)"
@@ -304,39 +336,42 @@ echo "patient_id $stored (the patient's id is $PATIENT_ID)"
 if [ "$TENANCY" = 1 ]; then
   step tenant_b_sees_its_own
   register_profile "$TENANT_B" "$HOST_B" "$DOCTOR_B" doctor/me '{"fullName":"Dr. Beta Smoke","specialty":"Cardiology"}'
-  DOCTOR_B_ID=$(data_field id)
+  DOCTOR_B_ID=$(data_field id) || fail "the beta doctor profile answer has no id: $(head -c 300 "$WORK/body")" appointment gateway
   register_profile "$TENANT_B" "$HOST_B" "$PATIENT_B" patient/me '{"fullName":"Beta Smoke Patient","dateOfBirth":"1991-05-13"}'
-  booked=$(book "$TENANT_B" "$HOST_B" "$PATIENT_B" "$DOCTOR_B_ID")
-  TB=$(token "$TENANT_B" "$VIEWER_B")
+  booked=$(book "$TENANT_B" "$HOST_B" "$PATIENT_B" "$DOCTOR_B_ID") || exit 1
+read -r B_APPT_ID B_PATIENT_ID <<<"$booked" || true
+[ -n "${B_APPT_ID:-}" ] && [ -n "${B_PATIENT_ID:-}" ] || fail "booking answer has no id/patientId: $booked" appointment gateway
+  TB=$(token "$TENANT_B" "$VIEWER_B") || exit 1
   until_rows 150 "$VIEWER_B on $HOST_B" analytics-viewer "$HOST_B" "$TB" "$DOCTOR_B_ID 1"
-  VT=$(token "$TENANT_A" "$VIEWER_A")
+  VT=$(token "$TENANT_A" "$VIEWER_A") || exit 1
   until_rows 30 "$VIEWER_A still sees only its own doctor" analytics-viewer "$HOST_A" "$VT" "$DOCTOR_ID 1"
 
   step admin_sees_both_tenants
-  AT=$(admin_token)
+  AT=$(admin_token) || exit 1
   until_rows 150 "analyst1 on the platform route" analytics-admin "$ADMIN_HOST" "$AT" "$DOCTOR_ID 1 $TENANT_A" "$DOCTOR_B_ID 1 $TENANT_B"
 fi
 
 step admin_reads_too
-AT=$(admin_token)
+AT=$(admin_token) || exit 1
 status=$(report analytics-admin "$ADMIN_HOST" "$AT")
 [ "$status" = 200 ] || fail "analyst1 on the admin route answered $status, not 200: $(head -c 300 "$WORK/body")" gateway analytics
 echo "analyst1: 200"
 
 step cancel_leaves_the_report
-CT=$(token "${TENANT_A:-}" "$PATIENT_A")
+CT=$(token "${TENANT_A:-}" "$PATIENT_A") || exit 1
 status=$(call POST "http://$HOST_A:$GATEWAY_PORT$APPT/patient/appointments/$APPT_ID/cancel" -H "Authorization: Bearer $CT")
 [ "$status" = 200 ] || fail "the cancel answered $status: $(head -c 300 "$WORK/body")" appointment gateway
-VT=$(token "${TENANT_A:-}" "$VIEWER_A")
+VT=$(token "${TENANT_A:-}" "$VIEWER_A") || exit 1
 until_rows 150 "$VIEWER_A after the cancel" analytics-viewer "$HOST_A" "$VT"
 if [ "$TENANCY" = 1 ]; then
-  TB=$(token "$TENANT_B" "$VIEWER_B")
+  TB=$(token "$TENANT_B" "$VIEWER_B") || exit 1
   until_rows 30 "$VIEWER_B keeps its own row" analytics-viewer "$HOST_B" "$TB" "$DOCTOR_B_ID 1"
 fi
 
 step heartbeat_is_fresh
-fresh=$(psql_a "select count(*) from raw.appointment_cdc_heartbeat where beat_at > now() - interval '90 seconds'")
-[ "${fresh:-0}" -ge 1 ] || fail "no row of raw.appointment_cdc_heartbeat beat within 90 s (latest: $(psql_a 'select max(beat_at) from raw.appointment_cdc_heartbeat'))" \
+fresh=$(psql_a "select count(*) from raw.appointment_cdc_heartbeat where beat_at > now() - interval '90 seconds'") \
+  || fail "psql on the analytics database failed (heartbeat)" analytics-postgres
+[ "${fresh:-0}" -eq "$NSOURCES" ] || fail "raw.appointment_cdc_heartbeat has [$fresh] rows within 90 s, not $NSOURCES (latest: $(psql_a 'select max(beat_at) from raw.appointment_cdc_heartbeat'))" \
   analytics-postgres kafka-connect
 echo "heartbeat rows within 90 s: $fresh"
 

@@ -109,6 +109,7 @@ ANALYTICS=0
 ISOLATION=schema
 usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging|--demo-analytics|--analytics-service] [--messaging] [--audit] [--tenancy|--tenancy-rls] [--analytics]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
+MESSAGING_FLAG=0
 while [ $# -gt 0 ]; do
   case $1 in
     --stack) [ $# -ge 2 ] || usage; STACK=$2; shift 2
@@ -120,7 +121,7 @@ while [ $# -gt 0 ]; do
     --demo-messaging) set_mode demo-messaging; shift ;;
     --demo-analytics) set_mode demo-analytics; shift ;;
     --analytics-service) set_mode analytics-service; shift ;;
-    --messaging) MESSAGING=1; shift ;;
+    --messaging) MESSAGING=1; MESSAGING_FLAG=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
     --tenancy) [ "$ISOLATION" = schema ] || usage; TENANCY=1; MESSAGING=1; shift ;;
     --tenancy-rls) [ "$TENANCY" = 0 ] || usage; TENANCY=1; ISOLATION=rls; MESSAGING=1; shift ;;
@@ -141,6 +142,12 @@ if [ "$MODE" = violation ]; then
   [ -f "$V/MESSAGING" ] && MESSAGING=1
   [ -f "$V/TENANCY" ] && { TENANCY=1; MESSAGING=1; }
   [ -f "$V/ANALYTICS" ] && ANALYTICS=1
+fi
+if [ "$MODE" = demo-analytics ]; then
+  # --tenancy here is the demo's tenancy overlay (docker-compose.tenancy.yml); --messaging, --audit, --analytics and --tenancy-rls mean nothing.
+  [ "$MESSAGING_FLAG" = 0 ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] \
+    || { echo "$0: --demo-analytics takes --stack and --tenancy only" >&2; exit 2; }
+  MESSAGING=0   # --tenancy implied it; the smoke's log name carries the tenancy only
 fi
 if [ "$MODE" = analytics-service ]; then
   # --tenancy implies --messaging (the tenant-removed listener consumes Kafka): that one is allowed, no other.
@@ -176,9 +183,6 @@ fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
 
 # The demos carry their own build and compose stack: nothing is rendered.
 if [ "$MODE" = demo-analytics ]; then
-  # --tenancy here is the demo's tenancy overlay (docker-compose.tenancy.yml); --messaging, --audit, --analytics and --tenancy-rls mean nothing.
-  [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] && [ "$MESSAGING" = "$TENANCY" ] \
-    || { echo "$0: --demo-analytics takes --stack and --tenancy only" >&2; exit 2; }
   DEMO=demo
   [ "$STACK" = servlet ] && DEMO=demo-servlet
   TEN_ARG=(); PLUS=""
