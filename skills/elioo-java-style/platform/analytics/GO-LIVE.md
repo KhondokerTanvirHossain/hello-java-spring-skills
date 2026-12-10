@@ -118,7 +118,12 @@ away; the source keeps the truth.
 In this order (the deploy order), a table at a time:
 
 1. The source service: add the table and its columns to `src/main/resources/analytics/allowlist.yaml`, listing the primary
-   key. Add `hash:` for an id, or a reason for an identifying column. Raise the `version` for a rename, a drop or an un-hash.
+   key. Add `hash:` for an id, or a reason for an identifying column. Raise the `version` for removing a column from the allowlist, a
+   rename or an un-hash. A column added in a tenant changeset may be added to the allowlist in the same release.
+   **Dropping or retyping a published column takes two releases** (Postgres refuses to drop or retype a column the publication
+   lists, and the migrate step runs after the changelogs): release 1 removes it from the allowlist, raises the `version` and
+   rewrites the lock; deploy it, then in release 2 drop or retype the column in the changelog. `AnalyticsAllowlistTest` refuses
+   a changelog that does it in one.
 2. The lock: `./gradlew analyticsAllowlistLock` writes `allowlist.lock`; commit it with the allowlist.
 3. The migrator: deploy the source service. Its migrate run adds the table to the publication `analytics_<service>` and grants
    the login `cdc_<service>` the listed columns. Check `pg_publication_tables`.

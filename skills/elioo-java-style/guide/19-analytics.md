@@ -42,8 +42,8 @@ tables:
   column exists in the service's changelogs, and the primary key is listed (R1). The outbox, idempotency,
   `ref`, `platform` and the kit's other infrastructure tables are refused (R9).
 - **Identifying columns.** `kit/common/analytics/identifying-columns.txt` lists names that identify a
-  person (`full_name`, `email`, `phone`, `mobile`, `address`, `notes`, `date_of_birth`, ids of people
-  such as `created_by`, and more; `*` globs). Such a column leaves only **hashed**, or in clear with a
+  person (`full_name`, `name`, `username`, `email`, `phone`, `mobile`, `address`, `notes`,
+  `date_of_birth`, ids of people such as `created_by` and `patient_id`, and more; `*` globs). Such a column leaves only **hashed**, or in clear with a
   written entry under `reason-identifying`. A blank reason is refused. A new name on the list is a
   change to the kit, not to a service.
 - **Hashing.** Each column under `hash` is replaced in the source connector, before Kafka, by
@@ -53,9 +53,18 @@ tables:
   so one person cannot be linked across tenants. The system key is base64 of at least 32 bytes, from a
   secret through Connect's config provider, never in a rendered config.
 - **The lock and the version** (R9). `allowlist.lock` beside it records, per version, the published and
-  hashed columns; `./gradlew analyticsAllowlistLock` writes it. Dropping, renaming or un-hashing a
-  column at the same version fails the build; the version goes up in the same change, and the
-  analytics service then has to accept it (below). Adding a column only asks for a new lock.
+  hashed columns, and each published column's type; `./gradlew analyticsAllowlistLock` writes it.
+  Removing, renaming or un-hashing a column in the allowlist at the same version fails the build; the
+  version goes up in the same change, and the analytics service then has to accept it (below). Adding
+  a column only asks for a new lock, and the same release may add it to a tenant changeset: with
+  tenancy the migrate publishes it once that schema's changelog has run.
+  **Dropping or retyping a published column takes two releases.** Postgres refuses to drop or retype
+  a column a publication lists, and the migrate step runs after the changelogs, so the column cannot
+  leave the allowlist in the same change. Release 1 removes the column from the allowlist, raises the
+  version and rewrites the lock; once it is deployed, release 2 drops or retypes it in the changelog.
+  `AnalyticsAllowlistTest` refuses a changelog that drops, renames or retypes a column the committed
+  lock still publishes, and `analyticsAllowlistLock` refuses to rewrite the lock while the changelog
+  does.
 - **The published file.** The allowlist ships in the jar. The analytics service keeps a copy per
   source with its version (`platform/analytics/pull-allowlist.sh`), so the contract is the file and
   its version.
@@ -245,6 +254,7 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, the primary key is listed, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
 - **Enforced (kit)** An identifying column leaves only hashed or with a written `reason-identifying` (`identifyingColumnsNeedAReason`).
 - **Enforced (kit)** Renaming, dropping or un-hashing an allowlisted column raises the allowlist version in the same change (`renamedOrDroppedColumnNeedsVersionBump`, `unhashingAColumnNeedsAVersionBump`).
+- **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).
 - **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
 - **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).

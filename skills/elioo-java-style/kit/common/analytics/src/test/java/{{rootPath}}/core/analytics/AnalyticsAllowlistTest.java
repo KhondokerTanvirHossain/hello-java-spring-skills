@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -34,8 +35,9 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 /**
  * The allowlist contract (P52, A§5.1): what a service publishes to analytics is exactly what its
  * {@code analytics/allowlist.yaml} says, it exists, it holds the primary key, it names no person in clear
- * without a reason, and it only grows within a version. Read statically from the changelogs (R10): no
- * database. Without the file, every test is skipped: no allowlist, nothing leaves.
+ * without a reason, it only grows within a version, and a column the lock still publishes is never dropped or
+ * retyped by a changelog (Postgres refuses to drop or retype a column a publication lists, and the CDC step runs after
+ * the changelogs, so it is two releases). Read statically from the changelogs (R10): no database. Without the file, every test is skipped: no allowlist, nothing leaves.
  *
  * <p>Each rule's test checks the service's own files first, then its rule against a tree built in the test.
  */
@@ -46,12 +48,15 @@ class AnalyticsAllowlistTest {
     private static final String ALLOWLIST = "analytics/allowlist.yaml";
     private static final String LOCK = "analytics/allowlist.lock";
     private static final String RAISE = "raise version and run ./gradlew analyticsAllowlistLock";
+    private static final String TWO_RELEASES = "Postgres refuses to drop or retype a column a publication lists, "
+            + "so it takes two releases. Release 1: remove it from the allowlist, raise the version and run "
+            + "./gradlew analyticsAllowlistLock. Release 2, once release 1 is deployed: drop or retype it in the changelog";
     private static final String STALE = "allowlist.lock is stale: run ./gradlew analyticsAllowlistLock";
     private static final Set<String> INFRASTRUCTURE = Set.of("outbox_event", "idempotency_key", "cdc_heartbeat");
     private static final String APPOINTMENT = """
             CREATE TABLE app.appointment (
                 id          uuid NOT NULL,
-                patient_id  uuid NOT NULL,
+                doctor_id  uuid NOT NULL,
                 type        text NOT NULL,
                 reason      text,
                 created_by  text NOT NULL,
@@ -60,7 +65,9 @@ class AnalyticsAllowlistTest {
                 CONSTRAINT appointment_pkey PRIMARY KEY (id)
             );
             """;
-    private static final String PLAIN = "id, patient_id, type";
+    private static final String PLAIN = "id, doctor_id, type";
+    private static final Map<String, String> TYPES = Map.of("id", "uuid", "doctor_id", "uuid", "type", "text",
+            "reason", "text", "created_by", "text", "slot", "text", "user_id", "uuid");
 
     @TempDir
     Path tmp;
@@ -94,7 +101,7 @@ class AnalyticsAllowlistTest {
     @DisplayName("the primary key must be listed (R1: the replica identity is the key)")
     void primaryKeyColumnsAreAllowlisted() {
         assertServiceHolds(AnalyticsAllowlistTest::primaryKey);
-        Subject s = subject(tree(allowlist(1, "patient_id, type", "", ""), null, APPOINTMENT));
+        Subject s = subject(tree(allowlist(1, "doctor_id, type", "", ""), null, APPOINTMENT));
 
         assertThat(primaryKey(s)).containsExactly("appointment.id is the primary key and must be listed: add it to "
                 + "columns (an update or delete is identified by the key)");
@@ -104,9 +111,9 @@ class AnalyticsAllowlistTest {
     @DisplayName("a hashed column must also be listed")
     void hashedColumnsAreAllowlisted() {
         assertServiceHolds(AnalyticsAllowlistTest::hashInColumns);
-        Subject s = subject(tree(allowlist(1, "id, type", "patient_id", ""), null, APPOINTMENT));
+        Subject s = subject(tree(allowlist(1, "id, type", "doctor_id", ""), null, APPOINTMENT));
 
-        assertThat(hashInColumns(s)).containsExactly("appointment.patient_id is under hash but not in columns");
+        assertThat(hashInColumns(s)).containsExactly("appointment.doctor_id is under hash but not in columns");
     }
 
     @Test
@@ -181,8 +188,8 @@ class AnalyticsAllowlistTest {
     @DisplayName("a column dropped, renamed or un-hashed at the same version asks for a version bump")
     void renamedOrDroppedColumnNeedsVersionBump() {
         assertServiceHolds(AnalyticsAllowlistTest::droppedOrUnhashed);
-        Subject s = subject(tree(allowlist(1, "id, patient_id", "", ""),
-                lock(1, "id, patient_id, type", ""), APPOINTMENT));
+        Subject s = subject(tree(allowlist(1, "id, doctor_id", "", ""),
+                lock(1, "id, doctor_id, type", ""), APPOINTMENT));
 
         assertThat(droppedOrUnhashed(s)).containsExactly("appointment.type was published at version 1 and is no "
                 + "longer listed: " + RAISE);
@@ -192,9 +199,9 @@ class AnalyticsAllowlistTest {
     @DisplayName("a column published hashed and listed plain at the same version asks for a version bump")
     void unhashingAColumnNeedsAVersionBump() {
         assertServiceHolds(AnalyticsAllowlistTest::droppedOrUnhashed);
-        Subject s = subject(tree(allowlist(1, PLAIN, "", ""), lock(1, PLAIN, "patient_id"), APPOINTMENT));
+        Subject s = subject(tree(allowlist(1, PLAIN, "", ""), lock(1, PLAIN, "doctor_id"), APPOINTMENT));
 
-        assertThat(droppedOrUnhashed(s)).containsExactly("appointment.patient_id was published hashed at version 1 "
+        assertThat(droppedOrUnhashed(s)).containsExactly("appointment.doctor_id was published hashed at version 1 "
                 + "and is now listed plain: " + RAISE);
     }
 
@@ -202,10 +209,64 @@ class AnalyticsAllowlistTest {
     @DisplayName("a raised version allows the rename; only the lock is stale")
     void versionBumpAllowsTheRename() {
         assertServiceHolds(AnalyticsAllowlistTest::lockIsCurrent);
-        Subject s = subject(tree(allowlist(2, "id, patient_id", "", ""),
-                lock(1, "id, patient_id, type", ""), APPOINTMENT));
+        Subject s = subject(tree(allowlist(2, "id, doctor_id", "", ""),
+                lock(1, "id, doctor_id, type", ""), APPOINTMENT));
 
         assertThat(all(s)).containsExactly(STALE);
+    }
+
+    @Test
+    @DisplayName("a changelog that drops or renames a column the lock still publishes asks for two releases")
+    void changelogDroppingAPublishedColumnNeedsTwoReleases() {
+        assertServiceHolds(AnalyticsAllowlistTest::changelogKeepsPublishedColumns);
+        Path dir = tree(allowlist(2, "id, doctor_id", "", ""), lock(1, "id, doctor_id, type", "", TYPES), APPOINTMENT);
+        write(dir, "db/changelog/drop-type.sql", sql("ALTER TABLE app.appointment DROP COLUMN type;"));
+        write(dir, "db/changelog/db.changelog-master.yaml", "databaseChangeLog:\n  - include:\n      file: db/changelog/"
+                + "create-table.sql\n  - include:\n      file: db/changelog/drop-type.sql\n");
+
+        assertThat(changelogKeepsPublishedColumns(subject(dir))).hasSize(1).first().asString()
+                .startsWith("appointment.type is in allowlist.lock and the changelogs drop it")
+                .contains("Release 1: remove it from the allowlist, raise the version")
+                .contains("Release 2, once release 1 is deployed: drop or retype it in the changelog");
+        write(dir, "db/changelog/drop-type.sql", sql("ALTER TABLE app.appointment RENAME COLUMN type TO kind;"));
+        assertThat(changelogKeepsPublishedColumns(subject(dir))).hasSize(1).first().asString()
+                .startsWith("appointment.type is in allowlist.lock and the changelogs drop it");
+    }
+
+    @Test
+    @DisplayName("a changelog that retypes a column the lock still publishes asks for two releases")
+    void changelogRetypingAPublishedColumnNeedsTwoReleases() {
+        Path dir = tree(allowlist(1, PLAIN, "", ""), lock(1, PLAIN, "", TYPES), APPOINTMENT);
+        write(dir, "db/changelog/retype.sql", sql("ALTER TABLE app.appointment ALTER COLUMN type TYPE varchar(20);"));
+        write(dir, "db/changelog/db.changelog-master.yaml", "databaseChangeLog:\n  - include:\n      file: db/changelog/"
+                + "create-table.sql\n  - include:\n      file: db/changelog/retype.sql\n");
+
+        assertThat(changelogKeepsPublishedColumns(subject(dir))).hasSize(1).first().asString()
+                .startsWith("appointment.type is in allowlist.lock as text and the changelogs retype it to varchar(20)")
+                .contains("Release 1: remove it from the allowlist");
+    }
+
+    @Test
+    @DisplayName("a column the lock no longer publishes may be dropped or retyped")
+    void unpublishedColumnMayBeDropped() {
+        Path dir = tree(allowlist(2, "id, doctor_id", "", ""), lock(2, "id, doctor_id", "", TYPES), APPOINTMENT);
+        write(dir, "db/changelog/drop-type.sql", sql("ALTER TABLE app.appointment DROP COLUMN type;\n"
+                + "ALTER TABLE app.appointment ALTER COLUMN reason TYPE varchar(20);"));
+        write(dir, "db/changelog/db.changelog-master.yaml", "databaseChangeLog:\n  - include:\n      file: db/changelog/"
+                + "create-table.sql\n  - include:\n      file: db/changelog/drop-type.sql\n");
+
+        assertThat(changelogKeepsPublishedColumns(subject(dir))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("the lock records each published column's type, and an unchanged changelog agrees with it")
+    void lockRecordsTypes() {
+        Subject s = subject(tree(allowlist(1, PLAIN, "", ""), lock(1, PLAIN, "", TYPES), APPOINTMENT));
+
+        assertThat(changelogKeepsPublishedColumns(s)).isEmpty();
+        assertThat(lockIsCurrent(s)).isEmpty();
+        assertThat(Lock.of(s.allowlist(), s.schema()).types()).containsEntry("appointment.type", "text")
+                .containsEntry("appointment.id", "uuid");
     }
 
     @Test
@@ -234,10 +295,11 @@ class AnalyticsAllowlistTest {
         Subject s = subject(SERVICE);
         List<String> refused = new ArrayList<>(versionMonotonic(s));
         refused.addAll(droppedOrUnhashed(s));
+        refused.addAll(changelogKeepsPublishedColumns(s));
         if (!refused.isEmpty()) {
             fail("the lock is not written: " + String.join("; ", refused));
         }
-        Files.writeString(SERVICE.resolve(LOCK), Lock.of(s.allowlist()).render(), StandardCharsets.UTF_8);
+        Files.writeString(SERVICE.resolve(LOCK), Lock.of(s.allowlist(), s.schema()).render(), StandardCharsets.UTF_8);
     }
 
     // --- the rules, each over a Subject ----------------------------------------------------
@@ -248,7 +310,8 @@ class AnalyticsAllowlistTest {
                 AnalyticsAllowlistTest::existence, AnalyticsAllowlistTest::primaryKey,
                 AnalyticsAllowlistTest::hashInColumns, AnalyticsAllowlistTest::identifying,
                 AnalyticsAllowlistTest::infrastructure, AnalyticsAllowlistTest::versionMonotonic,
-                AnalyticsAllowlistTest::droppedOrUnhashed, AnalyticsAllowlistTest::lockIsCurrent)) {
+                AnalyticsAllowlistTest::droppedOrUnhashed, AnalyticsAllowlistTest::changelogKeepsPublishedColumns,
+                AnalyticsAllowlistTest::lockIsCurrent)) {
             found.addAll(rule.apply(s));
         }
         return found;
@@ -350,8 +413,8 @@ class AnalyticsAllowlistTest {
         if (lock.isEmpty() || s.allowlist().version() != lock.get().version()) {
             return found;
         }
-        Set<String> listed = Lock.of(s.allowlist()).columns();
-        Set<String> hashed = Lock.of(s.allowlist()).hashed();
+        Set<String> listed = Lock.of(s.allowlist(), s.schema()).columns();
+        Set<String> hashed = Lock.of(s.allowlist(), s.schema()).hashed();
         for (String column : lock.get().columns()) {
             if (!listed.contains(column)) {
                 found.add(column + " was published at version " + lock.get().version()
@@ -367,8 +430,42 @@ class AnalyticsAllowlistTest {
         return found;
     }
 
+    /**
+     * The committed lock is what the last release published. A changelog that drops, renames or retypes one of its
+     * columns would fail the migrate on a real database: Postgres will not drop or retype a column a publication
+     * lists, and the CDC step runs after the changelogs, so the column cannot leave the allowlist in the same change.
+     */
+    private static List<String> changelogKeepsPublishedColumns(Subject s) {
+        List<String> found = new ArrayList<>();
+        if (s.lock().isEmpty()) {
+            return found;
+        }
+        Lock lock = s.lock().get();
+        Set<String> goneTables = new LinkedHashSet<>();
+        for (String qualified : lock.columns()) {
+            String table = qualified.substring(0, qualified.indexOf('.'));
+            String column = qualified.substring(qualified.indexOf('.') + 1);
+            Optional<ChangelogSchema.TableShape> shape = s.schema().table(table);
+            if (shape.isEmpty()) {
+                if (goneTables.add(table)) {
+                    found.add(table + " is in allowlist.lock and the changelogs drop or rename it: " + TWO_RELEASES);
+                }
+            } else if (!shape.get().columns().contains(column)) {
+                found.add(qualified + " is in allowlist.lock and the changelogs drop it (or rename it): " + TWO_RELEASES);
+            } else {
+                String was = lock.types().get(qualified);
+                String now = shape.get().types().getOrDefault(column, "");
+                if (was != null && !was.equals(now)) {
+                    found.add(qualified + " is in allowlist.lock as " + was + " and the changelogs retype it to " + now
+                            + ": " + TWO_RELEASES);
+                }
+            }
+        }
+        return found;
+    }
+
     private static List<String> lockIsCurrent(Subject s) {
-        Lock want = Lock.of(s.allowlist());
+        Lock want = Lock.of(s.allowlist(), s.schema());
         if (s.lock().isEmpty()) {
             return List.of("allowlist.lock is missing: run ./gradlew analyticsAllowlistLock");
         }
@@ -377,17 +474,25 @@ class AnalyticsAllowlistTest {
 
     // --- what the rules read ---------------------------------------------------------------
 
-    /** The columns and the hashed columns a version published, as {@code table.column}. */
-    private record Lock(int version, Set<String> columns, Set<String> hashed) {
+    /**
+     * The columns and the hashed columns a version published, as {@code table.column}, and each published column's
+     * type as the changelogs wrote it (empty in a lock written before types were recorded: no retype is then seen).
+     */
+    private record Lock(int version, Set<String> columns, Set<String> hashed, Map<String, String> types) {
 
-        static Lock of(Allowlist allowlist) {
+        static Lock of(Allowlist allowlist, ChangelogSchema schema) {
             Set<String> columns = new LinkedHashSet<>();
             Set<String> hashed = new LinkedHashSet<>();
+            Map<String, String> types = new LinkedHashMap<>();
             allowlist.tables().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e -> {
-                e.getValue().columns().forEach(c -> columns.add(e.getKey() + "." + c));
+                Optional<ChangelogSchema.TableShape> shape = schema.table(e.getKey());
+                e.getValue().columns().forEach(c -> {
+                    columns.add(e.getKey() + "." + c);
+                    shape.map(t -> t.types().get(c)).ifPresent(type -> types.put(e.getKey() + "." + c, type));
+                });
                 e.getValue().hash().forEach(c -> hashed.add(e.getKey() + "." + c));
             });
-            return new Lock(allowlist.version(), columns, hashed);
+            return new Lock(allowlist.version(), columns, hashed, types);
         }
 
         static Lock parse(String text) {
@@ -395,7 +500,11 @@ class AnalyticsAllowlistTest {
             if (!(loaded instanceof Map<?, ?> map) || !(map.get("version") instanceof Integer version)) {
                 throw new IllegalStateException("allowlist.lock has no version: run ./gradlew analyticsAllowlistLock");
             }
-            return new Lock(version, names(map.get("columns")), names(map.get("hashed")));
+            Map<String, String> types = new LinkedHashMap<>();
+            if (map.get("types") instanceof Map<?, ?> typed) {
+                typed.forEach((column, type) -> types.put(String.valueOf(column), String.valueOf(type)));
+            }
+            return new Lock(version, names(map.get("columns")), names(map.get("hashed")), types);
         }
 
         private static Set<String> names(Object list) {
@@ -408,10 +517,16 @@ class AnalyticsAllowlistTest {
 
         String render() {
             StringBuilder out = new StringBuilder("# Written by ./gradlew analyticsAllowlistLock; commit it, never edit it.\n")
-                    .append("# What each allowlist version published: a drop, rename or un-hash needs a new version.\n")
+                    .append("# What each allowlist version published: a drop, rename or un-hash needs a new version, and a\n")
+                    .append("# column listed here is never dropped or retyped by a changelog (two releases: GUIDE section 19).\n")
                     .append("version: ").append(version).append('\n');
             list(out, "columns", columns);
             list(out, "hashed", hashed);
+            if (!types.isEmpty()) {
+                out.append("types:\n");
+                types.forEach((column, type) -> out.append("  ").append(column).append(": '")
+                        .append(type.replace("'", "''")).append("'\n"));
+            }
             return out.toString();
         }
 
@@ -476,6 +591,14 @@ class AnalyticsAllowlistTest {
 
     private static String lock(int version, String columns, String hashed) {
         return "version: " + version + "\ncolumns: [" + prefixed(columns) + "]\nhashed: [" + prefixed(hashed) + "]\n";
+    }
+
+    /** As {@link #lock(int, String, String)}, with the types of {@code APPOINTMENT}'s columns, for the columns listed. */
+    private static String lock(int version, String columns, String hashed, Map<String, String> types) {
+        StringBuilder out = new StringBuilder(lock(version, columns, hashed)).append("types:\n");
+        Arrays.stream(columns.split(",")).map(String::trim).filter(c -> !c.isEmpty())
+                .forEach(c -> out.append("  appointment.").append(c).append(": '").append(types.get(c)).append("'\n"));
+        return out.toString();
     }
 
     private static String prefixed(String csv) {

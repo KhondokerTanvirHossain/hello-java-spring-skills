@@ -8,6 +8,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,32 @@ class ChangelogSchemaTest {
 
         assertThat(reading.primaryKey()).containsExactly("tenant_part", "reading_id");
         assertThat(reading.columns()).containsExactlyInAnyOrder("tenant_part", "reading_id", "value");
+    }
+
+    @Test
+    @DisplayName("column types follow CREATE, ADD COLUMN, ALTER COLUMN TYPE and RENAME COLUMN")
+    void columnTypesFollowTheChangelogs() {
+        master("db/changelog/db.changelog-master.yaml", "db/changelog/a.sql", "db/changelog/b.sql");
+        sql("db/changelog/a.sql", "a", """
+                CREATE TABLE app.visit (
+                    id      uuid NOT NULL PRIMARY KEY,
+                    note    character varying(32) NOT NULL DEFAULT 'x, y',
+                    amount  NUMERIC( 10, 2 ) DEFAULT 0,
+                    seen_at timestamp with time zone,
+                    tags    text[] NOT NULL
+                );
+                """);
+        sql("db/changelog/b.sql", "b", """
+                ALTER TABLE app.visit ADD COLUMN kind text NOT NULL DEFAULT 'a', ALTER COLUMN note TYPE varchar(64) USING note::varchar;
+                ALTER TABLE app.visit ALTER COLUMN amount SET DATA TYPE numeric(12,2);
+                ALTER TABLE app.visit RENAME COLUMN seen_at TO happened_at;
+                """);
+
+        ChangelogSchema.TableShape visit = ChangelogSchema.read(tmp).table("visit").orElseThrow();
+
+        assertThat(visit.types()).containsOnly(Map.entry("id", "uuid"), Map.entry("note", "varchar(64)"),
+                Map.entry("amount", "numeric(12,2)"), Map.entry("happened_at", "timestamp with time zone"),
+                Map.entry("tags", "text[]"), Map.entry("kind", "text"));
     }
 
     @Test

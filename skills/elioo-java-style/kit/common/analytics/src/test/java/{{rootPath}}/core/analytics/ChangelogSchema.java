@@ -25,8 +25,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
  * The tables and columns the changelogs leave behind (P52 R10), read statically, with no database: the
  * formatted-SQL subset GUIDE §10 allows. It follows the master changelogs through include and
  * includeAll, in the order plan 1 applies them, and replays CREATE TABLE and ALTER TABLE (ADD, DROP, RENAME
- * COLUMN, RENAME TO) and DROP TABLE. The schema qualifier is dropped and each table remembers the folder
- * it was created from.
+ * COLUMN, ALTER COLUMN ... TYPE, RENAME TO) and DROP TABLE. The schema qualifier is dropped and each table remembers
+ * the folder it was created from, and each column its type as written (lower case, spaces trimmed), so a retype can be seen.
  */
 final class ChangelogSchema {
 
@@ -58,6 +58,10 @@ final class ChangelogSchema {
             "(?is)^add\\s+(?:constraint\\b|foreign\\s+key|unique\\b|check\\b|exclude\\b)");
     private static final Pattern ADD_COLUMN = Pattern.compile(
             "(?is)^add\\s+(?:column\\s+)?(?:if\\s+not\\s+exists\\s+)?(" + IDENT + ")\\b");
+    private static final Pattern ALTER_COLUMN_TYPE = Pattern.compile(
+            "(?is)^alter\\s+(?:column\\s+)?(" + IDENT + ")\\s+(?:set\\s+data\\s+)?type\\s+(.*)$");
+    private static final Pattern TYPE_END = Pattern.compile(
+            "(?is)\\b(?:not\\s+null|null|default|primary|references|unique|check|constraint|generated|collate|using)\\b");
     private static final Pattern DROP_COLUMN = Pattern.compile(
             "(?is)^drop\\s+column\\s+(?:if\\s+exists\\s+)?(" + IDENT + ")\\b");
     private static final Pattern DROP_CONSTRAINT = Pattern.compile(
@@ -78,13 +82,16 @@ final class ChangelogSchema {
      * @param folder     {@code tenant}, {@code ref}, {@code platform} or {@code root}: where it was created
      * @param columns    its columns
      * @param primaryKey its primary key columns, empty when it has none
+     * @param types      each column's type as the changelogs last wrote it, lower case ({@code numeric(10,2)},
+     *                   {@code timestamp with time zone}): a type this reader cannot find is an empty string
      */
-    record TableShape(String folder, Set<String> columns, List<String> primaryKey) {
+    record TableShape(String folder, Set<String> columns, List<String> primaryKey, Map<String, String> types) {
     }
 
     private static final class Table {
         private final String folder;
         private final Set<String> columns = new LinkedHashSet<>();
+        private final Map<String, String> types = new LinkedHashMap<>();
         private List<String> primaryKey = List.of();
 
         Table(String folder) {
@@ -92,7 +99,7 @@ final class ChangelogSchema {
         }
 
         TableShape shape() {
-            return new TableShape(folder, Set.copyOf(columns), List.copyOf(primaryKey));
+            return new TableShape(folder, Set.copyOf(columns), List.copyOf(primaryKey), Map.copyOf(types));
         }
     }
 
@@ -261,6 +268,7 @@ final class ChangelogSchema {
                 default -> {
                     String column = name(first.group(1));
                     table.columns.add(column);
+                    table.types.put(column, typeOf(item.substring(first.end())));
                     if (INLINE_PRIMARY_KEY.matcher(item).find()) {
                         table.primaryKey = List.of(column);
                     }
@@ -300,6 +308,14 @@ final class ChangelogSchema {
             table.primaryKey = names(m.group(1));
             return "";
         }
+        m = ALTER_COLUMN_TYPE.matcher(action);
+        if (m.find()) {
+            String column = name(m.group(1));
+            if (table.columns.contains(column)) {
+                table.types.put(column, typeOf(m.group(2)));
+            }
+            return "";
+        }
         if (ADD_OTHER_CONSTRAINT.matcher(action).find() || BENIGN.matcher(action).find()
                 || RENAME_CONSTRAINT.matcher(action).find()) {
             return "";
@@ -323,11 +339,13 @@ final class ChangelogSchema {
         m = DROP_COLUMN.matcher(action);
         if (m.find()) {
             table.columns.remove(name(m.group(1)));
+            table.types.remove(name(m.group(1)));
             return "";
         }
         m = ADD_COLUMN.matcher(action);
         if (m.find()) {
             table.columns.add(name(m.group(1)));
+            table.types.put(name(m.group(1)), typeOf(action.substring(m.end())));
             return "";
         }
         return null;
@@ -340,7 +358,28 @@ final class ChangelogSchema {
         }
         table.columns.clear();
         table.columns.addAll(renamed);
+        if (table.types.containsKey(from)) {
+            table.types.put(to, table.types.remove(from));
+        }
         table.primaryKey = table.primaryKey.stream().map(c -> c.equals(from) ? to : c).toList();
+    }
+
+    /** A column's type from the text after its name: up to the first constraint word outside parentheses. */
+    private static String typeOf(String afterName) {
+        Matcher end = TYPE_END.matcher(afterName);
+        int stop = afterName.length();
+        while (end.find()) {
+            int depth = 0;
+            for (int i = 0; i < end.start(); i++) {
+                depth += afterName.charAt(i) == '(' ? 1 : afterName.charAt(i) == ')' ? -1 : 0;
+            }
+            if (depth == 0) {
+                stop = end.start();
+                break;
+            }
+        }
+        return afterName.substring(0, stop).trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")
+                .replaceAll("\\s*([(),])\\s*", "$1");
     }
 
     private static List<String> names(String list) {
