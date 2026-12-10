@@ -9,6 +9,7 @@ resources:
   - ../metrics/kafka-metrics.yaml
   - ../topics/appointment.appointment.v1.yaml
   - ../topics/reporting.dlt.appointment.appointment.v1.yaml
+  - ../topics/analytics.dlt.platform.tenant.v1.yaml
   - ../topics/appointment.reminder-due.v1.yaml
   - ../topics/appointment.audit.v1.yaml
   - ../topics/gateway.activity.v1.yaml
@@ -16,6 +17,7 @@ resources:
   - ../topics/platform.tenant-migration.v1.yaml
   - ../topics/platform.tenant-command.v1.yaml
   - ../topics/platform.tenant-command-result.v1.yaml
+  - ../users/analytics.yaml
   - ../users/appointment.yaml
   - ../users/audit.yaml
   - ../users/gateway.yaml

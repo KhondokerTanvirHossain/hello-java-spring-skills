@@ -1,0 +1,30 @@
+# The analytics service with tenancy (P52): reads platform.tenant.v1 as group "analytics-tenant-removal" to delete a
+# removed tenant's rows, and writes its own dead letters (prefix analytics.dlt.). It publishes nothing else: its
+# outbox relay is off, and the report data comes through Connect (users/kafka-connect.yaml), not through this login.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: analytics
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: platform.tenant.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: analytics-tenant-removal
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: topic
+          name: analytics.dlt.
+          patternType: prefix
+        operations: [Write, Describe]

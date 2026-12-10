@@ -1401,7 +1401,7 @@ check_platform_kafka() {
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
              strimzi/connect/kafka-connect.yaml strimzi/connect/rbac.yaml strimzi/connect/connect-metrics.yaml strimzi/users/kafka-connect.yaml \
              strimzi/topics/connect.configs.yaml strimzi/topics/connect.offsets.yaml strimzi/topics/connect.status.yaml \
              connect/Dockerfile connect/connect-distributed.properties connect/register-connectors.sh \
@@ -1459,6 +1459,18 @@ check_platform_kafka() {
         done ;;
     esac
   done
+  # The analytics service with tenancy (P52): its login (Read platform.tenant.v1, group analytics-tenant-removal, Write
+  # analytics.dlt.), its dead-letter topic, both in each kustomization.
+  if [ -f "$k/strimzi/users/analytics.yaml" ]; then
+    for t in 'name: platform.tenant.v1' 'name: analytics-tenant-removal' 'name: analytics.dlt.' 'patternType: prefix'; do
+      grep -qF -- "$t" "$k/strimzi/users/analytics.yaml" || fail platform "strimzi/users/analytics.yaml lacks '$t'"
+    done
+  fi
+  for f in strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml; do
+    for t in topics/analytics.dlt.platform.tenant.v1.yaml users/analytics.yaml; do
+      grep -qF -- "$t" "$k/$f" || fail platform "$f does not list $t"
+    done
+  done
   if [ -f "$k/strimzi/kafka.yaml" ]; then
     for t in 'auto.create.topics.enable: false' 'default.replication.factor: 3' 'min.insync.replicas: 2'; do
       grep -q "$t" "$k/strimzi/kafka.yaml" || fail platform "kafka.yaml lacks '$t'"
@@ -1489,6 +1501,7 @@ check_platform_kafka() {
     # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
+               topics/analytics.dlt.platform.tenant.v1.yaml \
                topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml \
                topics/platform.tenant.v1.yaml topics/platform.tenant-migration.v1.yaml \
                topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml \

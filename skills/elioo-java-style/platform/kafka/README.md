@@ -31,6 +31,7 @@ so the topic settings have one source. `check-manifests.sh` renders both kustomi
 |---|---|---|---|---|---|
 | `appointment.appointment.v1` | appointment | data, compacted | 6 | latest per key; every record kept at least 7 d before compaction; tombstone kept 7 d | `appointmentId`, `doctorId`, `patientId`, `startsAt`, `status`. Ids and times only: no names, no notes, no health data. `change`: `CREATED`, `CONFIRMED`, `DECLINED`, `CANCELLED` (and `DELETED`, with `data` null) |
 | `reporting.dlt.appointment.appointment.v1` | reporting | dead letter | 6 | 14 d | the failed record unchanged, plus the error class header |
+| `analytics.dlt.platform.tenant.v1` | analytics (with tenancy) | dead letter | 6 | 14 d | the failed tenant record unchanged, plus the error class header |
 | `appointment.reminder-due.v1` | appointment | domain event (example only) | 6 | 7 d | none defined; copy it for a real event, delete it when no service publishes it |
 
 Data topics: `cleanup.policy=compact`, 3 replicas, `min.insync.replicas=2`,
