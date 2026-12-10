@@ -4,8 +4,8 @@
 # its path without the layer:
 #   <layer>/src/main/java/{{rootPath}}/X  ->  src/main/java/com/elioo/tenants/X
 #   <layer>/src/main/resources/X          ->  src/main/resources/X
-# core/messaging/OutboxSender.java is the kit's plus one header: it also sends tenant-id (the registry's records carry
-# it), so it is the registry's own file and not listed. core/validation/ErrorCode.java is the kit's, unchanged. gradle/libs.versions.toml is not listed: it is
+# core/messaging/OutboxSender.java is the kit's, unchanged (it sends ce_*, content-type and tenant-id).
+# core/validation/ErrorCode.java is the kit's, unchanged. gradle/libs.versions.toml is not listed: it is
 # checked as a superset of the kit's.
 common/src/main/java/{{rootPath}}/core/config/ClockConfig.java
 common/src/main/java/{{rootPath}}/core/config/LoggingConfig.java
@@ -23,11 +23,15 @@ common/src/main/java/{{rootPath}}/core/util/exception/AppException.java
 common/src/main/java/{{rootPath}}/core/util/exception/ErrorCodes.java
 common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
 common/src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+common/src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 servlet/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java
 servlet/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
 servlet/src/main/java/{{rootPath}}/core/filters/IWebFilter.java
 servlet/src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
+servlet/src/main/java/{{rootPath}}/core/security/TenantContext.java
+servlet/src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxEvent.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRow.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/RoundResult.java
@@ -39,9 +43,13 @@ common/messaging/src/main/java/{{rootPath}}/core/messaging/TopicName.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/Backlog.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/ChangeType.java
 common/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxEventFactory.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/EventKey.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/InvalidEventException.java
+common/messaging/src/main/java/{{rootPath}}/core/messaging/RepublishTenants.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxWriter.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxStore.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
+servlet/messaging/src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/RelayLock.java
 common/messaging/src/main/resources/db/changelog/create-outbox-event-table.sql
 servlet/messaging/src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
