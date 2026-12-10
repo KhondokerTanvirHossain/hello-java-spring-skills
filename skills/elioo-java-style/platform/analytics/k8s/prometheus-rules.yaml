@@ -45,13 +45,20 @@ spec:
             summary: "Analytics sink {{ $labels.consumergroup }} is more than 10000 records behind"
             description: "The sink writes slower than the source produces, or it is stopped. Check the sink connector's state and the analytics database."
         - alert: AnalyticsRawStale
-          expr: elioo_analytics_raw_lag_seconds > 120
+          # Also when the gauge is NaN (no heartbeat row yet or an unreadable one) or the series is absent (the
+          # service is down or the gauge is not registered): a comparison with NaN is never true, so each case is a term.
+          expr: |
+            elioo_analytics_raw_lag_seconds > 120
+            or
+            (elioo_analytics_raw_lag_seconds != elioo_analytics_raw_lag_seconds)
+            or
+            absent(elioo_analytics_raw_lag_seconds)
           for: 5m
           labels:
             severity: warning
           annotations:
-            summary: "The newest heartbeat in raw is more than 2 minutes old"
-            description: "The heartbeat flows every 30 seconds through source connector, Kafka and sink, so something in that path is stuck. Check the connectors first."
+            summary: "The newest heartbeat in raw is more than 2 minutes old, or the lag is unknown"
+            description: "The heartbeat flows every 30 seconds through source connector, Kafka and sink, so something in that path is stuck. A lag that is NaN or missing means the analytics service reports none (it is down, or raw has no heartbeat yet): check the service, then the connectors."
         - alert: AnalyticsReportRefreshFailing
           expr: increase(elioo_analytics_report_refresh_failures_total[10m]) > 0
           for: 0m
