@@ -1,0 +1,17 @@
+# EXAMPLE ONLY: the heartbeat table's data topic of the appointment service (P52, R7): every service that publishes has one,
+# cdc.<context>.cdc_heartbeat, and the sink reads it into raw.<context>_cdc_heartbeat, where the freshness gauge reads beat_at.
+# The Kubernetes name has a dash where the topic has an underscore (a resource name holds no underscore).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: cdc.appointment.cdc-heartbeat
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: cdc.appointment.cdc_heartbeat
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    min.insync.replicas: 2

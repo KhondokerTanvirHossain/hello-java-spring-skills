@@ -5,13 +5,15 @@
 # The gateway, the flags server, the audit service and the tenant registry build from a laid-out copy that holds the
 # Gradle wrapper (their Dockerfiles say so), so their own scripts build them: build-gateway.sh --image,
 # build-flags-server.sh --image, build-audit.sh --image and build-tenant-registry.sh --image (no tests: the scripts'
-# other modes prove them). The tenant registry runs only in the tenancy overlay (docker-compose.tenancy.yml). The demo's
-# two services and the Keycloak one-shots' image (kcadm.sh with jq) build through compose itself.
+# other modes prove them). The tenant registry runs only in the tenancy overlay (docker-compose.tenancy.yml). The Kafka
+# Connect image (analytics pipeline, P52) builds from build-connect-image.sh. The demo's three services and the Keycloak
+# one-shots' image (kcadm.sh with jq) build through compose itself.
 #
 # Usage: bash scripts/build-demo-images.sh <demo dir>        (demo or demo-servlet)
 # Tags, each from the environment as docker-compose.yml reads it:
 #   GATEWAY_IMAGE (elioo-gateway:local), FLAGS_SERVER_IMAGE (elioo-flags-server:local),
 #   AUDIT_IMAGE (elioo-audit:local), IMAGE (appointment:local), REPORTING_IMAGE (reporting:local),
+#   ANALYTICS_IMAGE (analytics:local), CONNECT_IMAGE (elioo-kafka-connect:local),
 #   KEYCLOAK_OVERLAY_IMAGE (elioo-keycloak-overlay:local), TENANT_REGISTRY_IMAGE (elioo-tenant-registry:local, read by
 #   docker-compose.tenancy.yml).
 # Then, in the demo's directory: docker compose up -d (with tenants:
@@ -40,6 +42,7 @@ export FLAGS_SERVER_IMAGE=${FLAGS_SERVER_IMAGE:-elioo-flags-server:local}
 export AUDIT_IMAGE=${AUDIT_IMAGE:-elioo-audit:local}
 export IMAGE=${IMAGE:-appointment:local}
 export REPORTING_IMAGE=${REPORTING_IMAGE:-reporting:local}
+export ANALYTICS_IMAGE=${ANALYTICS_IMAGE:-analytics:local}
 export KEYCLOAK_OVERLAY_IMAGE=${KEYCLOAK_OVERLAY_IMAGE:-elioo-keycloak-overlay:local}
 export TENANT_REGISTRY_IMAGE=${TENANT_REGISTRY_IMAGE:-elioo-tenant-registry:local}
 
@@ -53,8 +56,8 @@ LOG=$REPO/build/demo-images-logs/${DEMO##*/}.log
 mkdir -p "${LOG%/*}"
 : > "$LOG"
 # The project name only labels the build; the tags are the environment's.
-(cd "$DEMO" && docker compose build appointment reporting overlay) >>"$LOG" 2>&1 || {
+(cd "$DEMO" && docker compose build appointment reporting analytics overlay) >>"$LOG" 2>&1 || {
   tail -20 "$LOG"
-  fail "compose build of appointment, reporting and the Keycloak one-shots' image (log: $LOG)"
+  fail "compose build of appointment, reporting, analytics and the Keycloak one-shots' image (log: $LOG)"
 }
-echo "ok   ${DEMO##*/} images $IMAGE $REPORTING_IMAGE $KEYCLOAK_OVERLAY_IMAGE"
+echo "ok   ${DEMO##*/} images $IMAGE $REPORTING_IMAGE $ANALYTICS_IMAGE $KEYCLOAK_OVERLAY_IMAGE"

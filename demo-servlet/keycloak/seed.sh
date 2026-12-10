@@ -4,7 +4,8 @@
 #
 #   1. The demo users, each with one realm role and the password DEMO_USER_PASSWORD (not temporary, no required
 #      action, complete for the realm's User Profile): patient1 (patient), doctor1 (doctor), admin1 (admin, for
-#      reporting's admin route) and auditor1 (auditor, and nothing else: the audit console). SEED_EXTRA_USERS adds
+#      reporting's admin route), auditor1 (auditor, and nothing else: the audit console), viewer1 (analytics-viewer) and
+#      analyst1 (analytics-admin: the analytics service's two role segments, GUIDE §19). SEED_EXTRA_USERS adds
 #      more, each "<username>:<realm role>:<first name>", separated by spaces (docker-compose.tenancy.yml:
 #      platform-admin1:platform-admin:Platform, the tenant registry's admin); unset, nothing more.
 #   2. The client secrets the gateway and the audit console sign in with, read from Keycloak (the overlay makes the
@@ -79,6 +80,8 @@ user patient1 patient Patient
 user doctor1 doctor Doctor
 user admin1 admin Admin
 user auditor1 auditor Auditor
+user viewer1 analytics-viewer Viewer
+user analyst1 analytics-admin Analyst
 for extra in ${SEED_EXTRA_USERS:-}; do
   IFS=: read -r name role first <<<"$extra"
   [ -n "$name" ] && [ -n "${role:-}" ] && [ -n "${first:-}" ] || die "SEED_EXTRA_USERS: '$extra' is not <username>:<role>:<first name>"

@@ -1,0 +1,17 @@
+# EXAMPLE ONLY: the signal topic of the appointment service's source connector (P52, R3): an incremental snapshot is asked for
+# with a message here (execute-snapshot); the connector reads it with read.only=true, so no signal table is needed.
+# One partition: the signals are few and in order. cdc.signal.<service> for each publishing service.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: cdc.signal.appointment
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: cdc.signal.appointment
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 604800000
+    min.insync.replicas: 2

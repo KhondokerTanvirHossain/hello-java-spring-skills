@@ -1,0 +1,9 @@
+# GUIDE §10, P51. The platform changelog: the kit's own tables, one set per database, applied once per database by the
+# migrator, as itself, in the platform schema (Liquibase's own tables there too). Each row carries its tenant, and
+# row-level security keeps a tenant to its own rows (R9). New work appends one include at the end; never edit an
+# applied file.
+databaseChangeLog:
+  - include:
+      file: db/changelog/platform/create-outbox-event-table.sql
+  - include:
+      file: db/changelog/platform/create-idempotency-key-table.sql

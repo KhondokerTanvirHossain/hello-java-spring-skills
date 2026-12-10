@@ -1,0 +1,155 @@
+package com.elioo.analytics.integration.appointmentsperdoctorday;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import com.elioo.analytics.appointmentsperdoctorday.application.port.in.RefreshReportUseCase;
+import com.elioo.analytics.core.tenancy.TenantDatabases;
+import com.elioo.analytics.core.tenancy.TenantJdbcTransactionManager;
+import com.elioo.analytics.core.tenancy.TenantMigrationPlan;
+import com.elioo.analytics.core.tenancy.TenantRoutingDataSource;
+import com.elioo.analytics.integration.security.TestJwts;
+
+/**
+ * Row-level security on the analytics database (P52, R11, R18), through the service's real routes, as
+ * {@code app_analytics}. The report query names no tenant: the rows a caller gets are the rows the policy lets its
+ * {@code app.tenant} see. Two tenants have bookings on days and with doctors of their own, in raw and, after the refresh,
+ * in the report. Only in a service with tenancy.
+ */
+@DisplayName("Analytics row-level security")
+class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrationTest {
+
+    private static final String VIEWER_URI = "/api/v1/analytics/analytics-viewer/appointments-per-doctor-day";
+    private static final String ADMIN_URI = "/api/v1/analytics/analytics-admin/appointments-per-doctor-day";
+    private static final String RANGE = "?from=2026-12-01&to=2026-12-31";
+    private static final String DEC_11 = "2026-12-11";
+
+    @Autowired
+    private RefreshReportUseCase refresh;
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Autowired
+    private Environment environment;
+
+    @BeforeEach
+    void twoTenantsHaveBookings() {
+        raw.forTenant("alpha").appointment(UUID.randomUUID(), DOCTOR_A, "CONFIRMED", DEC_10_9AM);
+        raw.forTenant("north-clinic").appointment(UUID.randomUUID(), DOCTOR_B, "CONFIRMED", DEC_10_9AM.plusSeconds(86_400));
+        refresh.refresh();
+    }
+
+    private static String viewer(String tenant) {
+        return TestJwts.tenantToken("viewer-" + tenant, tenant, "organization", "ANALYTICS-VIEWER");
+    }
+
+    private static String admin() {
+        return TestJwts.token("admin-1", "ANALYTICS-ADMIN");
+    }
+
+    @Test
+    @DisplayName("the refresh keeps both tenants' rows apart, in the report as in raw")
+    void bothTenantsAreInTheReport() {
+        List<String> rows = testData.sql("SELECT tenant_id || ' ' || day || ' ' || doctor_id AS r FROM " + REPORT
+                        + " ORDER BY tenant_id")
+                .query(String.class).list();
+
+        assertThat(rows).containsExactly("alpha 2026-12-10 " + DOCTOR_A, "north-clinic 2026-12-11 " + DOCTOR_B);
+    }
+
+    @Test
+    @DisplayName("a viewer of tenant A gets no row of tenant B: not its day, not its doctor")
+    void viewerOfTenantAGetsNoRowOfTenantB() {
+        for (String uri : new String[] {VIEWER_URI + RANGE, VIEWER_URI + RANGE + "&doctorId=" + DOCTOR_B}) {
+            restTestClient.get().uri(uri)
+                    .headers(headers -> headers.setBearerAuth(viewer("alpha")))
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody(String.class)
+                    .value(body -> assertThat(body)
+                            .doesNotContain(DOCTOR_B.toString(), DEC_11, "north-clinic", "tenantId"));
+        }
+        restTestClient.get().uri(VIEWER_URI + RANGE)
+                .headers(headers -> headers.setBearerAuth(viewer("alpha")))
+                .exchange()
+                .expectBody()
+                .jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.data[0].doctorId").isEqualTo(DOCTOR_A.toString())
+                .jsonPath("$.data[0].day").isEqualTo("2026-12-10");
+        restTestClient.get().uri(VIEWER_URI + RANGE + "&doctorId=" + DOCTOR_B)
+                .headers(headers -> headers.setBearerAuth(viewer("alpha")))
+                .exchange()
+                .expectBody().jsonPath("$.data.length()").isEqualTo(0);
+        restTestClient.get().uri(VIEWER_URI + RANGE)
+                .headers(headers -> headers.setBearerAuth(viewer("north-clinic")))
+                .exchange()
+                .expectBody()
+                .jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.data[0].doctorId").isEqualTo(DOCTOR_B.toString());
+    }
+
+    @Test
+    @DisplayName("a viewer whose token names no tenant is refused: admission answers 401 AUTH_REQUIRED before the service's own 403")
+    void viewerWithoutTenantIsRefused() {
+        restTestClient.get().uri(VIEWER_URI + RANGE)
+                .headers(headers -> headers.setBearerAuth(TestJwts.untenanted("viewer-x", "ANALYTICS-VIEWER")))
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody().jsonPath("$.error.code").isEqualTo("AUTH_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("an admin sees every tenant's rows, each with its tenantId")
+    void adminSeesAllTenantsWithTenantIds() {
+        restTestClient.get().uri(ADMIN_URI + RANGE)
+                .headers(headers -> headers.setBearerAuth(admin()))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.data.length()").isEqualTo(2)
+                .jsonPath("$.data[0].tenantId").isEqualTo("alpha")
+                .jsonPath("$.data[0].doctorId").isEqualTo(DOCTOR_A.toString())
+                .jsonPath("$.data[1].tenantId").isEqualTo("north-clinic")
+                .jsonPath("$.data[1].doctorId").isEqualTo(DOCTOR_B.toString());
+    }
+
+    @Test
+    @DisplayName("an admin can ask for one tenant, and a name that is no slug is 400")
+    void adminCanFilterOneTenant() {
+        restTestClient.get().uri(ADMIN_URI + RANGE + "&tenantId=north-clinic")
+                .headers(headers -> headers.setBearerAuth(admin()))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.data.length()").isEqualTo(1)
+                .jsonPath("$.data[0].tenantId").isEqualTo("north-clinic");
+        restTestClient.get().uri(ADMIN_URI + RANGE + "&tenantId=*")
+                .headers(headers -> headers.setBearerAuth(admin()))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.error.code").isEqualTo("FIELD_INVALID");
+    }
+
+    @Test
+    @DisplayName("R18: identity-only tenancy: no tenant pools, no routing DataSource, no tenant transaction manager, and the relay is off")
+    void identityOnlyTenancyHasNoTenantDataPath() {
+        assertThat(context.getBeanNamesForType(TenantDatabases.class)).as("tenant pools").isEmpty();
+        assertThat(context.getBeanNamesForType(TenantRoutingDataSource.class)).as("routing DataSource").isEmpty();
+        assertThat(context.getBeanNamesForType(TenantMigrationPlan.class)).as("tenant migrate plan").isEmpty();
+        assertThat(context.getBeanNamesForType(TenantJdbcTransactionManager.class)).as("tenant transaction manager").isEmpty();
+        assertThat(context.getBean(PlatformTransactionManager.class)).isNotInstanceOf(TenantJdbcTransactionManager.class);
+        assertThat(environment.getProperty("elioo.tenancy.isolation")).isEqualTo("rls");
+        assertThat(environment.getProperty("elioo.messaging.relay.enabled")).as("the outbox relay: nothing is published").isEqualTo("false");
+    }
+}

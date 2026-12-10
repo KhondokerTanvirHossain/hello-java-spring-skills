@@ -11,8 +11,10 @@
 #   3. In the realms t-acme and t-hosp: the overlay again, as the registry ran it (TENANCY=tenant-realm, TENANT_ID,
 #      KC_REALM=t-<slug>, GATEWAY_ORIGINS from the tenant's hosts and GATEWAY_ORIGIN, the registry's
 #      keycloak.gateway-origin), with --test-client, so each realm has the conformance client demo-api-conformance.
-#   4. There, the users patient1 (patient) and doctor1 (doctor), password DEMO_USER_PASSWORD.
-#   5. In realm demo, beta-patient1 (patient) and beta-doctor1 (doctor), members of the organization beta.
+#   4. There, the users patient1 (patient) and doctor1 (doctor), password DEMO_USER_PASSWORD; in t-acme also viewer-acme
+#      (analytics-viewer, P52: the analytics service's viewer route, the reports of tenant acme).
+#   5. In realm demo, beta-patient1 (patient) and beta-doctor1 (doctor), members of the organization beta, and viewer-beta
+#      (analytics-viewer, P52), a member too.
 #   6. A check that api-partner's service account holds the realm role doctor (the registry's keycloak.api-client-roles).
 #
 # Idempotent: an existing tenant is kept and waited for, an existing user keeps its password (set on creation only) and
@@ -220,12 +222,14 @@ for slug in $TENANTS; do
   echo "overlay in realm $realm: $(grep -E '^overlay: [0-9]+ changes' "$WORK/overlay.log" | tail -1 | sed 's/^overlay: //')"
   user "$realm" patient1 patient Patient >/dev/null
   user "$realm" doctor1 doctor Doctor >/dev/null
+  # P52: the analytics viewer of tenant acme (the realm has the role from overlay.env).
+  [ "$slug" != acme ] || user "$realm" viewer-acme analytics-viewer Viewer >/dev/null
 done
 
 # --- 5. the organization tenant beta's members ----------------------------------------------------------------------
 org=$(jq -r '.identity.organizationId // empty' "$WORK/tenant-beta.json")
 [ -n "$org" ] || die "tenant beta has no organization in its record"
-for pair in beta-patient1:patient beta-doctor1:doctor; do
+for pair in beta-patient1:patient beta-doctor1:doctor viewer-beta:analytics-viewer; do
   name=${pair%%:*}
   role=${pair#*:}
   first=$(printf '%s' "${role:0:1}" | tr '[:lower:]' '[:upper:]')${role:1}

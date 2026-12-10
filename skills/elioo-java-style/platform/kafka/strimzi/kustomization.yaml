@@ -26,3 +26,8 @@ resources:
   - topics/connect.configs.yaml
   - topics/connect.offsets.yaml
   - topics/connect.status.yaml
+  - topics/cdc.appointment.appointment.yaml
+  - topics/cdc.appointment.doctor.yaml
+  - topics/cdc.appointment.cdc-heartbeat.yaml
+  - topics/cdc.signal.appointment.yaml
+  - topics/cdc.heartbeat.appointment.yaml

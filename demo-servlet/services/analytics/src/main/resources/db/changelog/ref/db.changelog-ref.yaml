@@ -1,0 +1,5 @@
+# GUIDE §10, P51. The ref changelog: reference data shared by every tenant, applied once per database by the migrator,
+# as itself, in the ref schema (Liquibase's own tables there too). Every tenant role reads ref through ref_reader;
+# only ref_writer (import jobs) writes it. A ref table names its schema (ref.<table>). New work appends one include at
+# the end; never edit an applied file.
+databaseChangeLog: []

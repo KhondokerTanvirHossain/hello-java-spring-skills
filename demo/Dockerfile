@@ -19,6 +19,7 @@ COPY config ./config
 # refuses a project whose directory is missing. A new service adds its line here.
 COPY services/appointment/build.gradle services/appointment/build.gradle
 COPY services/reporting/build.gradle services/reporting/build.gradle
+COPY services/analytics/build.gradle services/analytics/build.gradle
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew :services:${SERVICE}:dependencies --no-daemon -q > /dev/null
 

@@ -1,0 +1,24 @@
+{
+  "config": {
+    "collection.name.format": "raw.${topic}",
+    "connection.password": "${file:/opt/kafka/external-configuration/analytics/sink.properties:sink.password}",
+    "connection.url": "jdbc:postgresql://analytics-postgres:5432/analytics?stringtype=unspecified",
+    "connection.username": "sink_analytics",
+    "connector.class": "io.debezium.connector.jdbc.JdbcSinkConnector",
+    "delete.enabled": "false",
+    "insert.mode": "upsert",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "true",
+    "primary.key.mode": "record_key",
+    "schema.evolution": "basic",
+    "tasks.max": "1",
+    "topics": "cdc.appointment.appointment,cdc.appointment.doctor,cdc.appointment.cdc_heartbeat",
+    "transforms": "raw",
+    "transforms.raw.regex": "cdc\\.([^.]+)\\.([^.]+)",
+    "transforms.raw.replacement": "$1_$2",
+    "transforms.raw.type": "org.apache.kafka.connect.transforms.RegexRouter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "true"
+  },
+  "name": "analytics-sink-appointment"
+}

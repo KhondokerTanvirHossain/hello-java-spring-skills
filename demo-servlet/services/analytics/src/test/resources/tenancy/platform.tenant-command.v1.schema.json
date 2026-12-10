@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://elioo.example/schemas/platform.tenant-command.v1.schema.json",
+  "title": "platform.tenant-command.v1 value: a command the registry sends to every service",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["commandId", "tenantId", "kind", "at"],
+  "properties": {
+    "commandId": { "type": "string", "format": "uuid" },
+    "tenantId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+    "kind": { "enum": ["export", "remove-audit"] },
+    "at": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,10 @@
+# Column names that identify a person (P52, A§5.1). One lowercase name or * glob per line, several
+# separated by spaces; # starts a comment. * matches [a-z0-9_]*. Matching ignores case.
+# A column listed here may be published in clear only with a reason under reason-identifying, or hashed.
+full_name first_name last_name middle_name maiden_name name_prefix
+email email_address *_email phone phone_number *_phone mobile mobile_number
+address street street_address postcode postal_code zip
+notes note comment comments free_text reason description
+date_of_birth dob birth_date
+national_id ssn passport_number insurance_number medical_record_number mrn ip_address
+user_id created_by updated_by

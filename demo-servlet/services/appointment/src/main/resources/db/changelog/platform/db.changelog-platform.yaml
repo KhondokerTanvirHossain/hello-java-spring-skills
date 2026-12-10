@@ -7,3 +7,7 @@ databaseChangeLog:
       file: db/changelog/platform/create-outbox-event-table.sql
   - include:
       file: db/changelog/platform/create-idempotency-key-table.sql
+  - include:
+      file: db/changelog/platform/create-cdc-heartbeat-table.sql
+  - include:
+      file: db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql

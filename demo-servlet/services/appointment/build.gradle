@@ -125,3 +125,6 @@ tasks.named('check') {
 // Tenancy (P51, GUIDE §18): the layer's build, then the suite that runs the service with it on.
 apply from: rootProject.file('gradle/tenancy.gradle')
 apply from: rootProject.file('gradle/tenancy-integration-test-suite.gradle')
+
+// Analytics through CDC (P52, GUIDE §19): the allowlist, its lock and the migrate step that keeps the publication.
+apply from: rootProject.file('gradle/analytics.gradle')

@@ -1412,7 +1412,8 @@ check_platform_kafka() {
   for f in "$k"/strimzi/topics/*.yaml; do
     [ -f "$f" ] || continue
     name=$(awk '/^  name:/ {print $2; exit}' "$f"); tn=$(awk '/^  topicName:/ {print $2; exit}' "$f")
-    [ -n "$tn" ] && [ "$tn" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
+    # A resource name holds no underscore (cdc.<context>.cdc_heartbeat is cdc.<context>.cdc-heartbeat), so it is compared with its dashes.
+    [ -n "$tn" ] && [ "${tn//_/-}" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
     case $name in
       connect.*)
         # Connect's own storage topics (P52): compacted, 1/25/5 partitions by name.
@@ -1490,7 +1491,10 @@ check_platform_kafka() {
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
                topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml \
                topics/platform.tenant.v1.yaml topics/platform.tenant-migration.v1.yaml \
-               topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml; do
+               topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml \
+               topics/cdc.appointment.appointment.yaml topics/cdc.appointment.doctor.yaml topics/cdc.appointment.cdc-heartbeat.yaml \
+               topics/cdc.signal.appointment.yaml topics/cdc.heartbeat.appointment.yaml \
+               topics/connect.configs.yaml topics/connect.offsets.yaml topics/connect.status.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done
@@ -1832,7 +1836,7 @@ check_platform_demo_tenancy() {
 # platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
 # postgres_exporter and the CloudNativePG metric names (R-M2). promtool, when installed, validates the file.
 check_platform_analytics() {
-  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d demos=0
+  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp
   for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
              compose/init-analytics.sql compose/secrets/system.properties compose/secrets/sink.properties \
              k8s/analytics-cluster.yaml k8s/source-database-settings.yaml k8s/prometheus-rules.yaml \
@@ -1859,11 +1863,37 @@ check_platform_analytics() {
   else
     echo "skipped: render-test.sh needs python3 with PyYAML"
   fi
-  # The demos' committed connector files equal a fresh render (completed by the demos' task).
+  # The demos' committed connector files equal a fresh render of their allowlist: the plain pair, the tenancy pair and the source of
+  # the tenant's own database (tests/analytics/tenancy.env names its alias; its host is the demo's second Postgres).
+  own=$(sed -n 's/^TENANT_OWN_DB_ALIAS=//p' tests/analytics/tenancy.env 2>/dev/null)
   for d in demo demo-servlet; do
-    [ -d "$d/analytics/connectors" ] && demos=1
+    rel=$d/services/appointment/src/main/resources/analytics/allowlist.yaml
+    [ -f "$rel" ] || { fail platform_analytics "missing $rel"; continue; }
+    [ -f "$d/analytics/secrets/appointment.properties" ] || fail platform_analytics "missing $d/analytics/secrets/appointment.properties"
+    # appointment's addendum is the kit's with its service name; the tenancy demo's database init runs a copy of it.
+    cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
+      <(sed 's/{{service}}/appointment/g' "$S/kit/common/analytics/src/main/resources/db/analytics/bootstrap-analytics.sql") \
+      || fail platform_analytics "$d/services/appointment/.../db/analytics/bootstrap-analytics.sql is not the kit's bootstrap-analytics.sql for appointment"
+    cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
+      "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql" \
+      || fail platform_analytics "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql is not a copy of services/appointment/.../db/analytics/bootstrap-analytics.sql"
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+      tmp=$(mktemp -d)
+      mkdir -p "$tmp/plain" "$tmp/tenancy"
+      "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
+        && "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
+        && CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy --database "${own:-appointment-hosp}" \
+          --out "$tmp/tenancy" >/dev/null 2>&1 \
+        || fail platform_analytics "render-connector.sh failed on $rel"
+      diff -r "$tmp/plain" "$d/analytics/connectors" >/dev/null 2>&1 \
+        || fail platform_analytics "$d/analytics/connectors is not a fresh render of $rel (render-connector.sh $rel appointment appointment)"
+      diff -r "$tmp/tenancy" "$d/analytics/connectors-tenancy" >/dev/null 2>&1 \
+        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
+      rm -rf "$tmp"
+    else
+      echo "skipped: the demos' connector re-render needs python3 with PyYAML"
+    fi
   done
-  [ $demos -eq 1 ] || echo "skipped: no demo connectors yet"
   # The identifying-column list names the columns the guide promises (P52).
   al=$S/kit/common/analytics/identifying-columns.txt
   if [ -f "$al" ]; then

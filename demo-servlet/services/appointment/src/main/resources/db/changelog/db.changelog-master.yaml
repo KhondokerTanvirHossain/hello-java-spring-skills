@@ -18,3 +18,7 @@ databaseChangeLog:
       file: db/changelog/add-appointment-version-column.sql
   - include:
       file: db/changelog/create-outbox-event-table.sql
+  - include:
+      file: db/changelog/platform/create-platform-schema.sql
+  - include:
+      file: db/changelog/platform/create-cdc-heartbeat-table.sql

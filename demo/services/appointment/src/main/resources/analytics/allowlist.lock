@@ -1,0 +1,19 @@
+# Written by ./gradlew analyticsAllowlistLock; commit it, never edit it.
+# What each allowlist version published: a drop, rename or un-hash needs a new version.
+version: 1
+columns:
+  - appointment.id
+  - appointment.doctor_id
+  - appointment.patient_id
+  - appointment.starts_at
+  - appointment.status
+  - appointment.created_at
+  - appointment.updated_at
+  - appointment.deleted_at
+  - doctor.id
+  - doctor.specialty
+  - doctor.created_at
+  - doctor.updated_at
+  - doctor.deleted_at
+hashed:
+  - appointment.patient_id
