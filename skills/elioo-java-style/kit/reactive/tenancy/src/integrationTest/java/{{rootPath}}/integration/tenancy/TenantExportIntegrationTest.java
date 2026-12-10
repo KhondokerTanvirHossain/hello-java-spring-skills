@@ -50,6 +50,7 @@ import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -85,7 +86,8 @@ class TenantExportIntegrationTest extends AbstractMessagingIntegrationTest {
     private static final UUID ALPHA_ONE = UUID.fromString("0193a4b2-0000-7000-8000-000000000001");
     private static final UUID ALPHA_TWO = UUID.fromString("0193a4b2-0000-7000-8000-000000000002");
     private static final UUID BETA_ONE = UUID.fromString("0193a4b2-0000-7000-8000-000000000003");
-    private static final Schema RESULT = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+    private static final Schema RESULT = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                    registry -> registry.schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()))
             .getSchema(read("/tenancy/platform.tenant-command-result.v1.schema.json"));
     private static final JsonMapper JSON = JsonMapper.builder().build();
 

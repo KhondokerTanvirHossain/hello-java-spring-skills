@@ -795,6 +795,8 @@ src/main/java/{{rootPath}}/core/tenancy/TenantRecord.java
 src/main/java/{{rootPath}}/core/tenancy/TenantStatus.java
 src/main/java/{{rootPath}}/core/tenancy/TenantMode.java
 src/main/java/{{rootPath}}/core/tenancy/InvalidTenantRecordException.java
+src/main/java/{{rootPath}}/core/tenancy/RemovedTenantException.java
+src/main/java/{{rootPath}}/core/tenancy/TenantKeyMismatchException.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDirectory.java
 src/main/java/{{rootPath}}/core/tenancy/TenantSource.java
 src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
@@ -847,7 +849,9 @@ src/test/java/{{rootPath}}/core/tenancy/TenantMigrationReporterTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantMigrationPlanTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java
 src/test/java/{{rootPath}}/core/tenancy/ExportDestinationTest.java
-src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java'
+src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantExportConfigTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantCommandListenerTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
@@ -871,6 +875,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
@@ -901,12 +906,15 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegratio
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/main/java/{{rootPath}}/core/tenancy/TenantContextAccessor.java
 src/test/java/{{rootPath}}/TenancyArchitectureTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantContextAccessorTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

@@ -50,6 +50,7 @@ import {{root}}.integration.messaging.AbstractMessagingIntegrationTest;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 
 import ch.qos.logback.classic.Logger;
@@ -80,7 +81,8 @@ class MigrateWatchIntegrationTest extends AbstractMessagingIntegrationTest {
     private static final long SEND_SECONDS = 10;
     private static final Pattern TENANT_LINE = Pattern.compile("Migrated: tenant=([a-z0-9-]+), context=" + CONTEXT
             + ", database=([a-z0-9-]+), status=(succeeded|failed), changesets=(\\d+), ms=\\d+(, error=([A-Za-z0-9_$.]+))?");
-    private static final Schema MIGRATION = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+    private static final Schema MIGRATION = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                    registry -> registry.schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()))
             .getSchema(read("/tenancy/platform.tenant-migration.v1.schema.json"));
 
     private static final List<Integer> EXITS = new CopyOnWriteArrayList<>();

@@ -54,7 +54,8 @@ unbinds it as the request ends. The first refusal that applies wins:
 | `suspended` or `offboarding` | 403 `TENANT_SUSPENDED` |
 | `provisioning` | 503 `TENANT_NOT_READY` |
 | a `tenant_mode` the tenant's `modes` do not hold | 403 `TENANT_MODE_MISMATCH` |
-| mode `realm` from an issuer that is not the tenant's own realm | 401 `AUTH_REQUIRED` |
+| a token from a realm under `issuer-base` that is not the tenant's own, in any mode | 401 `AUTH_REQUIRED` |
+| mode `realm` from the shared issuer, or from an issuer that is not the tenant's own realm | 401 `AUTH_REQUIRED` |
 | no placement for this service's context (`isolation=schema`) | 503 `TENANT_NOT_READY` |
 
 A service cannot tell an unknown tenant from one it has not read yet; the gateway has already refused
@@ -66,7 +67,7 @@ The gateway resolves the tenant per route group (`platform/gateway/README.md`); 
 token and checks it as above, whatever the mode:
 
 - **`realm`**: each tenant has a realm of its own. Set `elioo.tenancy.issuer-base` to where tenant
-  realms issue tokens, ending in `/realms/`; a tenant's issuer is that plus its record's
+  realms issue tokens, ending in `/realms/` (start-up refuses any other ending); a tenant's issuer is that plus its record's
   `identity.realm`. The service then verifies each token against the keys of its own issuer: the
   shared one (`spring.security.oauth2.resourceserver.jwt.issuer-uri`) or a realm the directory holds
   (`TenantIssuers`, the stack's `TenantIssuerResolver`). A realm no record names yet is 503
@@ -108,8 +109,11 @@ elioo.tenancy.databases.shared-1.max-pool-size=${DB_POOL_MAX_SIZE:20}
   both stacks; the R2DBC URL only the reactive pool. Each alias states its own size (P36):
   `max-pool-size` sizes that pool alone; `spring.datasource.hikari.maximum-pool-size` and
   `spring.r2dbc.pool.max-size` size none of them, and only `shared-1`'s default reads
-  `DB_POOL_MAX_SIZE`. The other pool settings come from the service's `spring.datasource.hikari.*` or
-  `spring.r2dbc.pool.*`, the same for every pool.
+  `DB_POOL_MAX_SIZE`. `max-pool-size` is required: an alias without it refuses to start, so no pool
+  is left at a library default (the `PoolSettingsCheck` rule, §9). The other pool settings come from
+  the service's `spring.datasource.hikari.*` or `spring.r2dbc.pool.*`, the same for every pool. Each
+  pool has its meters: `hikaricp.*` tagged `pool=elioo-db-<alias>` (servlet), `r2dbc.pool.*` tagged
+  `name=elioo-db-<alias>` (reactive) (`everyDatabasePoolHasMeters`).
 - The migrator logs in as itself: `MIGRATOR_DB_USERNAME` and `MIGRATOR_DB_PASSWORD`
   (`elioo.migrate.username`, `.password`), on each alias's JDBC URL.
 - The service's code sees one routing `DataSource` (servlet) or `ConnectionFactory` (reactive). A
@@ -350,9 +354,12 @@ With tenancy, events carry the tenant (§16):
   interceptor, binds the header's tenant on the container's thread for the record, so the use case's
   transaction is that tenant's (`consumerWritesIntoHeaderTenant`). A record without `tenant-id`, or
   with one that is no slug, goes to the dead-letter topic at its first attempt
-  (`MissingTenantException`, `kafkaMessageWithoutTenantGoesToDlt`). A record for a tenant the
-  directory does not hold yet is `TENANT_NOT_READY`, a transient failure: the partition pauses and
-  retries until the directory has it.
+  (`MissingTenantException`, `kafkaMessageWithoutTenantGoesToDlt`), as does one for a tenant the
+  directory holds as `removed` (`RemovedTenantException`, `removedTenantRecordGoesToDlt`): retried, it
+  would stall the partition for every tenant; and so does one whose key is `<slug>:<uuid>` with another
+  slug than its header (`TenantKeyMismatchException`, `headerAndKeyTenantMismatchGoesToDlt`; a key of
+  another form, such as the audit trail's, is not compared). A record for a tenant the directory does not hold yet is
+  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it.
 - **The interceptor is on the factories only.** A container built by hand, and a batch listener, get
   no tenant bound and no dead letter for a missing one: under tenancy every listener is a
   `@KafkaListener` on a kit factory, one record at a time.
@@ -366,11 +373,18 @@ With tenancy, events carry the tenant (§16):
 ### Cache, idempotency, flags and audit
 
 - **Cache** (§9): a `CachedLookup` entry belongs to the tenant that loaded it; another tenant, or a
-  call with no tenant, never gets it (`cacheKeyIsTenantScoped`). A call with no tenant shares one key,
-  as without tenancy.
-- **Idempotency** (§6, §9): keys live in `platform.idempotency_key`, keyed `(tenant_id, scope,
-  idem_key)` and under row-level security, so a key never replays across tenants
-  (`idempotencyKeyDoesNotReplayAcrossTenants`). The purge runs once per database.
+  call with no tenant, never gets it (`cacheKeyIsTenantScoped`). With no tenant bound (a platform
+  route, an MVC async dispatch) the tenant is the caller's, from the verified token, since the loader
+  usually relays that caller's token (`noTenantContextScopesByTheCallersTenant`). Only a call with
+  neither shares one key, as without tenancy.
+- **Idempotency** (§6, §9): a key's scope is `<tenantId>/<userId>` for a caller with a tenant
+  (`ref:<id>` included), so a key never replays across tenants, whatever the isolation
+  (`sameUserAndKeyInTwoTenantsAreTwoRequests`). With `isolation=schema` the keys live in
+  `platform.idempotency_key`, keyed `(tenant_id, scope, idem_key)` and under row-level security
+  (`idempotencyKeyDoesNotReplayAcrossTenants`); with `rls` they stay in the service's own table. The
+  purge runs once per database. **Idempotency keys are for tenant routes**: with `isolation=schema` a
+  platform route has no tenant transaction, so its claim runs as the app login, which may not insert
+  a key, with no `app.tenant` to fill the key's tenant, and the request fails.
 - **Flags** (§15, R11): the ff4j property `tenant.<slug>.<feature>` overrides one feature's on/off for
   that tenant's callers, and only for a feature the snapshot holds: `false` is off; `true` evaluates it
   as an enabled feature, so its permissions and strategy still narrow it. The flags server writes the
@@ -505,6 +519,7 @@ The isolation tests are the kit's, on both stacks with the same names:
 | `kafkaMessageWithoutTenantGoesToDlt` | `kit/<stack>/tenancy/…/tenancy/TenantMessagingIntegrationTest` |
 | `consumerWritesIntoHeaderTenant` | `TenantMessagingIntegrationTest` |
 | `idempotencyKeyDoesNotReplayAcrossTenants` | `kit/<stack>/tenancy/…/tenancy/TenantIdempotencyIntegrationTest` |
+| `sameUserAndKeyInTwoTenantsAreTwoRequests` | `kit/<stack>/tenancy/…/tenancy/TenantIdempotencyScopeIntegrationTest`, with both isolations |
 | `cacheKeyIsTenantScoped` | `kit/servlet/src/test/…/core/cache/CachedLookupTest`, `kit/reactive/src/test/…/core/cache/ReactiveCachedLookupTest` |
 | `callerTenantHeaderIsIgnored` | `kit/<stack>/src/integrationTest/…/security/CallerTenantIntegrationTest` (the kit's half); the gateway's half is `platform/gateway/`'s |
 | `migrateReportsAndSuspendsAStuckSchema` | `kit/<stack>/tenancy/…/tenancy/MigrateWatchIntegrationTest`: a stuck schema is reported `failed`, by the lock exception's class; the registry, plan 2, then suspends it |
@@ -529,12 +544,15 @@ in its Reactor context.
 ### Servlet
 
 `TenantContext` is a thread-local, bound with `try (TenantContext.Scope scope =
-TenantContext.open(slug))`, and closing the scope restores the outer value. **It does not follow work to
-another thread**: a `CachedLookup` or any tenant-dependent call on an executor runs with no tenant (its
-cache entries are the shared, no-tenant ones), and database work there fails closed in `no_tenant`.
-Keep tenant work on the request thread, or open `TenantContext` on the other thread yourself. The
+TenantContext.open(slug))`, and closing the scope restores the outer value. With tenancy on it is a
+context-propagation accessor (`TenantContextAccessor`), so a **context-propagating executor** (Spring's
+`ContextPropagatingTaskDecorator` on it, or a `ContextSnapshot`) runs the task in the submitter's
+tenant. **A plain executor carries no tenant**: database work there fails closed in `no_tenant`, and
+a `CachedLookup` there keys by the caller only if the security context came along, else by no tenant.
+Keep tenant work on the request thread, decorate the executor, or open `TenantContext` on the other
+thread yourself. The
 platform database's pool must be reachable at start; the other aliases' pools start without their
-database. The per-alias Hikari pools behind the routing `DataSource` register no `hikaricp.*` meters.
+database.
 A job on the `platform` tables names its database with `TenantDatabases.callOn(alias, work)`.
 
 ### Rules
@@ -547,14 +565,15 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** A record without a `tenant-id` slug goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)
 - **Convention** A `tenant/` changeset only adds (expand, then contract); a column or table is removed in a later release, once no running code reads it. (accepted: P51)
 - **Convention** A `MigrationStep` is safe to run again, and one whose `afterTenantSchema` touches an object shared between schemas serialises itself. (accepted: P51)
 - **Convention** Under tenancy every Kafka listener is a `@KafkaListener` on a kit container factory, one record at a time: a hand-built container or a batch listener binds no tenant. (accepted: P51)
+- **Convention** With `isolation=schema` a route that takes an `Idempotency-Key` is a tenant route: on a platform route the claim has no tenant transaction and fails. (accepted: P51)
 - **Convention** Each database alias states its own `max-pool-size`; a tenant's own database is onboarded with its size (P36). (accepted: P51)
-- **Convention** [servlet] Tenant work stays on the request thread, or the other thread opens `TenantContext` itself: an executor runs with no tenant. (accepted: P51)
+- **Convention** [servlet] Tenant work stays on the request thread, runs on an executor decorated with `ContextPropagatingTaskDecorator`, or the other thread opens `TenantContext` itself: a plain executor runs with no tenant. (accepted: P51)
 - **Convention** `elioo.tenancy.isolation=rls` is set in the service's own `tenancy.properties`, never in `application.properties`, with the `isolation=schema only` blocks removed. (accepted: P51)
 - **Convention** The migrator runs with `terminationGracePeriodSeconds` of 40 or more, so a watch ends its running migrations and reports. (accepted: P51)

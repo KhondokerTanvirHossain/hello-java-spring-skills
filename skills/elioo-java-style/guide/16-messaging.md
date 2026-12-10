@@ -363,8 +363,10 @@ event carries its tenant:
   factory, binds the header's tenant for the record, so the use case's transaction is that tenant's
   and the copy lives in that tenant's schema. A record **without a tenant** (no `tenant-id`, or one
   that is no slug) goes to the dead-letter topic at its first attempt, with no retry
-  (`MissingTenantException`): it could only be applied in the wrong tenant or none. A tenant the
-  directory does not hold yet is a transient failure: the partition pauses and retries until it does.
+  (`MissingTenantException`): it could only be applied in the wrong tenant or none; so does one for a
+  tenant the directory holds as `removed`, and one whose `<slug>:<id>` key names another tenant than
+  its header. A tenant the directory does not hold yet is a transient
+  failure: the partition pauses and retries until it does.
   A container built by hand or a batch listener has no interceptor: do not use one under tenancy.
 - **The outbox** is `platform.outbox_event`, one per database, its `tenant_id` filled by the tenant's
   transaction (§9, §18). **The relay runs once per database alias**, each with its own advisory lock and

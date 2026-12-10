@@ -23,6 +23,8 @@ import org.springframework.util.StringUtils;
  *   <li>{@code spring.liquibase.enabled=true} (Boot's default when unset): Liquibase at start-up would apply a master
  *       changelog to one schema, while the migrator owns the tenant, {@code ref} and {@code platform} changelogs
  *       (R6); with {@code isolation=rls} the migrate run applies the master changelog, as the migrator's login;</li>
+ *   <li>{@code elioo.tenancy.issuer-base} set but not ending in {@code /realms/}: a tenant's issuer is the base plus its
+ *       realm, so any other base names no realm's issuer and every realm token would be refused;</li>
  * </ul>
  * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
  * <ul>
@@ -66,6 +68,10 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         }
         if (environment.getProperty("spring.liquibase.enabled", Boolean.class, true)) {
             refused.add("spring.liquibase.enabled must be false (the migrator applies the changelogs, R6)");
+        }
+        String issuerBase = TenantIssuers.normalisedBase(environment.getProperty("elioo.tenancy.issuer-base"));
+        if (issuerBase != null && !issuerBase.endsWith("/realms/")) {
+            refused.add("elioo.tenancy.issuer-base must end in /realms/");
         }
         if (TenancyProperties.SCHEMA.equals(environment.getProperty("elioo.tenancy.isolation", TenancyProperties.SCHEMA))) {
             String platform = environment.getProperty("elioo.tenancy.platform-database");

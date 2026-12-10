@@ -1,9 +1,12 @@
 package {{root}}.core.cache;
 
 import java.time.Clock;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
 import {{root}}.core.security.TenantContext;
 import com.github.benmanes.caffeine.cache.AsyncCache;
 import com.github.benmanes.caffeine.cache.stats.ConcurrentStatsCounter;
@@ -28,8 +31,10 @@ import reactor.core.publisher.Mono;
  *       {@code cache.stale.served}. Any other failure is passed on and forgets the entry: a 404 is
  *       the remote's answer, so the value from before it is never served again.</li>
  *   <li>An entry is the tenant's that loaded it ({@link TenantContext}, from the subscriber's
- *       context, P51): another tenant, or a call with no tenant, never gets it. Without a tenant the
- *       key is shared, as without tenancy.</li>
+ *       context, P51): another tenant, or a call with no tenant, never gets it. With no tenant bound
+ *       (a platform route) the tenant is the request's caller's ({@link CallerContextFilter} records
+ *       it in the Reactor context), since the loader usually relays that caller's token to another
+ *       service's tenant route. Only a call with neither shares one key, as without tenancy.</li>
  * </ul>
  *
  * <p>Nothing blocks: Caffeine's {@link AsyncCache} holds completed futures, read with
@@ -62,7 +67,7 @@ public final class ReactiveCachedLookup<K, V> {
      * @param load the outbound call; an empty {@code Mono} means "nothing there", which is never cached
      */
     public Mono<V> get(K key, Function<? super K, Mono<V>> load) {
-        return TenantContext.current().flatMap(tenant -> {
+        return tenant().flatMap(tenant -> {
             ScopedKey<K> scoped = new ScopedKey<>(tenant.orElse(null), key);
             // asMap().get records no stats: the hit or miss is counted here, by freshness.
             CompletableFuture<CacheEntry<V>> present = cache.asMap().get(scoped);
@@ -80,6 +85,13 @@ public final class ReactiveCachedLookup<K, V> {
                 return load(scoped, load, present, entry);
             });
         });
+    }
+
+    /** The bound tenant; with none, the recorded caller's; empty when neither names one. */
+    private static Mono<Optional<String>> tenant() {
+        return TenantContext.current().flatMap(bound -> bound.isPresent() ? Mono.just(bound)
+                : Mono.deferContextual(context -> Mono.just(context.<Caller>getOrEmpty(CallerContextFilter.CALLER_ATTRIBUTE)
+                        .map(Caller::tenantId))));
     }
 
     private Mono<V> load(ScopedKey<K> scoped, Function<? super K, Mono<V>> load,

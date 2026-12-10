@@ -31,7 +31,8 @@ public final class TransientFailures {
      * {@link DataAccessResourceFailureException}, a {@link CannotCreateTransactionException}, or an
      * {@link AppException} with {@code DATABASE_ERROR} or {@code DOWNSTREAM_UNAVAILABLE} (P38), or with
      * {@code TENANT_NOT_READY} (P51: the record's tenant is not in the tenant directory yet, or not placed
-     * on a database this service holds; the partition waits until it is); or a connection lost under the
+     * on a database this service holds; the partition waits until it is; a tenant the directory holds as
+     * {@code removed} is refused before the listener runs, never retried); or a connection lost under the
      * transaction:
      * <ul>
      *   <li>an {@link SQLException} with an SQLSTATE of class {@code 08} (connection exception), as a commit

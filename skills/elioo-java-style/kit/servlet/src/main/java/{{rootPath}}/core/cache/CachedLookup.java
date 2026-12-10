@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.function.Function;
 
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerArgumentResolver;
 import {{root}}.core.security.TenantContext;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.stats.ConcurrentStatsCounter;
@@ -27,7 +29,10 @@ import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
  *       {@code cache.stale.served}. Any other failure is rethrown and forgets the entry: a 404 is the
  *       remote's answer, so the value from before it is never served again.</li>
  *   <li>An entry is the tenant's that loaded it ({@link TenantContext}, P51): another tenant, or a
- *       call with no tenant, never gets it. Without a tenant the key is shared, as without tenancy.</li>
+ *       call with no tenant, never gets it. With no tenant bound (a platform route, another thread)
+ *       the tenant is the caller's ({@link CallerArgumentResolver#currentOrNull()}, from the verified
+ *       token), since the loader usually relays that caller's token to another service's tenant
+ *       route. Only a call with neither shares one key, as without tenancy.</li>
  * </ul>
  *
  * <p>Metrics, tagged {@code cache=<name>}: Micrometer's Caffeine binder ({@code cache.gets} by
@@ -58,7 +63,7 @@ public final class CachedLookup<K, V> {
      * @param load the outbound call; empty means "nothing there", which is never cached
      */
     public Optional<V> get(K key, Function<? super K, Optional<V>> load) {
-        ScopedKey<K> scoped = new ScopedKey<>(TenantContext.current().orElse(null), key);
+        ScopedKey<K> scoped = new ScopedKey<>(TenantContext.current().orElseGet(CachedLookup::callerTenant), key);
         // asMap().get records no stats: the hit or miss is counted here, by freshness.
         CacheEntry<V> entry = cache.asMap().get(scoped);
         if (entry != null && settings.isFresh(entry, clock.instant())) {
@@ -85,6 +90,12 @@ public final class CachedLookup<K, V> {
             cache.asMap().remove(scoped, entry);
         }
         return loaded;
+    }
+
+    /** The tenant of the caller on this thread; {@code null} for none, or a caller with no tenant. */
+    private static String callerTenant() {
+        Caller caller = CallerArgumentResolver.currentOrNull();
+        return caller == null ? null : caller.tenantId();
     }
 
     /** The cache's own key: the caller's key within the tenant it was loaded for ({@code null}: none). */

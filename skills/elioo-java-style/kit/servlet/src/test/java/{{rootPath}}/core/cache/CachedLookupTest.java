@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -20,11 +21,15 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
 import {{root}}.core.security.TenantContext;
+import {{root}}.core.security.TenantJwtAuthenticationToken;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -232,6 +237,37 @@ class CachedLookupTest {
             }
 
             assertThat(loads).hasValue(2);
+        }
+
+        /** A verified token naming {@code tenant} (none when null), as the request's security context holds it. */
+        private void authenticateAs(String tenant) {
+            Jwt.Builder jwt = Jwt.withTokenValue("token").header("alg", "RS256").subject("user-a");
+            if (tenant != null) {
+                jwt.claim(TenantJwtAuthenticationToken.TENANT_CLAIM, tenant);
+            }
+            SecurityContextHolder.getContext().setAuthentication(
+                    new TenantJwtAuthenticationToken(new JwtAuthenticationToken(jwt.build(), List.of())));
+        }
+
+        @Test
+        @DisplayName("with no tenant bound (a platform route, another thread), the key is the caller's tenant: alpha's entry is never beta's")
+        void noTenantContextScopesByTheCallersTenant() {
+            try {
+                authenticateAs("alpha");
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                authenticateAs("beta");
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#2");
+                authenticateAs(null);
+                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#3");
+                try (TenantContext.Scope alpha = TenantContext.open("alpha")) {
+                    assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                }
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+
+            assertThat(loads).hasValue(3);
         }
 
         @Test

@@ -288,7 +288,8 @@ query on the table written elsewhere is not caught, so never write one. It is a 
 every tenant there: `platform.idempotency_key` and `platform.outbox_event` (§16). The key is
 `(tenant_id, scope, idem_key)`; `tenant_id` is filled from the transaction's `app.tenant` (no statement
 names it) and row-level security shows a tenant transaction its own keys only, so a key never replays
-across tenants. The purge runs once per database, as the app login.
+across tenants. The scope of a caller with a tenant is `<tenantId>/<userId>`, which keeps keys apart
+where the table names no tenant (`isolation=rls`). The purge runs once per database, as the app login.
 
 The templates pin the order (`claimsBeforeAnyWriteAndCompletesLast`), the replay
 (`replayReadsTheStoredIdAndWritesNothing`, `replayOfDeletedResourceIs404`), the refusal that is

@@ -46,6 +46,8 @@ public class TenancyConfig {
     private static final String MIGRATE_RUN = "'${elioo.migrate:}' != ''";
     /** How long a run waits for the tenant directory ({@code application.properties}); {@code MigrateProperties} reads it too. */
     private static final String DIRECTORY_TIMEOUT = "elioo.migrate.directory-timeout";
+    /** The shared realm's issuer: the one issuer of a service without {@code elioo.tenancy.issuer-base}. */
+    private static final String SHARED_ISSUER = "spring.security.oauth2.resourceserver.jwt.issuer-uri";
 
     @Bean
     TenantRoutes tenantRoutes(TenancyProperties properties) {
@@ -59,8 +61,8 @@ public class TenancyConfig {
 
     /** What a service decides about a caller's tenant; the stack's admission filter asks it on every tenant route. */
     @Bean
-    TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties) {
-        return new TenantAdmission(directory, properties);
+    TenantAdmission tenantAdmission(TenantDirectory directory, TenancyProperties properties, Environment environment) {
+        return new TenantAdmission(directory, properties, environment.getProperty(SHARED_ISSUER));
     }
 
     /**
@@ -70,8 +72,7 @@ public class TenancyConfig {
     @Bean
     @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
     TenantIssuers tenantIssuers(TenantDirectory directory, TenancyProperties properties, Environment environment) {
-        return new TenantIssuers(directory, properties,
-                environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"));
+        return new TenantIssuers(directory, properties, environment.getProperty(SHARED_ISSUER));
     }
 
     /** The {@code tenant} tag on the meters {@code elioo.tenancy.tenant-tagged-metrics} lists; Boot registers every {@code ObservationFilter} bean. */
@@ -157,13 +158,14 @@ public class TenancyConfig {
     }
 
     /**
-     * Every listener works in the tenant its record's {@code tenant-id} header names, and a record without one goes to
-     * the dead-letter topic ({@link TenantRecordInterceptor}, on every listener container factory). Static: a
-     * post-processor is made before the beans it processes.
+     * Every listener works in the tenant its record's {@code tenant-id} header names, and a record without one, or for a
+     * tenant the directory holds as {@code removed}, goes to the dead-letter topic ({@link TenantRecordInterceptor}, on
+     * every listener container factory). Static: a post-processor is made before the beans it processes; it asks for the
+     * directory only once records arrive.
      */
     @Bean
-    static TenantListenerFactories tenantListenerFactories() {
-        return new TenantListenerFactories();
+    static TenantListenerFactories tenantListenerFactories(ObjectProvider<TenantDirectory> directory) {
+        return new TenantListenerFactories(directory);
     }
 
     /**

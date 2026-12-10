@@ -11,4 +11,12 @@ public class MissingTenantException extends RuntimeException {
     public MissingTenantException() {
         super("The record's " + CloudEventHeaders.TENANT_ID + " header is missing or not a tenant slug");
     }
+
+    /**
+     * A record refused for another reason that it cannot be placed in a tenant; dead-lettered the same way. The message
+     * names the reason, never a value.
+     */
+    protected MissingTenantException(String message) {
+        super(message);
+    }
 }

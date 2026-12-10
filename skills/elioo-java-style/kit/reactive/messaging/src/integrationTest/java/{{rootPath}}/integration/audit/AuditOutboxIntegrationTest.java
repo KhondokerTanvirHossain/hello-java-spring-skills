@@ -325,8 +325,11 @@ class AuditOutboxIntegrationTest extends AbstractMessagingIntegrationTest {
             assertThat(row.headers().path(CloudEventHeaders.TENANT_ID).asString()).isEqualTo(tenant);
             assertThat(row.payload().path("tenantId").asString()).isEqualTo(tenant);
         });
-        assertThat(testData.sql("SELECT tenant_id FROM " + messagingProperties.outboxTable())
-                .map(row -> row.get("tenant_id", String.class)).all().collectList().block())
-                .containsExactly(tenant);
+        // identity-only (rls) keeps the outbox in the service schema, without a tenant_id column
+        if (TestTenancy.placesTenants()) {
+            assertThat(testData.sql("SELECT tenant_id FROM " + messagingProperties.outboxTable())
+                    .map(row -> row.get("tenant_id", String.class)).all().collectList().block())
+                    .containsExactly(tenant);
+        }
     }
 }
