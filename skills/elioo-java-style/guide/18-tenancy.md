@@ -414,16 +414,20 @@ every call and console page needs the realm role `platform-admin`, and it has a 
 - **Provisioning** is six recorded steps: `identity`, `database`, `migrate`, `seed-flags`,
   `seed-admin`, `activate`. A step that fails waits; `retry` runs again from the failed step. The
   tenant is first published (as `provisioning`) at `migrate`, after `database` has made its schemas,
-  and the step waits for every service's report on `platform.tenant-migration.v1`. **Suspension**
-  refuses the tenant's requests (403 `TENANT_SUSPENDED`) and nothing else.
-- **Offboarding** is nine steps. `export` sends one command per service on
-  `platform.tenant-command.v1` and waits for the results on `platform.tenant-command-result.v1`
-  (Export, above); `handover` waits for a `platform-admin` to confirm the files were handed over;
-  `grace` waits `max(graceDays, dataRetentionDays)` days from the start; then the schemas and roles
-  are dropped, the identity and the tenant's flag overrides deleted, the audit streams removed (with
-  the data, or after the audit retention, §17) and the tenant marked `removed`. An export that keeps
-  failing can be skipped by a `platform-admin` with a reason, which the history keeps; the tenant then
-  leaves without that copy.
+  and the step waits for every service's report on `platform.tenant-migration.v1`. **Suspension** is
+  a status change that needs a reason (kept in the history) and is published as `suspended`; the
+  tenant's requests are refused with 403 `TENANT_SUSPENDED`, while its data and identity stay. A
+  `platform-admin` suspends and resumes; a failed migration report also suspends an `active`
+  tenant, and nothing resumes it automatically. A placement move requires it.
+- **Offboarding** is nine steps. `export` sends one command on `platform.tenant-command.v1`, which
+  every service holding the tenant answers on `platform.tenant-command-result.v1` (Export, above);
+  `handover` waits for a `platform-admin` to confirm the files were handed over; `grace` waits
+  `max(graceDays, dataRetentionDays)` days from the start; then the schemas and roles are dropped and
+  the identity and the tenant's flag overrides deleted. With audit retention `with-data` the audit
+  streams go next, before the tenant is marked `removed`; with a retention period (§17) they go after
+  it, once the period, counted from `removedAt`, has run. An export that keeps failing can be skipped
+  by a `platform-admin` with a reason, which the history keeps; the tenant then leaves without that
+  copy.
 - **The database boundary.** `tenant_provisioner` runs the statements of `provision-tenant.sql`; no
   service ever holds it. It is made by the registry's `context-db-bootstrap.sql`, run in each context
   database after `bootstrap.sql` (Moving a tenant to its own database, below).
