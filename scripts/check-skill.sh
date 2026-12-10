@@ -1708,6 +1708,10 @@ check_platform_analytics() {
              kit/common/analytics/src/main/resources/db/analytics/bootstrap-analytics.sql; do
     [ -f "$S/$rel" ] || fail platform_analytics "missing $rel"
   done
+  for rel in HmacHash KeepStoredValues TenantId SchemaCopy; do
+    [ -f "$a/smt/src/main/java/com/elioo/analytics/smt/$rel.java" ] || fail platform_analytics "missing platform/analytics/smt/.../$rel.java"
+  done
+  compgen -G "$a/k8s/connectors/*.yaml" >/dev/null || fail platform_analytics "no platform/analytics/k8s/connectors/*.yaml"
   # Every script parses.
   while IFS= read -r c; do
     bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"

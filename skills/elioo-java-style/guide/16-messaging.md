@@ -415,7 +415,8 @@ public void on(ConsumerRecord<String, String> record) {
 
 This is the one place a reactive service may call `block()`, and only in a `*Listener` class of
 `adapter/in/messaging/` (Checkstyle suppression scoped there; violation fixture
-`checkstyle_block_outside_listener`). Spring Kafka's `Mono`-returning listeners are never used: they
+`checkstyle_block_outside_listener`). The only other suppression is `block(Duration)` in an
+`adapter/in/schedule/*Job` class, the analytics refresh (§19). Spring Kafka's `Mono`-returning listeners are never used: they
 process a partition's records concurrently, so a failing record would not hold back the ones behind
 it. A kit test proves the listener never runs on a Reactor thread. A `Republisher` returns
 `Mono<Long>`.
@@ -440,7 +441,7 @@ outside Hikari. A `Republisher` returns `long`.
 - **Convention** Topics are declared in the system's `strimzi/topics/` and never created by a service.
 - **Convention** No payload, personal or health data in keys, headers, logs or topic names: log topic, partition, offset, key and event id.
 - **Convention** No request/reply over Kafka; a copy never decides what needs the owner's latest state.
-- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread (Checkstyle `blockCall` suppression; violation fixture `checkstyle_block_outside_listener`).
+- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` suppressions; violation fixture `checkstyle_block_outside_listener`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
 - **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)

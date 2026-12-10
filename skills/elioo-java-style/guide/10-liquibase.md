@@ -90,6 +90,9 @@ Two more places carry a changeset (§19, accepted: P52):
 - **The heartbeat table.** A service that publishes to analytics includes the kit's
   `platform/create-cdc-heartbeat-table.sql` (`platform.cdc_heartbeat`), after the platform schema exists:
   at the end of its master changelog without tenancy, in `platform/db.changelog-platform.yaml` with it.
+  A service without tenancy, or with identity-only tenancy, has no `platform` schema, so it includes the
+  kit's `platform/create-platform-schema.sql` first; with schema tenancy it also includes
+  `platform/enable-cdc-heartbeat-row-level-security.sql` after the table.
   The table is in the publication, never in the allowlist.
 - **The analytics service's own changelog** holds `raw` and `report`. A changeset header with
   `context:single,tenancy` runs always; one for tenancy only (the `tenant_id` column and forced row-level

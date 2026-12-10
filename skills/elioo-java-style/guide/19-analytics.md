@@ -68,7 +68,8 @@ tables:
   files set it, so joining analytics needs no restart). On Kubernetes, CloudNativePG with
   `max_slot_wal_keep_size=8GB`, `sync_replication_slots` and `hot_standby_feedback`
   (`platform/analytics/k8s/source-database-settings.yaml`); `1GB` in compose. A managed database needs its
-  logical-replication parameter and `CDC_SLOT_FAILOVER=true`. Without failover slots, a failover loses
+  logical-replication parameter. On CloudNativePG and on a managed database, render the source connector
+  with `CDC_SLOT_FAILOVER=true`: `sync_replication_slots` syncs only a slot created with `slot.failover=true`. Without failover slots, a failover loses
   the slot and the connector re-snapshots.
 - **The publication** `analytics_<service>` lists exactly the allowlisted tables, **with column lists**
   (Postgres 15+): an unlisted column never leaves the database. **Replica identity stays `DEFAULT`**,
@@ -78,12 +79,13 @@ tables:
   columns (R4), and may write only `platform.cdc_heartbeat`. The migrator creates it, the publication and
   the grants; Debezium creates the slot on first start. The migrator needs `CREATE` on the database,
   `CREATEROLE` and `REPLICATION`: the DBA runs `db/analytics/bootstrap-analytics.sql` after §18's
-  bootstrap (R-3b). `REPLICATION` is cluster-wide: keep `migrator_*` out of `pg_hba.conf`'s replication
+  bootstrap (R-3b), or, without tenancy, once the migrator login exists. `REPLICATION` is cluster-wide: keep `migrator_*` out of `pg_hba.conf`'s replication
   entries, or use the stricter option in the script's header, where the DBA creates the login and the
   publication.
 - **The heartbeat.** `platform.cdc_heartbeat(id, beat_at, tenant_id)` (`kit/common/analytics/.../create-cdc-heartbeat-table.sql`,
   §10) holds one row per database alias, `main` by default. Debezium updates it every 30 s, so the slot
-  advances on a quiet database, and it flows to `raw` as the lag gauge's source (R7).
+  advances on a quiet database, and it flows to `raw` as the lag gauge's source (R7). The gauge (`RawLagGauge`) polls on its own `fixedRate`
+  schedule, so a long refresh never delays it.
 - **The migrate step.** `CdcMigrationStep` (a `MigrationStep`, §10, §18) runs in the migrate run mode and
   applies the allowlist: login, grants, publication, heartbeat row. It is safe to run again and
   serialises publication changes with an advisory lock, because tenant schemas migrate in parallel.
@@ -115,8 +117,8 @@ tables:
   `raw.<context>_<table>` as `sink_analytics`, a member of `raw_owner`: it can add a column, never create
   a table. A hard delete reaches `raw` as `__deleted = true` with the stored values kept.
 - **`render-connector.sh <allowlist> <service> <context> [--tenancy] [--database <alias>] [--format
-  json|strimzi] [--out <dir>]`** writes both configs (R16); connection values come from the
-  environment. Nobody writes a connector config by hand, and the rendered files sit beside the analytics
+  json|strimzi] [--out <dir>]`** writes both configs (R16), the sink only for the alias `main`; connection
+  values come from the environment. Nobody writes a connector config by hand, and the rendered files sit beside the analytics
   service, where `check-skill.sh` compares them with a fresh render.
 
 ### With tenancy
@@ -154,7 +156,8 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   tables; `raw_owner` (NOLOGIN) owns the raw tables; `sink_analytics` is its member; `app_analytics`
   owns nothing and holds `SELECT`/`DELETE` on raw, `SELECT`/`INSERT`/`UPDATE`/`DELETE` on report.
   Changesets run in the Liquibase contexts `single` (default) and `tenancy`, chosen by `ANALYTICS_MODE`
-  before the first deploy: with tenancy, every raw and report table has `tenant_id NOT NULL`.
+  before the first deploy: with tenancy, every raw and report table has `tenant_id NOT NULL`. Switching an
+  existing single-tenant analytics database to tenancy needs a rebuild of `raw` and `report`.
 - **The refresh** (R12) runs every `elioo.analytics.refresh-interval` (`PT1M`) at READ COMMITTED: it
   re-reads the rows ingested since the watermark minus two minutes, so a late row is counted; a
   `<report>_src` table remembers where each source row was counted, so a reschedule moves the count;
@@ -185,7 +188,7 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   any other database failure stays 500 `DATABASE_ERROR` (§8). A report refresh that fails keeps the last
   good table and counts a failure.
 - **Reactive:** the refresh job waits for its run with `block(Duration)` in `adapter/in/schedule/*Job.java`,
-  the one `.block()` outside a messaging listener. **Servlet:** it calls the use case directly.
+  the one `block(Duration)` the kit's Checkstyle allows outside a messaging listener (§5). **Servlet:** it calls the use case directly.
 
 ### Deploy order
 
@@ -218,7 +221,8 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 
 ### Tests
 
-- **Kit (copied, run in the service's build):** `AnalyticsAllowlistTest` (the allowlist against the
+- **Kit (copied, run in the service's build):** per stack `MigrateAnalyticsIntegrationTest` (the migrate step
+  as a deploy), `AnalyticsAllowlistTest` (the allowlist against the
   changelogs, the lock and the identifying list, with `AllowlistTest`, `ChangelogSchemaTest`),
   `CdcPublicationIntegrationTest` and `CdcMigrationStepIntegrationTest` (publication equals allowlist,
   grants, heartbeat, a second run, concurrent runs), and with schema-isolated tenancy
@@ -227,7 +231,7 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
   `AnalyticsSchemaIntegrationTest` (roles' limits, raw covers every copied column, forced row-level
   security, every changeset rolls back), `AnalyticsMigrateDeployIntegrationTest`, the refresh tests
   (idempotent, late rows, reschedule, a failed run keeps the last table, concurrent runs), the route
-  tests, `RawLagGaugeIntegrationTest`; with tenancy `AnalyticsRowLevelSecurityIntegrationTest` and
+  tests, `RawLagGaugeIntegrationTest`, `AnalyticsSchedulingIntegrationTest`; with tenancy `AnalyticsRowLevelSecurityIntegrationTest` and
   `TenantRemovedIntegrationTest`.
 - **The pipeline** (`bash platform/analytics/tests/pipeline.sh [--tenancy]`, needs Docker): real Postgres,
   Kafka, Connect with Debezium and the SMTs, the sink and the analytics database. It proves that only
