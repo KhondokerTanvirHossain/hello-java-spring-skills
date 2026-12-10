@@ -4,7 +4,7 @@
 # Checks the gateway's kit copies for drift, copies the gateway to build/gateway/ (fresh) and
 # builds it, as a platform repository would.
 #
-# Usage: bash scripts/build-gateway.sh [--tests <pattern>]... | --image [TAG] | --up [--demo reactive|servlet]
+# Usage: bash scripts/build-gateway.sh [--tests <pattern>]... | --image [TAG] | --up [--tenancy] [--demo reactive|servlet]
 #   (no flag)        ./gradlew build: unit and integration tests, Checkstyle, Spotless, JaCoCo
 #   --tests PATTERN  only the tests matching PATTERN, in both suites (repeat the flag for more);
 #                    the pattern is given to each suite's task, as Gradle binds --tests per task
@@ -14,8 +14,11 @@
 #   --up             builds (as with no flag), then runs tests/gateway/up.sh: the demo's whole platform
 #                    behind the gateway in compose project elioo-gw-smoke-<demo>, with its smoke test;
 #                    the stack, its volumes and the images it built are removed at the end
+#   --tenancy        with --up only (R25): runs tests/tenancy/up.sh instead, the demo with its tenancy overlay
+#                    (docker-compose.tenancy.yml: the tenant registry and four tenants) in compose project
+#                    elioo-tn-smoke-<demo>; "ok   gateway --up --tenancy (<demo>)"
 #   --demo reactive|servlet  which demo --up runs: demo/ (reactive, the default) or demo-servlet/
-# Logs: build/gateway-logs/<mode>.log (--up: up-<demo>.log).
+# Logs: build/gateway-logs/<mode>.log (--up: up-<demo>.log; --up --tenancy: up-tenancy-<demo>.log).
 # Exit 0 on success ("ok   gateway <mode> ..."); otherwise "FAIL gateway: <reason>" and the log
 # path, exit 1; usage errors exit 2.
 #
@@ -37,8 +40,9 @@ IMAGE_ONLY=0
 IMAGE_TAG=elioo-gateway:local
 DEMO=reactive
 DEMO_SET=0
+TENANCY=0
 PATTERNS=()
-usage() { echo "usage: $0 [--tests <pattern>]... | --image [TAG] | --up [--demo reactive|servlet]" >&2; exit 2; }
+usage() { echo "usage: $0 [--tests <pattern>]... | --image [TAG] | --up [--tenancy] [--demo reactive|servlet]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --tests) [ $# -ge 2 ] && [ -n "$2" ] || usage; PATTERNS+=("$2"); shift 2 ;;
@@ -46,11 +50,13 @@ while [ $# -gt 0 ]; do
       IMAGE_ONLY=1; shift
       if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then IMAGE_TAG=$1; shift; fi ;;
     --up) UP=1; shift ;;
+    --tenancy) TENANCY=1; shift ;;
     --demo) [ $# -ge 2 ] || usage; case $2 in reactive|servlet) DEMO=$2 ;; *) usage ;; esac; DEMO_SET=1; shift 2 ;;
     *) usage ;;
   esac
 done
 [ "$UP" = 1 ] || [ "$DEMO_SET" = 0 ] || usage
+[ "$UP" = 1 ] || [ "$TENANCY" = 0 ] || usage
 [ $((UP + IMAGE_ONLY + (${#PATTERNS[@]} > 0 ? 1 : 0))) -le 1 ] || usage
 if [ "$UP" = 1 ]; then
   MODE=up
@@ -65,6 +71,7 @@ DEMO_DIR=demo
 mkdir -p "$LOGS"
 LOG=$LOGS/$MODE.log
 [ "$MODE" = up ] && LOG=$LOGS/up-$DEMO_DIR.log
+[ "$MODE" = up ] && [ "$TENANCY" = 1 ] && LOG=$LOGS/up-tenancy-$DEMO_DIR.log
 : > "$LOG"
 fail() { echo "FAIL gateway: $1"; echo "      log: $LOG"; exit 1; }
 
@@ -177,9 +184,11 @@ fi
 # --- --up: the demo's whole platform behind the gateway, and the smoke ----------------------------
 if [ "$MODE" = up ]; then
   cd "$REPO" || exit 2
-  bash tests/gateway/up.sh "$REPO/$DEMO_DIR" >>"$LOG" 2>&1 || {
+  SMOKE=tests/gateway/up.sh UP_NAME="--up"
+  [ "$TENANCY" = 1 ] && SMOKE=tests/tenancy/up.sh UP_NAME="--up --tenancy"
+  bash "$SMOKE" "$REPO/$DEMO_DIR" >>"$LOG" 2>&1 || {
     grep -E '^(== |FAIL)' "$LOG" | tail -5
     fail "smoke test failed ($DEMO_DIR)"
   }
-  echo "ok   gateway --up ($DEMO_DIR)"
+  echo "ok   gateway $UP_NAME ($DEMO_DIR)"
 fi
