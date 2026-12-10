@@ -182,7 +182,10 @@ apply_raw_ddl() {
   local include=$TEMPLATES/resources/db/changelog/analytics-include.yaml file name
   while IFS= read -r file; do
     name=${file##*/}
-    case $name in enable-row-level-security.sql) [ $TENANCY -eq 1 ] || continue ;; esac
+    case $name in
+      enable-row-level-security.sql) [ $TENANCY -eq 1 ] || continue ;;
+      grant-app-on-kit-tables.sql) continue ;; # grants on the kit's idempotency table, which this stack does not have
+    esac
     name=${name//\{\{source_context\}\}/appointment}
     sed -e 's/{{source_context}}/appointment/g' -e 's/{{source_service}}/appointment/g' -e 's/{{date}}/2026-12-09/g' \
       "$TEMPLATES/resources/$file" > "$WORK/ddl/$name" || return 1
