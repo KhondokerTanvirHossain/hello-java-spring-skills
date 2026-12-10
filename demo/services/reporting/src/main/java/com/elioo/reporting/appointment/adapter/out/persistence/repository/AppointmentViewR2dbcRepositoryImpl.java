@@ -17,7 +17,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Custom fragment for {@link AppointmentViewR2dbcRepository}: the kit's {@link ViewSql} statements on
- * reporting.appointment_view, with the data columns named once, and the daily counts.
+ * appointment_view, with the data columns named once, and the daily counts.
  *
  * <p>Spring Data finds it by the exact name {@code <RepositoryInterfaceName>Impl}; a missing or
  * misspelt one fails context startup.
@@ -25,7 +25,7 @@ import reactor.core.publisher.Mono;
 @Repository
 public class AppointmentViewR2dbcRepositoryImpl implements AppointmentViewR2dbcRepositoryCustom {
 
-    private static final String TABLE = "reporting.appointment_view";
+    private static final String TABLE = "appointment_view";
     /** Every column of the copy but id, source_version and deleted. */
     private static final List<String> DATA_COLUMNS = List.of("doctor_id", "patient_id", "starts_at", "status");
     private static final String UPSERT = ViewSql.upsert(TABLE, DATA_COLUMNS);
@@ -34,7 +34,7 @@ public class AppointmentViewR2dbcRepositoryImpl implements AppointmentViewR2dbcR
     /** The UTC day of the start; idx_appointment_view_starts serves the range on live rows. */
     private static final String DAILY_COUNTS = """
             SELECT doctor_id, (starts_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
-            FROM reporting.appointment_view
+            FROM appointment_view
             WHERE deleted = false
               AND status IN ('REQUESTED','CONFIRMED')
               AND starts_at >= :from AND starts_at < :toExclusive

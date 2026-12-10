@@ -5,6 +5,8 @@ elioo stack: reactive
 The appointment service built with the elioo-java-style skill on the reactive stack: Spring
 WebFlux, R2DBC, `WebClient`. `demo-servlet/` is the same service on the servlet stack.
 
+It runs with or without the tenancy layer (GUIDE §18, P51): off by default; `ELIOO_TENANCY_ENABLED=true`, which `docker-compose.tenancy.yml` sets (`docker compose -f docker-compose.yml -f docker-compose.tenancy.yml up -d`), turns it on.
+
 ## Audit
 
 The service records an audit trail (GUIDE §17, accepted: P46): `elioo.audit.enabled=true` in the service's own

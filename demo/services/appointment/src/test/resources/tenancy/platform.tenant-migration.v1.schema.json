@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://elioo.example/schemas/platform.tenant-migration.v1.schema.json",
+  "title": "platform.tenant-migration.v1 value: one schema's migration result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tenantId", "service", "context", "status", "error", "at"],
+  "properties": {
+    "tenantId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+    "service": { "type": "string", "minLength": 1 },
+    "context": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,24}$" },
+    "status": { "enum": ["succeeded", "failed"] },
+    "error": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_$.]{1,200}$" },
+    "at": { "type": "string", "format": "date-time" }
+  },
+  "if": { "properties": { "status": { "const": "failed" } } },
+  "then": { "properties": { "error": { "type": "string" } } }
+}

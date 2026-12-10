@@ -6,6 +6,7 @@ import org.slf4j.MDC;
 import org.springframework.context.annotation.Configuration;
 
 import com.elioo.reporting.core.filters.MDCKeys;
+import com.elioo.reporting.core.security.TenantContext;
 
 import io.micrometer.context.ContextRegistry;
 import io.micrometer.context.ThreadLocalAccessor;
@@ -17,17 +18,20 @@ import io.micrometer.context.ThreadLocalAccessor;
  * {@code Uri} and {@code userId} into the Reactor context. With {@code spring.reactor.context-propagation=auto}, Reactor restores
  * the accessors registered here around every signal, on whichever thread runs it, and puts the
  * previous values back afterwards: nothing leaks to the next request. Micrometer Tracing does the
- * same for {@code traceId} and {@code spanId}. This replaces the old {@code HooksConfig}.
+ * same for {@code traceId} and {@code spanId}. The tenant bound by the tenant admission ({@code TenantContext}) travels the same way, and
+ * {@code tenantId} (P51) is one more MDC key. This replaces the old {@code HooksConfig}.
  */
 @Configuration
 public class ContextPropagationConfig {
 
     static final List<String> PROPAGATED_KEYS =
-            List.of(MDCKeys.REQUEST_TRACE_ID, MDCKeys.CLIENT_REQUEST_ID, MDCKeys.METHOD, MDCKeys.URI, MDCKeys.USER_ID);
+            List.of(MDCKeys.REQUEST_TRACE_ID, MDCKeys.CLIENT_REQUEST_ID, MDCKeys.METHOD, MDCKeys.URI, MDCKeys.USER_ID,
+                    MDCKeys.TENANT_ID);
 
     public ContextPropagationConfig() {
         ContextRegistry registry = ContextRegistry.getInstance();
         PROPAGATED_KEYS.forEach(key -> registry.registerThreadLocalAccessor(new MdcAccessor(key)));
+        registry.registerThreadLocalAccessor(TenantContext.accessor());
     }
 
     /** One MDC key, read from and written to the Reactor context under the same name. */

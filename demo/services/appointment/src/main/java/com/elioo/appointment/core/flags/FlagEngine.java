@@ -69,7 +69,7 @@ public final class FlagEngine {
     private final Set<String> missingStrategiesLogged = ConcurrentHashMap.newKeySet();
     private final Set<String> failedStrategiesLogged = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean hostNameFailureLogged = new AtomicBoolean();
-    private final AtomicReference<FF4j> current;
+    private final AtomicReference<Snapshot> current;
 
     public FlagEngine(Clock clock) {
         this(clock, IOUtil::resolveHostName);
@@ -79,12 +79,12 @@ public final class FlagEngine {
     FlagEngine(Clock clock, Supplier<String> localHostName) {
         this.clock = clock;
         this.localHostName = localHostName;
-        this.current = new AtomicReference<>(build(Map.of(), Map.of()));
+        this.current = new AtomicReference<>(snapshot(Map.of(), Map.of()));
     }
 
     /** Swaps the whole local ff4j for one holding {@code document}; called by the refresher only. */
     public void replace(FlagDocument document) {
-        current.set(build(localFeatures(document), document.properties()));
+        current.set(snapshot(localFeatures(document), document.properties()));
         log.debug("Flags replaced: features={}, properties={}", document.features().size(),
                 document.properties().size());
     }
@@ -92,11 +92,24 @@ public final class FlagEngine {
     /**
      * Whether {@code feature} is on for {@code caller} ({@code null} = anonymous); empty when the
      * snapshot has no such feature, so the caller's own default applies.
+     *
+     * <p>A caller with a tenant first reads the property {@code tenant.<slug>.<feature>} (P51, R11,
+     * {@link TenantFlagProperty}): it replaces only the feature's on/off state. {@code false} is off;
+     * {@code true} is the feature evaluated as enabled, so its permissions and strategy still narrow it.
+     * No tenant, no property or a value that is not a boolean leaves the global state.
      */
     public Optional<Boolean> isOn(String feature, Caller caller) {
-        FF4j ff4j = current.get();
+        Snapshot snapshot = current.get();
+        FF4j ff4j = snapshot.ff4j();
         if (feature == null || feature.isBlank() || !ff4j.getFeatureStore().exist(feature)) {
             return Optional.empty();
+        }
+        Optional<Boolean> override = tenantOverride(ff4j, caller, feature);
+        if (override.isPresent() && !override.get()) {
+            return Optional.of(false);
+        }
+        if (override.isPresent()) {
+            ff4j = snapshot.enabledTwin(ff4j, feature);
         }
         Set<String> outerRoles = callerRoles.roles.get();
         callerRoles.roles.set(caller == null ? Set.of() : caller.roles());
@@ -116,13 +129,44 @@ public final class FlagEngine {
         }
     }
 
+    private static Optional<Boolean> tenantOverride(FF4j ff4j, Caller caller, String feature) {
+        if (caller == null || caller.tenantId() == null) {
+            return Optional.empty();
+        }
+        String name = TenantFlagProperty.name(caller.tenantId(), feature);
+        if (!ff4j.getPropertiesStore().existProperty(name)) {
+            return Optional.empty();
+        }
+        return TenantFlagProperty.parse(ff4j.getPropertiesStore().readProperty(name).asString());
+    }
+
     /** The value of ff4j property {@code name} as a string; empty when the snapshot has none. */
     public Optional<String> property(String name) {
-        FF4j ff4j = current.get();
+        FF4j ff4j = current.get().ff4j();
         if (name == null || name.isBlank() || !ff4j.getPropertiesStore().existProperty(name)) {
             return Optional.empty();
         }
         return Optional.ofNullable(ff4j.getPropertiesStore().readProperty(name).asString());
+    }
+
+    /**
+     * The whole local state of one refresh: the ff4j holding the document, and, for the features the document switches
+     * off, a second one holding the same features switched on. A tenant whose property turns such a feature on asks the
+     * twin, so the feature's permissions and strategy still decide and no shared store is ever written.
+     */
+    private record Snapshot(FF4j ff4j, FF4j enabled) {
+
+        FF4j enabledTwin(FF4j own, String feature) {
+            return enabled != null && enabled.getFeatureStore().exist(feature) ? enabled : own;
+        }
+    }
+
+    private Snapshot snapshot(Map<String, Feature> features, Map<String, String> propertyValues) {
+        Map<String, Feature> switchedOn = new LinkedHashMap<>();
+        features.values().stream().filter(feature -> !feature.isEnable()).forEach(feature -> switchedOn.put(
+                feature.getUid(), new Feature(feature.getUid(), true, feature.getDescription(), feature.getGroup(),
+                        feature.getPermissions(), feature.getFlippingStrategy())));
+        return new Snapshot(build(features, propertyValues), switchedOn.isEmpty() ? null : build(switchedOn, Map.of()));
     }
 
     private FF4j build(Map<String, Feature> features, Map<String, String> propertyValues) {

@@ -7,7 +7,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import com.elioo.appointment.core.util.Ids;
@@ -16,7 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Builds the audit events of one service from its audit view records, the actor and the request
- * (spec §5.1). Time comes from the clock, truncated to microseconds (what {@code timestamptz} keeps).
+ * (spec §5.1). Time comes from the clock, truncated to microseconds (what {@code timestamptz} keeps). With a tenant
+ * bound where the event is built (P51) the event carries it.
  */
 public final class AuditEventFactory {
 
@@ -26,8 +29,16 @@ public final class AuditEventFactory {
     private final JsonMapper mapper;
     private final String service;
     private final String serviceVersion;
+    private final Supplier<Optional<String>> tenant;
 
+    /** A factory for a service without tenancy: no event carries a tenant. */
     public AuditEventFactory(Clock clock, JsonMapper mapper, String service, String serviceVersion) {
+        this(clock, mapper, service, serviceVersion, Optional::empty);
+    }
+
+    /** @param tenant the tenant bound where the event is built (P51); empty without one */
+    public AuditEventFactory(Clock clock, JsonMapper mapper, String service, String serviceVersion,
+            Supplier<Optional<String>> tenant) {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
         if (service == null || service.isBlank() || serviceVersion == null || serviceVersion.isBlank()) {
@@ -35,6 +46,7 @@ public final class AuditEventFactory {
         }
         this.service = service;
         this.serviceVersion = serviceVersion;
+        this.tenant = Objects.requireNonNull(tenant, "tenant");
     }
 
     /** A write: the changed fields of {@code before} to {@code after} (either null on create or delete). */
@@ -81,7 +93,8 @@ public final class AuditEventFactory {
         String traceId = trace == null ? null : trace.traceId();
         String clientRequestId = trace == null ? null : trace.clientRequestId();
         return new AuditEvent(Ids.newId(), service, serviceVersion, entityType, entityId, subjectId, action,
-                actor.id(), actor.type(), actor.roles(), now, traceId, clientRequestId, changes, purpose);
+                actor.id(), actor.type(), actor.roles(), now, traceId, clientRequestId, changes, purpose,
+                tenant.get().orElse(null));
     }
 
     private static void checkType(String entityType) {

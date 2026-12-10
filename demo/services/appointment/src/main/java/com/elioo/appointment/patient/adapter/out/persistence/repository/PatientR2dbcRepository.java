@@ -15,7 +15,7 @@ import reactor.core.publisher.Mono;
 public interface PatientR2dbcRepository extends GenericRepository<PatientEntity> {
 
     @Query("""
-            SELECT * FROM appointment.patient
+            SELECT * FROM patient
             WHERE user_id = :userId
               AND deleted_at IS NULL
             """)

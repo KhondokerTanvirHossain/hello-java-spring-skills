@@ -1,4 +1,4 @@
-package com.elioo.appointment.appointment.application.service;
+package com.elioo.appointment.appointment.application.republish;
 
 import java.util.List;
 import java.util.UUID;
@@ -27,6 +27,11 @@ import reactor.core.publisher.Mono;
  * ({@link AppointmentPersistencePort#findLivePageAfter}): an appointment an uncommitted change holds
  * is read once that change commits, at its new version, so the key's last event is its newest.
  * A soft-deleted appointment is not written. Logs carry counts only.
+ *
+ * <p>Not in {@code application/service}: there, with tenancy, every public method is {@code @Transactional}
+ * ({@code TenancyArchitectureTest}, P51 R12), which would put {@link #topic()} (no reactive type to run a transaction
+ * on) and the whole run in one transaction. Each page is its own transaction here, and the kit binds each tenant in
+ * turn around {@link #republishAll()}.
  */
 @Service
 @Slf4j

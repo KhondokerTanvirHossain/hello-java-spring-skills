@@ -6,7 +6,6 @@ import java.util.function.Supplier;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.MethodParameter;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.web.reactive.BindingContext;
@@ -17,6 +16,9 @@ import org.springframework.web.reactive.result.method.HandlerMethodArgumentResol
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.util.pattern.PathPattern;
 
+import com.elioo.appointment.core.security.Caller;
+import com.elioo.appointment.core.security.CallerArgumentResolver;
+import com.elioo.appointment.core.security.CallerContextFilter;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.validation.ErrorCode;
 
@@ -30,9 +32,11 @@ import reactor.core.publisher.Mono;
  * <ul>
  *   <li>The key: the {@value IdempotencyKey#HEADER} header, checked by
  *       {@link IdempotencyKey#checkHeader}.</li>
- *   <li>The scope: the caller's subject, from {@link ReactiveSecurityContextHolder}. No caller, or
- *       Spring's anonymous one, is {@code AUTH_REQUIRED}: a public route has no caller, so there a
- *       key answers 401.</li>
+ *   <li>The scope: the caller's {@code userId}, prefixed with its tenant when it has one
+ *       ({@link IdempotencyKey#scopeOf}): the {@link Caller} {@link CallerContextFilter} recorded in
+ *       the Reactor context, else the one of the {@link ReactiveSecurityContextHolder}'s
+ *       authentication. No caller, or Spring's anonymous one, is {@code AUTH_REQUIRED}: a public
+ *       route has no caller, so there a key answers 401.</li>
  *   <li>The fingerprint's request line: the method, the route pattern the handler mapping (or the
  *       router) matched, and the path variables it resolved.</li>
  * </ul>
@@ -75,18 +79,25 @@ public class IdempotencyKeyArgumentResolver implements HandlerMethodArgumentReso
                                                 Map<String, String> pathVariables,
                                                 Supplier<RequestFingerprint> fingerprints) {
         return Mono.fromCallable(() -> IdempotencyKey.checkHeader(header))
-                .flatMap(key -> subject().map(scope -> IdempotencyKey.of(scope, key, method,
+                .flatMap(key -> caller().map(caller -> IdempotencyKey.of(IdempotencyKey.scopeOf(caller), key, method,
                         pattern == null ? null : pattern.getPatternString(),
                         pathVariables == null ? Map.of() : pathVariables, fingerprints.get())));
     }
 
-    /** The caller's subject; no caller, or Spring's anonymous one, is {@code AUTH_REQUIRED}. */
-    private static Mono<String> subject() {
-        return ReactiveSecurityContextHolder.getContext()
+    /**
+     * The request's caller, as {@link CallerContextFilter} recorded it ({@code X-Subject-Ref} applied, a service token's
+     * tenant dropped); without that filter, the authentication's. No caller, or Spring's anonymous one, is
+     * {@code AUTH_REQUIRED}.
+     */
+    private static Mono<Caller> caller() {
+        Mono<Caller> authenticated = ReactiveSecurityContextHolder.getContext()
                 .mapNotNull(SecurityContext::getAuthentication)
                 .filter(authentication -> authentication.isAuthenticated()
                         && !(authentication instanceof AnonymousAuthenticationToken))
-                .map(Authentication::getName)
+                .map(CallerArgumentResolver::callerOf);
+        return Mono.deferContextual(context -> context.<Caller>getOrEmpty(CallerContextFilter.CALLER_ATTRIBUTE)
+                        .map(Mono::just)
+                        .orElse(authenticated))
                 .switchIfEmpty(Mono.error(() -> new AppException(ErrorCode.AUTH_REQUIRED)));
     }
 
