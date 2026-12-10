@@ -908,8 +908,10 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegra
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/main/java/{{rootPath}}/core/tenancy/TenantContextAccessor.java
 src/test/java/{{rootPath}}/TenancyArchitectureTest.java
-src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantContextAccessorTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'

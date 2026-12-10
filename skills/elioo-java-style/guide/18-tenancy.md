@@ -368,8 +368,10 @@ With tenancy, events carry the tenant (§16):
 ### Cache, idempotency, flags and audit
 
 - **Cache** (§9): a `CachedLookup` entry belongs to the tenant that loaded it; another tenant, or a
-  call with no tenant, never gets it (`cacheKeyIsTenantScoped`). A call with no tenant shares one key,
-  as without tenancy.
+  call with no tenant, never gets it (`cacheKeyIsTenantScoped`). With no tenant bound (a platform
+  route, an MVC async dispatch) the tenant is the caller's, from the verified token, since the loader
+  usually relays that caller's token (`noTenantContextScopesByTheCallersTenant`). Only a call with
+  neither shares one key, as without tenancy.
 - **Idempotency** (§6, §9): a key's scope is `<tenantId>/<userId>` for a caller with a tenant
   (`ref:<id>` included), so a key never replays across tenants, whatever the isolation
   (`sameUserAndKeyInTwoTenantsAreTwoRequests`). With `isolation=schema` the keys live in
@@ -484,10 +486,13 @@ in its Reactor context.
 ### Servlet
 
 `TenantContext` is a thread-local, bound with `try (TenantContext.Scope scope =
-TenantContext.open(slug))`, and closing the scope restores the outer value. **It does not follow work to
-another thread**: a `CachedLookup` or any tenant-dependent call on an executor runs with no tenant (its
-cache entries are the shared, no-tenant ones), and database work there fails closed in `no_tenant`.
-Keep tenant work on the request thread, or open `TenantContext` on the other thread yourself. The
+TenantContext.open(slug))`, and closing the scope restores the outer value. With tenancy on it is a
+context-propagation accessor (`TenantContextAccessor`), so a **context-propagating executor** (Spring's
+`ContextPropagatingTaskDecorator` on it, or a `ContextSnapshot`) runs the task in the submitter's
+tenant. **A plain executor carries no tenant**: database work there fails closed in `no_tenant`, and
+a `CachedLookup` there keys by the caller only if the security context came along, else by no tenant.
+Keep tenant work on the request thread, decorate the executor, or open `TenantContext` on the other
+thread yourself. The
 platform database's pool must be reachable at start; the other aliases' pools start without their
 database. The per-alias Hikari pools behind the routing `DataSource` register no `hikaricp.*` meters.
 A job on the `platform` tables names its database with `TenantDatabases.callOn(alias, work)`.
@@ -510,6 +515,6 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 - **Convention** A `MigrationStep` is safe to run again, and one whose `afterTenantSchema` touches an object shared between schemas serialises itself. (accepted: P51)
 - **Convention** Under tenancy every Kafka listener is a `@KafkaListener` on a kit container factory, one record at a time: a hand-built container or a batch listener binds no tenant. (accepted: P51)
 - **Convention** Each database alias states its own `max-pool-size`; a tenant's own database is onboarded with its size (P36). (accepted: P51)
-- **Convention** [servlet] Tenant work stays on the request thread, or the other thread opens `TenantContext` itself: an executor runs with no tenant. (accepted: P51)
+- **Convention** [servlet] Tenant work stays on the request thread, runs on an executor decorated with `ContextPropagatingTaskDecorator`, or the other thread opens `TenantContext` itself: a plain executor runs with no tenant. (accepted: P51)
 - **Convention** `elioo.tenancy.isolation=rls` is set in the service's own `tenancy.properties`, never in `application.properties`, with the `isolation=schema only` blocks removed. (accepted: P51)
 - **Convention** The migrator runs with `terminationGracePeriodSeconds` of 40 or more, so a watch ends its running migrations and reports. (accepted: P51)

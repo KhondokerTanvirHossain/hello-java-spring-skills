@@ -1115,9 +1115,11 @@ default: 16 (`MIGRATE_PARALLELISM`), the fastest measured; higher values not mea
 kit's per-database connection budget (`DB_POOL_MAX_SIZE` 20; the migrator opens one connection per
 running schema, no pool).
 Accepted limitation: a kit bug that sets the wrong tenant is covered by tests, not by the
-database; injection can run `SET ROLE`. The servlet stack does not propagate `TenantContext` to
-executors: work on another thread runs with no tenant and fails closed (a cache entry under the
-null tenant is shared). Hand-built Kafka containers and batch listeners bypass the tenant
-interceptor.
+database; injection can run `SET ROLE`. On the servlet stack `TenantContext` reaches another
+thread only through a context-propagating executor (the layer registers its accessor): on a plain
+executor work runs with no tenant and fails closed, and a `CachedLookup` there keys by the caller's
+tenant when the security context came along, else shares the no-tenant key (a platform route keys
+by the caller's tenant on both stacks). Hand-built Kafka containers and batch listeners bypass the
+tenant interceptor.
 
 ## Next id: P52

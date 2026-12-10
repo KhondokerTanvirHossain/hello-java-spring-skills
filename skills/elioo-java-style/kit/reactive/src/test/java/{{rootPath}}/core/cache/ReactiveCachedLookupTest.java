@@ -7,6 +7,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -24,6 +25,8 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
 import {{root}}.core.security.TenantContext;
 
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -31,6 +34,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import reactor.util.context.Context;
 
 /**
  * The cached client (GUIDE §9, accepted: P45): fresh for {@code expire-after-write}, then loaded
@@ -252,6 +256,24 @@ class ReactiveCachedLookupTest {
             StepVerifier.create(get("beta")).expectNext("p1#2").verifyComplete();
 
             assertThat(loads).hasValue(2);
+        }
+
+        /** The lookup as a request of a caller of {@code tenant} (none when null) runs it, with no tenant bound. */
+        private Mono<String> asCaller(String tenant) {
+            return lookup.get("p1", ReactiveCachedLookupTest.this::load)
+                    .contextWrite(Context.of(CallerContextFilter.CALLER_ATTRIBUTE, new Caller("user-a", Set.of(), tenant)));
+        }
+
+        @Test
+        @DisplayName("with no tenant bound (a platform route, another thread), the key is the caller's tenant: alpha's entry is never beta's")
+        void noTenantContextScopesByTheCallersTenant() {
+            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller("beta")).expectNext("p1#2").verifyComplete();
+            StepVerifier.create(asCaller(null)).expectNext("p1#3").verifyComplete();
+            StepVerifier.create(get("alpha")).expectNext("p1#1").verifyComplete();
+
+            assertThat(loads).hasValue(3);
         }
 
         @Test
