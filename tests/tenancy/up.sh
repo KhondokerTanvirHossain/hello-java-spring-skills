@@ -41,7 +41,8 @@ if [ "${SMOKE_IMAGES_PREBUILT:-0}" != 1 ]; then
   export GATEWAY_IMAGE=elioo-tn-smoke-gateway:$DEMO FLAGS_SERVER_IMAGE=elioo-tn-smoke-flags-server:$DEMO \
     AUDIT_IMAGE=elioo-tn-smoke-audit:$DEMO IMAGE=elioo-tn-smoke-appointment:$DEMO \
     REPORTING_IMAGE=elioo-tn-smoke-reporting:$DEMO KEYCLOAK_OVERLAY_IMAGE=elioo-tn-smoke-keycloak-overlay:$DEMO \
-    TENANT_REGISTRY_IMAGE=elioo-tn-smoke-tenant-registry:$DEMO
+    TENANT_REGISTRY_IMAGE=elioo-tn-smoke-tenant-registry:$DEMO \
+    ANALYTICS_IMAGE=elioo-tn-smoke-analytics:$DEMO CONNECT_IMAGE=elioo-tn-smoke-kafka-connect:$DEMO
 fi
 
 APP=http://app.localhost:$GATEWAY_PORT
@@ -61,7 +62,7 @@ cleanup() {
   [ "${SMOKE_KEEP_STACK:-0}" = 1 ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   if [ "${SMOKE_IMAGES_PREBUILT:-0}" != 1 ] && [ "${SMOKE_KEEP_IMAGES:-0}" != 1 ]; then
     docker image rm -f "$GATEWAY_IMAGE" "$FLAGS_SERVER_IMAGE" "$AUDIT_IMAGE" "$IMAGE" "$REPORTING_IMAGE" \
-      "$KEYCLOAK_OVERLAY_IMAGE" "$TENANT_REGISTRY_IMAGE" >/dev/null 2>&1 || true
+      "$KEYCLOAK_OVERLAY_IMAGE" "$TENANT_REGISTRY_IMAGE" "$ANALYTICS_IMAGE" "$CONNECT_IMAGE" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
 }
