@@ -31,7 +31,8 @@ import tools.jackson.databind.json.JsonMapper;
  * ({@code system:<job>}), else {@code system:<service>}. The trace id is the current span's and the
  * client request id the MDC's {@code client-request-id}. The row's key is
  * {@link AuditEvent#key()}, its {@code ce_id} the event's {@code auditId}, its {@code ce_type}
- * {@code <service>.audit}.
+ * {@code <service>.audit}. With a tenant bound (P51) the key starts with it and the row has the {@code tenant-id}
+ * header; the {@code tenant_id} column is filled by the transaction, not named (R9).
  */
 public class AuditOutbox {
 
@@ -83,8 +84,11 @@ public class AuditOutbox {
         headers.put(CloudEventHeaders.TIME, event.occurredAt().toString());
         headers.put(CloudEventHeaders.CONTENT_TYPE, "application/json");
         headers.putAll(trace);
+        if (event.tenantId() != null) {
+            headers.put(CloudEventHeaders.TENANT_ID, event.tenantId());
+        }
         return new OutboxEvent(event.auditId(), properties.topic(), event.key(), headers,
-                mapper.writeValueAsString(event));
+                mapper.writeValueAsString(event), event.tenantId());
     }
 
     private AuditActor actor() {

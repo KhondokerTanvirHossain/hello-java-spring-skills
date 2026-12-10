@@ -1,0 +1,67 @@
+// The tenancyIntegrationTest suite (P51, GUIDE §18): the demo runs with or without the tenancy layer
+// (ELIOO_TENANCY_ENABLED, off by default). integrationTest runs the service without it, exactly as before; this suite
+// runs it with it, as the kit's --tenancy render runs its integration tests: the tenancy layer's own tests and the
+// demo's tenant tests, every one on the tenant data path. Applied after the integrationTest suite and
+// gradle/tenancy.gradle, from the service's build.gradle:
+//     apply from: rootProject.file('gradle/tenancy-integration-test-suite.gradle')
+//
+// The suite compiles against integrationTest's classes (AbstractIntegrationTest, TestJwts, the test routes) and holds
+// the tenancy layer's TestTenancy (src/tenancyIntegrationTest/java). Its own classes come first on its classpath, so the
+// layer's TestTenancy replaces the inert one integrationTest holds (R14), as the layer's REPLACES does in a render.
+// ELIOO_TENANCY_ENABLED=true, as a system property, is what the demo's compose overlay sets: application.properties
+// then imports tenancy.properties.
+testing {
+    suites {
+        tenancyIntegrationTest(JvmTestSuite) {
+            useJUnitJupiter()
+            dependencies {
+                implementation project()
+                implementation sourceSets.integrationTest.output
+            }
+            targets {
+                all {
+                    testTask.configure {
+                        shouldRunAfter(tasks.named('integrationTest'))
+                        systemProperty 'ELIOO_TENANCY_ENABLED', 'true'
+                        // The kit's scale measurement (gradle/tenancy.gradle's migrateScale) never runs in a build.
+                        useJUnitPlatform {
+                            excludeTags 'scale'
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The suite sees everything integrationTest sees (Testcontainers, Liquibase, the service's own dependencies) and the
+// tenancy layer's reference SQL and event schemas (src/test/resources), as gradle/tenancy.gradle gives integrationTest.
+configurations {
+    tenancyIntegrationTestImplementation.extendsFrom integrationTestImplementation
+    tenancyIntegrationTestRuntimeOnly.extendsFrom integrationTestRuntimeOnly
+    tenancyIntegrationTestCompileOnly.extendsFrom integrationTestCompileOnly
+    tenancyIntegrationTestAnnotationProcessor.extendsFrom integrationTestAnnotationProcessor
+}
+
+sourceSets {
+    tenancyIntegrationTest {
+        resources.srcDir 'src/test/resources'
+    }
+}
+
+tasks.named('check') {
+    dependsOn testing.suites.tenancyIntegrationTest   // never removed from check
+}
+
+// Checkstyle describes production code; the root build turns it off for the other test suites.
+tasks.named('checkstyleTenancyIntegrationTest') {
+    enabled = false
+}
+
+// Coverage counts this suite too (the tenancy layer runs only here).
+tasks.named('jacocoTestReport') {
+    mustRunAfter tasks.named('tenancyIntegrationTest')
+}
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn tasks.named('tenancyIntegrationTest')
+}

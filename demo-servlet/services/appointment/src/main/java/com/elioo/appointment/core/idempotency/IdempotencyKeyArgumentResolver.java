@@ -23,7 +23,8 @@ import com.elioo.appointment.core.validation.ErrorCode;
  * <ul>
  *   <li>The key: the {@value IdempotencyKey#HEADER} header, checked by
  *       {@link IdempotencyKey#checkHeader}.</li>
- *   <li>The scope: the caller's subject. No caller, or Spring's anonymous one, is
+ *   <li>The scope: the caller's {@code userId}, prefixed with its tenant when it has one
+ *       ({@link IdempotencyKey#scopeOf}). No caller, or Spring's anonymous one, is
  *       {@code AUTH_REQUIRED}.</li>
  *   <li>The fingerprint's request line: the method, the route pattern the handler mapping matched, and
  *       the path variables it resolved.</li>
@@ -55,7 +56,7 @@ public class IdempotencyKeyArgumentResolver implements HandlerMethodArgumentReso
         @SuppressWarnings("unchecked")
         Map<String, String> pathVariables =
                 (Map<String, String>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
-        return IdempotencyKey.of(caller.userId(), key, request.getMethod(), pattern,
+        return IdempotencyKey.of(IdempotencyKey.scopeOf(caller), key, request.getMethod(), pattern,
                 pathVariables == null ? Map.of() : pathVariables, fingerprints);
     }
 }

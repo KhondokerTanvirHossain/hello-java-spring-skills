@@ -18,10 +18,11 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * The appointment.doctor row (GUIDE §9). A directory entry patients may read, so not an
+ * The doctor row (GUIDE §9), in the service's schema or, with tenancy, the tenant's (P51).
+ * A directory entry patients may read, so not an
  * {@code OwnedEntity}; the doctor's own edits go by {@code user_id}, the token subject.
  */
-@Table(schema = "appointment", name = "doctor")
+@Table(name = "doctor")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

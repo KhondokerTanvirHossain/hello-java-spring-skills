@@ -16,7 +16,7 @@ import com.elioo.reporting.core.messaging.ViewSql;
 
 /**
  * Custom fragment for {@link AppointmentViewJdbcRepository}: the kit's {@link ViewSql} statements on
- * reporting.appointment_view, with the data columns named once, and the daily counts. Instants are
+ * appointment_view, with the data columns named once, and the daily counts. Instants are
  * bound as UTC {@code OffsetDateTime}s, which the driver writes as {@code timestamptz}.
  *
  * <p>Spring Data finds it by the exact name {@code <RepositoryInterfaceName>Impl}; a missing or
@@ -25,7 +25,7 @@ import com.elioo.reporting.core.messaging.ViewSql;
 @Repository
 public class AppointmentViewJdbcRepositoryImpl implements AppointmentViewJdbcRepositoryCustom {
 
-    private static final String TABLE = "reporting.appointment_view";
+    private static final String TABLE = "appointment_view";
     /** Every column of the copy but id, source_version and deleted. */
     private static final List<String> DATA_COLUMNS = List.of("doctor_id", "patient_id", "starts_at", "status");
     private static final String UPSERT = ViewSql.upsert(TABLE, DATA_COLUMNS);
@@ -34,7 +34,7 @@ public class AppointmentViewJdbcRepositoryImpl implements AppointmentViewJdbcRep
     /** The UTC day of the start; idx_appointment_view_starts serves the range on live rows. */
     private static final String DAILY_COUNTS = """
             SELECT doctor_id, (starts_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
-            FROM reporting.appointment_view
+            FROM appointment_view
             WHERE deleted = false
               AND status IN ('REQUESTED','CONFIRMED')
               AND starts_at >= :from AND starts_at < :toExclusive

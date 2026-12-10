@@ -5,6 +5,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.appointment.appointment.application.port.out.AppointmentChangePort;
@@ -27,6 +29,11 @@ import lombok.extern.slf4j.Slf4j;
  * ({@link AppointmentPersistencePort#findLivePageAfter}): an appointment an uncommitted change holds
  * is read once that change commits, at its new version, so the key's last event is its newest.
  * A soft-deleted appointment is not written. Logs carry counts only.
+ *
+ * <p>With tenancy (P51) the runner binds each tenant in turn and every page's transaction is that tenant's (R12: every
+ * public method here is {@code @Transactional}). {@link #republishAll} is the one that must not run in a transaction of
+ * its own: one around the whole run would take in every page's, and grow with the table, so it suspends any it is
+ * called in ({@code NOT_SUPPORTED}) and the pages run in theirs.
  */
 @Service
 @RequiredArgsConstructor
@@ -43,11 +50,13 @@ public class AppointmentRepublishService implements Republisher {
     private final TransactionTemplate transactionTemplate;
 
     @Override
+    @Transactional(readOnly = true)
     public String topic() {
         return AppointmentChangePort.TOPIC;
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public long republishAll() {
         long count = 0;
         UUID after = BEFORE_FIRST;

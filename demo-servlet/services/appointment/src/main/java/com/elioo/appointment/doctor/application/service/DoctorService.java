@@ -59,6 +59,7 @@ public class DoctorService implements DoctorUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public DoctorResponseDto getOwn(Caller caller) {
         log.debug("Reading own doctor profile");
@@ -106,6 +107,7 @@ public class DoctorService implements DoctorUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public Page<DoctorSummaryDto> listDirectory(String specialty, Pageable pageable) {
         log.debug("Listing doctor directory: page={}, size={}", pageable.getPageNumber(), pageable.getPageSize());
@@ -120,6 +122,7 @@ public class DoctorService implements DoctorUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public DoctorSummaryDto getFromDirectory(UUID id) {
         log.debug("Reading doctor from directory: id={}", id);
@@ -131,6 +134,7 @@ public class DoctorService implements DoctorUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public DoctorRefDto findByIdentity(String userId) {
         return new DoctorRefDto(doctorPersistencePort.findLiveByUserId(userId)
@@ -141,6 +145,7 @@ public class DoctorService implements DoctorUseCase {
                 .getId());
     }
 
+    @Transactional(readOnly = true)
     @Override
     public DoctorRefDto findLive(UUID id) {
         return new DoctorRefDto(live(id).getId());

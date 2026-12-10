@@ -121,6 +121,7 @@ public class AppointmentService implements AppointmentUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public Page<AppointmentResponseDto> listOwn(Caller caller, AppointmentStatus status, Pageable pageable) {
         log.debug("Listing own appointments: page={}, size={}", pageable.getPageNumber(), pageable.getPageSize());
@@ -136,6 +137,7 @@ public class AppointmentService implements AppointmentUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public AppointmentResponseDto getOwn(Caller caller, UUID id) {
         log.debug("Reading own appointment: id={}", id);
@@ -164,6 +166,7 @@ public class AppointmentService implements AppointmentUseCase {
         }
     }
 
+    @Transactional(readOnly = true)
     @Override
     public Page<AppointmentResponseDto> listForDoctor(Caller caller, AppointmentStatus status, Pageable pageable) {
         log.debug("Listing doctor's appointments: page={}, size={}", pageable.getPageNumber(), pageable.getPageSize());

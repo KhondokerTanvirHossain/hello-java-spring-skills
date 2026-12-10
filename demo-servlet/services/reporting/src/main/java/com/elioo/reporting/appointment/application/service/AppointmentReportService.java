@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.elioo.reporting.appointment.application.port.in.AppointmentReportUseCase;
 import com.elioo.reporting.appointment.application.port.in.dto.response.DailyCountResponseDto;
@@ -36,6 +37,7 @@ public class AppointmentReportService implements AppointmentReportUseCase {
 
     private final AppointmentViewPort appointmentViewPort;
 
+    @Transactional(readOnly = true)
     @Override
     public List<DailyCountResponseDto> dailyCounts(LocalDate from, LocalDate to) {
         log.debug("Counting appointments per doctor per day: from={}, to={}", from, to);

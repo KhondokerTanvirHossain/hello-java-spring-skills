@@ -4,24 +4,30 @@ import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.elioo.appointment.core.config.DatabaseAliases;
 import com.elioo.appointment.core.util.exception.AppException;
 import com.elioo.appointment.core.validation.ErrorCode;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The kit's {@link IdempotencyPort} on {@code appointment.idempotency_key} (P44). Only
- * {@code core.idempotency} uses this class; a use case holds the port.
+ * The kit's {@link IdempotencyPort} on the table {@code elioo.idempotency.table} names (P44): the
+ * service's {@code appointment.idempotency_key}, or {@code platform.idempotency_key} with tenancy (P51),
+ * whose key holds the tenant, filled from the transaction's {@code app.tenant}, and whose row-level
+ * security shows a tenant transaction its own tenant's keys only (R9): no statement here names a
+ * tenant, and a key never replays across tenants. Only {@code core.idempotency} uses this class; a
+ * use case holds the port.
  *
  * <ul>
  *   <li>{@link #claim}: in the use case's transaction, inserts the key; the row lock it takes is held
@@ -34,11 +40,11 @@ import lombok.extern.slf4j.Slf4j;
  *       this transaction claimed, so a stored result is never overwritten, and a key is claimed once
  *       per transaction.</li>
  *   <li>{@link #purgeExpired}: deletes keys older than {@code elioo.idempotency.ttl}, in batches of
- *       {@value #PURGE_BATCH}, skipping rows a running request holds.</li>
+ *       {@value #PURGE_BATCH}, skipping rows a running request holds; with several databases
+ *       ({@link DatabaseAliases}), on each.</li>
  * </ul>
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class IdempotencyStore implements IdempotencyPort {
 
@@ -50,6 +56,48 @@ public class IdempotencyStore implements IdempotencyPort {
 
     private final JdbcClient jdbcClient;
     private final IdempotencyProperties properties;
+    private final ObjectProvider<DatabaseAliases> databases;
+    private final String insert;
+    private final String update;
+    private final String purge;
+    private final String select;
+
+    public IdempotencyStore(JdbcClient jdbcClient, IdempotencyProperties properties,
+            ObjectProvider<DatabaseAliases> databases) {
+        this.jdbcClient = Objects.requireNonNull(jdbcClient, "jdbcClient");
+        this.properties = Objects.requireNonNull(properties, "properties");
+        this.databases = Objects.requireNonNull(databases, "databases");
+        // The table name is validated (IdempotencyProperties: <schema>.idempotency_key), never a value. The
+        // conflict names no columns: it matches the key of either table, (scope, idem_key) or
+        // (tenant_id, scope, idem_key). The purge deletes the rows it locked by their ctid, so a key of
+        // another tenant with the same scope and key is never touched.
+        String table = properties.table();
+        this.insert = """
+                INSERT INTO %s (scope, idem_key, fingerprint)
+                VALUES (:scope, :key, :fingerprint)
+                ON CONFLICT DO NOTHING
+                RETURNING scope
+                """.formatted(table);
+        this.update = """
+                UPDATE %s
+                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+        this.purge = """
+                DELETE FROM %1$s
+                WHERE ctid IN (
+                    SELECT ctid FROM %1$s
+                    WHERE created_at < now() - make_interval(secs => :ttl)
+                    ORDER BY created_at
+                    LIMIT 1000
+                    FOR UPDATE SKIP LOCKED)
+                """.formatted(table);
+        this.select = """
+                SELECT fingerprint, result_type, result_id, status_code
+                FROM %s
+                WHERE scope = :scope AND idem_key = :key
+                """.formatted(table);
+    }
 
     @Override
     public Claim claim(IdempotencyKey key) {
@@ -59,12 +107,7 @@ public class IdempotencyStore implements IdempotencyPort {
         boolean inserted;
         try {
             jdbcClient.sql("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT + "'").update();
-            inserted = !jdbcClient.sql("""
-                    INSERT INTO appointment.idempotency_key (scope, idem_key, fingerprint)
-                    VALUES (:scope, :key, :fingerprint)
-                    ON CONFLICT (scope, idem_key) DO NOTHING
-                    RETURNING scope
-                    """)
+            inserted = !jdbcClient.sql(insert)
                     .param("scope", key.scope())
                     .param("key", key.key())
                     .param("fingerprint", key.fingerprint())
@@ -92,11 +135,7 @@ public class IdempotencyStore implements IdempotencyPort {
         if (bound == null || !bound.holds(key)) {
             throw notClaimed();
         }
-        int updated = jdbcClient.sql("""
-                UPDATE appointment.idempotency_key
-                SET result_type = :resultType, result_id = :resultId, status_code = :statusCode
-                WHERE scope = :scope AND idem_key = :key
-                """)
+        int updated = jdbcClient.sql(update)
                 .param("resultType", resultType)
                 .param("resultId", resultId)
                 .param("statusCode", statusCode)
@@ -132,24 +171,44 @@ public class IdempotencyStore implements IdempotencyPort {
 
     /**
      * Deletes the keys older than {@code elioo.idempotency.ttl}, {@value #PURGE_BATCH} at a time,
-     * until a batch deletes fewer; rows a running request holds are skipped, never waited for.
+     * until a batch deletes fewer; rows a running request holds are skipped, never waited for. With
+     * several databases ({@link DatabaseAliases}: tenants in schemas of their own, P51) it runs on
+     * each, with no tenant, as the app login; a database that fails does not keep the others from
+     * being purged, and its failure is thrown once all have run.
      *
      * @return how many keys were deleted
      */
     public int purgeExpired() {
+        DatabaseAliases each = databases.getIfAvailable();
+        if (each == null) {
+            return purgeBatches();
+        }
+        int total = 0;
+        RuntimeException failed = null;
+        for (String alias : each.aliases()) {
+            try {
+                total += each.runOn(alias, this::purgeBatches);
+            } catch (RuntimeException e) {
+                if (failed == null) {
+                    failed = e;
+                } else {
+                    failed.addSuppressed(e);
+                }
+            }
+        }
+        if (failed != null) {
+            throw failed;
+        }
+        return total;
+    }
+
+    /** The purge on one database. */
+    private int purgeBatches() {
         double ttlSeconds = properties.ttl().toMillis() / 1000.0;
         int total = 0;
         int deleted;
         do {
-            deleted = jdbcClient.sql("""
-                    DELETE FROM appointment.idempotency_key
-                    WHERE (scope, idem_key) IN (
-                        SELECT scope, idem_key FROM appointment.idempotency_key
-                        WHERE created_at < now() - make_interval(secs => :ttl)
-                        ORDER BY created_at
-                        LIMIT 1000
-                        FOR UPDATE SKIP LOCKED)
-                    """)
+            deleted = jdbcClient.sql(purge)
                     .param("ttl", ttlSeconds)
                     .update();
             total += deleted;
@@ -163,11 +222,7 @@ public class IdempotencyStore implements IdempotencyPort {
      * claim is waited for, and commits only with its result): claiming it again is refused.
      */
     private Claim stored(IdempotencyKey key) {
-        StoredKey stored = jdbcClient.sql("""
-                SELECT fingerprint, result_type, result_id, status_code
-                FROM appointment.idempotency_key
-                WHERE scope = :scope AND idem_key = :key
-                """)
+        StoredKey stored = jdbcClient.sql(select)
                 .param("scope", key.scope())
                 .param("key", key.key())
                 .query((rs, row) -> new StoredKey(rs.getString("fingerprint"), rs.getString("result_type"),

@@ -11,10 +11,10 @@ import com.elioo.reporting.core.filters.UserIdBaggage;
 import io.opentelemetry.context.propagation.ContextPropagators;
 
 /**
- * An HTTP caller's {@code userId} baggage never enters a request's trace context (GUIDE §7,
+ * An HTTP caller's {@code userId} and {@code tenantId} baggage never enters a request's trace context (GUIDE §7,
  * accepted: P42): Boot's propagators, as Boot builds them from {@code management.tracing.*}, are
  * wrapped so that reading an inbound request (the server observation hands the propagator the
- * {@link HttpServletRequest}) drops that one entry ({@link UserIdBaggage#notExtracted}). The token's
+ * {@link HttpServletRequest}) drops those two entries ({@link UserIdBaggage#notExtracted}). The token's
  * subject, put by {@code CallerBaggageFilter} after authentication, is the only {@code userId} a
  * request logs and sends on; the filter itself re-reads the caller's header for one case, a trusted
  * service token (P42), which keeps the {@code userId} it was sent. Every other carrier keeps it: a Kafka listener has no token, and
