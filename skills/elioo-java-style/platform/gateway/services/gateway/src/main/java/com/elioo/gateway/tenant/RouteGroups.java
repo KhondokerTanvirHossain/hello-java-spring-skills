@@ -87,6 +87,20 @@ public final class RouteGroups {
         return groups.stream().anyMatch(group -> group.hostMatches(hostName, false));
     }
 
+    /**
+     * The base URL's host, or a host some group names by name ({@code *} does not count): known to be no tenant's host
+     * without reading the directory.
+     */
+    public boolean namedHost(String hostName) {
+        if (hostName == null) {
+            return false;
+        }
+        if (baseHost != null && baseHost.equalsIgnoreCase(hostName)) {
+            return true;
+        }
+        return groups.stream().anyMatch(group -> group.hosts().stream().anyMatch(host -> host.equalsIgnoreCase(hostName)));
+    }
+
     /** True when some group is in this mode. */
     public boolean anyMode(TenantMode mode) {
         return groups.stream().anyMatch(group -> group.mode() == mode);

@@ -1,6 +1,7 @@
 # GUIDE §18 (P51, R21). Local only: the demo with four tenants, laid over docker-compose.yml, which stays the single-tenant
 # demo (unchanged; the plain demo and its smokes never read this file).
-#   bash scripts/build-demo-images.sh <this demo's directory>   once, from the repository root: every image, the tenant
+#   BUILD_TENANT_REGISTRY=1 bash scripts/build-demo-images.sh <this demo's directory>
+#                                                              once, from the repository root: every image, the tenant
 #                                                              registry's (elioo-tenant-registry:local) among them
 #   docker compose -f docker-compose.yml -f docker-compose.tenancy.yml up -d       in this directory, on new volumes
 #   docker compose -f docker-compose.yml -f docker-compose.tenancy.yml down -v     stops it and removes its volumes

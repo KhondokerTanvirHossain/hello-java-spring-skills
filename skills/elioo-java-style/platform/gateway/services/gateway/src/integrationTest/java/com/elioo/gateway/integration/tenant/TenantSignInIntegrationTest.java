@@ -234,6 +234,22 @@ class TenantSignInIntegrationTest extends AbstractTenancyIntegrationTest {
                 .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
     }
 
+    /** The callback and logout on a host nobody knows: the same 404 as sign-in start, on the decoded path too. */
+    @Test
+    void callbackAndLogoutOnUnknownHostAre404() {
+        client.get().uri("/login/oauth2/code/keycloak?code=c&state=s").header("Host", "unknown.example").exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION)
+                .expectBody().jsonPath("$.error.code").isEqualTo("HTTP_404");
+        client.get().uri(raw(environment, "/login/oauth2/c%6Fde/tenant-acme?code=c&state=s"))
+                .header("Host", "retired.it.example").exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
+        client.post().uri("/logout").header("Host", "unknown.example").exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION)
+                .expectBody().jsonPath("$.error.code").isEqualTo("HTTP_404");
+        client.post().uri(raw(environment, "/log%6Fut")).header("Host", "unknown.example").exchange()
+                .expectStatus().isNotFound().expectHeader().doesNotExist(HttpHeaders.LOCATION);
+    }
+
     @Test
     void removedTenantSignInIs404() {
         client.get().uri("/oauth2/authorization/keycloak").header("Host", "retired.it.example").exchange()

@@ -22,7 +22,9 @@
 #   Keycloak's realms, such as the gateway's auth host http://auth.localhost:<port>; default
 #   http://localhost:$KEYCLOAK_PORT, 18080) and TENANCY_AUTH_RESOLVE (a curl --resolve entry for it), DEMO_USER_PASSWORD.
 # A failure prints "registry: <what> answered <status>: <message>" on stderr. No token or secret is ever printed there, and
-# none reaches a command line: tokens go to curl in a -K config on stdin.
+# none reaches a command line: tokens go to curl in a -K config on stdin. A token, or a request body, is taken into a
+# variable and checked before the call it goes into (never substituted inside that call's arguments, where its failure
+# would be lost); a caller does the same with tenant_token (t=$(tenant_token ...) || ..., then [ -n "$t" ]).
 
 REGISTRY_URL=${REGISTRY_URL:-http://localhost:${TENANT_REGISTRY_PORT:-18295}}
 TENANCY_AUTH=${TENANCY_AUTH:-http://localhost:${KEYCLOAK_PORT:-18080}}
@@ -56,8 +58,8 @@ registry_token() { _tenancy_token "$TENANCY_SHARED_REALM" "$TENANCY_PLATFORM_ADM
 # the last line.
 _registry() {
   local method=$1 path=$2 body=${3:-} token args
-  token=$(registry_token)
-  [ -n "$token" ] || { echo "registry: no platform-admin token for $TENANCY_PLATFORM_ADMIN" >&2; return 1; }
+  token=$(registry_token) && [ -n "$token" ] \
+    || { echo "registry: no platform-admin token for $TENANCY_PLATFORM_ADMIN" >&2; return 1; }
   args=(-s -X "$method" -w '\n%{http_code}' -K - "$REGISTRY_URL$path")
   [ -z "$body" ] || args+=(-H 'Content-Type: application/json' --data-binary "$body")
   printf 'header = "Authorization: Bearer %s"\n' "$token" | curl "${args[@]}" || printf '\n000'
@@ -86,9 +88,10 @@ registry_status() {
 }
 
 registry_suspend() {
-  local reason=${2:-tenancy smoke}
-  _registry_expect 200 "POST /api/tenants/$1/suspend" POST "/api/tenants/$1/suspend" \
-    "$(python3 -c 'import json,sys; print(json.dumps({"reason": sys.argv[1]}))' "$reason")" >/dev/null
+  local reason=${2:-tenancy smoke} body
+  body=$(python3 -c 'import json,sys; print(json.dumps({"reason": sys.argv[1]}))' "$reason") && [ -n "$body" ] \
+    || { echo "registry: could not write the suspend body" >&2; return 1; }
+  _registry_expect 200 "POST /api/tenants/$1/suspend" POST "/api/tenants/$1/suspend" "$body" >/dev/null
 }
 
 registry_offboard() { _registry_expect 200 "POST /api/tenants/$1/offboard" POST "/api/tenants/$1/offboard" >/dev/null; }
