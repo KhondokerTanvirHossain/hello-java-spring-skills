@@ -134,7 +134,7 @@ class MigrateAnalyticsTenancyIntegrationTest extends AbstractMessagingIntegratio
     void deployWithoutTheAddendumFails() throws SQLException {
         // Roles are cluster-wide: an earlier test's addendum run left these attributes on the migrator.
         try (Connection superuser = TenancySql.superuser(databases.get(SHARED)); Statement statement = superuser.createStatement()) {
-            statement.execute("ALTER ROLE " + TenancySql.MIGRATOR_LOGIN + " NOCREATEROLE NOREPLICATION");
+            statement.execute("ALTER ROLE " + TenancySql.quote(TenancySql.MIGRATOR_LOGIN) + " NOCREATEROLE NOREPLICATION");
         }
         deploy();
 

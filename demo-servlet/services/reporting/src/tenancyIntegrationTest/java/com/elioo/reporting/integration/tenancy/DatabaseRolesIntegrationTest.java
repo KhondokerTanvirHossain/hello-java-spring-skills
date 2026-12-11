@@ -159,35 +159,61 @@ class DatabaseRolesIntegrationTest {
         String appLogin = "app_" + service;
         String migratorLogin = "migrator_" + service;
         String database = TenancySql.createDatabase("tenancy_hyphen_test");
-        boolean analytics = TenancySql.class.getClassLoader().getResource(ANALYTICS_ADDENDUM) != null;
-        try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
-            TenancySql.bootstrap(superuser, service);
+        try {
+            boolean analytics = TenancySql.class.getClassLoader().getResource(ANALYTICS_ADDENDUM) != null;
+            try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
+                TenancySql.bootstrap(superuser, service);
+                if (analytics) {
+                    statement.execute(TenancySql.script(ANALYTICS_ADDENDUM, service));
+                }
+                TenancySql.provision(superuser, "alpha", context, service);
+                statement.execute("ALTER ROLE " + TenancySql.quote(appLogin) + " PASSWORD '" + PASSWORD + "'");
+            }
+            try (Connection app = TenancySql.connect(database, appLogin, PASSWORD); Statement statement = app.createStatement()) {
+                try (ResultSet path = statement.executeQuery("SHOW search_path")) {
+                    assertThat(path.next()).isTrue();
+                    assertThat(path.getString(1)).isEqualTo("no_tenant");
+                }
+                statement.execute("SET ROLE t_alpha__" + context + "_rw");
+                try (ResultSet role = statement.executeQuery("SELECT current_user")) {
+                    assertThat(role.next()).isTrue();
+                    assertThat(role.getString(1)).isEqualTo("t_alpha__" + context + "_rw");
+                }
+            }
             if (analytics) {
-                statement.execute(TenancySql.script(ANALYTICS_ADDENDUM, service));
+                try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement();
+                        ResultSet migrator = statement.executeQuery("""
+                                SELECT rolcreaterole, rolreplication, has_database_privilege(rolname, current_database(), 'CREATE')
+                                  FROM pg_roles WHERE rolname = '%s'""".formatted(migratorLogin))) {
+                    assertThat(migrator.next()).isTrue();
+                    assertThat(migrator.getBoolean(1)).as("CREATEROLE").isTrue();
+                    assertThat(migrator.getBoolean(2)).as("REPLICATION").isTrue();
+                    assertThat(migrator.getBoolean(3)).as("CREATE on the database").isTrue();
+                }
             }
-            TenancySql.provision(superuser, "alpha", context, service);
-            statement.execute("ALTER ROLE " + TenancySql.quote(appLogin) + " PASSWORD '" + PASSWORD + "'");
+        } finally {
+            dropLogins(database, appLogin, migratorLogin);
         }
-        try (Connection app = TenancySql.connect(database, appLogin, PASSWORD); Statement statement = app.createStatement()) {
-            try (ResultSet path = statement.executeQuery("SHOW search_path")) {
-                assertThat(path.next()).isTrue();
-                assertThat(path.getString(1)).isEqualTo("no_tenant");
-            }
-            statement.execute("SET ROLE t_alpha__" + context + "_rw");
-            try (ResultSet role = statement.executeQuery("SELECT current_user")) {
-                assertThat(role.next()).isTrue();
-                assertThat(role.getString(1)).isEqualTo("t_alpha__" + context + "_rw");
+    }
+
+    /**
+     * Logins are cluster-wide, so the test's own leave with it, whatever its outcome: what they own or were granted in
+     * its database first ({@code DROP OWNED BY}), then the logins themselves.
+     */
+    private static void dropLogins(String database, String... logins) throws SQLException {
+        try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
+            for (String login : logins) {
+                try (ResultSet exists = statement.executeQuery("SELECT 1 FROM pg_roles WHERE rolname = '" + login + "'")) {
+                    if (!exists.next()) {
+                        continue;
+                    }
+                }
+                statement.execute("DROP OWNED BY " + TenancySql.quote(login));
             }
         }
-        if (analytics) {
-            try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement();
-                    ResultSet migrator = statement.executeQuery("""
-                            SELECT rolcreaterole, rolreplication, has_database_privilege(rolname, current_database(), 'CREATE')
-                              FROM pg_roles WHERE rolname = '%s'""".formatted(migratorLogin))) {
-                assertThat(migrator.next()).isTrue();
-                assertThat(migrator.getBoolean(1)).as("CREATEROLE").isTrue();
-                assertThat(migrator.getBoolean(2)).as("REPLICATION").isTrue();
-                assertThat(migrator.getBoolean(3)).as("CREATE on the database").isTrue();
+        try (Connection superuser = TenancySql.superuser(null); Statement statement = superuser.createStatement()) {
+            for (String login : logins) {
+                statement.execute("DROP ROLE IF EXISTS " + TenancySql.quote(login));
             }
         }
     }
