@@ -359,7 +359,9 @@ With tenancy, events carry the tenant (§16):
   would stall the partition for every tenant; and so does one whose key is `<slug>:<uuid>` with another
   slug than its header (`TenantKeyMismatchException`, `headerAndKeyTenantMismatchGoesToDlt`; a key of
   another form, such as the audit trail's, is not compared). A record for a tenant the directory does not hold yet is
-  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it.
+  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it. A record of
+  a platform topic (`platform.*`, `TenantRecordInterceptor.PLATFORM_TOPIC_PREFIX`) passes unchanged with no tenant
+  bound: it is about a tenant, not data in one, so analytics' `TenantRemovedListener` gets a removed tenant's record.
 - **The interceptor is on the factories only.** A container built by hand, and a batch listener, get
   no tenant bound and no dead letter for a missing one: under tenancy every listener is a
   `@KafkaListener` on a kit factory, one record at a time.

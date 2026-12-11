@@ -32,8 +32,17 @@ import com.elioo.reporting.core.security.TenantContext;
  * slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's transaction with
  * {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it. Registered on every
  * listener container factory by {@code TenancyConfig}, before any interceptor of the service's own.
+ *
+ * <p>A record of a platform topic ({@value #PLATFORM_TOPIC_PREFIX}*, such as {@code platform.tenant.v1}) is passed on
+ * unchanged, with no tenant bound and none of these checks: platform topics carry records about tenants, not data in
+ * one. Its {@code tenant-id} names the tenant the record is about, which may be one the directory holds as removed (the
+ * analytics service's {@code TenantRemovedListener} reads exactly that record), and a listener of a platform topic
+ * writes in no tenant's transaction.
  */
 public final class TenantRecordInterceptor implements RecordInterceptor<String, String> {
+
+    /** The prefix of the platform's topics, whose records are about tenants and are bound to none. */
+    public static final String PLATFORM_TOPIC_PREFIX = "platform.";
 
     private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
 
@@ -50,7 +59,7 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
     }
 
     /**
-     * Binds the record's tenant.
+     * Binds the record's tenant; a record of a platform topic is returned as it is, bound to no tenant.
      *
      * @throws MissingTenantException the record has no {@code tenant-id} header, or it is not a slug
      * @throws TenantKeyMismatchException the record's key is {@code <slug>:<uuid>} with another slug than the header's
@@ -60,6 +69,9 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
     public ConsumerRecord<String, String> intercept(ConsumerRecord<String, String> record,
             Consumer<String, String> consumer) {
         unbind();
+        if (record.topic().startsWith(PLATFORM_TOPIC_PREFIX)) {
+            return record;
+        }
         Header header = record.headers().lastHeader(CloudEventHeaders.TENANT_ID);
         String tenant = header == null || header.value() == null ? null
                 : new String(header.value(), StandardCharsets.UTF_8);
@@ -86,7 +98,7 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
         }
     }
 
-    /** The record is done, applied or not: its tenant is unbound. */
+    /** The record is done, applied or not: its tenant is unbound (a platform topic's record bound none). */
     @Override
     public void afterRecord(ConsumerRecord<String, String> record, Consumer<String, String> consumer) {
         unbind();
