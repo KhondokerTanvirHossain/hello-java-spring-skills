@@ -32,6 +32,11 @@ import org.springframework.web.util.pattern.PathPatternParser;
  *                       {@code identity.realm}. Required when any tenant uses {@code realm} mode: with it unset the
  *                       service verifies one issuer only and a realm token is refused. Set, the service resolves the
  *                       issuer of each token from the tenant directory.
+ * @param internalIssuerBase where the service fetches the realms' keys inside the cluster, ending in {@code /realms/} like
+ *                       {@code issuerBase} (for example {@code http://keycloak:8080/realms/}): a realm's keys are read from
+ *                       this plus the realm plus {@code /protocol/openid-connect/certs}, while the token's {@code iss} is
+ *                       still checked against {@code issuerBase} plus the realm. Unset, a realm's keys are found from its
+ *                       issuer. Used only with {@code issuerBase}.
  * @param platformDatabase the alias of the database that holds the {@code platform} tables (isolation {@code schema})
  * @param databases      the databases tenants are placed on, by alias (isolation {@code schema})
  * @param isolation      how tenants' rows are kept apart (R20): {@code schema} (default), a schema per tenant on the
@@ -50,6 +55,7 @@ public record TenancyProperties(
         @DefaultValue @Valid Directory directory,
         @DefaultValue("http.server.requests") List<String> tenantTaggedMetrics,
         String issuerBase,
+        String internalIssuerBase,
         String platformDatabase,
         @DefaultValue Map<String, @Valid TenantDatabase> databases,
         @DefaultValue(TenancyProperties.SCHEMA) @Pattern(regexp = "schema|rls") String isolation) {

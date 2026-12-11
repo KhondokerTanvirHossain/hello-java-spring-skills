@@ -46,13 +46,17 @@ import com.sun.net.httpserver.HttpServer;
 
 /**
  * The issuer decision, before any key is fetched (P51, R3): a trusted issuer gets one cached decoder from the factory,
- * a pending one is answered {@code TENANT_NOT_READY} with no decoder built, any other is an invalid issuer (401).
+ * a pending one is answered {@code TENANT_NOT_READY} with no decoder built, any other is an invalid issuer (401). The
+ * kit's decoders fetch the shared issuer's keys from Boot's {@code jwk-set-uri} and a realm's from the internal issuer
+ * base when those are set, and check the public issuer whatever the key source.
  */
 @DisplayName("TenantIssuerResolver")
 class TenantIssuerResolverTest {
 
     private static final String SHARED = "https://id.example.org/shared";
     private static final String BASE = "https://id.example.org/realms/";
+    /** A public issuer base no test can reach: keys found from it would fail. */
+    private static final String PUBLIC_BASE = "http://public.invalid/realms/";
 
     private final TenantDirectory directory = new TenantDirectory();
     private final List<String> built = new ArrayList<>();
@@ -61,7 +65,7 @@ class TenantIssuerResolverTest {
         return token -> Jwt.withTokenValue(token).header("alg", "none").issuer(issuer).subject("user-a").build();
     };
     private final TenantIssuerResolver resolver = new TenantIssuerResolver(
-            new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null), SHARED),
+            new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED),
             factory, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
 
     private void realm(String id, String status, String realm) {
@@ -142,7 +146,7 @@ class TenantIssuerResolverTest {
             return NimbusJwtDecoder.withIssuerLocation(issuer).build();
         };
         TenantIssuerResolver real = new TenantIssuerResolver(
-                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/", null, null, null), SHARED),
+                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/", null, null, null, null), SHARED),
                 unreachable, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
         String token = signedToken("http://127.0.0.1:1/realms/t-alpha");
 
@@ -165,7 +169,8 @@ class TenantIssuerResolverTest {
         try {
             MockEnvironment environment = new MockEnvironment()
                     .withProperty("spring.security.oauth2.resourceserver.jwt.audiences", "elioo-test");
-            JwtDecoder decoder = new TenantAdmissionConfig().tenantIssuerDecoders(environment).createDecoder(issuer);
+            JwtDecoder decoder = new TenantAdmissionConfig().tenantIssuerDecoders(properties(BASE, null), environment)
+                    .createDecoder(issuer);
 
             assertThat(decoder.decode(audienceToken(key, issuer, "elioo-test")).getAudience()).containsExactly("elioo-test");
             assertThatThrownBy(() -> decoder.decode(audienceToken(key, issuer, "other-service")))
@@ -174,6 +179,86 @@ class TenantIssuerResolverTest {
         } finally {
             realm.stop(0);
         }
+    }
+
+    @Test
+    @DisplayName("with an internal issuer base, a realm's keys are fetched from it: a token its public issuer minted is accepted")
+    void realmKeysComeFromTheInternalBase() throws Exception {
+        RSAKey key = new RSAKeyGenerator(2048).keyID("realm-key").generate();
+        HttpServer internal = keyServer("/realms/alpha/protocol/openid-connect/certs", key);
+        try {
+            realm("alpha", "active", "alpha");
+            TenantIssuerResolver real = new TenantIssuerResolver(
+                    new TenantIssuers(directory, properties(PUBLIC_BASE, internalBase(internal)), SHARED),
+                    new TenantAdmissionConfig().tenantIssuerDecoders(properties(PUBLIC_BASE, internalBase(internal)), audience()),
+                    new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+
+            assertThat(authenticate(real, audienceToken(key, PUBLIC_BASE + "alpha", "elioo-test")))
+                    .isInstanceOf(JwtAuthenticationToken.class);
+        } finally {
+            internal.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("keys fetched from the internal base still check the public issuer: a token whose iss is the internal address is refused")
+    void internalKeysStillCheckThePublicIssuer() throws Exception {
+        RSAKey key = new RSAKeyGenerator(2048).keyID("realm-key").generate();
+        HttpServer internal = keyServer("/realms/alpha/protocol/openid-connect/certs", key);
+        try {
+            JwtDecoder decoder = new TenantAdmissionConfig()
+                    .tenantIssuerDecoders(properties(PUBLIC_BASE, internalBase(internal)), audience())
+                    .createDecoder(PUBLIC_BASE + "alpha");
+
+            assertThatThrownBy(() -> decoder.decode(audienceToken(key, internalBase(internal) + "alpha", "elioo-test")))
+                    .isInstanceOf(JwtValidationException.class)
+                    .hasMessageContaining("iss");
+        } finally {
+            internal.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("with an issuer base, the shared issuer's keys come from Boot's jwk-set-uri: its token is accepted while its issuer is unreachable")
+    void sharedIssuerUsesJwkSetUri() throws Exception {
+        RSAKey key = new RSAKeyGenerator(2048).keyID("shared-key").generate();
+        HttpServer keys = keyServer("/jwks", key);
+        try {
+            String shared = "http://public.invalid/shared";
+            MockEnvironment environment = audience()
+                    .withProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri", shared)
+                    .withProperty("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                            "http://127.0.0.1:" + keys.getAddress().getPort() + "/jwks");
+            TenantIssuerResolver real = new TenantIssuerResolver(
+                    new TenantIssuers(directory, properties(PUBLIC_BASE, null), shared),
+                    new TenantAdmissionConfig().tenantIssuerDecoders(properties(PUBLIC_BASE, null), environment),
+                    new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+
+            assertThat(authenticate(real, audienceToken(key, shared, "elioo-test"))).isInstanceOf(JwtAuthenticationToken.class);
+        } finally {
+            keys.stop(0);
+        }
+    }
+
+    /** Tenancy settings with the issuer base and, when not null, the internal issuer base. */
+    private static TenancyProperties properties(String issuerBase, String internalIssuerBase) {
+        return new TenancyProperties(true, "meds", null, null, null, null, issuerBase, internalIssuerBase, null, null, null);
+    }
+
+    private static MockEnvironment audience() {
+        return new MockEnvironment().withProperty("spring.security.oauth2.resourceserver.jwt.audiences", "elioo-test");
+    }
+
+    /** A started loopback server that serves the key's public JWK set at the path. */
+    private static HttpServer keyServer(String path, RSAKey key) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serve(server, path, new JWKSet(key.toPublicJWK()).toString());
+        server.start();
+        return server;
+    }
+
+    private static String internalBase(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/realms/";
     }
 
     /** A local issuer's document: the realm's discovery and keys, on the loopback, never the network. */

@@ -44,18 +44,25 @@ class TenantAdmissionConfig {
     }
 
     /**
-     * The decoder of an issuer: its own keys (discovered on first use), the default validators with the issuer, and the
-     * service's audience ({@code spring.security.oauth2.resourceserver.jwt.audiences}), as Boot's decoder does for the
-     * single issuer. The resolver builds each issuer's decoder once. A test replaces it with a {@code @Primary} bean.
+     * The decoder of an issuer: its own keys, the default validators with the issuer, and the service's audience
+     * ({@code spring.security.oauth2.resourceserver.jwt.audiences}), as Boot's decoder does for the single issuer. The keys
+     * come from where {@link TenantIssuers#keySetUri} says: Boot's {@code jwk-set-uri} for the shared issuer, the internal
+     * issuer base for a realm (both inside the cluster), otherwise found from the issuer on first use. The token's
+     * {@code iss} is checked against the issuer itself whatever the key source. The resolver builds each issuer's decoder
+     * once. A test replaces it with a {@code @Primary} bean.
      */
     @Bean
     @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
-    JwtDecoderFactory<String> tenantIssuerDecoders(Environment environment) {
+    JwtDecoderFactory<String> tenantIssuerDecoders(TenancyProperties properties, Environment environment) {
         List<String> audiences = Binder.get(environment)
                 .bind("spring.security.oauth2.resourceserver.jwt.audiences", Bindable.listOf(String.class))
                 .orElse(List.of());
+        String sharedIssuer = environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri");
+        String sharedKeySetUri = environment.getProperty("spring.security.oauth2.resourceserver.jwt.jwk-set-uri");
         return issuer -> {
-            NimbusJwtDecoder decoder = NimbusJwtDecoder.withIssuerLocation(issuer).build();
+            NimbusJwtDecoder decoder = TenantIssuers.keySetUri(properties, sharedIssuer, sharedKeySetUri, issuer)
+                    .map(keys -> NimbusJwtDecoder.withJwkSetUri(keys).build())
+                    .orElseGet(() -> NimbusJwtDecoder.withIssuerLocation(issuer).build());
             decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                     JwtValidators.createDefaultWithIssuer(issuer),
                     new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,

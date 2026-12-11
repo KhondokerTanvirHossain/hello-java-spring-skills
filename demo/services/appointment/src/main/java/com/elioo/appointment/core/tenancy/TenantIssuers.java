@@ -15,6 +15,8 @@ public final class TenantIssuers {
     static final String ISSUER_BASE_SET = "!'${elioo.tenancy.issuer-base:}'.isBlank()";
 
     private static final Pattern REALM = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*$");
+    /** Where a Keycloak realm serves its key set, after the realm's own path. */
+    private static final String REALM_KEYS = "/protocol/openid-connect/certs";
 
     private final TenantDirectory directory;
     private final String base;
@@ -63,7 +65,29 @@ public final class TenantIssuers {
         return realmUnder(base, issuer);
     }
 
-    /** {@code elioo.tenancy.issuer-base} ending in {@code /}; null when unset. */
+    /**
+     * Where the decoder of a trusted issuer fetches its keys; empty when it finds them from the issuer itself
+     * ({@code withIssuerLocation}). The shared issuer's keys come from Boot's {@code jwk-set-uri} when that is set; a realm's,
+     * when {@code elioo.tenancy.internal-issuer-base} is set, from that base plus the realm plus
+     * {@code /protocol/openid-connect/certs}, so they are fetched inside the cluster. Either way the token's {@code iss} is
+     * checked against the issuer itself.
+     *
+     * @param sharedIssuer      {@code spring.security.oauth2.resourceserver.jwt.issuer-uri}; none when blank
+     * @param sharedKeySetUri   {@code spring.security.oauth2.resourceserver.jwt.jwk-set-uri}; none when blank
+     */
+    static Optional<String> keySetUri(TenancyProperties properties, String sharedIssuer, String sharedKeySetUri,
+            String issuer) {
+        if (sharedKeySetUri != null && !sharedKeySetUri.isBlank() && issuer.equals(sharedIssuer)) {
+            return Optional.of(sharedKeySetUri);
+        }
+        String internalBase = normalisedBase(properties.internalIssuerBase());
+        if (internalBase == null) {
+            return Optional.empty();
+        }
+        return realmUnder(normalisedBase(properties.issuerBase()), issuer).map(realm -> internalBase + realm + REALM_KEYS);
+    }
+
+    /** {@code elioo.tenancy.issuer-base} (or {@code internal-issuer-base}) ending in {@code /}; null when unset. */
     static String normalisedBase(String issuerBase) {
         return issuerBase == null || issuerBase.isBlank() ? null : issuerBase.endsWith("/") ? issuerBase : issuerBase + "/";
     }

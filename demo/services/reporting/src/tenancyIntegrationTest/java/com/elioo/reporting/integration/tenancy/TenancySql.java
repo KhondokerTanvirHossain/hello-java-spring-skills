@@ -232,7 +232,7 @@ public final class TenancySql {
         Map<String, TenantDatabase> databases = new LinkedHashMap<>();
         databaseByAlias.forEach((alias, database) ->
                 databases.put(alias, new TenantDatabase(jdbcUrl(database), null, APP_LOGIN, APP_PASSWORD, 2)));
-        return new TenancyProperties(true, CONTEXT, null, null, null, null, null,
+        return new TenancyProperties(true, CONTEXT, null, null, null, null, null, null,
                 databaseByAlias.keySet().iterator().next(), databases, null);
     }
 

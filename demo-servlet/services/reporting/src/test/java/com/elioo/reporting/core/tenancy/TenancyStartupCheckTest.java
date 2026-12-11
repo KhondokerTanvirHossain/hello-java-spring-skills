@@ -86,6 +86,20 @@ class TenancyStartupCheckTest {
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
+    @Test
+    @DisplayName("an internal issuer base that does not end in /realms/ is refused as the issuer base is; one that does starts")
+    void internalIssuerBaseMustEndWithRealms() {
+        runner.withPropertyValues("elioo.tenancy.issuer-base=https://id.example.org/realms/",
+                        "elioo.tenancy.internal-issuer-base=http://keycloak:8080/")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.tenancy.internal-issuer-base must end in /realms/");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("keycloak:8080");
+                });
+        runner.withPropertyValues("elioo.tenancy.issuer-base=https://id.example.org/realms/",
+                        "elioo.tenancy.internal-issuer-base=http://keycloak:8080/realms/")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
     /** An identity-only service's settings (R20): no platform database, its own outbox and idempotency tables. */
     private final ApplicationContextRunner rls = new ApplicationContextRunner()
             .withUserConfiguration(TenancyStartupCheck.class)

@@ -71,10 +71,17 @@ token and checks it as above, whatever the mode:
   `identity.realm`. The service then verifies each token against the keys of its own issuer: the
   shared one (`spring.security.oauth2.resourceserver.jwt.issuer-uri`) or a realm the directory holds
   (`TenantIssuers`, the stack's `TenantIssuerResolver`). A realm no record names yet is 503
-  `TENANT_NOT_READY`, without any key fetch; any other issuer is 401. On that path the kit builds the
-  shared issuer's decoder itself, so Boot's `jwk-set-uri` and `jws-algorithms` for the shared issuer
-  are not used. Without `issuer-base` the service verifies the one `issuer-uri` only, and a realm
-  tenant's token is refused 401 (`RealmIssuerIntegrationTest`).
+  `TENANT_NOT_READY`, without any key fetch; any other issuer is 401. On that path the kit builds
+  every issuer's decoder itself, and picks where its keys come from. The shared issuer's come from
+  Boot's `jwk-set-uri` when it is set. A realm's come from `elioo.tenancy.internal-issuer-base` when
+  it is set: the address where the realms are reached inside the cluster, ending in `/realms/` like
+  `issuer-base` (start-up refuses any other ending), so a realm's keys are read from that plus
+  `<realm>/protocol/openid-connect/certs`. Otherwise the keys are found from the issuer itself.
+  Whatever the source, the token's `iss` is checked against the public issuer (`issuer-base` plus
+  the realm, or `issuer-uri`), and the audience as without realms. Keys read from a key-set URL
+  are RS256 keys, Keycloak's default; Boot's `jws-algorithms` is not used. Without `issuer-base` the
+  service verifies the one `issuer-uri` only, and a realm tenant's token is refused 401
+  (`RealmIssuerIntegrationTest`).
 - **`organization`**: tenants share one realm; the active organisation is mapped to `tenant_id`.
 - **`api-client`**: a tenant's own system calls with a client-credentials token whose `tenant_id`
   is set on its client. It may name the person it acts for in `X-Subject-Ref`

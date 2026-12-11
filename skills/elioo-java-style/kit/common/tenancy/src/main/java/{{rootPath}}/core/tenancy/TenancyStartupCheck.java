@@ -25,6 +25,8 @@ import org.springframework.util.StringUtils;
  *       (R6); with {@code isolation=rls} the migrate run applies the master changelog, as the migrator's login;</li>
  *   <li>{@code elioo.tenancy.issuer-base} set but not ending in {@code /realms/}: a tenant's issuer is the base plus its
  *       realm, so any other base names no realm's issuer and every realm token would be refused;</li>
+ *   <li>{@code elioo.tenancy.internal-issuer-base} set but not ending in {@code /realms/}: a realm's keys are fetched from
+ *       the base plus its realm, so any other base names no realm's key set;</li>
  * </ul>
  * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
  * <ul>
@@ -72,6 +74,10 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         String issuerBase = TenantIssuers.normalisedBase(environment.getProperty("elioo.tenancy.issuer-base"));
         if (issuerBase != null && !issuerBase.endsWith("/realms/")) {
             refused.add("elioo.tenancy.issuer-base must end in /realms/");
+        }
+        String internalIssuerBase = TenantIssuers.normalisedBase(environment.getProperty("elioo.tenancy.internal-issuer-base"));
+        if (internalIssuerBase != null && !internalIssuerBase.endsWith("/realms/")) {
+            refused.add("elioo.tenancy.internal-issuer-base must end in /realms/");
         }
         if (TenancyProperties.SCHEMA.equals(environment.getProperty("elioo.tenancy.isolation", TenancyProperties.SCHEMA))) {
             String platform = environment.getProperty("elioo.tenancy.platform-database");

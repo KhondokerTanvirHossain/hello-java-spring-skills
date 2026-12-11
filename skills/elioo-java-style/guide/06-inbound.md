@@ -160,7 +160,8 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Setting | Value |
 |---|---|
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | the identity provider's public issuer |
-| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL. With tenant realms (§18) it serves the shared issuer only |
+| `elioo.tenancy.internal-issuer-base` | with tenant realms only (§18): the internal address of the realms, ending in `/realms/`, so each realm's keys are fetched inside the cluster too; not set when the provider has one public URL |
 | `JWT_AUDIENCE` | the system's audience |
 | `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`); every dot separates names, so a claim whose own name holds a dot (a URL-style name) is read as a path and cannot be named |
 
@@ -265,7 +266,8 @@ leaves the last token valid until it expires. The rule in the guide:
 | Setting | Where | Keycloak | Firebase |
 |---|---|---|---|
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | every service | `https://<kc-host>/realms/<realm>` | `https://securetoken.google.com/<project>` |
-| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2) | not set |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2); with tenant realms, the shared realm's | not set |
+| `elioo.tenancy.internal-issuer-base` | a service with tenant realms (§18) | Keycloak's internal `…/realms/` address, so each tenant realm's keys are fetched inside the cluster too | not set |
 | `JWT_AUDIENCE` | every service | the system's audience | the project id |
 | `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
 | provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
@@ -326,7 +328,7 @@ With tenancy on (`ELIOO_TENANCY_ENABLED=true`, off by default and then nothing b
 
 The settings, the groups and the provisioning the gateway needs are in `platform/gateway/README.md`, section `## Tenancy`; the tenant model is §18.
 
-A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
+A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers). A service with tenant realms also sets `elioo.tenancy.internal-issuer-base` to Keycloak's internal `…/realms/` address, so each realm's keys are fetched inside the cluster as well (§18).
 
 How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
 
