@@ -59,7 +59,10 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
      */
     public static final String GROUP_PATH = "/ff4j/store/groups/{group}";
 
-    /** ff4j-webapi 3.0.0's property store; properties have no group, so {@link #forService} keeps the service's prefix. */
+    /**
+     * ff4j-webapi 3.0.0's property store; properties have no group, so {@link #forService} keeps the service's prefix
+     * and the tenant overrides of the service's features.
+     */
     public static final String PROPERTIES_PATH = "/ff4j/propertyStore/properties";
 
     /** The group endpoint's answer when the group has no feature: an empty array. */
@@ -119,15 +122,17 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
     /**
      * One service's flags, as its refresher fetched them: the features of its group
      * ({@link #GROUP_PATH}) and, of the shared property store ({@link #PROPERTIES_PATH}), only the
-     * properties named {@code <service>.*}, the switches it reads. Same failure contract as
-     * {@link #parse}.
+     * properties named {@code <service>.*}, the switches it reads, and the tenant overrides
+     * ({@link TenantFlagProperty}, {@code tenant.<slug>.<feature>}) of the features of its group.
+     * Same failure contract as {@link #parse}.
      */
     public static FlagDocument forService(String service, String groupJson, String propertiesJson) {
         FlagDocument all = parse(groupJson, propertiesJson);
         String prefix = service + ".";
         Map<String, String> own = new LinkedHashMap<>();
         all.properties().forEach((name, value) -> {
-            if (name.startsWith(prefix)) {
+            if (name.startsWith(prefix)
+                    || TenantFlagProperty.featureOf(name).filter(all.features()::containsKey).isPresent()) {
                 own.put(name, value);
             }
         });

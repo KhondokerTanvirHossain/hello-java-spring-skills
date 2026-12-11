@@ -702,6 +702,22 @@ class FlagEngineTest {
             assertThat(TenantFlagProperty.parse("1")).isEmpty();
             assertThat(TenantFlagProperty.parse(null)).isEmpty();
         }
+
+        @Test
+        @DisplayName("the feature a property name overrides: tenant.<slug>.<feature>, nothing for any other name")
+        void featureOfPropertyName() {
+            assertThat(TenantFlagProperty.featureOf("tenant.north-clinic.route.GET./x")).contains("route.GET./x");
+            assertThat(TenantFlagProperty.featureOf(TenantFlagProperty.name("beta", "meds.rounding")))
+                    .contains("meds.rounding");
+            assertThat(TenantFlagProperty.featureOf("meds.rounding")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant.beta")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant.beta.")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant..meds.rounding")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf(null)).isEmpty();
+            assertThat(TenantFlagProperty.isOverride("tenant.beta.meds.rounding")).isTrue();
+            assertThat(TenantFlagProperty.isOverride("meds.tenant.x")).isFalse();
+            assertThat(TenantFlagProperty.isOverride(null)).isFalse();
+        }
     }
 
     @Nested

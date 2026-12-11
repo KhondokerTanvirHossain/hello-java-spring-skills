@@ -541,6 +541,7 @@ src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
+src/test/java/{{rootPath}}/core/flags/FlagDocumentTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
@@ -1327,13 +1328,16 @@ check_platform_flags_server() {
       fail platform "flags-server core/$core differs from kit/$layer/.../core/$core (rendered with {{root}} = com.elioo.flags)"
     fi
   done <<< "$PLATFORM_FLAGS_SERVER_CORE"
-  # The contract test parses the server's answers with the clients' own parser: its copy of
-  # FlagDocument must be the kit's file, rendered with {{root}} = com.elioo.flags.kit.
-  copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java"
-  kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/FlagDocument.java"
-  if [ -f "$copy" ] && ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
-    fail platform "flags-server FlagDocument copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
-  fi
+  # The contract test parses the server's answers with the clients' own parser: its copies of
+  # FlagDocument and TenantFlagProperty (the override name it filters by) must be the kit's files,
+  # rendered with {{root}} = com.elioo.flags.kit.
+  for core in FlagDocument TenantFlagProperty; do
+    copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/$core.java"
+    kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/$core.java"
+    if ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+      fail platform "flags-server $core copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
+    fi
+  done
   for lib in spring-boot ff4j; do
     v_kit=$(catalog_version "$S/kit/common/gradle/libs.versions.toml" "$lib")
     v_server=$(catalog_version "$p/gradle/libs.versions.toml" "$lib" 2>/dev/null)

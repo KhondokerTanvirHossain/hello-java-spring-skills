@@ -58,7 +58,7 @@ Configuration, in the kit's `application.properties`, each from an environment v
 | `elioo.flags.refresh-interval` | `FLAGS_REFRESH_INTERVAL`, `10s` | how often the flags are fetched |
 | `elioo.flags.registration-interval` | `FLAGS_REGISTRATION_INTERVAL`, `24h` | how often the registration is sent again while the service runs |
 | `elioo.flags.server.connect-timeout`, `…response-timeout` | `FLAGS_SERVER_CONNECT_TIMEOUT` `1s`, `FLAGS_SERVER_RESPONSE_TIMEOUT` `3s` | the fetch's limits |
-| `elioo.flags.local.<name>` | none | flags for a local run, loaded once when not enabled: `true`/`false` is a feature, any other value a switch |
+| `elioo.flags.local.<name>` | none | flags for a local run, loaded once when not enabled: `true`/`false` is a feature, any other value a switch; a `tenant.<slug>.<feature>` key is that tenant's override (§18) |
 
 A route flag's name holds `/`, so its local key needs Spring's bracket form:
 
