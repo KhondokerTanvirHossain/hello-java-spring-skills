@@ -64,7 +64,8 @@ tables:
   version and rewrites the lock; once it is deployed, release 2 drops or retypes it in the changelog.
   `AnalyticsAllowlistTest` refuses a changelog that drops, renames or retypes a column the committed
   lock still publishes, and `analyticsAllowlistLock` refuses to rewrite the lock while the changelog
-  does.
+  does. The guard trusts that the committed lock is what was deployed: a change that rewrites the
+  lock and drops the column in one commit defeats it, and review has to catch that.
 - **The published file.** The allowlist ships in the jar. The analytics service keeps a copy per
   source with its version (`platform/analytics/pull-allowlist.sh`), so the contract is the file and
   its version.

@@ -167,7 +167,10 @@ the event (§19, tenant removal):
    partition, to the end offset), and then resumes. The topics are not compacted, so a record is gone only by that or by
    retention.
 4. After the 7 days (or the delete-records), check: `SELECT count(*) FROM raw.<context>_<table> WHERE tenant_id = '<slug>'`
-   is 0 for every table, as the migrator (`SET app.tenant = '<slug>'` first when the table has row-level security).
+   is 0 for every table. With tenancy the raw tables force row-level security and only `app_analytics` and
+   `sink_analytics` have policies, so the migrator always counts 0 and proves nothing: run the check as `app_analytics`
+   in a transaction that first runs `SET LOCAL app.tenant = '<slug>'`. Without tenancy there is no row-level security and
+   the migrator is fine.
 
 ### Remove a service from analytics
 

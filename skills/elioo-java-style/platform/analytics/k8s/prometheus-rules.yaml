@@ -47,6 +47,8 @@ spec:
         - alert: AnalyticsRawStale
           # Also when the gauge is NaN (no heartbeat row yet or an unreadable one) or the series is absent (the
           # service is down or the gauge is not registered): a comparison with NaN is never true, so each case is a term.
+          # absent() also fires before the first heartbeat and in a Prometheus that loads this rule with no analytics
+          # service; `for` covers start-up, and the rule belongs only where an analytics service runs.
           expr: |
             elioo_analytics_raw_lag_seconds > 120
             or
