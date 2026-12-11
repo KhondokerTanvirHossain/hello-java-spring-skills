@@ -12,16 +12,19 @@
 --             ref        reference data shared by every tenant, read-only for tenants
 --             platform   the kit's own tables (outbox, idempotency keys)
 --
+-- The two logins are always quoted identifiers: a service's name may hold a '-' (health-record), which an unquoted
+-- name may not. Write them quoted everywhere else too (ALTER ROLE "app_health-record" ...).
+--
 -- Passwords are set out of band (ALTER ROLE ... PASSWORD): none is written here. Roles are cluster-wide, the
 -- schemas and the grants belong to the database this script runs in.
 
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_reporting') THEN
-        CREATE ROLE app_reporting LOGIN;
+        CREATE ROLE "app_reporting" LOGIN;
     END IF;
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'migrator_reporting') THEN
-        CREATE ROLE migrator_reporting LOGIN;
+        CREATE ROLE "migrator_reporting" LOGIN;
     END IF;
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tenant_owner') THEN
         CREATE ROLE tenant_owner NOLOGIN;
@@ -39,28 +42,28 @@ END
 $$;
 
 -- The migrator creates tenant tables as tenant_owner (SET ROLE), so each table is owned by it.
-GRANT tenant_owner TO migrator_reporting;
+GRANT tenant_owner TO "migrator_reporting";
 
-CREATE SCHEMA IF NOT EXISTS no_tenant AUTHORIZATION migrator_reporting;
-CREATE SCHEMA IF NOT EXISTS ref AUTHORIZATION migrator_reporting;
-CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION migrator_reporting;
+CREATE SCHEMA IF NOT EXISTS no_tenant AUTHORIZATION "migrator_reporting";
+CREATE SCHEMA IF NOT EXISTS ref AUTHORIZATION "migrator_reporting";
+CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION "migrator_reporting";
 
 -- ref: tenant roles read it through ref_reader; platform routes read it through the app login itself.
 GRANT USAGE ON SCHEMA ref TO ref_reader, ref_writer;
-ALTER DEFAULT PRIVILEGES FOR ROLE migrator_reporting IN SCHEMA ref GRANT SELECT ON TABLES TO ref_reader;
-ALTER DEFAULT PRIVILEGES FOR ROLE migrator_reporting IN SCHEMA ref
+ALTER DEFAULT PRIVILEGES FOR ROLE "migrator_reporting" IN SCHEMA ref GRANT SELECT ON TABLES TO ref_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE "migrator_reporting" IN SCHEMA ref
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ref_writer;
-GRANT ref_reader TO app_reporting;
+GRANT ref_reader TO "app_reporting";
 
 -- platform: tenant roles reach the kit's tables through tenant_platform, the relay and the cleanup jobs
 -- through the app login.
-GRANT USAGE ON SCHEMA platform TO tenant_platform, app_reporting;
+GRANT USAGE ON SCHEMA platform TO tenant_platform, "app_reporting";
 
 -- The names below belong to this database, so the statements are built with it.
 DO $$
 BEGIN
-    EXECUTE format('ALTER ROLE app_reporting IN DATABASE %I SET search_path = no_tenant', current_database());
-    EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_reporting, migrator_reporting', current_database());
+    EXECUTE format('ALTER ROLE "app_reporting" IN DATABASE %I SET search_path = no_tenant', current_database());
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO "app_reporting", "migrator_reporting"', current_database());
 END
 $$;
 

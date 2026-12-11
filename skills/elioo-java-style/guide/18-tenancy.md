@@ -129,7 +129,10 @@ that provisions tenant schemas. The kit's script creates the logins `app_<servic
 `migrator_<service>` (the migrator), the roles `tenant_owner` (owns every tenant schema; granted to the
 migrator), `ref_writer`, `ref_reader` and `tenant_platform`, the schemas `no_tenant`, `ref` and
 `platform`, and sets `app_<service>`'s `search_path` to `no_tenant` in that database. Passwords are
-set out of band.
+set out of band. The two logins keep the service's name as it is, so a service whose name holds a `-`
+(`health-record`) has the login `app_health-record`: every SQL statement that names one quotes it
+(`ALTER ROLE "app_health-record" PASSWORD ...`), as the kit's scripts and changelogs and the registry's
+`DatabaseProvisioner` do, while a JDBC user name and a `rolname = '...'` comparison take it unquoted.
 
 **Provisioning a tenant** (the registry does it; `kit/common/tenancy/src/test/resources/tenancy/provision-tenant.sql`
 is the reference) creates `t_<slug>` owned by `tenant_owner`, the roles `t_<slug>__<context>_rw` and
@@ -137,7 +140,7 @@ is the reference) creates `t_<slug>` owned by `tenant_owner`, the roles `t_<slug
 roles members of `ref_reader` and `tenant_platform`, and grants them to the app login set-only:
 
 ```sql
-GRANT t_alpha__meds_rw, t_alpha__meds_ro TO app_meds WITH INHERIT FALSE, SET TRUE;
+GRANT t_alpha__meds_rw, t_alpha__meds_ro TO "app_meds" WITH INHERIT FALSE, SET TRUE;
 ```
 
 Postgres 17 is the floor (`postgres:17-alpine`, Testcontainers included).

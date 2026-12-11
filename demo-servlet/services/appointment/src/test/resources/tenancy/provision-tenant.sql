@@ -5,7 +5,7 @@
 --               are built from ${schema})
 --   ${schema}   t_<slug> with each '-' turned into '_', e.g. t_north_clinic
 --   ${context}  the service's context, e.g. meds
---   ${service}  the service, e.g. meds (the login is app_${service})
+--   ${service}  the service, e.g. meds or health-record (the login is "app_${service}", quoted: it may hold a '-')
 --
 -- Roles are named ${schema}__${context}_rw and _ro. Both are NOLOGIN: the app login reaches them only
 -- through SET ROLE, so GRANT ... WITH INHERIT FALSE, SET TRUE (Postgres 17). Re-running the script is safe.
@@ -39,4 +39,4 @@ ALTER DEFAULT PRIVILEGES FOR ROLE tenant_owner IN SCHEMA ${schema}
 GRANT ref_reader, tenant_platform TO ${schema}__${context}_rw, ${schema}__${context}_ro;
 
 -- Set-only: the app login can switch to the roles, never act as them without doing so.
-GRANT ${schema}__${context}_rw, ${schema}__${context}_ro TO app_${service} WITH INHERIT FALSE, SET TRUE;
+GRANT ${schema}__${context}_rw, ${schema}__${context}_ro TO "app_${service}" WITH INHERIT FALSE, SET TRUE;

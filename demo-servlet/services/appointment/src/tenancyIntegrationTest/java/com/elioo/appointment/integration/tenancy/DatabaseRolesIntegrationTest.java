@@ -20,27 +20,30 @@ import org.junit.jupiter.api.Test;
 class DatabaseRolesIntegrationTest {
 
     private static final String SERVICE = "appointment";
+    private static final String CONTEXT = TenancySql.CONTEXT;
     private static final String APP = "app_" + SERVICE;
     private static final String MIGRATOR = "migrator_" + SERVICE;
     private static final String PASSWORD = "secret";
-    private static final String ALPHA_RW = "t_alpha__" + SERVICE + "_rw";
-    private static final String ALPHA_RO = "t_alpha__" + SERVICE + "_ro";
+    private static final String ALPHA_RW = "t_alpha__" + CONTEXT + "_rw";
+    private static final String ALPHA_RO = "t_alpha__" + CONTEXT + "_ro";
     private static final String DATABASE = "tenancy_roles_test";
+    /** The analytics layer's DBA addendum (P52), on the classpath only when the service has that layer too. */
+    private static final String ANALYTICS_ADDENDUM = "db/analytics/bootstrap-analytics.sql";
 
     @BeforeAll
     static void prepare() throws SQLException {
         TenancySql.createDatabase(DATABASE);
         try (Connection superuser = TenancySql.superuser(DATABASE); Statement statement = superuser.createStatement()) {
             TenancySql.bootstrap(superuser);
-            TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
-            TenancySql.provision(superuser, "beta", SERVICE, SERVICE);
+            TenancySql.provision(superuser, "alpha", CONTEXT, SERVICE);
+            TenancySql.provision(superuser, "beta", CONTEXT, SERVICE);
             // Passwords are set out of band; the test sets its own.
-            statement.execute("ALTER ROLE " + APP + " PASSWORD '" + PASSWORD + "'");
+            statement.execute("ALTER ROLE " + TenancySql.quote(APP) + " PASSWORD '" + PASSWORD + "'");
             statement.execute("SET ROLE tenant_owner");
             statement.execute("CREATE TABLE t_alpha.vital_sign (id int PRIMARY KEY, reading text)");
             statement.execute("CREATE TABLE t_beta.vital_sign (id int PRIMARY KEY, reading text)");
             statement.execute("RESET ROLE");
-            statement.execute("SET ROLE " + MIGRATOR);
+            statement.execute("SET ROLE " + TenancySql.quote(MIGRATOR));
             statement.execute("CREATE TABLE ref.code (id int PRIMARY KEY, label text)");
             statement.execute("RESET ROLE");
         }
@@ -149,12 +152,53 @@ class DatabaseRolesIntegrationTest {
     }
 
     @Test
+    @DisplayName("a service whose name holds a '-' gets its logins: bootstrap, provision, connect, switch role")
+    void hyphenatedServiceProvisions() throws SQLException {
+        String service = "health-record";
+        String context = "health_record";
+        String appLogin = "app_" + service;
+        String migratorLogin = "migrator_" + service;
+        String database = TenancySql.createDatabase("tenancy_hyphen_test");
+        boolean analytics = TenancySql.class.getClassLoader().getResource(ANALYTICS_ADDENDUM) != null;
+        try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
+            TenancySql.bootstrap(superuser, service);
+            if (analytics) {
+                statement.execute(TenancySql.script(ANALYTICS_ADDENDUM, service));
+            }
+            TenancySql.provision(superuser, "alpha", context, service);
+            statement.execute("ALTER ROLE " + TenancySql.quote(appLogin) + " PASSWORD '" + PASSWORD + "'");
+        }
+        try (Connection app = TenancySql.connect(database, appLogin, PASSWORD); Statement statement = app.createStatement()) {
+            try (ResultSet path = statement.executeQuery("SHOW search_path")) {
+                assertThat(path.next()).isTrue();
+                assertThat(path.getString(1)).isEqualTo("no_tenant");
+            }
+            statement.execute("SET ROLE t_alpha__" + context + "_rw");
+            try (ResultSet role = statement.executeQuery("SELECT current_user")) {
+                assertThat(role.next()).isTrue();
+                assertThat(role.getString(1)).isEqualTo("t_alpha__" + context + "_rw");
+            }
+        }
+        if (analytics) {
+            try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement();
+                    ResultSet migrator = statement.executeQuery("""
+                            SELECT rolcreaterole, rolreplication, has_database_privilege(rolname, current_database(), 'CREATE')
+                              FROM pg_roles WHERE rolname = '%s'""".formatted(migratorLogin))) {
+                assertThat(migrator.next()).isTrue();
+                assertThat(migrator.getBoolean(1)).as("CREATEROLE").isTrue();
+                assertThat(migrator.getBoolean(2)).as("REPLICATION").isTrue();
+                assertThat(migrator.getBoolean(3)).as("CREATE on the database").isTrue();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("running the bootstrap and a provision again makes no error")
     void bootstrapIsIdempotent() throws SQLException {
         try (Connection superuser = TenancySql.superuser(DATABASE)) {
             assertThatCode(() -> {
                 TenancySql.bootstrap(superuser);
-                TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
+                TenancySql.provision(superuser, "alpha", CONTEXT, SERVICE);
             }).doesNotThrowAnyException();
         }
     }

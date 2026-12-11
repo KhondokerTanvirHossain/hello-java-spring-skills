@@ -66,8 +66,8 @@ class MigrateAnalyticsIntegrationTest {
     static void migratorLogin() throws SQLException {
         try (Connection admin = admin(null); Statement statement = admin.createStatement()) {
             statement.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + MIGRATOR
-                    + "') THEN CREATE ROLE " + MIGRATOR + " LOGIN; END IF; END $$");
-            statement.execute("ALTER ROLE " + MIGRATOR + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+                    + "') THEN CREATE ROLE " + quoted(MIGRATOR) + " LOGIN; END IF; END $$");
+            statement.execute("ALTER ROLE " + quoted(MIGRATOR) + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
         }
     }
 
@@ -75,7 +75,7 @@ class MigrateAnalyticsIntegrationTest {
     void freshDatabase() throws SQLException {
         database = "analytics_" + UUID.randomUUID().toString().replace("-", "");
         try (Connection admin = admin(null); Statement statement = admin.createStatement()) {
-            statement.execute("CREATE DATABASE " + database + " OWNER " + MIGRATOR);
+            statement.execute("CREATE DATABASE " + database + " OWNER " + quoted(MIGRATOR));
         }
         try (Connection admin = admin(database); Statement statement = admin.createStatement()) {
             statement.execute(addendum());
@@ -90,6 +90,11 @@ class MigrateAnalyticsIntegrationTest {
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    /** A login as a quoted SQL identifier, as the addendum writes it: a service's name may hold a {@code -}. */
+    private static String quoted(String name) {
+        return '"' + name.replace("\"", "\"\"") + '"';
     }
 
     private static String url(String database) {

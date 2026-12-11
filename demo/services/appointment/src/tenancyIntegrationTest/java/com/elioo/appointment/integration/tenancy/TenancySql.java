@@ -50,7 +50,10 @@ public final class TenancySql {
     public static final String SHARED_ALIAS = "shared-1";
     public static final String OWN_ALIAS = "own-1";
     public static final String OWN_DATABASE = "own_test";
-    /** The service's context and login in the test databases. */
+    /**
+     * The service's context and logins in the test databases. A login is a JDBC user name as it stands and a quoted
+     * identifier in SQL ({@link #quote}): the service's name may hold a {@code -}.
+     */
     public static final String CONTEXT = "appointment";
     public static final String SERVICE = "appointment";
     public static final String APP_LOGIN = "app_appointment";
@@ -134,8 +137,8 @@ public final class TenancySql {
         for (Map.Entry<String, List<String>> entry : TENANTS.entrySet()) {
             try (Connection superuser = superuser(databaseOf(entry.getKey())); Statement statement = superuser.createStatement()) {
                 bootstrap(superuser);
-                statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
-                statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+                statement.execute("ALTER ROLE " + quote(APP_LOGIN) + " PASSWORD '" + APP_PASSWORD + "'");
+                statement.execute("ALTER ROLE " + quote(MIGRATOR_LOGIN) + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
                 for (String slug : entry.getValue()) {
                     provision(superuser, slug, CONTEXT, SERVICE);
                     statement.execute("SET ROLE tenant_owner");
@@ -146,13 +149,13 @@ public final class TenancySql {
                 if (SHARED_ALIAS.equals(entry.getKey())) {
                     String owner = AbstractIntegrationTest.POSTGRES.getUsername();
                     statement.execute("CREATE SCHEMA IF NOT EXISTS " + CONTEXT);
-                    statement.execute("GRANT USAGE, CREATE ON SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
-                    statement.execute("GRANT ALL ON ALL TABLES IN SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
-                    statement.execute("GRANT ALL ON ALL SEQUENCES IN SCHEMA " + CONTEXT + " TO " + APP_LOGIN);
+                    statement.execute("GRANT USAGE, CREATE ON SCHEMA " + CONTEXT + " TO " + quote(APP_LOGIN));
+                    statement.execute("GRANT ALL ON ALL TABLES IN SCHEMA " + CONTEXT + " TO " + quote(APP_LOGIN));
+                    statement.execute("GRANT ALL ON ALL SEQUENCES IN SCHEMA " + CONTEXT + " TO " + quote(APP_LOGIN));
                     statement.execute("ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA " + CONTEXT
-                            + " GRANT ALL ON TABLES TO " + APP_LOGIN);
+                            + " GRANT ALL ON TABLES TO " + quote(APP_LOGIN));
                     statement.execute("ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA " + CONTEXT
-                            + " GRANT ALL ON SEQUENCES TO " + APP_LOGIN);
+                            + " GRANT ALL ON SEQUENCES TO " + quote(APP_LOGIN));
                 }
             }
         }
@@ -163,8 +166,8 @@ public final class TenancySql {
         String name = createDatabase(prefix + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
         try (Connection superuser = superuser(name); Statement statement = superuser.createStatement()) {
             bootstrap(superuser);
-            statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
-            statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
+            statement.execute("ALTER ROLE " + quote(MIGRATOR_LOGIN) + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+            statement.execute("ALTER ROLE " + quote(APP_LOGIN) + " PASSWORD '" + APP_PASSWORD + "'");
         }
         return name;
     }
@@ -179,11 +182,11 @@ public final class TenancySql {
         try (Connection admin = superuser(null); Statement statement = admin.createStatement()) {
             for (String login : List.of(MIGRATOR_LOGIN, APP_LOGIN)) {
                 statement.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + login
-                        + "') THEN CREATE ROLE " + login + " LOGIN; END IF; END $$");
+                        + "') THEN CREATE ROLE " + quote(login) + " LOGIN; END IF; END $$");
             }
-            statement.execute("ALTER ROLE " + MIGRATOR_LOGIN + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
-            statement.execute("ALTER ROLE " + APP_LOGIN + " PASSWORD '" + APP_PASSWORD + "'");
-            statement.execute("ALTER DATABASE " + name + " OWNER TO " + MIGRATOR_LOGIN);
+            statement.execute("ALTER ROLE " + quote(MIGRATOR_LOGIN) + " PASSWORD '" + MIGRATOR_PASSWORD + "'");
+            statement.execute("ALTER ROLE " + quote(APP_LOGIN) + " PASSWORD '" + APP_PASSWORD + "'");
+            statement.execute("ALTER DATABASE " + name + " OWNER TO " + quote(MIGRATOR_LOGIN));
         }
         return name;
     }
@@ -290,19 +293,47 @@ public final class TenancySql {
         run(superuser, read(BOOTSTRAP));
     }
 
+    /**
+     * Runs the bootstrap as it renders for another service, whose name may hold a {@code -}: its logins are
+     * {@code app_<service>} and {@code migrator_<service>}. It is idempotent.
+     */
+    public static void bootstrap(Connection superuser, String service) throws SQLException {
+        run(superuser, script(BOOTSTRAP, service));
+    }
+
+    /**
+     * A DBA script on the classpath as it renders for another service: the rendered service's two logins renamed to
+     * {@code service}'s, nothing else changed.
+     */
+    public static String script(String resource, String service) {
+        requireService(service);
+        return read(resource)
+                .replace("app_" + SERVICE, "app_" + service)
+                .replace("migrator_" + SERVICE, "migrator_" + service);
+    }
+
+    /** A name as a quoted SQL identifier, as Postgres' {@code quote_ident} writes one: a login may hold a {@code -}. */
+    public static String quote(String name) {
+        return '"' + name.replace("\"", "\"\"") + '"';
+    }
+
     /** Provisions one tenant for one service context in the connection's database; it is idempotent. */
     public static void provision(Connection superuser, String slug, String context, String service)
             throws SQLException {
         TenantNames.role(slug, context, false);   // refuses a slug or context outside the contract's forms
-        if (!service.matches("[a-z][a-z0-9_]{0,40}")) {
-            throw new IllegalArgumentException("A service is [a-z][a-z0-9_]{0,40}");
-        }
+        requireService(service);
         String sql = read(PROVISION)
                 .replace("${slug}", slug)
                 .replace("${schema}", TenantNames.schema(slug))
                 .replace("${context}", context)
                 .replace("${service}", service);
         run(superuser, sql);
+    }
+
+    private static void requireService(String service) {
+        if (service == null || !service.matches("[a-z][a-z0-9-]{0,40}")) {
+            throw new IllegalArgumentException("A service is [a-z][a-z0-9-]{0,40}");
+        }
     }
 
     private static void run(Connection connection, String sql) throws SQLException {
