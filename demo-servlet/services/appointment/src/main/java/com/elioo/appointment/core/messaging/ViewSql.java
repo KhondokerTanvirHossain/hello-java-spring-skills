@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
  */
 public final class ViewSql {
 
-    private static final Pattern TABLE = Pattern.compile("^[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*$");
+    /** {@code <schema>.<name>}, or {@code <name>} alone: a tenant's table names no schema under tenancy (P51). */
+    private static final Pattern TABLE = Pattern.compile("^([a-z_][a-z0-9_]*\\.)?[a-z_][a-z0-9_]*$");
     private static final Pattern COLUMN = Pattern.compile("^[a-z_][a-z0-9_]*$");
     private static final Set<String> RESERVED = Set.of("id", "source_version", "deleted");
     private static final String NEWER = "WHERE v.source_version < EXCLUDED.source_version";
@@ -62,7 +63,7 @@ public final class ViewSql {
 
     private static String table(String table) {
         if (table == null || !TABLE.matcher(table).matches()) {
-            throw new IllegalArgumentException("A view table is <schema>.<name>, lower snake_case");
+            throw new IllegalArgumentException("A view table is [<schema>.]<name>, lower snake_case");
         }
         return table;
     }

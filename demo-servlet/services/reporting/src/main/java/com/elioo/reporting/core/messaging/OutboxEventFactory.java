@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -16,7 +17,9 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The outbox rows for one change of a published entity (spec §5.1): the envelope as JSON, the
- * CloudEvents headers, and the request's {@code traceparent} and {@code baggage} (spec §5.5).
+ * CloudEvents headers, and the request's {@code traceparent} and {@code baggage} (spec §5.5). With a
+ * tenant bound (P51) the key is {@code <slug>:<id>} ({@link EventKey}) and the {@code tenant-id}
+ * header names the tenant; without one both are as they always were.
  */
 public final class OutboxEventFactory {
 
@@ -27,6 +30,13 @@ public final class OutboxEventFactory {
     private final Clock clock;
     private final String source;
     private final Supplier<Map<String, String>> traceHeaders;
+    private final Supplier<Optional<String>> tenant;
+
+    /** A factory for a service without tenancy: no event carries a tenant. */
+    public OutboxEventFactory(JsonMapper mapper, Clock clock, String serviceName,
+            Supplier<Map<String, String>> traceHeaders) {
+        this(mapper, clock, serviceName, traceHeaders, Optional::empty);
+    }
 
     /**
      * @param mapper       writes the envelope and the view
@@ -34,9 +44,10 @@ public final class OutboxEventFactory {
      * @param serviceName  the producing service ({@code ce_source=/<service>})
      * @param traceHeaders the current request's {@code traceparent} and {@code baggage}; empty (or
      *                     null) outside a trace
+     * @param tenant       the tenant bound where the change is written (P51); empty without one
      */
     public OutboxEventFactory(JsonMapper mapper, Clock clock, String serviceName,
-            Supplier<Map<String, String>> traceHeaders) {
+            Supplier<Map<String, String>> traceHeaders, Supplier<Optional<String>> tenant) {
         if (serviceName == null || serviceName.isBlank()) {
             throw new IllegalArgumentException("serviceName is required: it is every event's ce_source");
         }
@@ -44,13 +55,15 @@ public final class OutboxEventFactory {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.source = "/" + serviceName;
         this.traceHeaders = Objects.requireNonNull(traceHeaders, "traceHeaders");
+        this.tenant = Objects.requireNonNull(tenant, "tenant");
     }
 
     /**
      * The events for one change: one event, or for {@code DELETED} two: the {@code DELETED}
      * envelope (data null, whatever {@code data} is), then the tombstone (the key with a null
      * value), so compaction removes the key. The tombstone carries its own {@code ce_id} and no
-     * {@code content-type}: it has no content.
+     * {@code content-type}: it has no content. Both carry the bound tenant, if any, in the key and the
+     * {@code tenant-id} header.
      *
      * @param topic   {@code <service>.<entity>.v<n>}
      * @param key     the entity's id
@@ -71,6 +84,8 @@ public final class OutboxEventFactory {
         Instant now = clock.instant();
         String type = name.service() + "." + name.entity() + "." + change.value();
         Map<String, String> trace = traceContext();
+        String tenantId = tenant.get().orElse(null);
+        String recordKey = new EventKey(tenantId, key).value();
 
         ObjectNode envelope = mapper.createObjectNode();
         envelope.put("id", key.toString());
@@ -83,19 +98,19 @@ public final class OutboxEventFactory {
             envelope.set("data", mapper.valueToTree(data));
         }
         UUID eventId = Ids.newId();
-        OutboxEvent event = new OutboxEvent(eventId, topic, key.toString(),
-                headers(eventId, type, now, trace, true), mapper.writeValueAsString(envelope));
+        OutboxEvent event = new OutboxEvent(eventId, topic, recordKey,
+                headers(eventId, type, now, trace, tenantId, true), mapper.writeValueAsString(envelope), tenantId);
         if (!change.isDeleted()) {
             return List.of(event);
         }
         UUID tombstoneId = Ids.newId();
-        OutboxEvent tombstone = new OutboxEvent(tombstoneId, topic, key.toString(),
-                headers(tombstoneId, type, now, trace, false), null);
+        OutboxEvent tombstone = new OutboxEvent(tombstoneId, topic, recordKey,
+                headers(tombstoneId, type, now, trace, tenantId, false), null, tenantId);
         return List.of(event, tombstone);
     }
 
     private Map<String, String> headers(UUID eventId, String type, Instant time, Map<String, String> trace,
-            boolean hasContent) {
+            String tenantId, boolean hasContent) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put(CloudEventHeaders.SPEC_VERSION, SPEC_VERSION);
         headers.put(CloudEventHeaders.ID, eventId.toString());
@@ -106,6 +121,9 @@ public final class OutboxEventFactory {
             headers.put(CloudEventHeaders.CONTENT_TYPE, JSON);
         }
         headers.putAll(trace);
+        if (tenantId != null) {
+            headers.put(CloudEventHeaders.TENANT_ID, tenantId);
+        }
         return headers;
     }
 

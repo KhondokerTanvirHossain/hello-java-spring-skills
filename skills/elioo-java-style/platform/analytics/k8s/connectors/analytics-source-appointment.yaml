@@ -1,0 +1,62 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  labels:
+    strimzi.io/cluster: elioo-connect
+  name: analytics-source-appointment
+  namespace: kafka
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  config:
+    column.include.list: appointment\.appointment\.(id|doctor_id|patient_id|starts_at|status|created_at|updated_at|deleted_at),appointment\.doctor\.(id|specialty|created_at|updated_at|deleted_at),platform\.cdc_heartbeat\.(id|beat_at)
+    database.dbname: appointment
+    database.hostname: appointment-db-rw
+    database.password: ${secrets:kafka/analytics-cdc-appointment:password}
+    database.port: '5432'
+    database.user: cdc_appointment
+    decimal.handling.mode: string
+    heartbeat.action.query: UPDATE platform.cdc_heartbeat SET beat_at = now() WHERE id = 'main'
+    heartbeat.interval.ms: '30000'
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: 'true'
+    plugin.name: pgoutput
+    predicates: isData
+    predicates.isData.pattern: appointment\..*
+    predicates.isData.type: org.apache.kafka.connect.transforms.predicates.TopicNameMatches
+    publication.autocreate.mode: disabled
+    publication.name: analytics_appointment
+    read.only: 'true'
+    signal.consumer.sasl.jaas.config: ${secrets:kafka/kafka-connect:sasl.jaas.config}
+    signal.consumer.sasl.mechanism: SCRAM-SHA-512
+    signal.consumer.security.protocol: SASL_SSL
+    signal.consumer.ssl.truststore.certificates: ${secrets:kafka/elioo-kafka-cluster-ca-cert:ca.crt}
+    signal.consumer.ssl.truststore.type: PEM
+    signal.enabled.channels: kafka
+    signal.kafka.bootstrap.servers: elioo-kafka-kafka-bootstrap:9093
+    signal.kafka.groupId: cdc-signal-appointment
+    signal.kafka.topic: cdc.signal.appointment
+    slot.failover: 'true'
+    slot.name: analytics_appointment
+    snapshot.mode: when_needed
+    table.include.list: appointment\.appointment,appointment\.doctor,platform\.cdc_heartbeat
+    topic.heartbeat.prefix: cdc.heartbeat
+    topic.prefix: appointment
+    transforms: unwrap,keep,hash,route
+    transforms.hash.columns: appointment.patient_id
+    transforms.hash.hmac.key: ${secrets:kafka/analytics-hmac:key}
+    transforms.hash.predicate: isData
+    transforms.hash.type: com.elioo.analytics.smt.HmacHash
+    transforms.keep.predicate: isData
+    transforms.keep.type: com.elioo.analytics.smt.KeepStoredValues
+    transforms.route.key.enforce.uniqueness: 'false'
+    transforms.route.predicate: isData
+    transforms.route.topic.regex: ^appointment\.[^.]+\.([^.]+)$
+    transforms.route.topic.replacement: cdc.appointment.$1
+    transforms.route.type: io.debezium.transforms.ByLogicalTableRouter
+    transforms.unwrap.add.fields: op,source.ts_ms
+    transforms.unwrap.delete.tombstone.handling.mode: rewrite
+    transforms.unwrap.predicate: isData
+    transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: 'true'
+  tasksMax: 1

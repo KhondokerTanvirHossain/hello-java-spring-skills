@@ -36,6 +36,7 @@
                 <includeMdcKeyName>Trace-Id</includeMdcKeyName>
                 <includeMdcKeyName>client-request-id</includeMdcKeyName>
                 <includeMdcKeyName>userId</includeMdcKeyName>
+                <includeMdcKeyName>tenantId</includeMdcKeyName>
                 <includeMdcKeyName>Method</includeMdcKeyName>
                 <includeMdcKeyName>Uri</includeMdcKeyName>
                 <customFields>{"service.name":"${appName}","service.version":"${serviceVersion}","deployment.environment":"${environment}"}</customFields>

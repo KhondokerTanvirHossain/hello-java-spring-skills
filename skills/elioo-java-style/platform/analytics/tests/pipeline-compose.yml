@@ -1,0 +1,24 @@
+# The pipeline proof's stack (tests/pipeline.sh): Kafka and Kafka Connect from platform/kafka, the analytics database from
+# platform/analytics, and a source Postgres standing in for a migrated service database. Every host port comes from the
+# environment (pipeline.sh sets uncommon defaults); Connect reads its secrets from $CONNECT_SECRETS_DIR.
+name: elioo-analytics-pipeline
+
+include:
+  - path: ../../kafka/compose.yml
+  - path: ../compose.yml
+
+services:
+  # The service's database: wal_level=logical and a 1 GB cap on the WAL a slot may retain (the compose value, A§5.1).
+  postgres:
+    image: postgres:17-alpine
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
+    environment:
+      POSTGRES_DB: appointment
+      POSTGRES_USER: elioo
+      POSTGRES_PASSWORD: elioo
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U elioo -d appointment"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s

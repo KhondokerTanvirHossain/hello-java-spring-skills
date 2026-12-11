@@ -63,7 +63,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
-- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) and `.block(Duration)` in an `adapter/in/schedule/*Job` (§19) (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
 - **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.
@@ -101,10 +101,12 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 - **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
-- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b); work with no user behind it goes through event messaging. (accepted: P48, P42)
+- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b), and with tenancy the one other is a tenant's `api-client` token (§18, P51); work with no user behind it goes through event messaging. (accepted: P48, P42, P51)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)
+- **Convention** With tenancy on, every non-public route the gateway serves belongs to one route group, and each group names one mode: realm, organization or api-client; a request in no group is 404. (accepted: P51)
+- **Convention** The gateway takes the tenant only from the introspected token and its copy of the registry; it strips X-Tenant, tenant baggage and X-Subject-Ref from every request, and passes X-Subject-Ref on only on an api-client group from a client token. (accepted: P51)
 
 ## §7 Logging (`guide/07-logging.md`)
 
@@ -161,11 +163,11 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** `findByIdForUpdate`/`findOwnedForUpdate` lock the live row (`SELECT … FOR UPDATE`) until the transaction ends, read it after the lock, and refuse to run outside a transaction (`BaseRepositoryIntegrationTest`).
 - **Convention** A read across owners is called only from a use case behind a non-owner role's route, through a port method whose name says so (`findPendingRefillsAcrossPatients`), with a test that the owner's route cannot reach it. (accepted: P40)
 - **Enforced** No call to `findById`, `findAll` or `deleteById` on a Spring Data repository outside `core.base` (`ArchitectureTest.no_unfiltered_repository_reads`). (accepted: P14)
-- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema.
+- **Convention** Every hand-written query filters `deleted_at IS NULL` and names the schema (without tenancy; §18).
 - **Convention** Updates go by id (and owner) through `updateOwned(id, ownerId, fields)` or `update(id, fields)`, which resolve keys through the entity mapping and skip deleted rows; there is no `updateByFilter`. (accepted: P10, P21)
 - **Convention** Never `BaseService`, `BaseUseCase` or `BaseController` in a new slice; no base adapter in the kit.
 - **Enforced** Entities live in `adapter.out.persistence.entity` (ArchitectureTest).
-- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)`, audit columns and `deleted_at`.
+- **Convention** Each entity is a `BaseEntity` (`Persistable<UUID>`) whose `isNew()` is `createdAt == null` with no side effect, with `@Table(schema, name)` (without tenancy; §18), audit columns and `deleted_at`.
 - **Convention** New ids are UUIDv7 from `Ids.newId()`, assigned by the domain's `create(…)`, stored as `uuid`. (decided: D10)
 - **Convention** Audit columns are filled by Spring Data auditing from the caller and the `Clock` (`AuditingConfig`, kit), and `updateOwned`/`update` stamp them too; the template's `…AuditingIntegrationTest` checks the stored values, that a row without them is refused and that an update stamps them. (decided: D11)
 - **Convention** Ports are narrow and slice-specific, in domain types; every read that serves a caller takes the owner in the query.
@@ -194,13 +196,15 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 ## §10 Liquibase (`guide/10-liquibase.md`)
 
-- **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include`.
+- **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include` (under tenancy, to the changelog of `tenant/`, `ref/` or `platform/`).
 - **Convention** Never edit an applied changeset file; a fix is a new file.
 - **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
-- **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy. (decided: D12)
-- **Convention** Tables are snake_case singular with a named schema, a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `outbox_event` and `*_view`, §16). (decided: D10, D11)
+- **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy: `--elioo.migrate=deploy` as the migrator, with `LIQUIBASE_AT_STARTUP=false` on the app. (decided: D12, accepted: P51)
+- **Enforced (kit)** Under tenancy Liquibase never runs at start-up: `spring.liquibase.enabled=true` refuses the start, and the migrator applies `tenant/` to every tenant schema and `ref/` and `platform/` once per database (`TenancyStartupCheck`, `MigrateTenantsIntegrationTest`). (accepted: P51)
+- **Convention** Under tenancy a changeset only adds (expand, then contract); a removal ships in a later release, once no running code reads it. (accepted: P51)
+- **Convention** Tables are snake_case singular with a named schema (a tenant table names none, §18), a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `outbox_event` and `*_view`, §16). (decided: D10, D11)
 - **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
 - **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
 - **Convention** `COMMENT ON` the table and every column; PHI columns are marked.
@@ -273,14 +277,15 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** `OutboxWriter` writes only in the caller's transaction.
 - **Convention** Every use case that writes a published entity calls its change port after the persistence write, in the same `@Transactional` method, and has a `publishesChangeInSameTransaction` and a rollback test.
 - **Enforced (kit)** A `PublishedEntity`'s `version` is incremented by every `update` and `updateOwned` and is never a field key.
-- **Convention** Topic `<service>.<entity>.v<n>`, keyed by the entity id, carrying the full public view (a record per topic version, never the table's shape); a breaking change is a new topic version.
+- **Convention** Topic `<service>.<entity>.v<n>`, keyed by the entity id (with tenancy `<slug>:<id>`, `EventKey`, and the `tenant-id` header), carrying the full public view (a record per topic version, never the table's shape); a breaking change is a new topic version.
 - **Convention** A consumer applies an event only with the version-conditional write (`ViewSql`); `DELETED` keeps a marker; a tombstone deletes only `deleted = true` rows.
 - **Convention** Topics are declared in the system's `strimzi/topics/` and never created by a service.
 - **Convention** No payload, personal or health data in keys, headers, logs or topic names: log topic, partition, offset, key and event id.
 - **Convention** No request/reply over Kafka; a copy never decides what needs the owner's latest state.
-- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread (Checkstyle `blockCall` suppression; violation fixture `checkstyle_block_outside_listener`).
+- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
+- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)
 
 ## §17 Audit and activity (`guide/17-audit-and-activity.md`)
 
@@ -292,3 +297,39 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Every audit view names its data subject with one `@AuditSubject` (a `UUID`), or none when no person is the subject. (accepted: P46)
 - **Convention** Each audited use case copies `auditsChangeInSameTransaction`, `auditsSensitiveRead` or `doesNotAuditFailedRead`. (accepted: P46)
 - **Convention** Audit values are never logged; logs carry the audit id and entity id only. (accepted: P46)
+- **Convention** With tenancy an audit event carries its tenant (`tenantId`, the `tenant-id` header, the key `<slug>:<entityType>:<entityId>`), and the audit service chains it per (tenant, service) in the stream `<slug>/<topic>:<partition>`. (accepted: P51)
+
+## §18 Tenancy (`guide/18-tenancy.md`)
+
+- **Enforced** Under tenancy a tenant entity names no schema: an `@Table` that names one names `ref` (`TenancyArchitectureTest.tenant_entities_name_no_schema`). (accepted: P51)
+- **Enforced** A `ref` entity is never a `BaseEntity` and has no `GenericRepository`: the service never writes `ref` (`TenancyArchitectureTest.ref_entities_are_read_only`). (accepted: P51)
+- **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
+- **Enforced (kit)** Every `/api` route is exactly one of a tenant route or a platform route, no `public` route is a tenant route, and every platform pattern matches a route, or the service does not start (`RouteRoleCheck`, `RouteTenancyCheckIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`). (accepted: P51)
+- **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
+- **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
+- **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)
+- **Convention** A `tenant/` changeset only adds (expand, then contract); a column or table is removed in a later release, once no running code reads it. (accepted: P51)
+- **Convention** A `MigrationStep` is safe to run again, and one whose `afterTenantSchema` touches an object shared between schemas serialises itself. (accepted: P51)
+- **Convention** Under tenancy every Kafka listener is a `@KafkaListener` on a kit container factory, one record at a time: a hand-built container or a batch listener binds no tenant. (accepted: P51)
+- **Convention** With `isolation=schema` a route that takes an `Idempotency-Key` is a tenant route: on a platform route the claim has no tenant transaction and fails. (accepted: P51)
+- **Convention** Each database alias states its own `max-pool-size`; a tenant's own database is onboarded with its size (P36). (accepted: P51)
+- **Convention** [servlet] Tenant work stays on the request thread, runs on an executor decorated with `ContextPropagatingTaskDecorator`, or the other thread opens `TenantContext` itself: a plain executor runs with no tenant. (accepted: P51)
+- **Convention** `elioo.tenancy.isolation=rls` is set in the service's own `tenancy.properties`, never in `application.properties`, with the `isolation=schema only` blocks removed. (accepted: P51)
+- **Convention** The migrator runs with `terminationGracePeriodSeconds` of 40 or more, so a watch ends its running migrations and reports. (accepted: P51)
+
+## §19 Analytics (`guide/19-analytics.md`)
+
+- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, the primary key is listed, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
+- **Enforced (kit)** An identifying column leaves only hashed or with a written `reason-identifying` (`identifyingColumnsNeedAReason`).
+- **Enforced (kit)** Renaming, dropping or un-hashing an allowlisted column raises the allowlist version in the same change (`renamedOrDroppedColumnNeedsVersionBump`, `unhashingAColumnNeedsAVersionBump`).
+- **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).
+- **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
+- **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
+- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
+- **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
+- **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).

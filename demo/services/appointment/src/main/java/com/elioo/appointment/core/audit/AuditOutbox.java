@@ -16,7 +16,9 @@ import com.elioo.appointment.core.messaging.CloudEventHeaders;
 import com.elioo.appointment.core.messaging.OutboxEvent;
 import com.elioo.appointment.core.messaging.OutboxWriter;
 import com.elioo.appointment.core.messaging.TraceContextCodec;
+import com.elioo.appointment.core.security.Caller;
 import com.elioo.appointment.core.security.CallerArgumentResolver;
+import com.elioo.appointment.core.security.CallerContextFilter;
 
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
@@ -33,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Outside a transaction the returned {@code Mono} fails with {@link IllegalStateException} and nothing
  * is written.
  *
- * <p>The actor is the authenticated caller in the Reactor context; with none, the job named by
+ * <p>The actor is the request's recorded caller in the Reactor context (the one {@code X-Subject-Ref} may have
+ * renamed, P51), else the authenticated caller; with none, the job named by
  * {@link AuditJob} ({@code system:<job>}), else {@code system:<service>}. The trace id and the client
  * request id are read inside the chain with the Reactor context restored, as
  * {@code core/logging/ContextPropagationConfig} restores the MDC keys around every signal, so a write
@@ -99,12 +102,24 @@ public class AuditOutbox {
         headers.put(CloudEventHeaders.TIME, event.occurredAt().toString());
         headers.put(CloudEventHeaders.CONTENT_TYPE, "application/json");
         headers.putAll(trace);
+        if (event.tenantId() != null) {
+            headers.put(CloudEventHeaders.TENANT_ID, event.tenantId());
+        }
         return new OutboxEvent(event.auditId(), properties.topic(), event.key(), headers,
-                mapper.writeValueAsString(event));
+                mapper.writeValueAsString(event), event.tenantId());
     }
 
-    /** The authenticated caller, else the job, else the service itself. */
+    /**
+     * The request's recorded caller (with {@code X-Subject-Ref} applied, P51), else the authenticated
+     * caller, else the job, else the service itself.
+     */
     private Mono<AuditActor> actor() {
+        return Mono.deferContextual(context -> context.<Caller>getOrEmpty(CallerContextFilter.CALLER_ATTRIBUTE)
+                .map(caller -> Mono.just(AuditActor.of(caller)))
+                .orElseGet(this::authenticatedActor));
+    }
+
+    private Mono<AuditActor> authenticatedActor() {
         return ReactiveSecurityContextHolder.getContext()
                 .flatMap(context -> Mono.justOrEmpty(context.getAuthentication()))
                 .filter(authentication -> authentication.isAuthenticated()

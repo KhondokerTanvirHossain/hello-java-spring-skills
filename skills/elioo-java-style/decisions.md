@@ -1043,4 +1043,212 @@ history per data topic on disk. The relay's lock session sets TCP keepalives (30
 apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
 kernel's two hours.
 
-## Next id: P51
+## P51 Multi-tenancy: schema per tenant, three access modes
+
+Status: accepted
+Decided: 2026-12-08
+Proposed: 2026-12-08
+Evidence: discussion 2026-12-08: the platform's customers are software teams now and hospitals
+later, hundreds of them; one tenant's data must never reach another's; today a service has one
+shared schema and a `Caller` with no tenant, so every query would have to remember a filter.
+Today: no tenant in the guide or the kit; data is one shared schema per service.
+Change: as the spec (§3 table). Tenants are customers, hundreds of them; data is a schema per
+tenant on shared databases, or its own database for a tenant that needs it, with the same code; a
+person belongs to one tenant (the same human in two tenants is two people); callers reach a tenant
+through three modes (`realm`, `organization`, `api-client`), mixed per route group, and a tenant
+lists its modes; offboarding is configurable per tenant (default export, then delete after a grace
+period), and so is the audit trail when a tenant leaves (default: it leaves with the tenant,
+exported with its proof, then deleted); shared data (SNOMED codes, drug lists) lives in a `ref`
+schema beside tenant data, readable and not writable. The kit sets the tenant on every transaction
+(`SET LOCAL search_path`, `SET LOCAL ROLE`, `SET LOCAL app.tenant`) on both stacks, carries it
+through Kafka, the outbox, idempotency keys, caches, flags, audit and telemetry, and migrates every
+tenant schema itself (`--elioo.migrate=deploy|watch`). Plan rulings R1 to R22: R1 transaction hook;
+R2 the placement read model is in memory; R3 an unknown tenant in a service is 503
+`TENANT_NOT_READY`; R4 tenant and platform routes; R5 service tokens carry no tenant; R6 Liquibase
+at start-up; R7 migrate parallelism and report; R8 watch migrates a tenant; R9 infrastructure
+tables; R10 idempotency key; R11 per-tenant flag override (client); R12 reads under tenancy; R13
+REMOVES and REPLACES; R14 test seam; R15 context; R16 `X-Subject-Ref`; R17 JSON Schemas; R18
+Postgres 17; R19 `MigrationStep`; R20 identity-only tenancy (`elioo.tenancy.isolation=rls`); R21
+tenant export; R22 watch readiness. Build rulings that change that text:
+- Idempotency platform table: the app login has SELECT, UPDATE and DELETE (the purge runs FOR
+  UPDATE); both platform tables carry CHECK (tenant_id <> '').
+- Migrate and export runs set seven properties (adds `spring.main.lazy-initialization=true`).
+- `MigrationStep.afterTenantSchema` runs concurrently; migrate deploy honours
+  `spring.liquibase.contexts` (ported from P52).
+- A tenant transaction refuses a tenant change inside it (`IllegalTransactionStateException`); a
+  tenant placed on an alias the service lacks is 503 `TENANT_NOT_READY`.
+- Read-only tenant transactions: Postgres answers 25006 before the `_ro` role (42501) on both
+  stacks.
+- Realm admission fails closed (no realm in issuer or record: 401); an unreachable issuer is 503
+  on both stacks.
+- `Retry-After` is carried by `ErrorCode` (generic), so plain renders name no `TENANT_` code
+  outside `ErrorCode`.
+- R5 extends to telemetry: a service token's tenant is never logged or put in baggage.
+- `isolation=rls` is set by the rendered `tenancy.properties` default (`application.properties`
+  cannot, the import outranks it); start-up refuses rls with a platform database or `platform.*`
+  tables; an rls deploy needs a migrator-owned database; republish under rls runs per non-removed
+  tenant.
+- `--elioo.export` without the tenancy layer exits 2 (base `ExportRefusal`).
+- A Kafka record for a tenant the directory holds as `removed` is dead-lettered at once
+  (`RemovedTenantException`, a `MissingTenantException`), never retried in place.
+- A Kafka record whose `<slug>:<uuid>` key names another tenant than its `tenant-id` header is
+  dead-lettered at once (`TenantKeyMismatchException`); other key forms are not compared.
+- `platform.tenant.v1` carries `name` (required), by the contract.
+- Base-kit pieces inert without tenancy: `Caller.tenantId`, `TenantContext`, `SubjectRef`,
+  `core/migrate`, `RouteTenancy`, `TenantClaimsConverter`, `TenantJwtAuthenticationToken`,
+  `KitJwtConverter`, `CodedAuthenticationException`, `core/config/DatabaseAliases` and
+  `DatabaseAliasesCondition`, `core/config/TenancyFile`, `ExportRefusal`, and the `TestTenancy`
+  seam (serves identity-only renders). One base-kit change acts without tenancy too: `UserIdBaggage`
+  drops an inbound `tenantId` baggage entry as it drops `userId` (tenant baggage is never trusted).
+- Flags: the tenant override applies only to a feature the snapshot holds; `true` is evaluated as
+  an enabled feature (permissions and strategy still narrow it).
+Cost: a database role pair per tenant and context, a registry topic every service reads before it
+is ready, a migrator run per deploy, a tenant argument in every test, and the idempotency, outbox
+and cache tables keyed by tenant.
+Lean: accept.
+Guide section: 6, 9, 10, 16, 17, 18
+Spec: `docs/superpowers/specs/2026-12-08-multi-tenancy-design.md`
+Versions: `com.networknt:json-schema-validator` 3.0.9 (Jackson 3; test classpath). Docker image
+`postgres:17-alpine` (Testcontainers and images). `software.amazon.awssdk` at the audit service's
+version, 2.60.0 (`s3` and `url-connection-client`), applied only from `tenancy.gradle`.
+Measured: migrating 300 schemas (servlet, 10 CPUs, Testcontainers on a laptop, one run per value):
+`parallelism=1` 25368 ms (p50 80, p95 117); `parallelism=4` 12787 ms (p50 168, p95 197);
+`parallelism=8` 9577 ms (p50 244, p95 301); `parallelism=16` 7436 ms (p50 380, p95 522). Chosen
+default: 16 (`MIGRATE_PARALLELISM`), the fastest measured; higher values not measured; within the
+kit's per-database connection budget (`DB_POOL_MAX_SIZE` 20; the migrator opens one connection per
+running schema, no pool).
+Accepted limitation: a kit bug that sets the wrong tenant is covered by tests, not by the
+database; injection can run `SET ROLE`. On the servlet stack `TenantContext` reaches another
+thread only through a context-propagating executor (the layer registers its accessor): on a plain
+executor work runs with no tenant and fails closed, and a `CachedLookup` there keys by the caller's
+tenant when the security context came along, else shares the no-tenant key (a platform route keys
+by the caller's tenant on both stacks). Hand-built Kafka containers and batch listeners bypass the
+tenant interceptor.
+
+## P52 Analytics through change data capture
+
+Status: accepted
+Decided: 2026-12-08
+Proposed: 2026-12-08
+Evidence: `docs/superpowers/specs/2026-12-08-analytics-cdc-design.md`; reports over several services'
+data would have to query each service's live database or read events built for other purposes; the
+service databases already hold the data, and Postgres can stream its changes.
+Today: no analytics in the guide or the kit; P45 read models and P50 events copy data between
+services, but none is built for reporting.
+Change: as the spec. Debezium reads the logical log of each service database, only for the tables and
+columns on that service's allowlist, and writes to `cdc.<context>.<table>` topics; a sink connector
+upserts them into a separate `analytics` Postgres (schema `raw`), and an analytics service refreshes
+`report` tables and serves them on the `analytics-viewer` and `analytics-admin` routes. Columns listed
+under `hash` (ids) are replaced by a keyed HMAC in the source connector by an SMT before they reach
+Kafka; identifying columns are refused unless declared with a reason. With tenancy, every row
+carries `tenant_id` and row-level security bounds each caller. Guide sections 9, 10, 16 and 19 gain
+the rules.
+Cost: a Connect cluster with one image, a second Postgres, a login, publication and slot per service
+database, and WAL retained while a slot lags (alert at 2 GB).
+Lean: accept.
+Guide section: 9, 10, 16, 19
+Spec: `docs/superpowers/specs/2026-12-08-analytics-cdc-design.md`
+Versions: (checked 2026-12-08) Debezium `3.7.1.Final`; `io.debezium:debezium-connector-postgres` and
+`io.debezium:debezium-connector-jdbc` `-plugin.tar.gz` are on Maven Central, dated 2026-11-06 (3.8.0
+exists only as Alpha; the Debezium parent pins Kafka 4.3.1). SHA-256 of the postgres plugin archive:
+`0b2ec2bb5b84dacf4501773aca754bba05c299ca2ae278985f1af260460af955`; of the jdbc plugin archive:
+`d34a4d21e0c27900d05349fb64f04308f9c626b59e85b8315cd271b93d94cff3` (the Connect Dockerfile pins both).
+Connect base image `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2`, matching Strimzi `1.3.1` and broker
+`apache/kafka:4.2.2`. Strimzi CRDs for `kubeconform`: `041-Crd-kafkaconnect` and
+`047-Crd-kafkaconnector`, both at tag `1.3.1`. `postgres:17-alpine`, `mikefarah/yq:4.54.3`,
+connect-api `4.2.2`. The Connect image's Java runtime is 21 (OpenJDK 21.0.13); the SMT jar is compiled
+`--release 17`. The base image already ships `curl` (`/usr/bin/curl`), so the Dockerfile only checks
+for it; `jq` (needed by `register-connectors.sh`) is not guaranteed there, so the Dockerfile installs it
+with `microdnf` and checks for it.
+Rulings:
+- R1 replica identity: stays `DEFAULT` (the primary key) with column lists, because Postgres 17 needs
+  every replica identity column in the list for `UPDATE`/`DELETE`, and `FULL` would put every column in
+  it, so an unlisted column would no longer stay in the database. The allowlist must list the primary
+  key. The SMT `KeepStoredValues` turns a hard delete into key plus `__deleted` and drops unchanged-TOAST
+  placeholders, so the upsert leaves stored values in place.
+- R2 snapshot: `snapshot.mode=when_needed` from the first start; it takes the initial snapshot too and
+  also covers a lost slot (the spec says `initial`).
+- R3 signals: no signal table. Incremental snapshots run through the Kafka channel with
+  `read.only=true`. Fallback if Debezium refuses: `platform.cdc_signal`, created by `CdcPublication`.
+- R4 slot and grants: Debezium creates the slot on first start; the migrator creates the publication and
+  the login, and grants column-level `SELECT` on exactly the allowlisted columns.
+- R5 schema without tenancy: the source schema is the context name (the `<context>` argument).
+- R6 `tenant_id`: set by the platform SMT `TenantId` from the pre-routing topic's schema
+  (`t_north_east` becomes `north-east`), on key and value; the router only merges topics.
+- R7 heartbeat table: `platform.cdc_heartbeat(id text primary key, beat_at timestamptz, tenant_id text
+  null)`; `id` is the database alias (`main` by default); it is in the publication and the include list,
+  flows to `raw.<context>_cdc_heartbeat`, and drives `elioo.analytics.raw.lag`; with tenancy it has RLS
+  plus a policy for `cdc_<service>`.
+- R8 other databases: a database other than the main one (a tenant's own) gets its own source connector
+  `analytics-source-<service>-<alias>` and slot `analytics_<service>_<alias>`, because slot names are
+  cluster-wide; publication names stay `analytics_<service>`.
+- R9 allowlist lock: `allowlist.lock` records published and hashed columns per version and
+  `./gradlew analyticsAllowlistLock` writes it; a drop, rename or un-hash at the same version fails the
+  build; a hashed column needs no identifying reason; tables from `ref/`, `platform/` or the kit's
+  infrastructure tables are refused.
+- R10 allowlist test: `AnalyticsAllowlistTest` reads the changelogs statically (a unit test, no Docker),
+  for the formatted-SQL subset section 10 allows.
+- R11 analytics roles: `migrator_analytics` owns schemas `raw` and `report` and the report tables;
+  `raw_owner` (NOLOGIN, no `CREATE` on `raw`) owns every raw table; `sink_analytics` is a member of
+  `raw_owner` and can add columns, never create a table; `app_analytics` owns nothing, holds
+  `SELECT`/`DELETE` on raw and `SELECT`/`INSERT`/`UPDATE`/`DELETE` on report. The RLS policy is
+  `USING (current_setting('app.tenant', true) IN (tenant_id, '*'))`; `*` is the all-tenants marker, set
+  only by kit code for the admin route and the refresh job, and a slug can never be `*`; the sink has
+  its own `USING (true)` policy. Tenancy-only changesets carry the Liquibase context `tenancy`, every
+  other changeset `single,tenancy`.
+- R12 incremental refresh: every raw table carries `__ingested_at`, set by the trigger
+  `raw.touch_ingested_at()`; the job re-reads rows ingested since `watermark - 2 minutes`; a
+  `<report>_src` table remembers which (doctor, day) each source row was counted in, so a reschedule
+  moves the count; the run holds `pg_try_advisory_xact_lock`; days are UTC dates.
+- R13 routes: P20's role segment, `analytics-viewer` and `analytics-admin` (the spec shows
+  `/api/v1/analytics/<report>`).
+- R14 analytics database down: answers 503 `DOWNSTREAM_UNAVAILABLE`, as the spec says; P38's
+  `DATABASE_ERROR` (500) stays for every other service, because analytics is a copy fed from elsewhere
+  and behaves as a dependency.
+- R15 one Connect image: serves compose and Strimzi (`KafkaConnect.spec.image`), with no Strimzi
+  `build`; the SMT jar is compiled `--release 17`.
+- R16 renderer: `render-connector.sh <allowlist> <service> <context> [--tenancy] [--database <alias>]
+  [--format json|strimzi] [--out <dir>]`, Python 3 with PyYAML behind a bash entry, connection values
+  from the environment; rendered configs are committed beside the analytics service and `check-skill.sh`
+  re-renders and compares them.
+- R17 `wal_level`: the kit's compose files run `wal_level=logical` for every service, so a service can
+  join analytics without a database restart.
+- R18 tenancy layer in analytics: with tenancy, the analytics service uses plan 1's tenancy layer for
+  identity only (`elioo.tenancy.isolation=rls`): no placements, no tenant transactions, its own
+  `SET LOCAL app.tenant`.
+- R19 tenant removal: on a `removed` tenant event, the delete runs under `SET LOCAL app.tenant =
+  '<slug>'`, so RLS itself bounds it to that tenant.
+- R-M1 adding a column: source migrator, analytics migrator, connector update, then an incremental snapshot of
+  that table (Kafka signal). Values written before the connector update are restored by that snapshot, so
+  the spec's "never lost" is corrected; the runbook "Add a table or a column" ends with it.
+- R-M2 slot alert: `AnalyticsSlotWalRetained` matches both `pg_replication_slots_pg_wal_lsn_diff`
+  (postgres_exporter) and `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG) in one expression;
+  `check-skill.sh` tests both names.
+- R-3b migrator privileges: plan 1's bootstrap makes `migrator_<service>` a plain login, which can neither create
+  a publication nor a login. The analytics layer ships its own DBA addendum, `db/analytics/bootstrap-analytics.sql`,
+  run after plan 1's bootstrap (plan 1's file is not edited): `CREATE` on the database, `CREATEROLE`, and
+  `REPLICATION` or `rds_replication WITH ADMIN OPTION` (two marked alternatives). Cost: a wider deploy-time
+  credential; the stricter option (the DBA creates `cdc_<service>` and the publication) stays in the addendum's
+  header. Proved by a real tenancy deploy test with and without the addendum.
+- R-8b analytics database owned by migrator_analytics: plan 1's rls deploy works only on a database the migrator login
+  owns (a database set up like the tenancy `bootstrap.sql` exits 1, "permission denied for schema public"), so
+  `init-analytics.sql` makes `migrator_analytics` the owner of the database it runs in (`ALTER DATABASE ... OWNER TO`,
+  which also gives it the schema `public` for Liquibase's tables) and no longer grants it `CREATE` piecemeal; CloudNativePG
+  declares it as `bootstrap.initdb.owner`. Cost: the migrator owns the database, as the deploy needs it to.
+  Pinned by `AnalyticsMigrateDeployIntegrationTest` (deploy in both Liquibase contexts, a database owned by anyone else
+  exits 1) and `databaseIsOwnedByTheMigrator`; a migrate deploy now honours `spring.liquibase.contexts`, which
+  `ChangelogRunner` ignored (every context ran, the tenancy changeset in a single-tenant database included).
+Proved (`platform/analytics/tests/pipeline.sh`, 12 checks, 14 with `--tenancy`, against Debezium 3.7.1, Kafka 4.2.2
+and Postgres 17):
+- R3 holds as written: an incremental snapshot runs through the Kafka signal channel with `read.only=true` and
+  no signal table. The fallback (`platform.cdc_signal`) was not needed and is not built.
+- R1 holds as written: a hard delete arrives as the key plus `__deleted`, and the sink's upsert leaves the
+  stored `doctor_id` and `starts_at`. The "hard deletes keep only the key" limitation does not apply.
+- The sink cannot create a table: `CREATE TABLE` is refused with `permission denied for schema raw`. The
+  JDBC sink then tries to alter the table, finds none, and the task ends FAILED with "Could not find
+  table"; the refusal is in Connect's log, not in the task's trace.
+- Debezium 3.7.1 names the heartbeat topic prefix `topic.heartbeat.prefix`; `heartbeat.topics.prefix` is
+  ignored, so the heartbeat went to `__debezium-heartbeat.<service>`, which Kafka (auto-create off) does not
+  have, and the producer blocked the source task. The renderer now writes `topic.heartbeat.prefix`.
+
+## Next id: P53

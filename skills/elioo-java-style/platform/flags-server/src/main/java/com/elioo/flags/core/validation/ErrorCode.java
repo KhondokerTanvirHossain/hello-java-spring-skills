@@ -40,9 +40,16 @@ public enum ErrorCode {
 
     private final int httpStatus;
     private final String message;
+    /** Seconds a client should wait before it retries, sent as {@code Retry-After}; 0 means the code carries none. */
+    private final int retryAfterSeconds;
 
     ErrorCode(int httpStatus, String message) {
+        this(httpStatus, message, 0);
+    }
+
+    ErrorCode(int httpStatus, String message, int retryAfterSeconds) {
         this.httpStatus = httpStatus;
         this.message = message;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 }

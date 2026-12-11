@@ -1,0 +1,36 @@
+// gradle/analytics.gradle (P52): only a service that publishes data to analytics applies it, from its
+// build.gradle, after the other layers:
+//     apply from: rootProject.file('gradle/analytics.gradle')
+// It brings what reads the allowlist and keeps the published file in the jar.
+//
+//   ./gradlew analyticsAllowlistLock   writes src/main/resources/analytics/allowlist.lock, the columns
+//                                      the current allowlist.yaml version publishes. It refuses when a
+//                                      published column would leave, or be un-hashed, at the same version.
+// SnakeYAML is Boot's (its BOM manages the version); the allowlist is parsed with it.
+dependencies {
+    implementation 'org.yaml:snakeyaml'
+    // CdcPublication sets the CDC login's password through PGConnection.alterUserPassword (hashed in the driver).
+    implementation 'org.postgresql:postgresql'
+}
+
+// The published file (A§6a) ships in the jar beside the code; stated here so a resource filter cannot drop it.
+tasks.named('jar') {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from('src/main/resources/analytics') {
+        into 'analytics'
+    }
+}
+
+tasks.register('analyticsAllowlistLock', Test) {
+    group = 'analytics'
+    description = 'Writes analytics/allowlist.lock from allowlist.yaml'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching '*AnalyticsAllowlistTest.writeLock'
+    }
+    systemProperty 'analytics.lock.write', 'true'
+    // The lock is an output of the test, so it never counts as up to date.
+    outputs.upToDateWhen { false }
+}

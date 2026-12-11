@@ -1,0 +1,154 @@
+# GUIDE §17, §18. The tenant registry: ONE replica, always. Its engine is a single writer (one step runs at a time per
+# tenant, and the outbox relay holds one advisory lock); Recreate stops the old pod before the new one starts, so a rollout
+# never has two. The runtime database user only: the owner's credentials live in migrate-job.yaml and nowhere else.
+# Secrets by reference only. Namespace: apply with `kubectl -n <registry namespace>`; the Secrets named here live there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tenant-registry
+  labels:
+    app.kubernetes.io/name: tenant-registry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tenant-registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tenant-registry
+    spec:
+      # 110: the listeners stop within one shutdown phase (50 s), then the web server's (50 s), plus a margin.
+      terminationGracePeriodSeconds: 110
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: tenant-registry
+          image: registry.example.org/tenant-registry:1.0.0   # replace with your registry and the released tag; never latest
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SERVICE_VERSION
+              value: "1.0.0"
+            - name: DEPLOYMENT_ENVIRONMENT
+              value: production
+            # The config file and the system's overlay values, both from configmap.yaml (mounted below).
+            - name: REGISTRY_CONFIG
+              value: /config/tenant-registry.yaml
+            # The runtime database user (reads and writes the registry's tables, only inserts and reads the history), never the owner.
+            - name: REGISTRY_DB_URL
+              valueFrom:
+                secretKeyRef: {name: registry-db-runtime, key: url}
+            - name: REGISTRY_DB_USER
+              valueFrom:
+                secretKeyRef: {name: registry-db-runtime, key: username}
+            - name: REGISTRY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: registry-db-runtime, key: password}
+            # The config file's secrets: tenant_provisioner in each context database (one variable per database alias,
+            # named in the config file), Keycloak's admin account, the one gateway secret every tenant realm shares, the flags
+            # server's tenant token, and the audit console's client secret (when the audit console is set up).
+            - name: REGISTRY_CLINIC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: registry-tenant-provisioner-clinic, key: password}
+            - name: REGISTRY_KEYCLOAK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: registry-keycloak-admin, key: password}
+            - name: REGISTRY_GATEWAY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: registry-gateway-client, key: secret}
+            - name: REGISTRY_AUDIT_CONSOLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: registry-audit-console-client, key: secret, optional: true}
+            - name: REGISTRY_FLAGS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: registry-flags-token, key: token, optional: true}
+            # The API: tokens of the platform realm whose aud holds the system audience. REGISTRY_JWT_AUDIENCE must equal the
+            # overlay's SYSTEM_AUDIENCE (configmap.yaml, overlay.env).
+            - name: REGISTRY_JWT_ISSUER_URI
+              value: https://auth.example.org/realms/elioo
+            - name: REGISTRY_JWT_AUDIENCE
+              value: elioo-api
+            # The console: confidential client REGISTRY_CONSOLE_CLIENT_ID in the platform realm, role platform-admin.
+            - name: REGISTRY_OIDC_ISSUER_URI
+              value: https://auth.example.org/realms/elioo
+            - name: REGISTRY_CONSOLE_CLIENT_ID
+              value: elioo-registry
+            - name: REGISTRY_CONSOLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: registry-console-client, key: secret}
+            - name: REGISTRY_COOKIE_SECURE
+              value: "true"
+            - name: REGISTRY_SESSION_IDLE
+              value: 30m
+            # Kafka (platform/kafka/GO-LIVE.md): the registry user's Secret and the cluster CA, copied into this namespace.
+            - name: MESSAGING_ENABLED
+              value: "true"
+            - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
+              value: elioo-kafka-kafka-bootstrap.kafka:9093
+            - name: SPRING_KAFKA_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef: {name: tenant-registry, key: sasl.jaas.config}
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PEM
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/kafka-ca/ca.crt
+            # The liveness and readiness health groups (permitted without sign-in); Boot also turns them on by itself in Kubernetes.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: "true"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4318
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: kafka-ca
+              mountPath: /etc/kafka-ca
+              readOnly: true
+            # Tomcat's work directory, the JVM's perf data and the overlay's temporary env file live under /tmp; the root
+            # filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+          # Liveness never looks at the database: a database outage must not restart the pod. Readiness may.
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          # The overlay runs kcadm.sh (a JVM) beside the service: room for two JVMs.
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: tenant-registry
+            items:
+              - {key: tenant-registry.yaml, path: tenant-registry.yaml}
+              - {key: overlay.env, path: overlay.env}
+        - name: kafka-ca
+          secret:
+            secretName: elioo-kafka-cluster-ca-cert
+            items:
+              - {key: ca.crt, path: ca.crt}

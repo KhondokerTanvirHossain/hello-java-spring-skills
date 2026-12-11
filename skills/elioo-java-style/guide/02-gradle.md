@@ -135,6 +135,8 @@ resilience4j                = "2.4.0"
 java-uuid-generator         = "5.2.0"
 ff4j                        = "3.0.0"
 openfeature                 = "1.23.0"
+json-schema-validator       = "3.0.9"
+awssdk                      = "2.60.0"
 
 [libraries]
 # Both stacks
@@ -151,6 +153,9 @@ wiremock                    = { module = "org.wiremock:wiremock-standalone",    
 java-uuid-generator         = { module = "com.fasterxml.uuid:java-uuid-generator",             version.ref = "java-uuid-generator" }
 ff4j-core                   = { module = "org.ff4j:ff4j-core",                                  version.ref = "ff4j" }
 openfeature-sdk             = { module = "dev.openfeature:sdk",                                 version.ref = "openfeature" }
+json-schema-validator       = { module = "com.networknt:json-schema-validator",                  version.ref = "json-schema-validator" }
+awssdk-s3                   = { module = "software.amazon.awssdk:s3",                           version.ref = "awssdk" }
+awssdk-url-connection-client = { module = "software.amazon.awssdk:url-connection-client",        version.ref = "awssdk" }
 
 # Reactive stack
 springdoc-webflux           = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui",  version.ref = "springdoc" }

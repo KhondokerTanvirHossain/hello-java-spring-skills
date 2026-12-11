@@ -15,7 +15,7 @@ import com.elioo.appointment.doctor.adapter.out.persistence.entity.DoctorEntity;
 public interface DoctorJdbcRepository extends GenericRepository<DoctorEntity> {
 
     @Query("""
-            SELECT * FROM appointment.doctor
+            SELECT * FROM doctor
             WHERE user_id = :userId
               AND deleted_at IS NULL
             """)

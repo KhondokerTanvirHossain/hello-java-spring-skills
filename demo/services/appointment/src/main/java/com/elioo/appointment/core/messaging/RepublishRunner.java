@@ -16,10 +16,13 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.SmartApplicationListener;
 
+import com.elioo.appointment.core.security.TenantContext;
 import com.elioo.appointment.core.util.exception.ErrorCodes;
 
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Republish as a run mode of the service (P50, spec §5.3). Started with
@@ -34,6 +37,14 @@ import reactor.core.publisher.Mono;
  * the failure stay in the outbox, and running it again only writes them once more, which a
  * consumer ignores (its copy already has those versions). Two republishers of one topic fail the
  * run at its start. Without the property it does nothing, and takes no republisher.
+ *
+ * <p>With tenancy (P51) a {@link RepublishTenants} bean lists the tenants, and the republisher runs once per tenant, in
+ * that order, one after another, each with the tenant in its Reactor context ({@link TenantContext#with}), so each page
+ * is written in the tenant's transaction and its events carry the tenant. Each tenant's count is logged
+ * ({@code Republished: topic=…, tenant=…, count=…}), then the total. The first tenant that fails ends the run with 1
+ * (ERROR naming the tenant); the tenants before it stay written. Tenants that cannot be listed (the directory not read
+ * in time; the listing waits on a thread of the bounded-elastic scheduler, never a reactive one) fail the run with 1
+ * before anything is written.
  *
  * <p>Nothing blocks a reactive thread: the runner subscribes and returns, and start-up goes on
  * while the republish runs. The end is handled on a thread of its own ({@value #THREAD_NAME}, not
@@ -59,6 +70,7 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
 
     private final MessagingProperties properties;
     private final ObjectProvider<Republisher> republishers;
+    private final ObjectProvider<RepublishTenants> tenants;
     private final ConfigurableApplicationContext context;
     private final IntConsumer exit;
     /** True once start-up has finished; false if the context closed before it did. */
@@ -68,11 +80,13 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
      * @param republishers every {@link Republisher} bean, taken only when a run republishes: a
      *                     republisher reaches its repository, and a runner that took it when it was
      *                     made could need that repository before the repository can be made
+     * @param tenants      the {@link RepublishTenants} bean of a service with tenancy; none without it
      */
     public RepublishRunner(MessagingProperties properties, ObjectProvider<Republisher> republishers,
-            ConfigurableApplicationContext context, IntConsumer exit) {
+            ObjectProvider<RepublishTenants> tenants, ConfigurableApplicationContext context, IntConsumer exit) {
         this.properties = Objects.requireNonNull(properties, "properties");
         this.republishers = Objects.requireNonNull(republishers, "republishers");
+        this.tenants = Objects.requireNonNull(tenants, "tenants");
         this.context = Objects.requireNonNull(context, "context");
         this.exit = Objects.requireNonNull(exit, "exit");
     }
@@ -104,16 +118,50 @@ public final class RepublishRunner implements ApplicationRunner, SmartApplicatio
             return;
         }
         CompletableFuture<Integer> outcome = new CompletableFuture<>();
-        republisher.republishAll()
-                .defaultIfEmpty(0L)
+        RepublishTenants perTenant = tenants.getIfAvailable();
+        Mono<Long> republish = perTenant == null ? republisher.republishAll().defaultIfEmpty(0L)
+                : republishPerTenant(topic, republisher, perTenant);
+        republish
                 .doOnNext(count -> log.info("Republished: topic={}, count={}", topic, count))
                 .map(count -> 0)
                 .onErrorResume(e -> {
-                    log.error("Republish failed: topic={}, error={}", topic, ErrorCodes.of(e), e);
+                    if (e instanceof TenantFailed failed) {
+                        log.error("Republish failed: topic={}, tenant={}, error={}", topic, failed.tenant,
+                                ErrorCodes.of(failed.getCause()), failed.getCause());
+                    } else {
+                        log.error("Republish failed: topic={}, error={}", topic, ErrorCodes.of(e), e);
+                    }
                     return Mono.just(FAILED);
                 })
                 .subscribe(outcome::complete, outcome::completeExceptionally);
         Thread.ofPlatform().name(THREAD_NAME).daemon(false).start(() -> finish(outcome));
+    }
+
+    /**
+     * The republisher once per tenant, one after another, each with its tenant in the context; the tenants are listed on
+     * a bounded-elastic thread, as the listing may wait for the directory.
+     */
+    private static Mono<Long> republishPerTenant(String topic, Republisher republisher, RepublishTenants perTenant) {
+        return Mono.fromCallable(perTenant::tenants)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(Flux::fromIterable)
+                .concatMap(tenant -> republisher.republishAll()
+                        .defaultIfEmpty(0L)
+                        .contextWrite(TenantContext.with(tenant))
+                        .doOnNext(count -> log.info("Republished: topic={}, tenant={}, count={}", topic, tenant, count))
+                        .onErrorMap(e -> new TenantFailed(tenant, e)))
+                .reduce(0L, Long::sum);
+    }
+
+    /** A tenant's republish that failed: its cause is what failed, logged by class with the tenant. */
+    private static final class TenantFailed extends RuntimeException {
+
+        private final String tenant;
+
+        TenantFailed(String tenant, Throwable cause) {
+            super("Republish failed for a tenant", cause, false, false);
+            this.tenant = tenant;
+        }
     }
 
     /** Waits for start-up, then for the republish, then exits with its code; 1 if anything fails here. */

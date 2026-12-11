@@ -32,6 +32,12 @@ public final class HeaderNames {
     /** The W3C baggage header (accepted: P42). */
     public static final String BAGGAGE = "baggage";
 
+    /**
+     * The person an {@code api-client} token acts for (P51, R16): an opaque reference that becomes the
+     * caller's {@code userId} as {@code ref:<value>}. Ignored with any other token.
+     */
+    public static final String SUBJECT_REF = "x-subject-ref";
+
     /** When this service received the request (ISO-8601). */
     public static final String REQUEST_RECEIVED_AT = "x-request-received-at";
 

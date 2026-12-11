@@ -7,12 +7,14 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -23,16 +25,22 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import {{root}}.core.security.Caller;
+import {{root}}.core.security.CallerContextFilter;
+import {{root}}.core.security.TenantContext;
+
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import reactor.util.context.Context;
 
 /**
  * The cached client (GUIDE §9, accepted: P45): fresh for {@code expire-after-write}, then loaded
  * again; a stale value only for a transient failure within {@code serve-stale-for}, and counted;
- * errors, not-found and empty results never cached.
+ * errors, not-found and empty results never cached. With a tenant in the subscriber's context, an entry is that
+ * tenant's (P51).
  */
 @DisplayName("ReactiveCachedLookup")
 class ReactiveCachedLookupTest {
@@ -230,5 +238,52 @@ class ReactiveCachedLookupTest {
         assertThat(registry.find("cache.size").tag("cache", NAME).gauge()).isNotNull();
         assertThat(registry.find("cache.evictions").tag("cache", NAME).functionCounter()).isNotNull();
         assertThat(registry.find("cache.stale.served").tag("cache", NAME).counter()).isNotNull();
+    }
+
+    @Nested
+    @DisplayName("TenantScope: an entry belongs to the tenant it was loaded for (P51)")
+    class TenantScope {
+
+        private Mono<String> get(String tenant) {
+            return lookup.get("p1", ReactiveCachedLookupTest.this::load).contextWrite(TenantContext.with(tenant));
+        }
+
+        @Test
+        @DisplayName("the same key under alpha, then beta, loads twice; under alpha twice, once")
+        void cacheKeyIsTenantScoped() {
+            StepVerifier.create(get("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(get("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(get("beta")).expectNext("p1#2").verifyComplete();
+
+            assertThat(loads).hasValue(2);
+        }
+
+        /** The lookup as a request of a caller of {@code tenant} (none when null) runs it, with no tenant bound. */
+        private Mono<String> asCaller(String tenant) {
+            return lookup.get("p1", ReactiveCachedLookupTest.this::load)
+                    .contextWrite(Context.of(CallerContextFilter.CALLER_ATTRIBUTE, new Caller("user-a", Set.of(), tenant)));
+        }
+
+        @Test
+        @DisplayName("with no tenant bound (a platform route, another thread), the key is the caller's tenant: alpha's entry is never beta's")
+        void noTenantContextScopesByTheCallersTenant() {
+            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller("beta")).expectNext("p1#2").verifyComplete();
+            StepVerifier.create(asCaller(null)).expectNext("p1#3").verifyComplete();
+            StepVerifier.create(get("alpha")).expectNext("p1#1").verifyComplete();
+
+            assertThat(loads).hasValue(3);
+        }
+
+        @Test
+        @DisplayName("with no tenant the key is shared as before, and never answered to a tenant")
+        void noTenantKeepsTodaysCache() {
+            StepVerifier.create(get(null)).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(get(null)).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(get("alpha")).expectNext("p1#2").verifyComplete();
+
+            assertThat(loads).hasValue(2);
+        }
     }
 }

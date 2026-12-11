@@ -60,11 +60,72 @@ team's.
    the client secret; it goes into the audit service's secret store as `AUDIT_CONSOLE_CLIENT_SECRET`.
    Give `auditor` to the people who may read the audit trail (support and the regulator's liaison),
    and to nobody else; the Keycloak team assigns it, the overlay never assigns it.
-7. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
+7. **The registry console** (only when `REGISTRY_CONSOLE_CLIENT_ID` and `REGISTRY_CONSOLE_BASE_URL`
+   are both set; one alone stops the overlay). The realm role `platform-admin` and a client built as
+   the audit console's, with one difference: it keeps the audience scope (as a default scope), because
+   the registry's API takes only tokens whose `aud` holds `SYSTEM_AUDIENCE`. The secret goes into the
+   registry's secret store as `REGISTRY_CONSOLE_CLIENT_SECRET`.
+8. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
    `roles` puts `realm_access.roles` into tokens and into introspection.
 
 **It never touches** flows, the theme, identity providers (Google stays the team's), user
 federation, events, the User Profile, the SSO and offline-session lifetimes, or the instance.
+
+## Tenancy
+
+With `TENANCY` unset the overlay is what it was: nothing below applies. With it set, the overlay also
+ensures what a tenant needs, reported with the usual created, changed, added and kept lines. Every
+mapper it adds for a tenant sets `access.token.claim`, `id.token.claim` and `introspection.token.claim`
+to `true`: the gateway judges tenant claims from the introspection answer only.
+
+**`TENANCY=tenant-realm`.** One realm per tenant. `TENANT_ID` is the slug (`[a-z][a-z0-9-]{1,30}`);
+`KC_REALM` must equal `TENANT_REALM_PREFIX` (default `t-`) plus `TENANT_ID`, else the overlay exits 2
+with `KC_REALM must be t-<slug>`. `GATEWAY_ORIGINS` is required, a comma list of origins
+(`<scheme>://<host>[:<port>]`, no path).
+
+- The client scope `<SYSTEM_AUDIENCE>-tenant` with a hardcoded `tenant_id=<TENANT_ID>` mapper, as a
+  realm default scope and a default scope of the gateway, mobile, audit console and test clients.
+- On each of those clients, a hardcoded client mapper `tenant_mode=realm`.
+- The gateway client's redirect URIs become `<origin>/login/oauth2/code/tenant-<TENANT_ID>`, its
+  post-logout redirect URIs `<origin>/` and its web origins `<origin>`, one of each per origin. They are
+  added and never removed.
+- `--create-realm` creates `KC_REALM` (enabled) when it is missing, then runs the overlay as usual
+  (`created realm <r>`). It needs an admin account that may create realms, so `KC_ADMIN_REALM=master`.
+  Without `TENANCY=tenant-realm` it exits 2.
+
+**`TENANCY=shared-realm`.** One realm with an organization per tenant (the organization's alias is the
+slug). Organizations themselves are made through the admin API, not by the overlay.
+
+- `organizationsEnabled=true`, raised and never lowered.
+- The client scope `organization` (created when missing) with three mappers:
+  `tenant_id` (`oidc-organization-membership-mapper`, `claim.name=tenant_id`, `multivalued=false`),
+  `tenant_mode=organization` (hardcoded) and `organization` (`oidc-organization-membership-mapper`,
+  `claim.name=organization`, `multivalued=true`, `addOrganizationId=true`).
+- `organization` is an optional scope of the gateway and mobile clients (and of the test client), and of the
+  audit console's client when it is configured, so an organization tenant's auditor signs in on the platform
+  console with `openid organization` and gets that organization's `tenant_id`. Added, never removed. A token
+  carries the tenant claims only when its request asks for `organization` (or `organization:<alias>`); without
+  that scope it has none of the three claims.
+- With the audit console configured, the realm role `platform-auditor` too (across tenants).
+- The shapes Keycloak 26.8.2 gives, the same in the access token and in the introspection answer:
+
+  | Claim | Value | Shape |
+  |---|---|---|
+  | `tenant_id` | `"acme"` | a string, not a list, despite the membership mapper |
+  | `tenant_mode` | `"organization"` | a string |
+  | `organization` | `{"acme": {"id": "<organization id>"}}` | an object of alias to `{"id"}` |
+
+  The introspection answer of a tenant realm's token has `tenant_id` and `tenant_mode` (`"realm"`) as
+  strings. An API client's token has `tenant_id` and `tenant_mode` (`"api-client"`) as strings.
+
+**`--api-client SLUG`.** The whole overlay, then the client `api-<SLUG>`: confidential, service accounts
+on, standard flow, implicit flow and direct grants off (client credentials only), default scopes
+`basic`, `roles` and the audience scope, client mappers `tenant_id=<SLUG>` and `tenant_mode=api-client`
+(hardcoded, access token, ID token and introspection), and the service account's realm roles
+`API_CLIENT_ROLES` (comma list, each one of `ROLES`; added, never removed). With a tenant realm `SLUG`
+must equal `TENANT_ID`. `API_CLIENT_AUTH` is `client-secret` (default) or `private-key-jwt`; the latter
+sets `clientAuthenticatorType=client-jwt` and `jwks.url` from `API_CLIENT_JWKS_URL` (`https://`). The
+overlay never prints the secret; its `secret:` line names where to read it.
 
 ## One realm serves one system
 
@@ -110,6 +171,9 @@ disagree.
 | `GATEWAY_CLIENT_ID`, `GATEWAY_BASE_URL` | `health-gateway`, `https://app.dev.example` | the gateway's client, and the address users reach the gateway on |
 | `MOBILE_CLIENT_ID`, `MOBILE_REDIRECT_URIS` | `health-mobile`, `com.example.health:/oauth2redirect` | the mobile client, and its redirect URIs |
 | `AUDIT_CONSOLE_CLIENT_ID`, `AUDIT_CONSOLE_BASE_URL` | `health-audit`, `https://audit.internal.example` | optional, both or neither: the audit console's client, and the address auditors reach the console on |
+| `REGISTRY_CONSOLE_CLIENT_ID`, `REGISTRY_CONSOLE_BASE_URL` | `health-registry`, `https://registry.internal.example` | optional, both or neither: the tenant registry's console client, and its address |
+| `TENANCY`, `TENANT_ID`, `TENANT_REALM_PREFIX`, `GATEWAY_ORIGINS` | `tenant-realm`, `acme`, `t-`, `https://acme.example` | optional, see "Tenancy" above |
+| `API_CLIENT_ROLES`, `API_CLIENT_AUTH`, `API_CLIENT_JWKS_URL` | `doctor`, `private-key-jwt`, `https://…/jwks.json` | the API client of `--api-client`, see "Tenancy" above |
 | `ENVIRONMENT` | `dev`, `staging` or `prod` | the test client and the token level run in `dev` and `staging` only; any other value refuses them |
 | `TEST_USERNAME`, `TEST_ROLE`, `TEST_USER_ATTRIBUTES` | `conformance-user`, `patient`, `mobile=01700000000` | the test user (dev and staging only) |
 
@@ -224,6 +288,22 @@ refusal.
   `introspection-active` and `introspection-claims` check the gateway client's introspection
   answer. Then the user's sessions are ended through the admin API, and
   `introspection-after-logout` checks that the same token is now inactive.
+
+## Conformance per tenant realm
+
+With `TENANCY` set, the same script checks the tenancy configuration as well; the checks above stay.
+
+- `TENANCY=tenant-realm`: `tenant-scope` (the scope, its `tenant_id` mapper and its default-scope
+  assignments), `tenant-mode-clients` (the `tenant_mode=realm` mapper on each managed client). With
+  `--tokens`, `token-tenant-id` and `token-tenant-mode` read the test user's access token.
+- `TENANCY=shared-realm`: `organizations-enabled`, `organization-tenant-mapper`.
+- `--api-client SLUG`: `api-client` (the mappers, the service account and its roles, no direct grants);
+  with `--tokens`, `client-token-tenant` signs in with client credentials (the secret is read through the
+  admin API and never printed) and checks `tenant_id`, `tenant_mode` and `aud`.
+- `--each-tenant-realm`: lists the realms named `$TENANT_REALM_PREFIX*` through the admin API and runs
+  the configuration level on each, with `KC_REALM=<realm>` and `TENANT_ID=<realm minus prefix>`. It prints
+  `realm <name>: <p> passed, <f> failed` for each (and the failed checks), then the usual total line.
+  `--tokens` and `--api-client` do not go with it.
 
 **Firebase mode.** For a Firebase system, the same script checks an ID token of a user who has a
 role. It reads no overlay file and needs no Keycloak:

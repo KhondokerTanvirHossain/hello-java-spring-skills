@@ -1,0 +1,13 @@
+// gradle/messaging.gradle (GUIDE §16, accepted: P50): only a service that publishes or consumes
+// applies it, after the integrationTest suite, from its build.gradle:
+//     apply from: rootProject.file('gradle/messaging.gradle')
+// The Boot starter, not bare spring-kafka: Boot 4 keeps the Kafka auto-configuration (KafkaTemplate,
+// the listener container factory, spring.kafka.*) in the starter's module. Versions are Boot's.
+// A script applied with `apply from:` cannot use the generated `libs` accessors, so the catalog
+// is looked up by name.
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named('libs')
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'
+    integrationTestImplementation catalog.findLibrary('testcontainers-kafka').get()   // the broker in the integration tests
+}

@@ -2,6 +2,7 @@ package com.elioo.gateway.auth.keycloak;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -53,17 +54,31 @@ public class KeycloakClientRegistrationConfig {
     /** A session's refresh lock expires by itself after this, so a replica that dies holding it stops no one longer. */
     static final Duration REFRESH_LOCK_EXPIRY = Duration.ofSeconds(5);
 
+    private static final String TENANCY = "elioo.tenancy.enabled";
+
+    /** Tenancy off: the one registration, {@code keycloak}. Tenancy on, {@code TenancyConfig} has the tenant-aware one. */
     @Bean
+    @ConditionalOnProperty(name = TENANCY, havingValue = "false", matchIfMissing = true)
     public ReactiveClientRegistrationRepository clientRegistrations(KeycloakProperties properties,
             KeycloakEndpoints kc) {
-        ClientRegistration keycloak = ClientRegistration.withRegistrationId(REGISTRATION_ID)
-                .clientName(REGISTRATION_ID)
-                .clientId(properties.clientId())
-                .clientSecret(properties.clientSecret())
+        return new InMemoryReactiveClientRegistrationRepository(registration(REGISTRATION_ID, properties, kc,
+                sharedRedirectUri(properties), Set.of(OidcScopes.OPENID)));
+    }
+
+    /**
+     * One of the gateway's registrations: its confidential client, in the realm {@code kc} names, built in code so
+     * that startup makes no discovery call. {@code scopes} keep their order in the authorization request.
+     */
+    public static ClientRegistration registration(String id, KeycloakProperties p, KeycloakEndpoints kc,
+            String redirectUri, Set<String> scopes) {
+        return ClientRegistration.withRegistrationId(id)
+                .clientName(id)
+                .clientId(p.clientId())
+                .clientSecret(p.clientSecret())
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .redirectUri(trim(properties.publicBaseUrl().toString()) + "/login/oauth2/code/" + REGISTRATION_ID)
-                .scope(OidcScopes.OPENID)
+                .redirectUri(redirectUri)
+                .scope(scopes)
                 .authorizationUri(kc.authorization().toString())
                 .tokenUri(kc.token().toString())
                 .jwkSetUri(kc.jwks().toString())
@@ -72,7 +87,11 @@ public class KeycloakClientRegistrationConfig {
                 .issuerUri(kc.publicIssuer().toString())
                 .providerConfigurationMetadata(Map.of("end_session_endpoint", kc.endSession().toString()))
                 .build();
-        return new InMemoryReactiveClientRegistrationRepository(keycloak);
+    }
+
+    /** The {@code keycloak} registration's redirect URI: the gateway's public base URL. */
+    public static String sharedRedirectUri(KeycloakProperties p) {
+        return trim(p.publicBaseUrl().toString()) + "/login/oauth2/code/" + REGISTRATION_ID;
     }
 
     /** The authorized client (access, refresh and ID token) is a session attribute, so it lives in Redis. */
@@ -83,6 +102,7 @@ public class KeycloakClientRegistrationConfig {
 
     /** The authorization request carries a PKCE challenge (S256), though the client is confidential. */
     @Bean
+    @ConditionalOnProperty(name = TENANCY, havingValue = "false", matchIfMissing = true)
     public ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver(
             ReactiveClientRegistrationRepository clientRegistrations) {
         DefaultServerOAuth2AuthorizationRequestResolver resolver =
@@ -167,8 +187,9 @@ public class KeycloakClientRegistrationConfig {
     }
 
     @Bean
-    public SessionTokenSource sessionTokenSource(ReactiveOAuth2AuthorizedClientManager sessionAuthorizedClientManager) {
-        return new SessionTokenSource(sessionAuthorizedClientManager);
+    public SessionTokenSource sessionTokenSource(ReactiveOAuth2AuthorizedClientManager sessionAuthorizedClientManager,
+            ReactiveClientRegistrationRepository clientRegistrations) {
+        return new SessionTokenSource(sessionAuthorizedClientManager, clientRegistrations);
     }
 
     private static String trim(String url) {

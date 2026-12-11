@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -23,6 +24,7 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.util.JSONObjectUtils;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
@@ -44,19 +46,42 @@ public final class FakeKeycloak {
 
     private final WireMockServer server;
     private final String issuer;
+    private final String realm;
     private final List<RSAKey> published = new ArrayList<>();
     private RSAKey signingKey;
 
     public FakeKeycloak(WireMockServer server, String issuer) {
+        this(server, issuer, REALM);
+    }
+
+    /** A realm other than {@link #REALM}: its own key, key set and introspection paths, and issuer. */
+    public FakeKeycloak(WireMockServer server, String issuer, String realm) {
         this.server = server;
         this.issuer = issuer;
+        this.realm = realm;
         this.signingKey = newKey();
         published.add(signingKey);
     }
 
+    public String certsPath() {
+        return "/realms/" + realm + "/protocol/openid-connect/certs";
+    }
+
+    public String introspectPath() {
+        return "/realms/" + realm + "/protocol/openid-connect/token/introspect";
+    }
+
+    public String tokenPath() {
+        return "/realms/" + realm + "/protocol/openid-connect/token";
+    }
+
+    public String userInfoPath() {
+        return "/realms/" + realm + "/protocol/openid-connect/userinfo";
+    }
+
     /** Stubs the key set with the published keys (call again after {@link #rotate()}). */
     public void publishKeys() {
-        server.stubFor(get(urlEqualTo(CERTS_PATH)).willReturn(aResponse()
+        server.stubFor(get(urlEqualTo(certsPath())).willReturn(aResponse()
                 .withHeader("Content-Type", "application/json")
                 .withBody(keySetJson())));
     }
@@ -76,6 +101,27 @@ public final class FakeKeycloak {
     /** A token live for ten minutes. */
     public String signAccessToken(String sub) {
         return signAccessToken(sub, Duration.ofMinutes(10));
+    }
+
+    /** A ten-minute token with these extra claims (they replace a standard claim of the same name). */
+    public String signAccessToken(String sub, Map<String, Object> claims) {
+        Instant now = Instant.now();
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
+                .issuer(issuer)
+                .subject(sub)
+                .audience(List.of(SYSTEM_AUDIENCE, GATEWAY_CLIENT_ID))
+                .issueTime(Date.from(now.minus(Duration.ofMinutes(5))))
+                .expirationTime(Date.from(now.plus(Duration.ofMinutes(10))))
+                .jwtID(UUID.randomUUID().toString());
+        claims.forEach(builder::claim);
+        return sign(signingKey, builder.build());
+    }
+
+    /** Introspection of exactly {@code token} answers {@code answer} (200, JSON). */
+    public void stubIntrospection(String token, Map<String, Object> answer) {
+        server.stubFor(post(urlEqualTo(introspectPath())).withRequestBody(containing("token=" + token))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody(JSONObjectUtils.toJSONString(answer))));
     }
 
     /** A token live for {@code validFor} from now (negative: already expired). */
@@ -117,12 +163,12 @@ public final class FakeKeycloak {
      */
     public void stubSignIn(String accessToken, String refreshToken, String idToken, String sub, long expiresIn) {
         publishKeys();
-        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=authorization_code"))
+        server.stubFor(post(urlEqualTo(tokenPath())).withRequestBody(containing("grant_type=authorization_code"))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json")
                         .withBody("{\"access_token\":\"" + accessToken + "\",\"token_type\":\"Bearer\","
                                 + "\"expires_in\":" + expiresIn + ",\"refresh_token\":\"" + refreshToken + "\","
                                 + "\"id_token\":\"" + idToken + "\",\"scope\":\"openid\"}")));
-        server.stubFor(get(urlEqualTo(USERINFO_PATH)).willReturn(aResponse()
+        server.stubFor(get(urlEqualTo(userInfoPath())).willReturn(aResponse()
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"sub\":\"" + sub + "\"}")));
     }
@@ -133,7 +179,7 @@ public final class FakeKeycloak {
      * the signed-in user as it is.
      */
     public void stubRefresh(String refreshToken, String newAccessToken, String newRefreshToken, Duration delay) {
-        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=refresh_token"))
+        server.stubFor(post(urlEqualTo(tokenPath())).withRequestBody(containing("grant_type=refresh_token"))
                 .withRequestBody(containing("refresh_token=" + refreshToken))
                 .willReturn(aResponse().withHeader("Content-Type", "application/json")
                         .withFixedDelay((int) delay.toMillis())
@@ -144,7 +190,7 @@ public final class FakeKeycloak {
 
     /** The refresh grant for {@code refreshToken} is refused as Keycloak refuses a spent or ended one, after {@code delay}. */
     public void stubRefreshRejected(String refreshToken, Duration delay) {
-        server.stubFor(post(urlEqualTo(TOKEN_PATH)).withRequestBody(containing("grant_type=refresh_token"))
+        server.stubFor(post(urlEqualTo(tokenPath())).withRequestBody(containing("grant_type=refresh_token"))
                 .withRequestBody(containing("refresh_token=" + refreshToken))
                 .willReturn(aResponse().withStatus(400).withHeader("Content-Type", "application/json")
                         .withFixedDelay((int) delay.toMillis())

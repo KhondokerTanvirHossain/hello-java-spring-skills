@@ -1,6 +1,8 @@
 # Development and demos: one Kafka node (KRaft, plain text, no authentication), the topics from
 # strimzi/topics/ (one source of truth, one replica), and a read-only Kafka UI.
 #   docker compose -f compose.yml up -d
+# Kafka Connect (image elioo-kafka-connect:local, built by scripts/build-connect-image.sh) runs on localhost:${CONNECT_PORT:-8083};
+# its secrets are files in ./connect/secrets/, or in $CONNECT_SECRETS_DIR (see README.md; ../analytics/compose/secrets holds the local ones).
 # Services reach it at kafka:9092 inside the network, at localhost:${KAFKA_PORT:-9094} from the host.
 name: ${COMPOSE_PROJECT_NAME:-elioo-platform-kafka}
 
@@ -52,6 +54,27 @@ services:
     volumes:
       - ./compose:/compose:ro
       - topic-list:/out:ro
+
+  kafka-connect:
+    image: ${CONNECT_IMAGE:-elioo-kafka-connect:local}
+    command: ["/opt/kafka/bin/connect-distributed.sh", "/opt/kafka/custom-config/connect-distributed.properties"]
+    environment:
+      # The image's user cannot write /opt/kafka/logs; without this the start prints "Permission denied" for its log file.
+      LOG_DIR: /tmp/connect-logs
+    ports:
+      - "127.0.0.1:${CONNECT_PORT:-8083}:8083"
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+    volumes:
+      - ./connect/connect-distributed.properties:/opt/kafka/custom-config/connect-distributed.properties:ro
+      - ${CONNECT_SECRETS_DIR:-./connect/secrets}:/opt/kafka/external-configuration/analytics:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf localhost:8083/connectors > /dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 36
+      start_period: 20s
 
   kafka-ui:
     image: ghcr.io/kafbat/kafka-ui:v1.5.1

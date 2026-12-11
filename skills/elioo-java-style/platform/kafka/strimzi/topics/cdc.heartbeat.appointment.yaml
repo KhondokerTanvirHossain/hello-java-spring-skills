@@ -1,0 +1,16 @@
+# EXAMPLE ONLY: the heartbeat topic of the appointment service's source connector (P52): Debezium writes one record here every
+# 30 s (topic.heartbeat.prefix=cdc.heartbeat). Nothing reads it; the records only move the slot forward. 1 day is plenty.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: cdc.heartbeat.appointment
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: cdc.heartbeat.appointment
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: 86400000
+    min.insync.replicas: 2

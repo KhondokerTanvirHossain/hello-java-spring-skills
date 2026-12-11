@@ -1,0 +1,80 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+        "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+        "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!--
+  A deliberately small ruleset (GUIDE §12): only checks that caught a real problem, or that
+  guard a convention. Anything Spotless fixes (imports, whitespace, newlines) is not here.
+  Limits are ceilings that only go down. Replace com.elioo.audit with the package root.
+-->
+<module name="Checker">
+    <property name="severity" value="error"/>
+    <property name="fileExtensions" value="java"/>
+
+    <!-- Generated sources and build output are not ours to police. -->
+    <module name="BeforeExecutionExclusionFileFilter">
+        <property name="fileNamePattern" value=".*[\\/]build[\\/]generated[\\/].*"/>
+    </module>
+
+    <!-- A ceiling, not a target; ratchet downward toward 400. -->
+    <module name="FileLength">
+        <property name="max" value="900"/>
+    </module>
+
+    <module name="TreeWalker">
+
+        <!-- Package naming: all-lowercase, no separators (no change_password, no changePassword). -->
+        <module name="PackageName">
+            <property name="format" value="^[a-z]+(\.[a-z][a-z0-9]*)*$"/>
+        </module>
+        <module name="TypeName"/>
+        <module name="MethodName"/>
+        <module name="ConstantName">
+            <property name="format" value="^(log|[A-Z][A-Z0-9]*(_[A-Z0-9]+)*)$"/>
+        </module>
+        <module name="LocalVariableName"/>
+        <module name="MemberName"/>
+        <module name="ParameterName"/>
+
+        <!-- Structural limits. Baselines; ratchet toward 80 lines and 8 parameters. -->
+        <module name="MethodLength">
+            <property name="max" value="120"/>
+            <property name="countEmpty" value="false"/>
+        </module>
+        <module name="ParameterNumber">
+            <property name="max" value="13"/>
+            <property name="ignoreOverriddenMethods" value="true"/>
+        </module>
+
+        <!-- Correctness / clarity. -->
+        <module name="EmptyCatchBlock">
+            <property name="exceptionVariableName" value="expected|ignored"/>
+        </module>
+        <module name="EqualsHashCode"/>
+        <module name="StringLiteralEquality"/>
+        <module name="MissingSwitchDefault"/>
+        <module name="SimplifyBooleanExpression"/>
+        <module name="SimplifyBooleanReturn"/>
+        <module name="FallThrough"/>
+        <module name="DefaultComesLast"/>
+        <module name="OneStatementPerLine"/>
+        <module name="UnusedLocalVariable"/>
+        <module name="IllegalImport"/>
+
+        <!-- Logging goes through SLF4J. Blocking calls are allowed: blocking is the servlet model. -->
+        <module name="Regexp">
+            <property name="format" value="System\s*\.\s*(out|err)\s*\.\s*print"/>
+            <property name="illegalPattern" value="true"/>
+            <property name="message" value="Use the SLF4J logger, not System.out/System.err."/>
+        </module>
+
+        <!-- Import a project type instead of writing it fully qualified inline. -->
+        <module name="Regexp">
+            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom.elioo.audit\.[a-z0-9_.]+\.[A-Z]"/>
+            <property name="illegalPattern" value="true"/>
+            <property name="message"
+                      value="Inline fully-qualified project type; add an import instead."/>
+        </module>
+
+    </module>
+</module>

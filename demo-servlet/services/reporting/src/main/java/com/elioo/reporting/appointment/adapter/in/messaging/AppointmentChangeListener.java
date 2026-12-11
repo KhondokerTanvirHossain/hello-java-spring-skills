@@ -14,6 +14,7 @@ import com.elioo.reporting.appointment.application.port.in.dto.request.ApplyAppo
 import com.elioo.reporting.core.messaging.ChangeType;
 import com.elioo.reporting.core.messaging.CloudEventHeaders;
 import com.elioo.reporting.core.messaging.EventEnvelope;
+import com.elioo.reporting.core.messaging.EventKey;
 import com.elioo.reporting.core.messaging.InvalidEventException;
 
 import lombok.RequiredArgsConstructor;
@@ -26,9 +27,11 @@ import tools.jackson.databind.json.JsonMapper;
  * write has committed, so the offset is committed only after it. Its group is
  * {@code spring.application.name}, {@code reporting}.
  *
- * <p>A tombstone (null value) removes a copy marked deleted. Anything else is read with
- * {@link EventEnvelope#read} and Boot's {@code JsonMapper}, which ignores a field this service does
- * not declare. A record that cannot be read ({@link InvalidEventException}) or that the rule refuses
+ * <p>The record key is the Appointment's id, after its tenant's slug when the services serve tenants
+ * ({@link EventKey}: {@code <tenant>:<id>}); with tenancy the record is applied in the tenant its
+ * {@code tenant-id} header names (P51). A tombstone (null value) removes a copy marked deleted.
+ * Anything else is read with {@link EventEnvelope#read} and Boot's {@code JsonMapper}, which ignores
+ * a field this service does not declare. A record that cannot be read ({@link InvalidEventException}) or that the rule refuses
  * goes to {@code reporting.dlt.appointment.appointment.v1} after its attempts; a database that is
  * down pauses the partition (the kit's error handler).
  *
@@ -50,7 +53,7 @@ public class AppointmentChangeListener {
     public void on(ConsumerRecord<String, String> record) {
         log.debug("Appointment change received: topic={}, partition={}, offset={}, key={}, eventId={}",
                 record.topic(), record.partition(), record.offset(), record.key(), eventIdOf(record));
-        UUID id = idOf(record);
+        UUID id = EventKey.parse(record.key()).id();
         if (record.value() == null) {
             applyAppointmentChangeUseCase.removeTombstoned(id);
             return;
@@ -70,18 +73,6 @@ public class AppointmentChangeListener {
                 deleted ? null : data.patientId(),
                 deleted ? null : data.startsAt(),
                 deleted ? null : data.status());
-    }
-
-    /** The record key, the Appointment's id. */
-    private static UUID idOf(ConsumerRecord<String, String> record) {
-        if (record.key() == null) {
-            throw new InvalidEventException("key is missing");
-        }
-        try {
-            return UUID.fromString(record.key());
-        } catch (IllegalArgumentException notUuid) {
-            throw new InvalidEventException("key is not a UUID");
-        }
     }
 
     private static String eventIdOf(ConsumerRecord<String, String> record) {

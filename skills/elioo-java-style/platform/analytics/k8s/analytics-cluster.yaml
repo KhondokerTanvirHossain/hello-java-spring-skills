@@ -1,0 +1,54 @@
+# The analytics database on Kubernetes (P52): a CloudNativePG Cluster named analytics, Postgres 17, database "analytics".
+# CloudNativePG 1.26 or later. Apply it in the namespace the analytics service runs in.
+#
+# The roles come from managed.roles (and the migrator from initdb), with their passwords from Secrets (basic-auth: username
+# and password), never from the local init script. The database is owned by migrator_analytics (bootstrap.initdb.owner, R-8b): a migrate deploy
+# works only on a database its migrator owns. The rest of that script (membership of raw_owner) is applied once after the
+# cluster is Ready: GO-LIVE.md. The Secrets analytics-role-migrator, analytics-role-sink and
+# analytics-role-app are kubernetes.io/basic-auth (the migrator is the database's owner, so it is no managed role). The sink's
+# password is the same value as the Kafka namespace's Secret analytics-sink (key password), which Connect reads.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: analytics
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  bootstrap:
+    initdb:
+      database: analytics
+      owner: migrator_analytics
+      secret:
+        name: analytics-role-migrator
+  storage:
+    size: 50Gi
+  postgresql:
+    parameters:
+      max_connections: "200"
+  managed:
+    roles:
+      - name: raw_owner
+        ensure: present
+        login: false
+        comment: Owns every raw table; has no CREATE on raw (P52, R11)
+      - name: sink_analytics
+        ensure: present
+        login: true
+        inRoles: [raw_owner]
+        passwordSecret:
+          name: analytics-role-sink
+        comment: The Debezium sink's login; can add a column to a raw table, never create one
+      - name: app_analytics
+        ensure: present
+        login: true
+        passwordSecret:
+          name: analytics-role-app
+        comment: The analytics service's login; owns nothing
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  monitoring:
+    enablePodMonitor: true

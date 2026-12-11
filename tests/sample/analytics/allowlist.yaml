@@ -1,0 +1,8 @@
+# What the sample service lets leave for analytics (P52). A table or column not listed never leaves.
+# version: raise it when a published column is dropped, renamed or un-hashed, then run
+# ./gradlew analyticsAllowlistLock.
+version: 1
+tables:
+  {{table}}:
+    columns: [id, {{owner_table}}_id, type, value, created_at, updated_at, deleted_at]
+    hash: [{{owner_table}}_id]

@@ -176,8 +176,10 @@ order, never its value.
 ### Reactive
 
 Reactive end to end: `Mono`/`Flux` from controller to repository. Never `.block()` (or
-`.blockFirst()`, `.blockLast()`) outside tests; Checkstyle fails the build on it. The one exception is
-`.block()` in a `*Listener` class of `adapter/in/messaging/`, on the Kafka container's own thread (§16).
+`.blockFirst()`, `.blockLast()`) outside tests; Checkstyle fails the build on it. There are two exceptions: `.block()` in a
+`*Listener` class of `adapter/in/messaging/`, on the Kafka container's own thread (§16), and
+`.block(Duration)` in a `*Job` class of `adapter/in/schedule/`, the analytics report refresh on its own
+scheduler thread (§19).
 
 ### Servlet
 
@@ -207,7 +209,7 @@ wired on Reactor Netty (§9). On this stack `application_is_free_of_web_types` a
 - **Enforced** No class uses another slice's `domain`; slices share use cases and DTOs (`slices_share_dtos_not_domain`). (decided: D16)
 - **Convention** A domain object's `toString()` prints its id only. (decided: D5)
 - **Convention** L1 always-valid is mandatory; a rule about the data is a domain method (L2) wherever one exists; L3 is opt-in. (decided: D6)
-- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) (Checkstyle; violation fixtures `checkstyle_block_*`).
+- **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) and `.block(Duration)` in an `adapter/in/schedule/*Job` (§19) (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
 - **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
 - **Convention** Domain classes carry no suffix; no class carries a version suffix.

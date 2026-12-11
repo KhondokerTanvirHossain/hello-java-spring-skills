@@ -19,11 +19,12 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * The appointment.appointment row (GUIDE §9). Owned by its patient (accepted: P21); the doctor it
+ * The appointment row (GUIDE §9), in the service's schema or, with tenancy, the tenant's (P51).
+ * Owned by its patient (accepted: P21); the doctor it
  * is addressed to reaches it through the repository's doctor-scoped reads. Published (GUIDE §16,
  * accepted: P50): {@code version} is its publish counter, moved by every update of the base layer.
  */
-@Table(schema = "appointment", name = "appointment")
+@Table(name = "appointment")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

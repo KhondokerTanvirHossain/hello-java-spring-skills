@@ -1,0 +1,46 @@
+# Kafka Connect for the analytics pipeline (P52): Debezium Postgres source, JDBC sink and the platform's SMTs
+# in one image (connect/Dockerfile). Connectors are KafkaConnector resources (render-connector.sh --format strimzi).
+# Secrets are read at run time with ${secrets:<namespace>/<secret>:<key>}, never rendered (connect/rbac.yaml).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnect
+metadata:
+  name: elioo-connect
+  annotations:
+    strimzi.io/use-connector-resources: "true"
+spec:
+  version: 4.2.2
+  replicas: 2
+  # Placeholder: GO-LIVE.md names the registry and tag the image is pushed to.
+  image: registry.example.com/elioo-kafka-connect:1.0.0
+  bootstrapServers: elioo-kafka-kafka-bootstrap:9093
+  groupId: elioo-connect
+  configStorageTopic: connect.configs
+  offsetStorageTopic: connect.offsets
+  statusStorageTopic: connect.status
+  tls:
+    trustedCertificates:
+      - secretName: elioo-kafka-cluster-ca-cert
+        certificate: ca.crt
+  authentication:
+    type: scram-sha-512
+    username: kafka-connect
+    passwordSecret:
+      secretName: kafka-connect
+      password: password
+  config:
+    config.storage.replication.factor: -1
+    offset.storage.replication.factor: -1
+    status.storage.replication.factor: -1
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: true
+    value.converter.schemas.enable: true
+    config.providers: secrets
+    config.providers.secrets.class: io.strimzi.kafka.KubernetesSecretConfigProvider
+    topic.creation.enable: false
+  metricsConfig:
+    type: jmxPrometheusExporter
+    valueFrom:
+      configMapKeyRef:
+        name: connect-metrics
+        key: connect-metrics-config.yml

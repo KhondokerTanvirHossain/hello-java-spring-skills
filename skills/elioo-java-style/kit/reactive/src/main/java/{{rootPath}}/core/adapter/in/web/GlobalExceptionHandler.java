@@ -187,6 +187,10 @@ public class GlobalExceptionHandler {
             log.warn("Application error at {}: {} {}", path, status, errorCode.name());
         }
         ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
-        return Mono.just(ResponseEntity.status(status).body(ApiResponse.error(problem)));
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (errorCode.getRetryAfterSeconds() > 0) {
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+        }
+        return Mono.just(response.body(ApiResponse.error(problem)));
     }
 }

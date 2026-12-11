@@ -137,6 +137,7 @@ public class AppointmentService implements AppointmentUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<AppointmentPageDto> listOwn(Caller caller, AppointmentStatus status, int page, int size) {
         log.debug("Listing own appointments: page={}, size={}", page, size);
         return resolvePatient(caller)
@@ -149,6 +150,7 @@ public class AppointmentService implements AppointmentUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<AppointmentResponseDto> getOwn(Caller caller, UUID id) {
         log.debug("Reading own appointment: id={}", id);
         return resolvePatient(caller)
@@ -171,6 +173,7 @@ public class AppointmentService implements AppointmentUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<AppointmentPageDto> listForDoctor(Caller caller, AppointmentStatus status, int page, int size) {
         log.debug("Listing doctor's appointments: page={}, size={}", page, size);
         return resolveCallingDoctor(caller)

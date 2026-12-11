@@ -36,8 +36,8 @@ hello-java-spring-skills/
 │   ├── build-gateway.sh               builds and tests the gateway; --up runs the demo platform behind it and the smoke test
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   └── rules-index.py                 generates RULES.md from the guide
-├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments
-├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests)
+├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments; `docker-compose.tenancy.yml` adds the tenancy overlay
+├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests; its own `docker-compose.tenancy.yml`)
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
@@ -56,6 +56,7 @@ hello-java-spring-skills/
 │   ├── messaging/                     the demos' messaging smoke test
 │   ├── flags-server/                  the flags server's compose smoke test (up.sh)
 │   ├── gateway/                       the gateway's compose smoke test (up.sh)
+│   ├── tenancy/                       the tenancy compose smoke tests (isolation, placement, offboarding; run through the demos' docker-compose.tenancy.yml)
 │   └── sample/                        inputs of the proof harness, per stack
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources

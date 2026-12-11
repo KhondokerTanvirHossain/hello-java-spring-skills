@@ -1,5 +1,7 @@
 # The appointment service: publishes its own topics (prefix appointment.), consumes nothing. That prefix
 # covers its audit topic appointment.audit.v1 (GUIDE §17), named here so the ACL says it.
+# With tenancy on it also reads platform.tenant.v1 (no group) and platform.tenant-command.v1 (group
+# appointment-tenant-commands), and writes platform.tenant-migration.v1 and platform.tenant-command-result.v1.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -20,5 +22,30 @@ spec:
       - resource:
           type: topic
           name: appointment.audit.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: appointment-tenant-commands
+          patternType: literal
+        operations: [Read]
+      - resource:
+          type: topic
+          name: platform.tenant-migration.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command-result.v1
           patternType: literal
         operations: [Write, Describe]

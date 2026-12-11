@@ -2,7 +2,8 @@
 
 Kafka for the event messaging of GUIDE §16: Strimzi manifests for Kubernetes, a compose file for
 development and demos, a read-only Kafka UI, and the dead-letter replay script. Services never create
-topics; the files here do.
+topics; the files here do. Kafka Connect, for analytics through CDC (GUIDE [§19](../../guide/19-analytics.md), `../analytics/`), runs
+beside it: its image, its compose service and its Strimzi resources are here.
 
 Pinned versions (decisions P50): Kafka 4.2.2 (`apache/kafka:4.2.2`, the same image in every test and
 compose file), Strimzi 1.3.1 (CRDs `kafka.strimzi.io/v1`; KRaft and node pools are the only mode),
@@ -14,7 +15,8 @@ Kafka UI `ghcr.io/kafbat/kafka-ui:v1.5.1`, `mikefarah/yq:4.54.3` (the Docker Hub
 |---|---|---|
 | Kubernetes, production | 3 combined controller+broker nodes, TLS listener 9093 with SCRAM-SHA-512, `simple` ACLs, topic and user operators, JMX metrics, Kafka Exporter (consumer lag), read-only Kafka UI (ClusterIP, no Ingress) | `strimzi/` |
 | Kubernetes, one node | the same, 1 node, every topic on 1 replica with `min.insync.replicas` 1 | `strimzi/one-node/` |
-| Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI | `compose.yml`, `compose/` |
+| Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI, Kafka Connect | `compose.yml`, `compose/`, `connect/` |
+| Kubernetes, Connect | the `KafkaConnect` `elioo-connect` (2 replicas, 1 on one node), its login and ACLs, its storage topics, the RBAC for its secrets | `strimzi/connect/`, `strimzi/users/kafka-connect.yaml`, `strimzi/topics/connect.*` |
 
 Compose: `docker compose -f compose.yml up -d`. Services reach Kafka at `kafka:9092` inside the network
 and at `localhost:${KAFKA_PORT:-9094}` from the host; the UI is at `localhost:${KAFKA_UI_PORT:-8085}`.
@@ -29,6 +31,7 @@ so the topic settings have one source. `check-manifests.sh` renders both kustomi
 |---|---|---|---|---|---|
 | `appointment.appointment.v1` | appointment | data, compacted | 6 | latest per key; every record kept at least 7 d before compaction; tombstone kept 7 d | `appointmentId`, `doctorId`, `patientId`, `startsAt`, `status`. Ids and times only: no names, no notes, no health data. `change`: `CREATED`, `CONFIRMED`, `DECLINED`, `CANCELLED` (and `DELETED`, with `data` null) |
 | `reporting.dlt.appointment.appointment.v1` | reporting | dead letter | 6 | 14 d | the failed record unchanged, plus the error class header |
+| `analytics.dlt.platform.tenant.v1` | analytics (with tenancy) | dead letter | 6 | 14 d | the failed tenant record unchanged, plus the error class header |
 | `appointment.reminder-due.v1` | appointment | domain event (example only) | 6 | 7 d | none defined; copy it for a real event, delete it when no service publishes it |
 
 Data topics: `cleanup.policy=compact`, 3 replicas, `min.insync.replicas=2`,
@@ -37,6 +40,35 @@ still reads a key's `DELETED`, not only its tombstone). Domain events: `delete`,
 `retention.ms=604800000`. Dead letters: `delete`, `retention.ms=1209600000`, named
 `<consumer>.dlt.<source topic>`, same partition count as the source. A listed health-data field would
 have to be named in this column; today none exists.
+
+## Kafka Connect (analytics, P52)
+
+One image, `elioo-kafka-connect:local` (env `CONNECT_IMAGE`), serves compose and Strimzi: the Strimzi
+Kafka base `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2` (the brokers' Kafka version), the Debezium
+`3.7.1.Final` Postgres source and JDBC sink plugins (SHA-256 checked, `connect/Dockerfile`) and the
+platform's SMT jar. Build it with `bash scripts/build-connect-image.sh [--test] [--image TAG]` from the
+repository root: it tests and packs `platform/analytics/smt/` in a scratch copy, then builds the image
+(about 800 MB; it refuses under 5 GB free). `scripts/build-demo-images.sh` builds it with the other
+platform images.
+
+- Compose: the `kafka-connect` service reads `connect/connect-distributed.properties` and serves the
+  REST API on `localhost:${CONNECT_PORT:-8083}`. `connect/register-connectors.sh <dir>` PUTs every
+  rendered `*.json` (from `platform/analytics/render-connector.sh`) and waits until each connector and
+  task is `RUNNING` (`CONNECT_URL` overrides the address). Secrets are files in `connect/secrets/`
+  (git-ignored, or the directory `CONNECT_SECRETS_DIR` names; mounted at `/opt/kafka/external-configuration/analytics/`; `../analytics/compose/secrets/` holds the local `system.properties` and `sink.properties`), read by the `file` config
+  provider: `<service>.properties` (`cdc.password`), `system.properties` (`hmac.key`) and
+  `sink.properties` (`sink.password`).
+- Kubernetes: `strimzi/connect/kafka-connect.yaml`. The worker logs in as KafkaUser `kafka-connect`,
+  trusts the cluster CA and reads secrets with the `secrets` config provider
+  (`${secrets:<namespace>/<secret>:<key>}`); `strimzi/connect/rbac.yaml` lets `elioo-connect-connect`
+  `get` exactly those Secrets. Connectors are `KafkaConnector` resources
+  (`render-connector.sh --format strimzi`).
+- Topics: `connect.configs` (1 partition), `connect.offsets` (25), `connect.status` (5), all compacted;
+  the `cdc.*` topics of each service are declared with that service's allowlist.
+- A rendered config never holds a key: only a reference to the secrets `analytics-hmac` (key `key`),
+  `analytics-sink` (key `password`) and `analytics-cdc-<service>` (key `password`).
+- Postgres behind a source connector: on CloudNativePG or managed Postgres set `slot.failover=true`
+  (`CDC_SLOT_FAILOVER=true` at render time) so the replication slot survives a failover (A§5.1).
 
 ## Adding a topic, a user, a consumer
 

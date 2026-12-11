@@ -1,0 +1,16 @@
+# Override of skills/elioo-java-style/platform/keycloak/compose.yml for the realm-count measurement
+# (scripts/measure-keycloak-realms.sh): Keycloak in production mode with metrics on, held to 2 GiB.
+# The script runs it as its own project (elioo-keycloak-scale) on its own ports, so it never meets the
+# overlay harness's stack. The realm import of the base file is dropped: the script makes its own realms.
+#
+#   docker compose -p elioo-keycloak-scale -f skills/elioo-java-style/platform/keycloak/compose.yml \
+#     -f tests/keycloak/scale.compose.yml up -d --wait
+services:
+  keycloak:
+    command: ["start", "--http-enabled=true", "--hostname-strict=false"]
+    environment:
+      KC_METRICS_ENABLED: "true"
+    mem_limit: 2g
+    # The management port (health and metrics) next to the base file's 127.0.0.1:${KEYCLOAK_PORT}:8080.
+    ports:
+      - "127.0.0.1:${SCALE_MGMT_PORT:-19000}:9000"

@@ -9,11 +9,16 @@ import org.springframework.web.server.ServerWebExchange;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.GatewayAttributes;
 import com.elioo.gateway.error.Refusals;
+import com.elioo.gateway.tenant.TenantRecord;
 
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 
-/** Layer 3: a request with a user (an active token's {@code sub}) counts against that user, whatever its IP. */
+/**
+ * Layer 3: a request with a user (an active token's {@code sub}) counts against that user, whatever its IP. With a
+ * tenant (tenancy on) the key carries its slug too, {@code user:<slug>:<user>}: a subject reference ({@code ref:<id>})
+ * is unique only inside its tenant, so two partners naming one reference never share a bucket.
+ */
 @Component
 @RequiredArgsConstructor
 public class UserRateLimitFilter implements GlobalFilter, Ordered {
@@ -27,9 +32,15 @@ public class UserRateLimitFilter implements GlobalFilter, Ordered {
         if (userId == null) {
             return chain.filter(exchange);
         }
-        return layers.user().check("user:" + userId)
+        return layers.user().check("user:" + scoped(exchange, userId))
                 .flatMap(decision -> decision.allowed() ? chain.filter(exchange)
                         : refusals.refuse(exchange, ErrorCode.RATE_LIMITED, decision.retryAfter()));
+    }
+
+    /** The user as the layers key it: {@code <slug>:<user>} with a tenant, the user alone without (tenancy off). */
+    static String scoped(ServerWebExchange exchange, String userId) {
+        TenantRecord tenant = exchange.getAttribute(GatewayAttributes.TENANT);
+        return tenant == null ? userId : tenant.id() + ":" + userId;
     }
 
     @Override

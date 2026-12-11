@@ -6,6 +6,7 @@ import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
@@ -19,6 +20,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -65,6 +67,19 @@ class GlobalExceptionHandlerTest {
             assertThat(problem.getType()).isEqualTo(BASE_URI + "not-found");
             assertThat(problem.getInstance()).isEqualTo("/api/v1/things/1");
             assertThat(problem.getTimestamp()).isEqualTo(NOW);
+        }
+
+        @Test
+        @DisplayName("a code that says when to retry sends Retry-After with it; every other code sends none")
+        void retryAfterComesFromTheCode() {
+            assertThat(Arrays.stream(ErrorCode.values()).filter(code -> code.getRetryAfterSeconds() > 0))
+                    .as("codes that carry a retry-after (none would pass for nothing)").isNotEmpty();
+            for (ErrorCode code : ErrorCode.values()) {
+                HttpHeaders headers = handler.handleAppException(new AppException(code), request).getHeaders();
+
+                assertThat(headers.getFirst(HttpHeaders.RETRY_AFTER)).as("Retry-After of %s", code)
+                        .isEqualTo(code.getRetryAfterSeconds() > 0 ? String.valueOf(code.getRetryAfterSeconds()) : null);
+            }
         }
     }
 
@@ -151,24 +166,37 @@ class GlobalExceptionHandlerTest {
         }
 
         /**
-         * The database pool gave no connection in time (GUIDE §9 pool rule) and no adapter wrapped
-         * it: 500 INTERNAL_ERROR, the reactive stack's answer for its pool's equivalent failure. In
-         * a slice the adapter wraps it first, as DATABASE_ERROR, on both stacks.
+         * The database pool gave no connection in time (GUIDE §9 pool rule), or a transaction could
+         * not start: 500 DATABASE_ERROR, whichever layer met it first (accepted: P38), with no
+         * stack trace in the body.
          */
         @Test
-        @DisplayName("a pool timeout no adapter wrapped is 500 INTERNAL_ERROR, as on the reactive stack, with no stack trace in the body")
-        void poolTimeoutIs500WithoutItsTrace() {
+        @DisplayName("a pool timeout is 500 DATABASE_ERROR with no stack trace in the body")
+        void poolTimeoutIsDatabaseErrorWithoutItsTrace() {
             CannotGetJdbcConnectionException ex = new CannotGetJdbcConnectionException("Failed to obtain JDBC Connection",
                     new SQLTransientConnectionException("HikariPool-1 - Connection is not available, request timed out after 1000ms"));
 
-            ResponseEntity<ApiResponse<Void>> response = handler.handleUnexpected(ex, request);
+            ResponseEntity<ApiResponse<Void>> response = handler.handleDatabaseUnavailable(ex, request);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-            assertThat(problemOf(response).getCode()).isEqualTo("INTERNAL_ERROR");
-            assertThat(problemOf(response).getDetail()).as("the code's own text").isEqualTo("Unexpected error");
+            assertThat(problemOf(response).getCode()).isEqualTo("DATABASE_ERROR");
+            assertThat(problemOf(response).getDetail()).as("the code's own text").isEqualTo("Database operation failed");
             String body = JsonMapper.builder().build().writeValueAsString(response.getBody());
-            assertThat(body).contains("\"code\":\"INTERNAL_ERROR\"")
+            assertThat(body).contains("\"code\":\"DATABASE_ERROR\"")
                     .doesNotContain("CannotGetJdbcConnection", "Failed to obtain", "HikariPool", "SQLTransient", "\tat ", "at org.");
+        }
+
+        @Test
+        @DisplayName("a transaction that could not start is 500 DATABASE_ERROR")
+        void transactionStartFailureIsDatabaseError() {
+            CannotCreateTransactionException ex = new CannotCreateTransactionException(
+                    "Could not open JDBC Connection for transaction",
+                    new SQLTransientConnectionException("HikariPool-1 - Connection is not available"));
+
+            ResponseEntity<ApiResponse<Void>> response = handler.handleDatabaseUnavailable(ex, request);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(problemOf(response).getCode()).isEqualTo("DATABASE_ERROR");
         }
     }
 }

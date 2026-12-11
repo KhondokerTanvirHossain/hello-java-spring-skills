@@ -1,0 +1,37 @@
+# The registry's config file for the local stack (REGISTRY_CONFIG), the same shape as k8s/configmap.yaml: where each bounded
+# context's tenant schemas go, how the registry reaches Keycloak, the flags server and the audit service. Secrets are not
+# here: each is an environment variable the file names with ${...}, set by compose.yml.
+elioo:
+  tenant-registry:
+    base-domain: registry.example.org
+    databases:
+      clinic:
+        url: jdbc:postgresql://context-postgres:5432/clinic
+        username: tenant_provisioner
+        password: ${REGISTRY_CLINIC_DB_PASSWORD}
+    contexts:
+      clinic:
+        default-database: clinic
+        services: [appointment]
+    keycloak:
+      url: http://keycloak:8080
+      admin-realm: master
+      admin-user: admin
+      admin-password: ${REGISTRY_KEYCLOAK_ADMIN_PASSWORD}
+      shared-realm: demo
+      realm-prefix: t-
+      organization-domain-suffix: tenants.internal
+      overlay-env: /config/overlay.env
+      kcadm: ${KCADM}
+      gateway-client-secret: ${REGISTRY_GATEWAY_CLIENT_SECRET}
+      first-admin-role: admin
+      api-client-roles: [doctor]
+      gateway-origin: https://{host}
+    # No flags server and no audit service in the local stack: the seed-flags step has nothing to call, and an offboarded
+    # tenant has no audit stream to export or remove.
+    flags:
+      url: ""
+      token: ""
+      defaults: {}
+    audit:
+      enabled: false

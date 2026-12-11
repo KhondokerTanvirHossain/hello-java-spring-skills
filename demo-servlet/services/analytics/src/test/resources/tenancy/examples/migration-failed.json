@@ -1,0 +1,8 @@
+{
+  "tenantId": "beta",
+  "service": "appointment",
+  "context": "appointment",
+  "status": "failed",
+  "error": "java.sql.SQLException",
+  "at": "2026-12-08T09:32:00Z"
+}

@@ -1,0 +1,5 @@
+# The kit's analytics tenancy test, release 1 (P52): one table, published from every tenant schema. A service's tests
+# never use it.
+databaseChangeLog:
+  - include:
+      file: db/changelog/tenant-analytics/create-cdc-probe-table.sql

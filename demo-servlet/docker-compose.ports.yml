@@ -1,5 +1,5 @@
 # For the platform smokes only (tests/messaging/demo-smoke.sh, tests/flags-server/demo-up.sh, tests/audit/up.sh),
-# laid over docker-compose.yml with -f: the two services on host ports, so a smoke can call them without the
+# laid over docker-compose.yml with -f: the three services on host ports, so a smoke can call them without the
 # gateway. A normal run never uses it: the gateway is the one way in.
 services:
   appointment:
@@ -8,3 +8,6 @@ services:
   reporting:
     ports:
       - "127.0.0.1:${REPORTING_PORT:-58182}:8080"
+  analytics:
+    ports:
+      - "127.0.0.1:${ANALYTICS_PORT:-58183}:8080"

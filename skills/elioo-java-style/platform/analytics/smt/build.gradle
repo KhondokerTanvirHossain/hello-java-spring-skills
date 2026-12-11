@@ -1,0 +1,40 @@
+// Platform single message transforms for the analytics source connector (P52): HmacHash, TenantId,
+// KeepStoredValues. The Connect runtime supplies connect-api and connect-transforms, so they are
+// compile-only; the jar holds just these classes. Compiled for Java 17, the Connect image's JVM floor.
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    compileOnly 'org.apache.kafka:connect-api:4.2.2'
+    compileOnly 'org.apache.kafka:connect-transforms:4.2.2'
+
+    testImplementation 'org.apache.kafka:connect-api:4.2.2'
+    testImplementation 'org.apache.kafka:connect-transforms:4.2.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
+    testImplementation 'org.assertj:assertj-core:3.27.7'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.3'
+}
+
+tasks.named('jar') {
+    archiveFileName = 'elioo-analytics-smt.jar'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

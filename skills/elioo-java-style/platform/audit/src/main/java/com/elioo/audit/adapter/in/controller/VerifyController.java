@@ -9,6 +9,8 @@ import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -22,6 +24,7 @@ import com.elioo.audit.chain.ChainVerifier;
 import com.elioo.audit.chain.VerificationReport;
 import com.elioo.audit.console.ConsoleActors;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -42,8 +45,20 @@ public class VerifyController {
     private final ConsoleAuditor auditor;
     private final ChainVerifier verifier;
     private final Semaphore everyStream = new Semaphore(1);
+    private final boolean tenancy;
 
     public VerifyController(ConsoleAuditor auditor, ChainVerifier verifier) {
+        this(auditor, verifier, false);
+    }
+
+    /**
+     * @param tenancy {@code elioo.audit.tenancy.enabled}: a user who is not platform-wide verifies the streams of their own
+     *                tenant only (of no tenant: the streams of none), as every other page reads their rows only
+     */
+    @Autowired
+    public VerifyController(ConsoleAuditor auditor, ChainVerifier verifier,
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
+        this.tenancy = tenancy;
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.verifier = Objects.requireNonNull(verifier, "verifier");
     }
@@ -92,6 +107,8 @@ public class VerifyController {
             }
         }
         boolean all = !hasId;
+        ConsoleScope scope = ConsoleScope.of(authentication, tenancy);
+        String own = tenancy && !scope.platform() ? scope.tenantId() : null;
         if (all && !everyStream.tryAcquire()) {
             return refused(page, HttpStatus.CONFLICT,
                     "A verification of every stream is already running. Wait for it to finish, then try again.");
@@ -106,7 +123,7 @@ public class VerifyController {
             auditor.record(ConsoleAuditor.Action.VERIFY, ConsoleActors.actor(authentication),
                     ConsoleActors.roles(authentication), null, query);
             long started = System.nanoTime();
-            VerificationReport report = all ? verifier.verifyAll() : verifier.verifyEntity(entityType.strip(), id);
+            VerificationReport report = report(all, own, entityType, id);
             long millis = (System.nanoTime() - started) / 1_000_000;
             long rows = report.streams().stream().mapToLong(VerificationReport.StreamResult::rowsChecked).sum();
             log.info("Console verify of {}: {} streams, {} rows, intact {}, {} ms", query.get("scope"),
@@ -119,6 +136,17 @@ public class VerifyController {
                 everyStream.release();
             }
         }
+    }
+
+    /** The whole verification for a user who reads everything; for one who reads a tenant's rows, that tenant's streams only. */
+    private VerificationReport report(boolean all, String own, String entityType, UUID id) {
+        if (all) {
+            if (own == null) {
+                return verifier.verifyAll();
+            }
+            return ChainVerifier.NO_TENANT.equals(own) ? verifier.verifyUntenanted() : verifier.verifyTenant(own);
+        }
+        return verifier.verifyEntity(entityType.strip(), id, own);
     }
 
     private static ModelAndView refused(ModelAndView page, HttpStatus status, String message) {

@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -19,6 +20,11 @@ import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.ProducerListener;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.elioo.reporting.core.config.DatabaseAliases;
+import com.elioo.reporting.core.config.DatabaseAliasesCondition;
+import com.elioo.reporting.core.migrate.NotMigrating;
+import com.elioo.reporting.core.security.TenantContext;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Tracer;
@@ -46,11 +52,14 @@ public class MessagingConfig {
         return new TraceContextCodec(tracer, propagator);
     }
 
-    /** Every event's {@code ce_source} is {@code /<spring.application.name>}. */
+    /**
+     * Every event's {@code ce_source} is {@code /<spring.application.name>}; with a tenant bound on the writing thread
+     * (P51) its key starts with the tenant and its {@code tenant-id} header names it.
+     */
     @Bean
     public OutboxEventFactory outboxEventFactory(JsonMapper jsonMapper, Clock clock,
             @Value("${spring.application.name}") String serviceName, TraceContextCodec traceContextCodec) {
-        return new OutboxEventFactory(jsonMapper, clock, serviceName, traceContextCodec::capture);
+        return new OutboxEventFactory(jsonMapper, clock, serviceName, traceContextCodec::capture, TenantContext::current);
     }
 
     @Bean
@@ -79,12 +88,15 @@ public class MessagingConfig {
      * A run started with {@code --elioo.messaging.republish=<topic>} writes that topic's live
      * entities to the outbox, then exits ({@link RepublishRunner}). Every {@link Republisher} bean
      * is a topic it can republish; a service may have none. The runner takes them only when it
-     * runs: a republisher reaches its repository, which cannot be made while the runner is.
+     * runs: a republisher reaches its repository, which cannot be made while the runner is. With
+     * tenancy ({@link RepublishTenants}, P51) it runs once per tenant.
      */
     @Bean
+    @NotMigrating
     public RepublishRunner republishRunner(MessagingProperties messagingProperties,
-            ObjectProvider<Republisher> republishers, ConfigurableApplicationContext context) {
-        return new RepublishRunner(messagingProperties, republishers, context, System::exit);
+            ObjectProvider<Republisher> republishers, ObjectProvider<RepublishTenants> republishTenants,
+            ConfigurableApplicationContext context) {
+        return new RepublishRunner(messagingProperties, republishers, republishTenants, context, System::exit);
     }
 
     /**
@@ -100,19 +112,24 @@ public class MessagingConfig {
     /**
      * The relay and what only it uses. The lock's connection is a driver connection on the
      * service's own {@code spring.datasource.*} settings, never one of Hikari's, its session named
-     * {@code <service>-outbox-relay-lock}.
+     * {@code <service>-outbox-relay-lock}. A service with several databases (P51, R9: the tenancy
+     * layer's {@link DatabaseAliases}) has one relay per database instead, in {@link OutboxRelays},
+     * each lock on its own database's JDBC URL.
      */
     @Configuration(proxyBeanMethods = false)
+    @NotMigrating
     @ConditionalOnProperty(name = {"elioo.messaging.enabled", "elioo.messaging.relay.enabled"}, havingValue = "true")
     static class Relay {
 
         @Bean
+        @Conditional(DatabaseAliasesCondition.Absent.class)
         public OutboxStore outboxStore(JdbcClient jdbcClient, TransactionTemplate transactionTemplate,
                 MessagingProperties messagingProperties, Clock clock) {
             return new OutboxStore(jdbcClient, transactionTemplate, messagingProperties.outboxTable(), clock);
         }
 
         @Bean
+        @Conditional(DatabaseAliasesCondition.Absent.class)
         public RelayLock outboxRelayLock(MessagingProperties messagingProperties,
                 @Value("${spring.application.name}") String serviceName,
                 @Value("${spring.datasource.url}") String url,
@@ -129,14 +146,27 @@ public class MessagingConfig {
         }
 
         @Bean
+        @Conditional(DatabaseAliasesCondition.Absent.class)
         public OutboxMetrics outboxMetrics(MeterRegistry meterRegistry, Clock clock) {
             return new OutboxMetrics(meterRegistry, clock);
         }
 
         @Bean
+        @Conditional(DatabaseAliasesCondition.Absent.class)
         public OutboxRelay outboxRelay(OutboxStore outboxStore, RelayLock outboxRelayLock, OutboxSender outboxSender,
                 OutboxMetrics outboxMetrics, MessagingProperties messagingProperties, Clock clock) {
             return new OutboxRelay(outboxStore, outboxRelayLock, outboxSender, outboxMetrics, messagingProperties, clock);
+        }
+
+        /** One relay per database alias, each on its own database (P51, R9). */
+        @Bean
+        @Conditional(DatabaseAliasesCondition.Present.class)
+        public OutboxRelays outboxRelays(DatabaseAliases databaseAliases, JdbcClient jdbcClient,
+                TransactionTemplate transactionTemplate, MessagingProperties messagingProperties,
+                OutboxSender outboxSender, MeterRegistry meterRegistry, Clock clock,
+                @Value("${spring.application.name}") String serviceName) {
+            return OutboxRelays.perDatabase(databaseAliases, jdbcClient, transactionTemplate, messagingProperties,
+                    outboxSender, meterRegistry, clock, serviceName);
         }
     }
 }

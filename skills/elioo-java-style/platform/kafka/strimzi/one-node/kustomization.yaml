@@ -9,15 +9,34 @@ resources:
   - ../metrics/kafka-metrics.yaml
   - ../topics/appointment.appointment.v1.yaml
   - ../topics/reporting.dlt.appointment.appointment.v1.yaml
+  - ../topics/analytics.dlt.platform.tenant.v1.yaml
   - ../topics/appointment.reminder-due.v1.yaml
   - ../topics/appointment.audit.v1.yaml
   - ../topics/gateway.activity.v1.yaml
+  - ../topics/platform.tenant.v1.yaml
+  - ../topics/platform.tenant-migration.v1.yaml
+  - ../topics/platform.tenant-command.v1.yaml
+  - ../topics/platform.tenant-command-result.v1.yaml
+  - ../users/analytics.yaml
   - ../users/appointment.yaml
   - ../users/audit.yaml
   - ../users/gateway.yaml
   - ../users/reporting.yaml
+  - ../users/tenant-registry.yaml
   - ../users/kafka-ui.yaml
   - ../kafka-ui.yaml
+  - ../connect/kafka-connect.yaml
+  - ../connect/rbac.yaml
+  - ../connect/connect-metrics.yaml
+  - ../users/kafka-connect.yaml
+  - ../topics/connect.configs.yaml
+  - ../topics/connect.offsets.yaml
+  - ../topics/connect.status.yaml
+  - ../topics/cdc.appointment.appointment.yaml
+  - ../topics/cdc.appointment.doctor.yaml
+  - ../topics/cdc.appointment.cdc-heartbeat.yaml
+  - ../topics/cdc.signal.appointment.yaml
+  - ../topics/cdc.heartbeat.appointment.yaml
 patches:
   - target:
       kind: KafkaNodePool
@@ -45,6 +64,12 @@ patches:
         value: 1
       - op: replace
         path: /spec/kafka/config/transaction.state.log.min.insync.replicas
+        value: 1
+  - target:
+      kind: KafkaConnect
+    patch: |-
+      - op: replace
+        path: /spec/replicas
         value: 1
   - target:
       kind: KafkaTopic

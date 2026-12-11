@@ -4,6 +4,8 @@ import java.net.URI;
 import java.util.Optional;
 import java.util.function.Predicate;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,6 +41,7 @@ import com.elioo.gateway.auth.keycloak.SessionTokenSource;
 import com.elioo.gateway.core.validation.ErrorCode;
 import com.elioo.gateway.edge.Hosts;
 import com.elioo.gateway.error.Refusals;
+import com.elioo.gateway.tenant.TenantGate;
 
 import reactor.core.publisher.Mono;
 
@@ -88,8 +91,9 @@ public class SecurityChains {
 
     @Bean
     @Order(2)
-    public SecurityWebFilterChain bearerChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
-        return bearerOnly(http, tokenCheck, refusals)
+    public SecurityWebFilterChain bearerChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
+        return bearerOnly(http, tokenCheck, refusals, gate)
                 .securityMatcher(matcher(exchange -> BearerTokens.claimed(exchange.getRequest())
                         && !hasSessionCookie(exchange)))
                 .build();
@@ -103,7 +107,8 @@ public class SecurityChains {
             ServerOAuth2AuthorizedClientRepository authorizedClients,
             ServerOAuth2AuthorizationRequestResolver authorizationRequestResolver,
             ServerAuthorizationRequestRepository<OAuth2AuthorizationRequest> authorizationRequests,
-            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak) {
+            CookieServerCsrfTokenRepository csrfTokens, KeycloakProperties keycloak, ObjectProvider<TenantGate> gate,
+            @Value("${elioo.tenancy.enabled:false}") boolean tenancy) {
         return common(http, refusals)
                 .oauth2Login(login -> login
                         .clientRegistrationRepository(clientRegistrations)
@@ -123,38 +128,49 @@ public class SecurityChains {
                 .logout(logout -> logout
                         .requiresLogout(ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/logout"))
                         .logoutHandler(handlers -> handlers.add(new WebSessionServerLogoutHandler()))
-                        .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak)))
-                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens),
+                        .logoutSuccessHandler(rpInitiatedLogout(clientRegistrations, keycloak, tenancy)))
+                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, sessionTokens,
+                        gate.getIfAvailable(() -> TenantGate.OFF)),
                         SecurityWebFiltersOrder.AUTHORIZATION)
                 .build();
     }
 
-    /** Off to Keycloak's end-session endpoint with the ID token as hint; Keycloak then sends the browser to {@code /}. */
+    /**
+     * Off to Keycloak's end-session endpoint (of the session's realm) with the ID token as hint; Keycloak then sends
+     * the browser to {@code /}. With tenancy on (R18) that is {@code /} on the host the logout came to, which
+     * Spring Security expands from the request ({@code {baseHost}{basePort}}), with the public base URL's scheme
+     * since TLS ends at the ingress.
+     */
     private static ServerLogoutSuccessHandler rpInitiatedLogout(ReactiveClientRegistrationRepository clientRegistrations,
-            KeycloakProperties keycloak) {
-        String home = keycloak.publicBaseUrl().toString().replaceAll("/+$", "") + "/";
+            KeycloakProperties keycloak, boolean tenancy) {
+        String home = tenancy
+                ? keycloak.publicBaseUrl().getScheme() + "://{baseHost}{basePort}/"
+                : keycloak.publicBaseUrl().toString().replaceAll("/+$", "") + "/";
         OidcClientInitiatedServerLogoutSuccessHandler handler =
                 new OidcClientInitiatedServerLogoutSuccessHandler(clientRegistrations);
         handler.setPostLogoutRedirectUri(home);
-        // No signed-in session (nothing to end at Keycloak): straight home.
-        handler.setLogoutSuccessUrl(URI.create(home));
+        // No signed-in session, or its registration is gone (nothing to end at Keycloak): straight home.
+        handler.setLogoutSuccessUrl(URI.create(tenancy ? "/" : home));
         return handler;
     }
 
     @Bean
     @Order(3)
     @ConditionalOnProperty(name = PROVIDER, havingValue = "firebase")
-    public SecurityWebFilterChain firebaseChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
-        return bearerOnly(http, tokenCheck, refusals).build();
+    public SecurityWebFilterChain firebaseChain(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
+        return bearerOnly(http, tokenCheck, refusals, gate).build();
     }
 
     /** No session and no CSRF: the request's own bearer is checked. */
-    private static ServerHttpSecurity bearerOnly(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals) {
+    private static ServerHttpSecurity bearerOnly(ServerHttpSecurity http, TokenCheck tokenCheck, Refusals refusals,
+            ObjectProvider<TenantGate> gate) {
         return common(http, refusals)
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
-                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, BEARER_TOKENS),
+                .addFilterAt(new TokenCheckWebFilter(tokenCheck, refusals, BEARER_TOKENS,
+                        gate.getIfAvailable(() -> TenantGate.OFF)),
                         SecurityWebFiltersOrder.AUTHORIZATION);
     }
 

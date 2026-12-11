@@ -15,8 +15,11 @@ import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilte
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -24,15 +27,12 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderInitializationException;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -85,6 +85,9 @@ public class SecurityConfig {
         "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**"
     };
 
+    /** Off unless the tenancy layer's {@code tenancy.properties} (or a test) turns it on (P51). */
+    static final String TENANCY_ENABLED = "elioo.tenancy.enabled";
+
     static final String AUDIENCES = "spring.security.oauth2.resourceserver.jwt.audiences";
 
     @Bean
@@ -92,6 +95,8 @@ public class SecurityConfig {
                                                    SecurityErrorWriter errorWriter,
                                                    ObjectProvider<TokenRevocationCheck> revocationCheck,
                                                    ObjectProvider<JwtDecoder> jwtDecoder,
+                                                   ObjectProvider<AuthenticationManagerResolver<HttpServletRequest>> issuerResolver,
+                                                   ObjectProvider<SecurityChainCustomizer> customizers,
                                                    Environment environment) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, ex) ->
             errorWriter.write(request, response, ErrorCode.AUTH_REQUIRED);
@@ -129,11 +134,15 @@ public class SecurityConfig {
                 throw new IllegalStateException("elioo.security.mode=" + mode.name().toLowerCase(Locale.ROOT)
                     + " needs " + AUDIENCES + " (JWT_AUDIENCE): the audience this service's tokens carry");
             }
-            verifyJwt(http, properties, jwtDecoder.getObject(), entryPoint, accessDenied, errorWriter);
+            boolean tenancy = environment.getProperty(TENANCY_ENABLED, Boolean.class, false);
+            // The tenancy layer's resolver (realm-mode issuers, P51) takes the place of the one decoder; without it, as before.
+            AuthenticationManagerResolver<HttpServletRequest> resolver = issuerResolver.getIfAvailable();
+            verifyJwt(http, properties, resolver == null ? jwtDecoder.getObject() : null, resolver, entryPoint, accessDenied,
+                errorWriter, tenancy);
             authentication = BearerTokenAuthenticationFilter.class;
         }
         // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(properties), authentication);
+        http.addFilterAfter(new CallerContextFilter(properties, errorWriter), authentication);
         if (mode == SecurityMode.STRICT) {
             TokenRevocationCheck check = revocationCheck.getIfAvailable();
             if (check == null) {
@@ -141,6 +150,10 @@ public class SecurityConfig {
                     "elioo.security.mode=strict needs a TokenRevocationCheck bean: provide one, or use mode standard");
             }
             http.addFilterAfter(new RevocationFilter(check, entryPoint, errorWriter), CallerContextFilter.class);
+        }
+        // A layer's filters (the tenant admission, P51) come last: they see the caller, and a revoked token is already refused.
+        for (SecurityChainCustomizer customizer : customizers.orderedStream().toList()) {
+            customizer.customize(http);
         }
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
         return http.build();
@@ -181,40 +194,43 @@ public class SecurityConfig {
     }
 
     private static void verifyJwt(HttpSecurity http, SecurityProperties properties, JwtDecoder decoder,
+                                  AuthenticationManagerResolver<HttpServletRequest> resolver,
                                   AuthenticationEntryPoint entryPoint, AccessDeniedHandler accessDenied,
-                                  SecurityErrorWriter errorWriter) {
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(jwt -> RolesClaim.read(jwt.getClaims(), properties.rolesClaim()).stream()
-                .<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                .toList());
+                                  SecurityErrorWriter errorWriter, boolean tenancy) {
+        // The roles, the subject and, with tenancy on, the tenant claims (P51).
+        Converter<Jwt, AbstractAuthenticationToken> toAuthentication = new KitJwtConverter(properties, tenancy);
         // A token that fails verification is the caller's problem: 401. The issuer being
         // unreachable is ours: 503, so a client does not loop through re-login. Spring's default
-        // handler rethrows that case, and it would leave the chain as a 500.
+        // handler rethrows that case, and it would leave the chain as a 500. A failure that comes
+        // with its own code (a realm the service has not heard of yet) is answered with that code.
         AuthenticationFailureHandler failureHandler = (request, response, exception) -> {
-            if (exception instanceof AuthenticationServiceException) {
+            if (exception instanceof CodedAuthenticationException coded) {
+                errorWriter.write(request, response, coded.errorCode());
+            } else if (exception instanceof AuthenticationServiceException) {
                 errorWriter.write(request, response, ErrorCode.DOWNSTREAM_UNAVAILABLE);
             } else {
                 entryPoint.commence(request, response, exception);
             }
         };
-        http.oauth2ResourceServer(resourceServer -> resourceServer
-            .authenticationEntryPoint(entryPoint)
-            .accessDeniedHandler(accessDenied)
-            .withObjectPostProcessor(new ObjectPostProcessor<BearerTokenAuthenticationFilter>() {
-                @Override
-                public <O extends BearerTokenAuthenticationFilter> O postProcess(O filter) {
-                    filter.setAuthenticationFailureHandler(failureHandler);
-                    return filter;
-                }
-            })
-            .jwt(jwt -> jwt
-                .decoder(issuerFailureIsServiceError(decoder))
-                .jwtAuthenticationConverter(token -> {
-                    if (!hasSubject(token)) {
-                        throw new InvalidBearerTokenException("The token names no subject");
+        http.oauth2ResourceServer(resourceServer -> {
+            resourceServer
+                .authenticationEntryPoint(entryPoint)
+                .accessDeniedHandler(accessDenied)
+                .withObjectPostProcessor(new ObjectPostProcessor<BearerTokenAuthenticationFilter>() {
+                    @Override
+                    public <O extends BearerTokenAuthenticationFilter> O postProcess(O filter) {
+                        filter.setAuthenticationFailureHandler(failureHandler);
+                        return filter;
                     }
-                    return converter.convert(token);
-                })));
+                });
+            if (resolver != null) {
+                resourceServer.authenticationManagerResolver(resolver);
+            } else {
+                resourceServer.jwt(jwt -> jwt
+                    .decoder(issuerFailureIsServiceError(decoder))
+                    .jwtAuthenticationConverter(toAuthentication));
+            }
+        });
     }
 
     /**
@@ -241,11 +257,6 @@ public class SecurityConfig {
         filter.setSuccessHandler((request, response, authentication) -> { });
         filter.setFailureHandler(new AuthenticationEntryPointFailureHandler(entryPoint));
         return filter;
-    }
-
-    /** A token is a caller only if it names one: without a subject there is no userId to act as. */
-    private static boolean hasSubject(Jwt token) {
-        return token.getSubject() != null && !token.getSubject().isBlank();
     }
 
     /**

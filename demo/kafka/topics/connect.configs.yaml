@@ -1,0 +1,14 @@
+# Kafka Connect's own storage topic (P52): compacted, created here and never by Connect.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect.configs
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: connect.configs
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2

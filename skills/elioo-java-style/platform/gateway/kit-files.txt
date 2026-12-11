@@ -3,6 +3,7 @@
 # in scripts/check-skill.sh. Where a copy lives:
 #   <layer>/src/main/java/{{rootPath}}/X  ->  services/gateway/src/main/java/<rootPath>/X
 #   <layer>/src/main/resources/X          ->  services/gateway/src/main/resources/X
+#   <layer>/src/test/resources/X          ->  services/gateway/src/test/resources/X
 #   common/Dockerfile                     ->  Dockerfile
 #   common/gradle/build.gradle            ->  build.gradle
 #   common/gradle/spotless.gradle         ->  gradle/spotless.gradle
@@ -31,3 +32,5 @@ common/src/main/resources/logback-spring.xml
 reactive/src/main/java/{{rootPath}}/core/logging/ContextPropagationConfig.java
 reactive/src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
 reactive/src/main/java/{{rootPath}}/core/adapter/in/web/LastResortErrorHandler.java
+reactive/src/main/java/{{rootPath}}/core/security/TenantContext.java
+common/tenancy/src/test/resources/tenancy/platform.tenant.v1.schema.json

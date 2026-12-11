@@ -74,7 +74,8 @@ did.
 A section whose content differs per stack keeps its shared part first, then a `### Reactive` and
 a `### Servlet` subsection: read the shared part and your stack's. A rule in a `### Rules` list
 that holds on one stack only carries a tag right after its badge, `**Enforced** [reactive]` or
-`**Convention** [servlet]`; an untagged rule holds on both. `kit/` and `templates/` are split the
+`**Convention** [servlet]`; a rule that holds only with tenancy (§18, §19) carries `[tenancy]`; an
+untagged rule holds on both. `kit/` and `templates/` are split the
 same way: `common/` plus `reactive/` or `servlet/`.
 
 ### Badges

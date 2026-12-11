@@ -1,6 +1,6 @@
 # GUIDE §6, §12, §15, §16, §17 (P49). Local only: the whole platform behind the gateway, from one command.
 #   bash scripts/build-demo-images.sh demo-servlet  once, from the repository root: the images compose cannot build
-#                                            (gateway, flags server, audit) and the two services' images
+#                                            (gateway, flags server, audit, Kafka Connect) and the three services' images
 #   docker compose up -d                     in this directory: everything below, no profiles
 #   docker compose down -v                   stops it and removes its volumes
 # Then open http://app.localhost:8080/oauth2/authorization/keycloak in a browser and sign in as patient1 (README.md:
@@ -21,11 +21,53 @@
 #   telemetry       the OpenTelemetry Collector (4317, 4318) and the development backend: Grafana on 3000
 #                                                                                        OTLP_*_PORT, GRAFANA_PORT, ...
 #   redis           the gateway's sessions, refresh locks and rate-limit counters, unpublished
+#   analytics       reports built from appointment's data through CDC (GUIDE §19, P52): appointment's migrator keeps its
+#                   publication, Kafka Connect (Debezium) streams the allowlisted columns to analytics-postgres, the
+#                   analytics service refreshes the reports from them; users viewer1 and analyst1; Connect on 8083, the
+#                   analytics database on 5438                                  CONNECT_PORT, ANALYTICS_POSTGRES_PORT
 #
 # GATEWAY_PORT moves the public addresses too: Keycloak's issuer (KC_HOSTNAME), the gateway's redirect URI and the
 # services' issuer all read it. The audit console's redirect URI reads AUDIT_PORT the same way.
 # IDE runs: application-local.properties points a service at this Keycloak (issuer as above, keys on
 # localhost:18080); stop the container first (docker compose stop appointment).
+
+# What appointment, reporting and the migrate runs share; appointment adds its own LIQUIBASE_AT_STARTUP.
+x-service-environment: &service-environment
+  SERVICE_VERSION: local
+  DEPLOYMENT_ENVIRONMENT: local
+  DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
+  DB_USERNAME: elioo
+  DB_PASSWORD: elioo
+  # Every token is checked here too (standard mode): the issuer as the browser sees it (the iss of every token),
+  # its keys from Keycloak's internal address, the system's audience, Keycloak's realm roles.
+  SECURITY_MODE: standard
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
+  JWT_AUDIENCE: demo-api
+  ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
+  MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
+  MESSAGING_ENABLED: "true"
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
+  # its local tokens; a 2 s refresh so a console change shows within seconds.
+  FLAGS_ENABLED: "true"
+  FLAGS_SERVER_BASE_URL: http://flags-server:8080
+  FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
+  FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
+  FLAGS_REFRESH_INTERVAL: 2s
+
+# What the analytics service and its migrate run share. The migrator's login is in analytics-migrate's own environment only.
+x-analytics-environment: &analytics-environment
+  <<: *service-environment
+  DB_JDBC_URL: jdbc:postgresql://analytics-postgres:5432/analytics
+  DB_USERNAME: app_analytics
+  DB_PASSWORD: app_analytics            # local only
+  FLAGS_ENABLED: "false"
+  MESSAGING_ENABLED: "false"
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -33,6 +75,9 @@ services:
       POSTGRES_DB: appointment
       POSTGRES_USER: elioo
       POSTGRES_PASSWORD: elioo            # local only
+    # Logical decoding for the analytics pipeline (P52): a slot may keep at most 1 GB of WAL, so a stopped connector can
+    # never fill the disk (the slot is then lost and the connector snapshots again).
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     healthcheck:
@@ -53,6 +98,15 @@ services:
       test: ["CMD-SHELL", "pg_isready -U elioo -d reporting"]
       interval: 2s
       retries: 30
+
+  # The analytics database (P52): extended from platform/analytics/compose.yml, which creates the database analytics and its
+  # four logins (migrator_analytics owns it; sink_analytics, app_analytics) on the first start. 5438: 5433 to 5437 are taken.
+  analytics-postgres:
+    extends:
+      file: ../skills/elioo-java-style/platform/analytics/compose.yml
+      service: analytics-postgres
+    ports: !override
+      - "127.0.0.1:${ANALYTICS_POSTGRES_PORT:-5438}:5432"
 
   # GUIDE §16 (accepted: P50), as platform/kafka/compose.yml: one KRaft node (plain text, no
   # authentication), the topics from kafka/topics/ (copies of platform/kafka/strimzi/topics/, one
@@ -119,6 +173,41 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+
+  # --- the analytics pipeline's Kafka Connect (GUIDE §19, P52) -------------------------------------------------------------
+  # Extended from platform/kafka/compose.yml (the image elioo-kafka-connect:local, built by scripts/build-demo-images.sh): the
+  # Debezium Postgres source and JDBC sink and the platform's SMTs. Its secrets are files in one directory
+  # (FileConfigProvider): this demo's cdc password beside the platform's local hash key and sink password, three
+  # files mounted one by one because a directory mount would hide the others. The connectors it runs are connect-register's.
+  kafka-connect:
+    extends:
+      file: ../skills/elioo-java-style/platform/kafka/compose.yml
+      service: kafka-connect
+    volumes: !override
+      - ../skills/elioo-java-style/platform/kafka/connect/connect-distributed.properties:/opt/kafka/custom-config/connect-distributed.properties:ro
+      - ./analytics/secrets/appointment.properties:/opt/kafka/external-configuration/analytics/appointment.properties:ro
+      - ../skills/elioo-java-style/platform/analytics/compose/secrets/system.properties:/opt/kafka/external-configuration/analytics/system.properties:ro
+      - ../skills/elioo-java-style/platform/analytics/compose/secrets/sink.properties:/opt/kafka/external-configuration/analytics/sink.properties:ro
+
+  # The one-shot that registers the rendered connectors (analytics/connectors/, from render-connector.sh) once the
+  # tables they read and write exist: appointment's publication (its migrator) and the raw tables (analytics' migrator).
+  # register-connectors.sh PUTs each one (idempotent) and waits until every connector and task is RUNNING.
+  connect-register:
+    image: ${CONNECT_IMAGE:-elioo-kafka-connect:local}
+    entrypoint: ["bash", "/register-connectors.sh", "/connectors"]
+    restart: "no"
+    environment:
+      CONNECT_URL: http://kafka-connect:8083
+    volumes:
+      - ../skills/elioo-java-style/platform/kafka/connect/register-connectors.sh:/register-connectors.sh:ro
+      - ./analytics/connectors:/connectors:ro
+    depends_on:
+      kafka-connect:
+        condition: service_healthy
+      appointment-migrate:
+        condition: service_completed_successfully
+      analytics-migrate:
+        condition: service_completed_successfully
 
   # --- Keycloak (P49, F11) ------------------------------------------------------------------------------------
   # Extended from platform/keycloak/compose.yml, not included: this file and that one both name a database
@@ -260,36 +349,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      appointment-migrate:
+        condition: service_completed_successfully
       kafka-topics:
         condition: service_completed_successfully
       flags-server:
         condition: service_started
-    environment: &service-environment
-      SERVICE_VERSION: local
-      DEPLOYMENT_ENVIRONMENT: local
-      DB_JDBC_URL: jdbc:postgresql://postgres:5432/appointment
-      DB_USERNAME: elioo
-      DB_PASSWORD: elioo
-      # Every token is checked here too (standard mode): the issuer as the browser sees it (the iss of every token),
-      # its keys from Keycloak's internal address, the system's audience, Keycloak's realm roles.
-      SECURITY_MODE: standard
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: http://auth.localhost:${GATEWAY_PORT:-8080}/realms/demo
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/demo/protocol/openid-connect/certs
-      JWT_AUDIENCE: demo-api
-      ELIOO_SECURITY_ROLESCLAIM: realm_access.roles
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      # Fast feedback locally: spans leave every second, metrics every 10 s (defaults 5 s and 1 min).
-      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
-      MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
-      MESSAGING_ENABLED: "true"
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # Flags from the flags server (application-local.properties lets FLAGS_ENABLED through), with
-      # its local tokens; a 2 s refresh so a console change shows within seconds.
-      FLAGS_ENABLED: "true"
-      FLAGS_SERVER_BASE_URL: http://flags-server:8080
-      FLAGS_SERVER_TOKEN: local-read-token-0123456789-abcdefghijkl
-      FLAGS_SERVER_REGISTER_TOKEN: local-register-token-0123456789-abcdefgh
-      FLAGS_REFRESH_INTERVAL: 2s
+    environment:
+      <<: *service-environment
+      # plan 1 R6: a deployment that has a migrator turns start-up Liquibase off (appointment-migrate applies the changelog).
+      LIQUIBASE_AT_STARTUP: "false"
 
   # Keeps its copy of appointment.appointment.v1 (appointment_view) and serves the admin reports.
   # The same Dockerfile, its own database; flags off (it registers no route flags).
@@ -310,6 +379,58 @@ services:
       <<: *service-environment
       DB_JDBC_URL: jdbc:postgresql://reporting-postgres:5432/reporting
       FLAGS_ENABLED: "false"
+
+  # appointment's migrate run (P51, P52): its image with --elioo.migrate=deploy applies the changelog as the database's own
+  # login (elioo, the container's superuser: it holds the rights of db/analytics/bootstrap-analytics.sql already), keeps the
+  # analytics publication, the CDC login cdc_appointment (password ANALYTICS_CDC_PASSWORD) and the heartbeat row, and
+  # exits 0; appointment starts after it. The tenancy overlay replaces it with the watch run.
+  appointment-migrate:
+    image: ${IMAGE:-appointment:local}
+    command: ["--elioo.migrate=deploy"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      FLAGS_ENABLED: "false"
+      ANALYTICS_ENABLED: "true"
+      ANALYTICS_CDC_PASSWORD: local-only-cdc-password   # local only: the same as analytics/secrets/appointment.properties
+
+  # The analytics service (GUIDE §19, P52): reports of appointments per doctor and day, from raw tables the connector fills.
+  # Its migrate run creates the schemas, the raw and report tables as migrator_analytics, which owns the database; the service
+  # runs as app_analytics, which owns nothing, with Liquibase off at start-up. Single tenant here: no tenancy, no messaging,
+  # no flags (the tenancy overlay, docker-compose.tenancy.yml, turns the tenancy on).
+  analytics-migrate:
+    image: ${ANALYTICS_IMAGE:-analytics:local}
+    command: ["--elioo.migrate=deploy"]
+    restart: "no"
+    depends_on:
+      analytics-postgres:
+        condition: service_healthy
+    environment:
+      <<: *analytics-environment
+      # Only the migrate run holds the database owner's login; the service never gets it.
+      MIGRATOR_DB_USERNAME: migrator_analytics
+      MIGRATOR_DB_PASSWORD: migrator_analytics   # local only
+
+  analytics:
+    build:
+      context: .
+      args:
+        SERVICE: analytics
+    image: ${ANALYTICS_IMAGE:-analytics:local}
+    # Two shutdown phases of up to 50 s each (messaging.properties): the listeners', then the web server's.
+    stop_grace_period: 110s
+    depends_on:
+      analytics-postgres:
+        condition: service_healthy
+      analytics-migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *analytics-environment
+      # The migrate run made the schema; the migrator's credentials are not in this environment.
+      LIQUIBASE_AT_STARTUP: "false"
 
   # --- the flags server (P47) -------------------------------------------------------------------------------------
   # The server's own docker-compose.yml settings, on its own host ports (5435: 5433 and 5434 are the services').
@@ -441,5 +562,7 @@ services:
 
 volumes:
   topic-list:
+  # The analytics database's data (platform/analytics/compose.yml names it).
+  analytics-data:
   # The client secrets the seed writes: gateway/ and audit/, each mounted by its one reader only.
   demo-secrets:

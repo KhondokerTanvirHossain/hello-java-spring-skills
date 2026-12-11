@@ -1,0 +1,8 @@
+{
+  "tenantId": "alpha",
+  "service": "appointment",
+  "context": "appointment",
+  "status": "succeeded",
+  "error": null,
+  "at": "2026-12-08T09:31:00Z"
+}

@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.web.server.ServerWebExchange;
 
 import com.elioo.gateway.edge.GatewayAttributes;
+import com.elioo.gateway.tenant.TenantRecord;
 
 /**
  * Builds the request's activity record and offers it to the queue: nothing else, never a Kafka call.
@@ -39,7 +40,13 @@ public final class ActivityRecorder {
                 exchange.getRequest().getMethod().name(),
                 RouteMasks.mask(exchange.getRequest().getPath().value()),
                 status != null ? status.value() : CLIENT_CLOSED, durationMs, traceId,
-                exchange.getAttribute(GatewayAttributes.CLIENT_IP), agent.appVersion(), agent.platform(), instance));
+                exchange.getAttribute(GatewayAttributes.CLIENT_IP), agent.appVersion(), agent.platform(), instance,
+                tenantId(exchange)));
+    }
+
+    private static String tenantId(ServerWebExchange exchange) {
+        TenantRecord tenant = exchange.getAttribute(GatewayAttributes.TENANT);
+        return tenant != null ? tenant.id() : null;
     }
 
     private static String instance() {

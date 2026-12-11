@@ -155,6 +155,57 @@ class RunModesIntegrationTest {
     }
 
     @Test
+    @DisplayName("tenant-export writes the tenant's zip to the file, with its rows and a verification, and records one EXPORT row for the operator")
+    void tenantExportRunModeWritesAndAudits() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            store.append("acme/" + STREAM, "acme", tenantEvent("acme-booking-" + i));
+        }
+        store.append("beta/" + STREAM, "beta", tenantEvent("beta-booking-1"));
+        Path out = directory.resolve("acme-export.zip");
+
+        int code = AuditApplication.launch(AuditDatabase.runArgs("--elioo.audit.tenant-export=acme",
+                "--elioo.audit.operator=ann.operator", "--elioo.audit.out=" + out));
+
+        assertThat(code).isZero();
+        assertThat(listing(directory)).containsExactly("acme-export.zip");
+        java.util.Map<String, String> entries = new java.util.LinkedHashMap<>();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(out.toFile())) {
+            for (java.util.zip.ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                entries.put(entry.getName(), new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        assertThat(entries.keySet()).containsExactly("audit-events.csv", "activity-records.csv", "verification.json",
+                "manifest.json");
+        assertThat(entries.get("audit-events.csv")).contains("acme-booking-1").contains("acme-booking-3")
+                .doesNotContain("beta-booking-1");
+        assertThat(JSON.readTree(entries.get("verification.json")).get("intact").booleanValue()).isTrue();
+        assertThat(JSON.readTree(entries.get("manifest.json")).get("tenantId").stringValue()).isEqualTo("acme");
+
+        assertThat(consoleRows("EXPORT")).containsExactly("ann.operator|AUDITOR|");
+    }
+
+    @Test
+    @DisplayName("tenant-export without the operator, with a bad slug, or onto an existing file exits 2, and writes nothing and records nothing")
+    void tenantExportNeedsOperator() throws Exception {
+        Path out = directory.resolve("acme-export.zip");
+        Path existing = Files.writeString(directory.resolve("kept.zip"), "evidence");
+
+        int noOperator = AuditApplication.launch(AuditDatabase.runArgs("--elioo.audit.tenant-export=acme",
+                "--elioo.audit.out=" + out));
+        int badSlug = AuditApplication.launch(AuditDatabase.runArgs("--elioo.audit.tenant-export=Not A Slug",
+                "--elioo.audit.operator=ann.operator", "--elioo.audit.out=" + out));
+        int overwrite = AuditApplication.launch(AuditDatabase.runArgs("--elioo.audit.tenant-export=acme",
+                "--elioo.audit.operator=ann.operator", "--elioo.audit.out=" + existing));
+
+        assertThat(noOperator).isEqualTo(2);
+        assertThat(badSlug).isEqualTo(2);
+        assertThat(overwrite).isEqualTo(2);
+        assertThat(listing(directory)).containsExactly("kept.zip");
+        assertThat(Files.readString(existing)).isEqualTo("evidence");
+        assertThat(consoleRows("EXPORT")).isEmpty();
+    }
+
+    @Test
     @DisplayName("an existing output file is never overwritten")
     void existingOutputIsRefused() throws IOException {
         Path out = Files.writeString(directory.resolve("export.csv"), "evidence");
@@ -336,6 +387,12 @@ class RunModesIntegrationTest {
             }
             return rows;
         }
+    }
+
+    private static IncomingAuditEvent tenantEvent(String entityType) {
+        return new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", entityType, UUID.randomUUID(), SUBJECT,
+                "UPDATED", "user-7", "USER", List.of("patient"), Instant.now().minusSeconds(60), null, null,
+                JSON.readTree("{}"), null);
     }
 
     private static void appendRows(UUID subject, int count) {

@@ -1,0 +1,8 @@
+# GUIDE §10, P51. The tenant changelog: applied to every tenant schema by the migrator (--elioo.migrate=deploy|watch),
+# as tenant_owner, with search_path t_<slug>, ref and Liquibase's own tables in that schema.
+# The slice includes go here: one include per changeset file under db/changelog/tenant/, appended at the end; never
+# edit an applied file. A tenant table names no schema (it is the search_path's first) and only adds (expand, then
+# contract): every tenant schema runs it before the rollout, while the old code still runs.
+databaseChangeLog:
+  - include:
+      file: db/changelog/tenant/create-appointment-view-table.sql

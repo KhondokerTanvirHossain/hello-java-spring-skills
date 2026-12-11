@@ -1,0 +1,7 @@
+# Release 2: release 1's changelog, then the changeset that adds columns. The allowlist adds one of them in the same
+# release; the deploy runs afterDatabase before any tenant changelog, so the publication must cope.
+databaseChangeLog:
+  - include:
+      file: db/changelog/tenant-analytics/db.changelog-tenant-analytics-1.yaml
+  - include:
+      file: db/changelog/tenant-analytics/add-cdc-probe-columns.sql

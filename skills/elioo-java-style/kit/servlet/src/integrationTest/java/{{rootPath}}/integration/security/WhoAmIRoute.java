@@ -1,5 +1,6 @@
 package {{root}}.integration.security;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.boot.test.context.TestComponent;
@@ -21,16 +22,19 @@ public class WhoAmIRoute {
     public static final String PATH = "/api/v1/test/kit-a/whoami";
     /** A route for the kit-test role kit-b. */
     public static final String DOCTOR_PATH = "/api/v1/test/kit-b/whoami";
-    /** A public route: no token needed (accepted: P20). */
+    /** A public route: no token needed (accepted: P20). Served by {@link TestPublicRoute}, which every integration test has. */
     public static final String PUBLIC_PATH = "/api/v1/test/public/ping";
+    /** The caller on a public route (a platform route under tenancy, P51): a token is read when sent, none is needed. */
+    public static final String PUBLIC_WHOAMI_PATH = "/api/v1/test/public/whoami";
 
-    @GetMapping({PATH, DOCTOR_PATH})
+    @GetMapping({PATH, DOCTOR_PATH, PUBLIC_WHOAMI_PATH})
     public Map<String, Object> whoAmI(Caller caller) {
-        return Map.of("userId", caller.userId(), "roles", caller.roles());
-    }
-
-    @GetMapping(PUBLIC_PATH)
-    public String ping() {
-        return "pong";
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("userId", caller.userId());
+        answer.put("roles", caller.roles());
+        if (caller.hasTenant()) {
+            answer.put("tenantId", caller.tenantId());
+        }
+        return answer;
     }
 }

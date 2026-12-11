@@ -46,6 +46,14 @@ public class QuarantineStore {
      *                                                     record again
      */
     public void quarantine(QuarantinedRecord record, Class<? extends Throwable> error) {
+        quarantine(record, error, null);
+    }
+
+    /**
+     * As {@link #quarantine(QuarantinedRecord, Class)}, with the tenant of a record whose {@code tenant-id}
+     * header is a valid slug; null when it has none or an invalid one.
+     */
+    public void quarantine(QuarantinedRecord record, Class<? extends Throwable> error, String tenantId) {
         Map<String, String> headers = new LinkedHashMap<>();
         for (QuarantinedRecord.Header header : record.headers()) {
             headers.put(jsonbSafe(header.name()),
@@ -53,8 +61,8 @@ public class QuarantineStore {
         }
         db.sql("""
                 INSERT INTO audit.audit_quarantine (id, topic, partition, record_offset, record_key, record_value,
-                    headers, error_class, quarantined_at)
-                VALUES (:id, :topic, :partition, :offset, :key, :value, :headers::jsonb, :errorClass, :at)
+                    headers, error_class, quarantined_at, tenant_id)
+                VALUES (:id, :topic, :partition, :offset, :key, :value, :headers::jsonb, :errorClass, :at, :tenantId)
                 """)
                 .param("id", Ids.newId())
                 .param("topic", record.topic())
@@ -65,6 +73,7 @@ public class QuarantineStore {
                 .param("headers", mapper.writeValueAsString(headers))
                 .param("errorClass", error.getName())
                 .param("at", OffsetDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC))
+                .param("tenantId", tenantId, java.sql.Types.VARCHAR)
                 .update();
     }
 

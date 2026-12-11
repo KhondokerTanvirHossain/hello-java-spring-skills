@@ -120,6 +120,9 @@ public final class ActivitySender implements SmartLifecycle {
             header(message, "ce_source", "/gateway");
             header(message, "ce_time", record.time().toString());
             header(message, "content-type", "application/json");
+            if (record.tenantId() != null) {
+                header(message, "tenant-id", record.tenantId());
+            }
             producer.send(message, (metadata, error) -> {
                 if (error == null) {
                     meters.counter("activity.sent").increment();

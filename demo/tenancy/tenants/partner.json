@@ -1,0 +1,8 @@
+{
+  "id": "partner",
+  "name": "Partner Integration",
+  "modes": ["api-client"],
+  "placements": {"appointment": "appointment-shared", "reporting": "reporting-shared"},
+  "requestsPerSecond": 5,
+  "apiClient": {"auth": "client-secret"}
+}

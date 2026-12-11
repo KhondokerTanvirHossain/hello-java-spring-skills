@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -31,6 +33,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import com.elioo.audit.console.AuditSearch;
 import com.elioo.audit.console.ConsoleActors;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.console.CsvExport;
 import com.elioo.audit.console.InvalidSearchException;
 import com.elioo.audit.store.AuditQueries;
@@ -43,6 +46,9 @@ import lombok.extern.slf4j.Slf4j;
  * change, and the CSV of the same search. Each search and each export is recorded as a console row
  * <em>before</em> any result is read, outside any transaction ({@link ConsoleAuditor#record} refuses one); if
  * the row cannot be written, the auditor gets no data.
+ *
+ * <p>With tenancy on, a search and an export read the user's tenant only ({@link ConsoleScope}); a user who asks for
+ * another tenant's rows with the {@code tenant} parameter gets 403, and the tenant is in the self-audit row's query.
  *
  * <p>An export holds a pooled connection for as long as it streams (up to {@code AUDIT_EXPORT_TIMEOUT}), and the
  * pool is shared with ingest, so at most {@value #EXPORTS} stream at once; another is refused with 409, before
@@ -69,10 +75,20 @@ public class AuditSearchController {
     private final Clock clock;
     private final Semaphore exports = new Semaphore(EXPORTS);
 
+    private final boolean tenancy;
+
     public AuditSearchController(ConsoleAuditor auditor, AuditQueries queries, Clock clock) {
+        this(auditor, queries, clock, false);
+    }
+
+    /** @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope}) */
+    @Autowired
+    public AuditSearchController(ConsoleAuditor auditor, AuditQueries queries, Clock clock,
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.queries = Objects.requireNonNull(queries, "queries");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.tenancy = tenancy;
     }
 
     @GetMapping("/")
@@ -85,7 +101,8 @@ public class AuditSearchController {
         ModelAndView page = new ModelAndView("audit").addObject("form", params);
         AuditSearch search;
         try {
-            search = AuditSearch.of(params, clock);
+            search = AuditSearch.of(params, clock)
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
         } catch (InvalidSearchException e) {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());
@@ -111,7 +128,8 @@ public class AuditSearchController {
             Authentication authentication, HttpServletRequest request) {
         AuditSearch search;
         try {
-            search = AuditSearch.of(params, clock).withPage(0);
+            search = AuditSearch.of(params, clock).withPage(0)
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
         } catch (InvalidSearchException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.describe(), e);
         }

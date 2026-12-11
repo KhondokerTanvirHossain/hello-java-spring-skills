@@ -1,0 +1,77 @@
+# GUIDE §17. Ingress to the registry pod only from the namespace of the internal ingress controller; nothing else in the
+# cluster, and not the public gateway, reaches it. Egress only to what the registry uses: its own database, the context
+# databases, Kafka, Keycloak, the flags server, the telemetry collector, and DNS. Replace each namespace label with your
+# cluster's; the audit service is reached through Kafka, never directly.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-registry
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tenant-registry
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-internal   # the internal ingress controller's namespace
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The registry's own database and the context databases (tenant_provisioner).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+      ports:
+        - {protocol: TCP, port: 5432}
+    # Kafka.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kafka
+      ports:
+        - {protocol: TCP, port: 9093}
+    # Keycloak (the admin API and the overlay's kcadm). Keep exactly ONE of the next two rules: the one that matches the route
+    # the Keycloak URL in configmap.yaml and deployment.yaml (https://auth.example.org) really takes from this pod.
+    # (a) The URL is the public host and the cluster resolves it to the ingress controller: egress goes to the controller's
+    #     namespace on 443 (the traffic never reaches the identity namespace directly).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - {protocol: TCP, port: 443}
+    # (b) The URL is changed to Keycloak's in-cluster service (for example http://keycloak.identity.svc:8080): egress goes to
+    #     the identity namespace on the service's port. Then also change the three URLs, or tokens' issuer will not match.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8443}
+    # The flags server.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: flags
+      ports:
+        - {protocol: TCP, port: 8080}
+    # The telemetry collector.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - {protocol: TCP, port: 4318}

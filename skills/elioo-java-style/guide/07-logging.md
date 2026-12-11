@@ -227,6 +227,7 @@ The gateway (`platform/gateway/`, accepted: P49) is where a trace starts and whe
 - One access line per request, JSON on stdout: method, route id, masked path, status, duration, `userId`, `traceId`, `client-request-id` and client IP. A client that left before any status was sent is logged with status 0.
 - One activity record per request, refused ones included, after the response completes, sent to the topic `gateway.activity.v1`: `time`, `userId` (null when none), `method`, `route`, `status`, `durationMs`, `traceId`, `clientIp`, `appVersion`, `platform`, `gatewayInstance`. `route` is the path with every UUID or all-digit segment as `{id}`, capped at 512 characters, never with a query. No bodies, no query strings, no headers.
 - Activity is lossy on purpose. A bounded queue of 10 000 and one sender thread hold the records; a full queue or a failed send drops the record and counts it (`activity.dropped`). No Kafka call runs on a request thread, so a slow broker never slows a request.
+- With tenancy on (§18, accepted: P51), the access line and the MDC carry `tenantId` once the tenant is resolved, and never a stale one. The activity record carries `tenantId` (absent without a tenant, so a record with none is still valid on `gateway.activity.v1`), the Kafka header `tenant-id` and the key `<tenant>:<user or IP>`. The gateway puts no `tenantId` in baggage: a service takes the tenant from the token.
 - The client IP appears only in the access line and in activity records. It is never a metric tag or a span attribute (P32, P33).
 
 ### Reactive

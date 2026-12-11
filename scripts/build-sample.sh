@@ -5,7 +5,7 @@
 # tests/sample/fixtures/<stack> into a real multi-module Gradle project under build/sample/ and
 # builds it.
 #
-# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging] [--messaging] [--audit]
+# Usage: bash scripts/build-sample.sh [--stack reactive|servlet] [--kit-only | --functional | --violation <rule> | --up | --demo-messaging | --demo-analytics | --analytics-service] [--messaging] [--audit] [--tenancy | --tenancy-rls] [--analytics]
 #   --stack S        the stack to render (default reactive); before or after the mode
 #   (no flag)        kit + one controller-style slice; ./gradlew build
 #   --kit-only       the kit alone, as a new project on day one; ./gradlew build
@@ -18,6 +18,9 @@
 #   --demo-messaging renders nothing: runs tests/messaging/demo-smoke.sh on the stack's demo (demo/,
 #                    or demo-servlet/ with --stack servlet), the messaging smoke of GUIDE §16 (spec
 #                    §5.8) against its compose stack: Kafka, appointment and reporting
+#   --demo-analytics renders nothing: runs tests/analytics/up.sh on the stack's demo, the analytics smoke of GUIDE §19
+#                    (a booking reaches the report through Debezium, Kafka and the sink, within 150 s); with --tenancy
+#                    it runs on the demo's tenancy overlay too (tenants' rows isolated)
 #   --messaging      a modifier, with the default mode, --kit-only or --violation: the service also
 #                    publishes or consumes (GUIDE §16). Lays down kit/common/messaging/ then
 #                    kit/<stack>/messaging/ (the messaging/ prefix stripped), applies
@@ -34,8 +37,53 @@
 #                    stripped), then runs tests/sample/audit/apply.sh after messaging's, which wires the
 #                    audit port into the service and its test and sets elioo.audit.enabled=true. Without
 #                    it every audit/ path is skipped, and no plain or --messaging render holds an Audit class.
+#   --tenancy        a modifier, with the default mode, --kit-only, --violation and --audit; implies --messaging
+#                    (tenancy rides the outbox and Kafka). Multi-tenancy (P51): lays down kit/common/tenancy/ then
+#                    kit/<stack>/tenancy/ (the tenancy/ prefix stripped), applies gradle/tenancy.gradle and
+#                    imports tenancy.properties beside messaging.properties. A layer path listed in its REPLACES
+#                    may overwrite a kit file; any other existing path is an error; every path in its REMOVES is
+#                    deleted (the master changelog among them); neither list is copied. After messaging's and
+#                    audit's apply.sh it runs tests/sample/tenancy/apply.sh, which moves the slice's tables to the
+#                    tenant changelog and puts the slice's use cases in tenant transactions. Without it every
+#                    tenancy/ path is skipped. A violation fixture holding a file named TENANCY turns it on by itself.
+#                    It also lays down templates/{common,<stack>}/tenancy/ (the ref read example: the DeviceModel
+#                    entity, port, adapter and test) like the messaging templates, and appends their ref-include.yaml
+#                    to the kit's empty db.changelog-ref.yaml.
+#   --tenancy-rls    a modifier, with the default mode or --kit-only; implies --messaging. Identity-only tenancy
+#                    (elioo.tenancy.isolation=rls, R20): lays down the tenancy layer as --tenancy does, but copies no
+#                    file its REPLACES lists, deletes nothing its REMOVES lists (the master changelog stays) and runs no
+#                    tests/sample/tenancy/apply.sh; nor the tenancy templates (the ref example needs the tenant data
+#                    path). The rendered tenancy.properties defaults to isolation=rls and loses its isolation=schema
+#                    block (the platform tables and the pools per database). Both lay-downs are one function,
+#                    lay_tenancy_layer <svc> <stack> schema|rls.
+#   --analytics      a modifier, with the default mode or --violation. Analytics through CDC (P52): lays down
+#                    kit/common/analytics/ then kit/<stack>/analytics/ (the analytics/ prefix stripped; its
+#                    identifying-columns.txt goes to src/test/resources/analytics/), applies gradle/analytics.gradle,
+#                    and puts tests/sample/analytics/allowlist.yaml and allowlist.lock into
+#                    src/main/resources/analytics/. Without it every analytics/ path is skipped, and no plain render
+#                    holds an Analytics class. A violation fixture holding a file named ANALYTICS turns it on by itself.
+#                    analytics/tenancy/ paths (what needs both layers) are laid down, without that folder, only with
+#                    --tenancy (schema isolation). The heartbeat table is included from the service's master changelog;
+#                    with --tenancy, from plan 1's platform master instead, followed by its row-level-security changeset.
+#   --analytics-service  renders the analytics service kind (P52) instead of the slice: the kit, then
+#                    templates/{common,<stack>}/analytics/ (the analytics/ prefix stripped) with
+#                    tests/sample/analytics/service.env laid over values.env. No plain slice, no fixtures, no kit
+#                    messaging or analytics layer. Appends analytics-include.yaml to the master changelog and
+#                    joins analytics.properties to the one spring.config.import line. The kit's own
+#                    LiquibaseMigrationTest is removed: it runs the changelog as the container's superuser, where the
+#                    roles init-analytics.sql creates do not exist; AnalyticsSchemaIntegrationTest runs it as
+#                    migrator_analytics instead. The kit's other integration tests get the init script on their
+#                    Postgres container, run Liquibase as migrator_analytics (with --tenancy, where Liquibase does not run at
+#                    start-up, the rendered TestTenancy.prepare applies the changelog as migrator_analytics) and the service as app_analytics, and
+#                    never start the refresh job (a day's interval); the two that create probe tables
+#                    (integration/base, integration/idempotency) and the migrate-deploy test (integration/migrate,
+#                    which runs the changelog as the container's superuser) are removed:
+#                    AnalyticsMigrateDeployIntegrationTest deploys as the migrator on a database it owns instead.
+#                    With --tenancy (R18, identity only) the messaging layer (the tenant-removed listener consumes
+#                    Kafka) and the tenancy layer in its rls mode (lay_tenancy_layer <svc> <stack> rls) are laid
+#                    down, and the Liquibase context defaults to tenancy.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
-# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]].log.
+# Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy|-tenancy-rls][-analytics].log.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -56,8 +104,12 @@ MODE=full
 RULE=""
 MESSAGING=0
 AUDIT=0
-usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging] [--messaging] [--audit]" >&2; exit 2; }
+TENANCY=0
+ANALYTICS=0
+ISOLATION=schema
+usage() { echo "usage: $0 [--stack reactive|servlet] [--kit-only|--functional|--violation <rule>|--up|--demo-messaging|--demo-analytics|--analytics-service] [--messaging] [--audit] [--tenancy|--tenancy-rls] [--analytics]" >&2; exit 2; }
 set_mode() { [ "$MODE" = full ] || usage; MODE=$1; }
+MESSAGING_FLAG=0
 while [ $# -gt 0 ]; do
   case $1 in
     --stack) [ $# -ge 2 ] || usage; STACK=$2; shift 2
@@ -67,8 +119,13 @@ while [ $# -gt 0 ]; do
     --violation) set_mode violation; [ $# -ge 2 ] && [ -n "$2" ] || usage; RULE=$2; shift 2 ;;
     --up) set_mode up; shift ;;
     --demo-messaging) set_mode demo-messaging; shift ;;
-    --messaging) MESSAGING=1; shift ;;
+    --demo-analytics) set_mode demo-analytics; shift ;;
+    --analytics-service) set_mode analytics-service; shift ;;
+    --messaging) MESSAGING=1; MESSAGING_FLAG=1; shift ;;
     --audit) AUDIT=1; MESSAGING=1; shift ;;
+    --tenancy) [ "$ISOLATION" = schema ] || usage; TENANCY=1; MESSAGING=1; shift ;;
+    --tenancy-rls) [ "$TENANCY" = 0 ] || usage; TENANCY=1; ISOLATION=rls; MESSAGING=1; shift ;;
+    --analytics) ANALYTICS=1; shift ;;
     *) usage ;;
   esac
 done
@@ -83,22 +140,60 @@ if [ "$MODE" = violation ]; then
   V=$SAMPLE_SRC/violations/$STACK/$RULE
   [ -d "$V" ] || V=$SAMPLE_SRC/violations/common/$RULE
   [ -f "$V/MESSAGING" ] && MESSAGING=1
+  [ -f "$V/TENANCY" ] && { TENANCY=1; MESSAGING=1; }
+  [ -f "$V/ANALYTICS" ] && ANALYTICS=1
+fi
+if [ "$MODE" = demo-analytics ]; then
+  # --tenancy here is the demo's tenancy overlay (docker-compose.tenancy.yml); --messaging, --audit, --analytics and --tenancy-rls mean nothing.
+  [ "$MESSAGING_FLAG" = 0 ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] \
+    || { echo "$0: --demo-analytics takes --stack and --tenancy only" >&2; exit 2; }
+  MESSAGING=0   # --tenancy implied it; the smoke's log name carries the tenancy only
+fi
+if [ "$MODE" = analytics-service ]; then
+  # --tenancy implies --messaging (the tenant-removed listener consumes Kafka): that one is allowed, no other.
+  [ "$MESSAGING" = "$TENANCY" ] && [ "$AUDIT" = 0 ] && [ "$ANALYTICS" = 0 ] && [ "$ISOLATION" = schema ] \
+    || { echo "$0: --analytics-service takes no --messaging, --audit, --analytics or --tenancy-rls (it renders no slice; --tenancy is its identity-only tenancy)" >&2; exit 2; }
 fi
 case $MODE in
   full|kit-only|violation) ;;
-  *) [ "$MESSAGING" = 0 ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
+  *) [ "$MESSAGING" = 0 ] || [ "$MODE" = analytics-service ] || [ "$MODE" = demo-analytics ] || { echo "$0: --messaging goes with the default mode, --kit-only or --violation" >&2; exit 2; } ;;
 esac
 [ "$AUDIT" = 0 ] || [ "$MODE" = full ] || { echo "$0: --audit goes with the default mode only" >&2; exit 2; }
+[ "$ANALYTICS" = 0 ] || [ "$MODE" = full ] || [ "$MODE" = violation ] \
+  || { echo "$0: --analytics goes with the default mode or --violation" >&2; exit 2; }
+if [ "$ISOLATION" = rls ]; then
+  case $MODE in full|kit-only) ;; *) echo "$0: --tenancy-rls goes with the default mode or --kit-only" >&2; exit 2 ;; esac
+  [ "$AUDIT" = 0 ] || { echo "$0: --tenancy-rls does not go with --audit" >&2; exit 2; }
+fi
 MSG_SUFFIX=""
 [ "$MESSAGING" = 1 ] && MSG_SUFFIX=messaging
 [ "$AUDIT" = 1 ] && MSG_SUFFIX=messaging-audit
+TEN_SUFFIX=""
+[ "$TENANCY" = 1 ] && TEN_SUFFIX=tenancy
+ANA_SUFFIX=""
+[ "$ANALYTICS" = 1 ] && ANA_SUFFIX=analytics
+[ "$ISOLATION" = rls ] && TEN_SUFFIX=tenancy-rls
+# The analytics service's tenancy is identity only (R18): the tenancy layer is laid down in its rls mode.
+[ "$MODE" = analytics-service ] && [ "$TENANCY" = 1 ] && ISOLATION=rls
 
 mkdir -p "$LOGS"
-LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}.log
+LOG=$LOGS/$STACK-$MODE${RULE:+-$RULE}${MSG_SUFFIX:+-$MSG_SUFFIX}${TEN_SUFFIX:+-$TEN_SUFFIX}${ANA_SUFFIX:+-$ANA_SUFFIX}.log
 : > "$LOG"
 fail() { echo "FAIL sample: $1"; echo "      log: $LOG"; exit 1; }
 
 # The demos carry their own build and compose stack: nothing is rendered.
+if [ "$MODE" = demo-analytics ]; then
+  DEMO=demo
+  [ "$STACK" = servlet ] && DEMO=demo-servlet
+  TEN_ARG=(); PLUS=""
+  [ "$TENANCY" = 1 ] && { TEN_ARG=(--tenancy); PLUS="+tenancy"; }
+  bash "$REPO/tests/analytics/up.sh" "$REPO/$DEMO" ${TEN_ARG[@]+"${TEN_ARG[@]}"} >>"$LOG" 2>&1 || {
+    grep -E '^(==|FAIL)' "$LOG" | tail -3
+    fail "analytics smoke failed ($DEMO$PLUS)"
+  }
+  echo "ok   demo-analytics ($STACK$PLUS)"
+  exit 0
+fi
 if [ "$MODE" = demo-messaging ]; then
   DEMO=demo
   [ "$STACK" = servlet ] && DEMO=demo-servlet
@@ -127,6 +222,18 @@ while IFS='=' read -r k v; do
   case $k in ''|\#*) continue ;; esac
   KEYS+=("$k"); VALS+=("$v")
 done < "$SAMPLE_SRC/values.env"
+VALUES_FILE=$SAMPLE_SRC/values.env
+# The analytics service kind: its own values win over the sample slice's, in the shell and in the files.
+if [ "$MODE" = analytics-service ]; then
+  [ -f "$SAMPLE_SRC/analytics/service.env" ] || fail "no tests/sample/analytics/service.env"
+  while IFS='=' read -r k v; do
+    case $k in ''|\#*) continue ;; esac
+    for i in "${!KEYS[@]}"; do [ "${KEYS[$i]}" = "$k" ] && { unset 'KEYS[i]' 'VALS[i]'; }; done
+    KEYS+=("$k"); VALS+=("$v")
+  done < "$SAMPLE_SRC/analytics/service.env"
+  VALUES_FILE=$LOGS/values-$STACK-analytics-service.env
+  cat "$SAMPLE_SRC/values.env" "$SAMPLE_SRC/analytics/service.env" > "$VALUES_FILE"
+fi
 val() { local i; for i in "${!KEYS[@]}"; do [ "${KEYS[$i]}" = "$1" ] && { echo "${VALS[$i]}"; return; }; done; echo ""; }
 
 ROOT_PATH=$(val rootPath)
@@ -179,13 +286,26 @@ no_overlap "$KIT"
 for layer in common "$STACK"; do
   while IFS= read -r rel; do
     case $rel in
-      messaging/*) continue ;;
+      messaging/*|tenancy/*|analytics/*) continue ;;
       *) place_kit_file "$KIT/$layer" "$rel" ;;
     esac
   done < <(files_in "$KIT/$layer")
 done
 
 MASTER=$SVC/src/main/resources/db/changelog/db.changelog-master.yaml
+
+# Puts a properties file on the one spring.config.import line of application.properties (a second line would override
+# the first, so the first would be silently dropped); with no line yet, writes one. $1 is application.properties,
+# $2 the file's name on the classpath.
+join_config_import() {
+  if grep -q '^spring\.config\.import=' "$1"; then
+    FILE=$2 perl -pi -e 's|^(spring\.config\.import=.*)$|$1,classpath:$ENV{FILE}|' "$1"
+  else
+    printf '\nspring.config.import=classpath:%s\n' "$2" >> "$1"
+  fi
+  [ "$(grep -c '^spring\.config\.import=' "$1")" = 1 ] && grep -q "^spring\.config\.import=.*classpath:$2\(,\|\$\)" "$1" \
+    || fail "$1: $2 is not on the one spring.config.import line"
+}
 
 # Messaging (kit/README.md "What goes where", GUIDE §16): the same paths without messaging/, then
 # the service build applies messaging.gradle, application.properties imports messaging.properties
@@ -205,6 +325,132 @@ if [ "$MESSAGING" = 1 ]; then
   printf '\napply from: rootProject.file('"'"'gradle/messaging.gradle'"'"')\n' >> "$SVC/build.gradle"
   printf '\nspring.config.import=classpath:messaging.properties\n' >> "$SVC/src/main/resources/application.properties"
   printf '  - include:\n      file: db/changelog/create-outbox-event-table.sql\n' >> "$MASTER"
+fi
+
+# Tenancy (P51): the same paths without tenancy/, after messaging's. A tenancy file never replaces a
+# kit file, except a path listed in the common layer's REPLACES; every path in REMOVES is deleted; neither
+# list is copied. The service build applies tenancy.gradle and application.properties imports
+# tenancy.properties on the line messaging wrote (a second spring.config.import would override the first).
+# With rls (identity-only tenancy, R20) a REPLACES path is not copied (the kit's own file stays), nothing is
+# removed (the master changelog stays), and the rendered tenancy.properties defaults to isolation=rls without
+# its isolation=schema block (tenancy.properties outranks application.properties, so the default is set there).
+# $1 is the service's directory (its build.gradle and src/), $2 the stack, $3 schema or rls.
+lay_tenancy_layer() {
+  local SVC=$1 stack=$2 isolation=$3 layer rel dest replaces="" removes=""
+  case $isolation in schema|rls) ;; *) fail "lay_tenancy_layer: isolation must be schema or rls, not '$isolation'" ;; esac
+  [ -f "$KIT/common/tenancy/REPLACES" ] && replaces=$(grep -v '^#' "$KIT/common/tenancy/REPLACES")
+  [ -f "$KIT/common/tenancy/REMOVES" ] && removes=$(grep -v '^#' "$KIT/common/tenancy/REMOVES")
+  for layer in common "$stack"; do
+    [ -d "$KIT/$layer/tenancy" ] || continue
+    while IFS= read -r rel; do
+      case $rel in REMOVES|REPLACES) continue ;; esac
+      case $rel in
+        src/*) dest=$SVC/$(render_str "$rel") ;;
+        *) dest=$OUT/$rel ;;
+      esac
+      if printf '%s\n' "$replaces" | grep -qxF "$rel"; then
+        [ "$isolation" = rls ] && continue
+      elif [ -e "$dest" ]; then
+        fail "kit $layer/tenancy/$rel would replace a kit file"
+      fi
+      place_kit_file "$KIT/$layer/tenancy" "$rel"
+    done < <(files_in "$KIT/$layer/tenancy")
+  done
+  # A REMOVES line is a kit path, relative to kit/common/, as the layer's paths are.
+  if [ "$isolation" = schema ]; then
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      case $rel in
+        src/*) rm -f "$SVC/$(render_str "$rel")" ;;
+        *) rm -f "$OUT/$rel" ;;
+      esac
+    done <<< "$removes"
+  fi
+  printf '\napply from: rootProject.file('"'"'gradle/tenancy.gradle'"'"')\n' >> "$SVC/build.gradle"
+  perl -pi -e 's|^spring\.config\.import=classpath:messaging\.properties$|spring.config.import=classpath:messaging.properties,classpath:tenancy.properties|' \
+    "$SVC/src/main/resources/application.properties"
+  grep -qx 'spring.config.import=classpath:messaging.properties,classpath:tenancy.properties' "$SVC/src/main/resources/application.properties" \
+    || fail "application.properties has no messaging import line to extend with tenancy.properties"
+  if [ "$isolation" = rls ]; then
+    # Every "--- isolation=schema only" block of the layer's properties files goes (the platform tables, the pools per
+    # database), and tenancy.properties defaults to rls.
+    local props=$SVC/src/main/resources/tenancy.properties file
+    grep -qx 'elioo.tenancy.isolation=${ELIOO_TENANCY_ISOLATION:schema}' "$props" \
+      && grep -qx '# --- end isolation=schema only' "$props" \
+      || fail "tenancy.properties has no isolation default or no isolation=schema block to render for rls"
+    while IFS= read -r file; do
+      # Blank lines are held until a kept line follows, so no block leaves one at the end. A block left open at the end
+      # of the file fails the lay-down.
+      perl -ni -e '
+        if (/^# --- isolation=schema only/) { $skip = 1; $blank = "" }
+        if ($skip) { $skip = 0 if /^# --- end isolation=schema only$/; next }
+        if (/^\s*$/) { $blank .= $_; next }
+        print $blank, $_;
+        $blank = "";
+        END { $? = 3 if $skip }
+        ' "$file" || fail "${file#"$SVC"/}: an isolation=schema only block has no end marker"
+      # Nothing of the tenant data path may survive the rewrite: a marker the pattern missed, or a platform database.
+      ! grep -nE '^# --- (end )?isolation=schema only|^[[:space:]]*elioo\.tenancy\.platform-database' "$file" >>"$LOG" \
+        || fail "${file#"$SVC"/}: an isolation=schema only marker or elioo.tenancy.platform-database is left in the rls render"
+    done < <(for layer in common "$stack"; do
+               [ -d "$KIT/$layer/tenancy" ] && files_in "$KIT/$layer/tenancy" | grep '^src/.*\.properties$' \
+                 | while IFS= read -r rel; do printf '%s\n' "$SVC/$(render_str "$rel")"; done
+             done)
+    perl -pi -e 's/^elioo\.tenancy\.isolation=\$\{ELIOO_TENANCY_ISOLATION:schema\}$/elioo.tenancy.isolation=\${ELIOO_TENANCY_ISOLATION:rls}/' "$props"
+    grep -qx 'elioo.tenancy.isolation=${ELIOO_TENANCY_ISOLATION:rls}' "$props" || fail "tenancy.properties: isolation not set to rls"
+  fi
+}
+if [ "$TENANCY" = 1 ]; then
+  lay_tenancy_layer "$SVC" "$STACK" "$ISOLATION"
+fi
+
+# Analytics (P52): the same paths without analytics/, after tenancy's. identifying-columns.txt is the one file
+# outside the kit's folders: it goes to the test resources. The service build applies analytics.gradle, and
+# the sample's allowlist and lock are published beside the code. An analytics file never replaces a kit file.
+if [ "$ANALYTICS" = 1 ]; then
+  for layer in common "$STACK"; do
+    [ -d "$KIT/$layer/analytics" ] || continue
+    while IFS= read -r rel; do
+      # analytics/tenancy/ holds what needs both layers (a test that deploys analytics over tenant schemas): it is laid
+      # down, without that folder, only with schema-isolated tenancy.
+      from=$KIT/$layer/analytics
+      case $rel in
+        tenancy/*)
+          { [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; } || continue
+          from=$from/tenancy
+          rel=${rel#tenancy/} ;;
+      esac
+      case $rel in
+        identifying-columns.txt) dest=$SVC/src/test/resources/analytics/$rel ;;
+        src/*) dest=$SVC/$(render_str "$rel") ;;
+        *) dest=$OUT/$rel ;;
+      esac
+      [ ! -e "$dest" ] || fail "kit $layer/analytics/$rel would replace a kit file"
+      case $rel in
+        identifying-columns.txt) put "$from/$rel" "$dest" ;;
+        *) place_kit_file "$from" "$rel" ;;
+      esac
+    done < <(files_in "$KIT/$layer/analytics")
+  done
+  [ -d "$SAMPLE_SRC/analytics" ] || fail "no tests/sample/analytics"
+  put "$SAMPLE_SRC/analytics/allowlist.yaml" "$SVC/src/main/resources/analytics/allowlist.yaml"
+  put "$SAMPLE_SRC/analytics/allowlist.lock" "$SVC/src/main/resources/analytics/allowlist.lock"
+  printf '\napply from: rootProject.file('"'"'gradle/analytics.gradle'"'"')\n' >> "$SVC/build.gradle"
+  # analytics.properties joins the one spring.config.import line (a second line would override the first).
+  APP_PROPS=$SVC/src/main/resources/application.properties
+  join_config_import "$APP_PROPS" analytics.properties
+  # With tenancy (schema isolation) the heartbeat table is included from plan 1's platform master, laid down above, then
+  # its row-level-security changeset: the platform schema is the DBA's there (plan 1's bootstrap creates it), so no
+  # schema changeset. Without tenancy, and with identity-only tenancy (rls: the service's own master
+  # stays), there is no platform/ master: the service's own master creates the schema, then the table, and nothing
+  # enables row-level security.
+  if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
+    PLATFORM_MASTER=$SVC/src/main/resources/db/changelog/platform/db.changelog-platform.yaml
+    [ -f "$PLATFORM_MASTER" ] || fail "no platform/db.changelog-platform.yaml to include the CDC heartbeat in"
+    printf '  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n  - include:\n      file: db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql\n' >> "$PLATFORM_MASTER"
+  else
+    printf '  - include:\n      file: db/changelog/platform/create-platform-schema.sql\n  - include:\n      file: db/changelog/platform/create-cdc-heartbeat-table.sql\n' >> "$MASTER"
+  fi
 fi
 
 JAVA_SLICE=$SVC/src/main/java/$ROOT_PATH/$FEATURE
@@ -228,20 +474,124 @@ place_template() {
     test-resources/*) put_template "$src" "$SVC/src/test/resources/${out_rel#test-resources/}" "$name" ;;
     integrationTest/*) put_template "$src" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/$FEATURE/${out_rel#integrationTest/}" "$name" ;;
     # Appended below, after the fixtures' tables.
-    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml) : ;;
+    resources/db/changelog/master-include.yaml|resources/db/changelog/messaging-include.yaml|resources/db/changelog/analytics-include.yaml|resources/db/changelog/ref/ref-include.yaml) : ;;
     resources/*)  put_template "$src" "$SVC/src/main/${out_rel}" "$name" ;;
     *) fail "template with no destination: $name" ;;
   esac
 }
 
-# Templates, per templates/README.md "Files": common/ first, then the stack's folder.
-if [ "$MODE" != kit-only ]; then
+# Templates, per templates/README.md "Files": common/ first, then the stack's folder. The analytics service
+# kind renders no slice: only its own templates/{common,<stack>}/analytics/ (below).
+if [ "$MODE" = analytics-service ]; then
+  # An analytics template never replaces another. The stack's folder may not exist yet: the common files alone
+  # then render, and the build fails only on what the stack's classes would supply.
+  TPL_NO_REPLACE=1
+  # analytics/tenancy/ holds the files only a service with tenancy has (the tenant-removal listener and its use case,
+  # the row-level-security and removal tests): laid down without that prefix with --tenancy, left out otherwise (the
+  # listener needs the messaging layer, which only --tenancy brings).
+  while IFS= read -r lrel; do
+    layer=${lrel%%/*}
+    rel=${lrel#*/}
+    case $rel in
+      tenancy/*) [ "$TENANCY" = 1 ] || continue; dest=${rel#tenancy/} ;;
+      *) dest=$rel ;;
+    esac
+    place_template "$TPL/$layer/analytics/$rel" "$dest" "$layer/analytics/$rel"
+  done < <(for layer in common "$STACK"; do
+             [ -d "$TPL/$layer/analytics" ] && files_in "$TPL/$layer/analytics" | sed "s|^|$layer/|"
+           done)
+  TPL_NO_REPLACE=0
+  # The kit's changelog test runs the changelog as the container's superuser, where the roles do not exist.
+  rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/LiquibaseMigrationTest.java"
+  # The kit's integration tests boot the service on a throwaway Postgres whose container runs the init script, which
+  # creates the logins before the changelog runs. On the reactive stack the base then wires the two logins a deploy
+  # has: Liquibase runs as migrator_analytics and the service connects as app_analytics, which owns nothing (the
+  # changelog grants it what it may touch). The refresh job's first run is a day away, so no cached context refreshes
+  # behind a test's back.
+  # With tenancy, gradle/tenancy.gradle already puts src/test/resources (where the template's copy is) on the suite's
+  # classpath: a second copy would be a duplicate resource.
+  [ "$TENANCY" = 1 ] || put "$SKILL/platform/analytics/compose/init-analytics.sql" "$SVC/src/integrationTest/resources/analytics/init-analytics.sql"
+  IBASE=$SVC/src/integrationTest/java/$ROOT_PATH/integration/AbstractIntegrationTest.java
+  perl -0pi -e 's|(\.withPassword\("test"\))|$1\n            .withInitScript("analytics/init-analytics.sql")|;
+                s|("management\.otlp\.metrics\.export\.enabled=false")|$1,\n    "elioo.analytics.refresh-interval=PT24H"|' "$IBASE"
+  for needle in 'withInitScript("analytics/init-analytics.sql")' '"elioo.analytics.refresh-interval=PT24H"'; do
+    grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+  done
+  if [ "$STACK" = reactive ]; then
+    perl -0pi -e 's|("spring\.r2dbc\.username", )POSTGRES::getUsername|$1() -> "app_analytics"|;
+                  s|("spring\.r2dbc\.password", )POSTGRES::getPassword|$1() -> "app_analytics"|;
+                  s|("spring\.liquibase\.user", )POSTGRES::getUsername|$1() -> "migrator_analytics"|;
+                  s|("spring\.liquibase\.password", )POSTGRES::getPassword|$1() -> "migrator_analytics"|' "$IBASE"
+    for needle in '"spring.r2dbc.username", () -> "app_analytics"' '"spring.r2dbc.password", () -> "app_analytics"' \
+                  '"spring.liquibase.user", () -> "migrator_analytics"' '"spring.liquibase.password", () -> "migrator_analytics"'; do
+      grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+    done
+  else
+    # One JDBC DataSource serves the service; Liquibase takes its own login from spring.liquibase.user/password. The
+    # service's pool logs in as app_analytics and Liquibase as migrator_analytics, as a deploy does.
+    perl -0pi -e 's|(registry\.add\("spring\.datasource\.username", )POSTGRES::getUsername|$1() -> "app_analytics"|;
+                  s|(registry\.add\("spring\.datasource\.password", )POSTGRES::getPassword\);|$1() -> "app_analytics");\n        registry.add("spring.liquibase.user", () -> "migrator_analytics");\n        registry.add("spring.liquibase.password", () -> "migrator_analytics");|' "$IBASE"
+    for needle in 'registry.add("spring.datasource.username", () -> "app_analytics")' 'registry.add("spring.datasource.password", () -> "app_analytics")' \
+                  'registry.add("spring.liquibase.user", () -> "migrator_analytics")' 'registry.add("spring.liquibase.password", () -> "migrator_analytics")'; do
+      grep -qF "$needle" "$IBASE" || fail "AbstractIntegrationTest has no line to patch for: $needle"
+    done
+  fi
+  # Two kit tests create and drop probe tables in the service's schema, which the app login may not do.
+  rm -rf "$SVC/src/integrationTest/java/$ROOT_PATH/integration/base" "$SVC/src/integrationTest/java/$ROOT_PATH/integration/idempotency" \
+         "$SVC/src/integrationTest/java/$ROOT_PATH/integration/migrate"
+  # With messaging, three tests use probe tables of the service's schema (the removed base package's repository, the
+  # listener's view): the app login may not create them.
+  rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/messaging/"{RepublishIntegrationTest,ListenerIntegrationTest,ListenerErrorsIntegrationTest}.java
+  if [ "$TENANCY" = 1 ]; then
+    # The tenancy layer's tests that bootstrap databases and logins of their own (TenancySql, MigrateRun) name the service's
+    # logins app_<service> and migrator_<service>: here the very roles of the analytics database, whose passwords they
+    # reset on the shared container. The layer's own renders (--tenancy, --tenancy-rls) run them; here AnalyticsMigrateDeploy-
+    # IntegrationTest replaces the deploy test, and the tenancy checks that need no bootstrap (admission, routes, readiness)
+    # stay. The search matches comment lines too, so a file that only mentions
+    # one of these classes in a comment is removed as well.
+    grep -rlE '\b(TenancySql|MigrateRun|AbstractTenancyIntegrationTest)\b' "$SVC/src/integrationTest/java" \
+      | while IFS= read -r f; do rm -f "$f"; done
+    # Identity-only tenancy sets spring.liquibase.enabled=false (tenancy.properties), so the schema is not made by
+    # Liquibase at start-up but by TestTenancy.prepare, which applies the master changelog before any test. The kit's copy
+    # connects as the container's superuser, which would own the schemas raw and report and leave migrator_analytics with
+    # no USAGE on them: it connects as the migrator here, as a deploy does. (The harness patch of spring.liquibase.user
+    # above only matters where Liquibase runs at start-up.)
+    TT=$SVC/src/integrationTest/java/$ROOT_PATH/integration/TestTenancy.java
+    perl -0pi -e 's|DriverManager\.getConnection\(postgres\.getJdbcUrl\(\), postgres\.getUsername\(\),\s*postgres\.getPassword\(\)\)|DriverManager.getConnection(postgres.getJdbcUrl(), "migrator_analytics",\n                "migrator_analytics")|' "$TT"
+    grep -qF 'DriverManager.getConnection(postgres.getJdbcUrl(), "migrator_analytics",' "$TT" \
+      || fail "TestTenancy.prepare has no superuser connection to patch to migrator_analytics"
+    grep -q 'postgres\.getUsername()' "$TT" && fail "TestTenancy still connects as the container's superuser"
+    # Plan 1's final outbox tests (they run under tenancy now) write and read the service's outbox table as the app login.
+    # The analytics service publishes nothing (the relay is off, audit is off) and app_analytics has no grant on it, so
+    # these four have nothing to prove here; the tenancy layer's own renders run them.
+    rm -f "$SVC/src/integrationTest/java/$ROOT_PATH/integration/audit/AuditOutboxIntegrationTest.java" \
+          "$SVC/src/integrationTest/java/$ROOT_PATH/integration/messaging/"{OutboxRelay,OutboxStore,OutboxWriter}IntegrationTest.java
+  fi
+  # Appended after the kit's includes, then analytics.properties joins the one spring.config.import line.
+  for layer in common "$STACK"; do
+    INC=$TPL/$layer/analytics/resources/db/changelog/analytics-include.yaml
+    [ -f "$INC" ] && grep -v '^#' "$INC" >> "$MASTER"
+  done
+  APP_PROPS=$SVC/src/main/resources/application.properties
+  join_config_import "$APP_PROPS" analytics.properties
+  # With tenancy the analytics service is an identity-only tenancy service in the mode tenancy (R18): its Liquibase
+  # context defaults to tenancy here, and the routes are split in analytics.properties itself.
+  if [ "$TENANCY" = 1 ]; then
+    perl -pi -e 's/^(spring\.liquibase\.contexts=\$\{ANALYTICS_MODE:)single\}$/${1}tenancy}/' "$SVC/src/main/resources/analytics.properties"
+    grep -qx 'spring.liquibase.contexts=${ANALYTICS_MODE:tenancy}' "$SVC/src/main/resources/analytics.properties" \
+      || fail "analytics.properties has no ANALYTICS_MODE default to set to tenancy"
+  fi
+  # The kit's integration base reads the service's roles from application.properties itself, not from an imported
+  # file: both of the service's role segments are listed there too (analytics.properties says the same).
+  perl -pi -e 's|^(elioo\.security\.roles=).*$|${1}analytics-viewer,analytics-admin|' "$APP_PROPS"
+  grep -qx 'elioo.security.roles=analytics-viewer,analytics-admin' "$APP_PROPS" || fail "application.properties has no roles line to extend"
+elif [ "$MODE" != kit-only ]; then
   no_overlap "$TPL"
   # Fed by process substitution, not a pipe: a pipe runs the loop in a subshell, where fail
   # prints but does not stop the script.
   while IFS= read -r lrel; do
     case ${lrel#*/} in
-      messaging/*|audit/*) continue ;;   # laid down below, with --messaging and --audit
+      messaging/*|audit/*|tenancy/*|analytics/*) continue ;;   # laid down below, with --messaging, --audit, --tenancy and --analytics-service
       *) place_template "$TPL/$lrel" "${lrel#*/}" "$lrel" ;;
     esac
   done < <(for layer in common "$STACK"; do files_in "$TPL/$layer" | sed "s|^|$layer/|"; done)
@@ -272,6 +622,19 @@ if [ "$MODE" != kit-only ]; then
     TPL_NO_REPLACE=0
   fi
 
+  # Tenancy templates (templates/README.md "Tenancy", GUIDE §10, P51): the same destinations without tenancy/, the ref
+  # read example. A tenancy template never replaces a plain, messaging or audit one.
+  if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
+    TPL_NO_REPLACE=1
+    while IFS= read -r lrel; do
+      layer=${lrel%%/*}
+      place_template "$TPL/$layer/tenancy/${lrel#*/}" "${lrel#*/}" "$layer/tenancy/${lrel#*/}"
+    done < <(for layer in common "$STACK"; do
+               [ -d "$TPL/$layer/tenancy" ] && files_in "$TPL/$layer/tenancy" | sed "s|^|$layer/|"
+             done)
+    TPL_NO_REPLACE=0
+  fi
+
   # Fixtures: the owner slice and the remote client the templates expect to exist, and the slice's
   # feature-flag proof (a switch and an @Unreleased endpoint, GUIDE §15). One inbound style per
   # service: controller-only/ is left out in functional mode, functional-only/ in every other.
@@ -287,16 +650,33 @@ if [ "$MODE" != kit-only ]; then
 
   # Changelog: the kit's tables (the outbox among them, with --messaging) are already in the master;
   # then the owner's table (the slice's FK points at it), the slice's, and last the messaging
-  # templates' (the view of the source the slice consumes).
-  INCLUDE=resources/db/changelog/master-include.yaml
-  grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
-  for layer in common "$STACK"; do
-    [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
-  done
-  if [ "$MESSAGING" = 1 ]; then
+  # templates' (the view of the source the slice consumes). The tenancy layer removes the master
+  # (its REMOVES): tests/sample/tenancy/apply.sh includes the same files in the tenant changelog.
+  if [ -f "$MASTER" ]; then
+    INCLUDE=resources/db/changelog/master-include.yaml
+    grep -v '^#' "$FIX/master-include.yaml" >> "$MASTER"
     for layer in common "$STACK"; do
-      [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
-        && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+      [ -f "$TPL/$layer/$INCLUDE" ] && grep -v '^#' "$TPL/$layer/$INCLUDE" >> "$MASTER"
+    done
+    if [ "$MESSAGING" = 1 ]; then
+      for layer in common "$STACK"; do
+        [ -f "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" ] \
+          && grep -v '^#' "$TPL/$layer/messaging/resources/db/changelog/messaging-include.yaml" >> "$MASTER"
+      done
+    fi
+  elif [ "$TENANCY" = 0 ] || [ "$ISOLATION" = rls ]; then
+    fail "no master changelog $MASTER"
+  fi
+
+  # The ref changelog (tenancy): the kit's file is empty ("databaseChangeLog: []"); the ref template's include goes in it.
+  if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
+    REF=$SVC/src/main/resources/db/changelog/ref/db.changelog-ref.yaml
+    [ -f "$REF" ] || fail "no ref changelog $REF"
+    grep -qx 'databaseChangeLog: \[\]' "$REF" || fail "$REF has no empty databaseChangeLog to append to"
+    perl -pi -e 's/^databaseChangeLog: \[\]$/databaseChangeLog:/' "$REF"
+    for layer in common "$STACK"; do
+      [ -f "$TPL/$layer/tenancy/resources/db/changelog/ref/ref-include.yaml" ] \
+        && grep -v '^#' "$TPL/$layer/tenancy/resources/db/changelog/ref/ref-include.yaml" >> "$REF"
     done
   fi
 
@@ -316,9 +696,9 @@ if [ "$MODE" = violation ]; then
 fi
 
 # --- placeholders in contents --------------------------------------------------------
-VALUES="$SAMPLE_SRC/values.env" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
+VALUES="$VALUES_FILE" find "$OUT" -type f \( -name '*.java' -o -name '*.gradle' -o -name '*.toml' \
   -o -name '*.xml' -o -name '*.properties' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sql' -o -name 'Dockerfile' \
-  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' \) -print0 | VALUES="$SAMPLE_SRC/values.env" xargs -0 perl -pi -e '
+  -o -name '*.http' -o -name '*.md' -o -name '*.sh' -o -name '*.json' -o -name '*.lock' -o -name '*.factories' \) -print0 | VALUES="$VALUES_FILE" xargs -0 perl -pi -e '
     BEGIN { open(my $f, "<", $ENV{VALUES}) or die; while (<$f>) { chomp; next if /^\s*(#|$)/; my ($k, $v) = split /=/, $_, 2; $m{$k} = $v; } }
     s/\{\{([A-Za-z_-]+)\}\}/exists $m{$1} ? $m{$1} : "{{$1}}"/ge'
 
@@ -331,7 +711,7 @@ fi
 
 # The published slice (templates/README.md "Messaging"): edits the rendered plain slice, so it runs
 # after the placeholders are filled.
-if [ "$MODE" != kit-only ] && [ "$MESSAGING" = 1 ]; then
+if [ "$MODE" != kit-only ] && [ "$MODE" != analytics-service ] && [ "$MESSAGING" = 1 ]; then
   (cd "$OUT" && bash "$SAMPLE_SRC/messaging/apply.sh") >>"$LOG" 2>&1 || {
     tail -n 3 "$LOG"
     fail "tests/sample/messaging/apply.sh failed"
@@ -343,6 +723,15 @@ if [ "$MODE" != kit-only ] && [ "$AUDIT" = 1 ]; then
   (cd "$OUT" && bash "$SAMPLE_SRC/audit/apply.sh") >>"$LOG" 2>&1 || {
     tail -n 3 "$LOG"
     fail "tests/sample/audit/apply.sh failed"
+  }
+fi
+
+# The tenant slice (P51): edits the audited or published slice, so it runs after both. Not with rls: the slice
+# keeps its tables in the master changelog and its plain transactions.
+if [ "$MODE" != kit-only ] && [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
+  (cd "$OUT" && bash "$SAMPLE_SRC/tenancy/apply.sh") >>"$LOG" 2>&1 || {
+    tail -n 3 "$LOG"
+    fail "tests/sample/tenancy/apply.sh failed"
   }
 fi
 
@@ -406,7 +795,7 @@ if not ok:
 print("build output names the rule and the class" if ok else "build output does not name " + ", ".join([rule] + names))
 sys.exit(0 if ok else 1)
 PYEOF
-    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
+    echo "ok   sample --violation $RULE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (failed with: $(tr '\n' ' ' < "$V/EXPECT"))"
     ;;
   up)
     [ -f "$SAMPLE_SRC/up.sh" ] || fail "--up not implemented"
@@ -416,13 +805,13 @@ PYEOF
   *)
     ./gradlew build --console=plain >>"$LOG" 2>&1 || {
       grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
-      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
+      fail "build failed ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX})"
     }
     # A green build whose Checkstyle checked nothing is green for the wrong reason (it happened:
     # an exclusion matched the build/ directory the sample lives in).
     checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
-    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX})"
+    [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX})"
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX} (Checkstyle checked $checked files)"
+    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (Checkstyle checked $checked files)"
     ;;
 esac

@@ -22,6 +22,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import {{root}}.core.messaging.RelayLock;
 
 import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.pool.PoolMetrics;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
@@ -34,8 +35,11 @@ import reactor.core.scheduler.Schedulers;
 /**
  * {@link RelayLock} on the reactive stack against real Postgres (P50, spec §5.3): one instance
  * holds the relay's advisory lock at a time, on its own connection outside the pool, and a lock
- * connection the server ends loses the leadership on its owner's next round (Review Focus 2). The
- * servlet stack's test of the same name asks the same questions and expects the same answers.
+ * connection the server ends loses the leadership on its owner's next round (Review Focus 2). With
+ * tenancy (P51) the service's factory routes over a pool per database, and the kit gives each
+ * database's lock that pool's own factory: here a pool of the test's own, on the same database,
+ * stands in for it. The servlet stack's test of the same name asks the same questions and expects
+ * the same answers.
  */
 @DisplayName("RelayLock on the reactive stack")
 class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
@@ -50,13 +54,21 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
     private ConnectionFactory connectionFactory;
 
     private ConnectionPool pool;
+    /** A pool this test made (with tenancy), disposed after each test; null when the pool is the service's. */
+    private ConnectionPool ownPool;
     private ConnectionFactory unpooled;
     private RelayLock lockA;
     private RelayLock lockB;
 
     @BeforeEach
     void locks() {
-        pool = (ConnectionPool) connectionFactory;
+        if (connectionFactory instanceof ConnectionPool servicePool) {
+            pool = servicePool;
+        } else {
+            ownPool = new ConnectionPool(ConnectionPoolConfiguration.builder(unpooled(connectionFactory)).maxSize(2)
+                    .build());
+            pool = ownPool;
+        }
         unpooled = pool.unwrap();
         lockA = new RelayLock(unpooled, LOCK_ID, NAME_A);
         lockB = new RelayLock(unpooled, LOCK_ID, NAME_B);
@@ -66,11 +78,14 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
     void releaseBoth() {
         lockA.release().block();
         lockB.release().block();
+        if (ownPool != null) {
+            ownPool.dispose();
+        }
     }
 
     /** The pid of the session holding the lock, or null when none does. */
     private Integer holderPid() {
-        return databaseClient.sql("""
+        return testData.sql("""
                         SELECT pid FROM pg_locks
                         WHERE locktype = 'advisory' AND granted AND objsubid = 1
                           AND ((classid::bigint << 32) | objid::bigint) = :id
@@ -81,18 +96,21 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     private String applicationNameOf(int pid) {
-        return databaseClient.sql("SELECT application_name FROM pg_stat_activity WHERE pid = :pid")
+        return testData.sql("SELECT application_name FROM pg_stat_activity WHERE pid = :pid")
                 .bind("pid", pid)
                 .map(row -> row.get("application_name", String.class))
                 .one().block();
     }
 
-    /** Ends the lock holder's session from a test session, as a DBA or a failover would. */
+    /**
+     * Ends the lock holder's session from the tests' own session, the container's superuser, as a DBA or a failover
+     * would: with tenancy the app login is not the lock's, and may end only its own role's sessions.
+     */
     private void terminateHolder() {
         Integer pid = holderPid();
         assertThat(pid).as("a session holds the lock").isNotNull();
         // With a timeout, pg_terminate_backend waits until the session has ended and its locks are gone.
-        Boolean terminated = databaseClient.sql("SELECT pg_terminate_backend(:pid, 5000) AS done")
+        Boolean terminated = testData.sql("SELECT pg_terminate_backend(:pid, 5000) AS done")
                 .bind("pid", pid)
                 .map(row -> row.get("done", Boolean.class))
                 .one().block();
@@ -108,7 +126,7 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The sessions named {@code name} in pg_stat_activity. */
     private long sessionsNamed(String name) {
-        return databaseClient.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE application_name = :name")
+        return testData.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE application_name = :name")
                 .bind("name", name)
                 .map(row -> row.get("n", Long.class))
                 .one().block();
@@ -242,7 +260,7 @@ class RelayLockIntegrationTest extends AbstractMessagingIntegrationTest {
         Integer pid = holderPid();
         assertThat(pid).isNotNull();
         assertThat(applicationNameOf(pid)).isEqualTo(NAME_A).isNotEqualTo(poolName);
-        List<Integer> poolPids = databaseClient.sql("SELECT pid FROM pg_stat_activity WHERE application_name = :name")
+        List<Integer> poolPids = testData.sql("SELECT pid FROM pg_stat_activity WHERE application_name = :name")
                 .bind("name", poolName)
                 .map(row -> row.get("pid", Integer.class))
                 .all().collectList().block();

@@ -1,0 +1,22 @@
+# Written by ./gradlew analyticsAllowlistLock; commit it, never edit it.
+# What each allowlist version published: a drop, rename or un-hash needs a new version, and a
+# column listed here is never dropped or retyped by a changelog (two releases: GUIDE section 19).
+version: 1
+columns:
+  - {{table}}.id
+  - {{table}}.{{owner_table}}_id
+  - {{table}}.type
+  - {{table}}.value
+  - {{table}}.created_at
+  - {{table}}.updated_at
+  - {{table}}.deleted_at
+hashed:
+  - {{table}}.{{owner_table}}_id
+types:
+  {{table}}.id: 'uuid'
+  {{table}}.{{owner_table}}_id: 'uuid'
+  {{table}}.type: 'character varying(32)'
+  {{table}}.value: 'numeric(10,2)'
+  {{table}}.created_at: 'timestamp with time zone'
+  {{table}}.updated_at: 'timestamp with time zone'
+  {{table}}.deleted_at: 'timestamp with time zone'

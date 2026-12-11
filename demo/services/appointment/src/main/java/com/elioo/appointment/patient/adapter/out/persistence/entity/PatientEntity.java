@@ -19,11 +19,12 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * The appointment.patient row (GUIDE §9). Not an {@code OwnedEntity}: its owner is the token
+ * The patient row (GUIDE §9), in the service's schema or, with tenancy, the tenant's (P51).
+ * Not an {@code OwnedEntity}: its owner is the token
  * subject ({@code user_id}, a string), and the kit's owned repositories take a UUID owner. Every
  * read goes by {@code user_id}; the id is used only after that read.
  */
-@Table(schema = "appointment", name = "patient")
+@Table(name = "patient")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

@@ -11,13 +11,21 @@
 #   lower STRING            the string in lower case
 #   audit_console_check     sets AUDIT_CONSOLE (1 when both audit console keys are set, else 0);
 #                           exit 2 naming both keys when only one is set
+#   registry_console_check  sets REGISTRY_CONSOLE (1 when both registry console keys are set, else 0);
+#                           exit 2 naming both keys when only one is set
+#   tenancy_check NEED_ORIGINS
+#                           validates TENANCY (unset, tenant-realm or shared-realm), sets
+#                           TENANT_REALM_PREFIX (default t-), and for a tenant realm TENANT_ID,
+#                           KC_REALM and, when NEED_ORIGINS is 1, GATEWAY_ORIGINS (sets
+#                           GATEWAY_ORIGIN_LIST); exit 2 on a bad value
+#   slug_ok STRING          exit 0 when STRING is a tenant slug, [a-z][a-z0-9-]{1,30}
 #   test_user_defaults      sets TEST_USERNAME, TEST_ROLE and TEST_CLIENT_ID for the test client
 #   die CODE MESSAGE        "FAIL $PROG: MESSAGE" on stdout, exit CODE
 #
 # Bash 3.2 compatible.
 
 # The keys an overlay.env may hold. Secrets and admin credentials are never among them.
-OVERLAY_KEYS="KC_URL KC_REALM KC_ADMIN_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID GATEWAY_BASE_URL MOBILE_CLIENT_ID MOBILE_REDIRECT_URIS ENVIRONMENT TEST_USERNAME TEST_ROLE TEST_USER_ATTRIBUTES AUDIT_CONSOLE_CLIENT_ID AUDIT_CONSOLE_BASE_URL"
+OVERLAY_KEYS="KC_URL KC_REALM KC_ADMIN_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID GATEWAY_BASE_URL MOBILE_CLIENT_ID MOBILE_REDIRECT_URIS ENVIRONMENT TEST_USERNAME TEST_ROLE TEST_USER_ATTRIBUTES AUDIT_CONSOLE_CLIENT_ID AUDIT_CONSOLE_BASE_URL REGISTRY_CONSOLE_CLIENT_ID REGISTRY_CONSOLE_BASE_URL TENANCY TENANT_ID TENANT_REALM_PREFIX GATEWAY_ORIGINS API_CLIENT_ROLES API_CLIENT_AUTH API_CLIENT_JWKS_URL"
 
 die() {
   local code=$1
@@ -56,6 +64,54 @@ audit_console_check() {
   elif [ -n "${AUDIT_CONSOLE_CLIENT_ID:-}" ] || [ -n "${AUDIT_CONSOLE_BASE_URL:-}" ]; then
     die 2 "AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL go together: set both or neither"
   fi
+}
+
+registry_console_check() {
+  REGISTRY_CONSOLE=0
+  if [ -n "${REGISTRY_CONSOLE_CLIENT_ID:-}" ] && [ -n "${REGISTRY_CONSOLE_BASE_URL:-}" ]; then
+    REGISTRY_CONSOLE=1
+  elif [ -n "${REGISTRY_CONSOLE_CLIENT_ID:-}" ] || [ -n "${REGISTRY_CONSOLE_BASE_URL:-}" ]; then
+    die 2 "REGISTRY_CONSOLE_CLIENT_ID and REGISTRY_CONSOLE_BASE_URL go together: set both or neither"
+  fi
+}
+
+# slug_ok STRING: exit 0 when STRING is a tenant slug, [a-z][a-z0-9-]{1,30}.
+slug_ok() {
+  printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[a-z][a-z0-9-]{1,30}$'
+}
+
+# tenancy_check NEED_ORIGINS: TENANCY is unset, tenant-realm or shared-realm; sets TENANCY (empty
+# when unset), TENANT_REALM_PREFIX (default t-) and, in a tenant realm, requires TENANT_ID (a slug)
+# and KC_REALM equal to $TENANT_REALM_PREFIX$TENANT_ID. With NEED_ORIGINS=1 a tenant realm also
+# needs GATEWAY_ORIGINS, a comma list of origins (scheme://host[:port], no path), and sets
+# GATEWAY_ORIGIN_LIST (one per line, no trailing slash).
+tenancy_check() {
+  TENANCY=${TENANCY:-}
+  TENANT_REALM_PREFIX=${TENANT_REALM_PREFIX:-t-}
+  GATEWAY_ORIGIN_LIST=""
+  case $TENANCY in
+    '' | shared-realm) ;;
+    tenant-realm)
+      [ -n "${TENANT_ID:-}" ] || die 2 "TENANT_ID is not set (TENANCY=tenant-realm needs it)"
+      slug_ok "$TENANT_ID" || die 2 "TENANT_ID '$TENANT_ID' must match [a-z][a-z0-9-]{1,30}"
+      case $TENANT_REALM_PREFIX in
+        *[!a-z0-9-]*) die 2 "TENANT_REALM_PREFIX '$TENANT_REALM_PREFIX' may hold only a-z, 0-9 and -" ;;
+      esac
+      [ "${KC_REALM:-}" = "$TENANT_REALM_PREFIX$TENANT_ID" ] \
+        || die 2 "KC_REALM must be $TENANT_REALM_PREFIX$TENANT_ID (TENANT_REALM_PREFIX plus TENANT_ID), not '${KC_REALM:-}'"
+      if [ "${1:-0}" = 1 ]; then
+        [ -n "${GATEWAY_ORIGINS:-}" ] || die 2 "GATEWAY_ORIGINS is not set (TENANCY=tenant-realm needs it)"
+        local origin
+        while IFS= read -r origin; do
+          printf '%s\n' "$origin" | LC_ALL=C grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$' \
+            || die 2 "GATEWAY_ORIGINS: '$origin' is not an origin (<scheme>://<host>[:<port>], no path)"
+          GATEWAY_ORIGIN_LIST="$GATEWAY_ORIGIN_LIST$origin"$'\n'
+        done <<<"$(split_list "$GATEWAY_ORIGINS")"
+        [ -n "$GATEWAY_ORIGIN_LIST" ] || die 2 "GATEWAY_ORIGINS holds no origin"
+      fi
+      ;;
+    *) die 2 "TENANCY must be tenant-realm or shared-realm (or unset), not '$TENANCY'" ;;
+  esac
 }
 
 require_vars() {

@@ -58,6 +58,7 @@ public class DoctorService implements DoctorUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<DoctorResponseDto> getOwn(Caller caller) {
         log.debug("Reading own doctor profile");
         return own(caller)
@@ -96,6 +97,7 @@ public class DoctorService implements DoctorUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<DoctorPageDto> listDirectory(String specialty, int page, int size) {
         log.debug("Listing doctor directory: page={}, size={}", page, size);
         String filter = specialty == null || specialty.isBlank() ? null : specialty.strip();
@@ -108,6 +110,7 @@ public class DoctorService implements DoctorUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<DoctorSummaryDto> getFromDirectory(UUID id) {
         log.debug("Reading doctor from directory: id={}", id);
         return doctorPersistencePort.findLiveById(id)
@@ -120,11 +123,13 @@ public class DoctorService implements DoctorUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<DoctorRefDto> findByIdentity(String userId) {
         return doctorPersistencePort.findLiveByUserId(userId).map(doctor -> new DoctorRefDto(doctor.getId()));
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Mono<DoctorRefDto> findLive(UUID id) {
         return doctorPersistencePort.findLiveById(id).map(doctor -> new DoctorRefDto(doctor.getId()));
     }

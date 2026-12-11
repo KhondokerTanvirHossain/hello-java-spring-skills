@@ -1,0 +1,24 @@
+# Where this analytics service's data comes from, and what its reports read (P52, A§6a).
+# SourcesTest checks this file against the copies it names, at build time.
+#
+# sources: one entry per service that publishes to analytics.
+#   context   the raw tables' prefix: raw.<context>_<table>
+#   accepts   the allowlist versions this service can read; a copy at any other version fails the build
+#   copy      this service's copy of the source's allowlist, kept beside the code. Refresh it with
+#             platform/analytics/pull-allowlist.sh, then add the new version to accepts
+#   published the path to the source's own published allowlist when the build can reach it (empty
+#             otherwise); the build then fails when the copy has fallen behind it
+# reports: one entry per report.
+#   reads      the columns it reads, as <source>.<table>.<column>; each must be in the copy
+#   sensitive  true when it reads a column that identifies a person
+sources:
+  {{source_service}}:
+    context: {{source_context}}
+    accepts: [1]
+    copy: analytics/allowlists/{{source_service}}.v1.yaml
+    published: ""        # path to the source's published allowlist when the build can reach it
+reports:
+  appointments-per-doctor-day:
+    reads: [{{source_service}}.appointment.doctor_id, {{source_service}}.appointment.starts_at,
+            {{source_service}}.appointment.status, {{source_service}}.appointment.deleted_at]
+    sensitive: false

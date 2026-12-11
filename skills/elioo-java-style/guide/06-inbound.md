@@ -270,6 +270,15 @@ leaves the last token valid until it expires. The rule in the guide:
 | `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
 | provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
 
+**Machine identities: the two exceptions.** No service acts as a machine of its own; a call made
+for a user carries the user's token. There are two exceptions, and only two. A trusted internal
+service's own client-credentials token holding `elioo.security.service-role` (`internal-service`)
+may call another service and relays the `userId` baggage it was sent (§7, P42 option b); with tenancy
+it carries no tenant and reaches platform routes only. And with tenancy, a tenant's own system calls
+with an `api-client` token, a client-credentials token whose `tenant_id` its client sets: it is that
+tenant's caller, on tenant routes, and may name the person it acts for in `X-Subject-Ref` (Tenants,
+below; §18, P51).
+
 Setting up: Keycloak is set up with the overlay and proven with conformance, as `platform/keycloak/README.md` and `platform/keycloak/GO-LIVE.md` describe; Firebase is set up as `platform/firebase/README.md` describes, which also covers the role tool.
 
 ### Behind the gateway
@@ -295,12 +304,54 @@ A client can get these refusals from the gateway, all in the envelope (§8):
 | `UPSTREAM_UNREACHABLE` | 502 | the service could not be reached |
 | `SERVICE_UNAVAILABLE` | 503 | the service's breaker is open, with `Retry-After: 10` |
 | `UPSTREAM_TIMEOUT` | 504 | the service did not answer in time |
+| `TENANT_NOT_READY` | 503 | the tenant is new, or the gateway has not yet read the tenant registry to the end since it started; retry, with `Retry-After: 5` |
+| `TENANT_SUSPENDED` | 403 | the tenant is suspended or being offboarded |
+| `TENANT_MODE_MISMATCH` | 403 | the token's mode does not fit the route group's mode |
 
 `AUTH_REQUIRED` (401) and `DOWNSTREAM_UNAVAILABLE` (503) also come from the gateway. The 503 means the auth server could not be asked, so the gateway cannot say whether the token is good: it never means "sign in again", and a client waits and retries after `Retry-After` (10 seconds). Only `AUTH_REQUIRED` means the token is no good. A header block over 16 KB and a request line over 8 KB are answered by the web server with a plain 431 and 414, outside the envelope.
+
+#### Tenancy at the gateway
+
+With tenancy on (`ELIOO_TENANCY_ENABLED=true`, off by default and then nothing below applies; §18, accepted: P51) the gateway tells tenants apart at the door, from an in-memory copy of the registry topic `platform.tenant.v1`. It holds no database and mints no token.
+
+- **Route groups, one mode each.** Every non-public route belongs to one group, and a group names one mode: `realm`, `organization` or `api-client` (or is a platform group, which binds no tenant). A request belongs to the first group, in the order written, whose host side and path side match. An unknown host, or a non-public route in no group, is 404 with no token check; on an unknown host so are sign-in start, the sign-in callback and logout.
+- **How each mode finds the tenant.** The token is introspected on every request as before; the answer carries `tenant_id` and `tenant_mode`. `realm`: the realm of the token's issuer. `organization`: the id of the one organization in the introspected `organization` claim, which must come from the shared realm. `api-client`: the client id. The tenant found must match `tenant_id`, the group's mode and the host.
+- **Stale or doubtful identities.** A token whose realm or organization belongs to a removed tenant is 401 before introspection. An identity claimed by two tenants resolves to nobody (401, one ERROR per conflict), never "the last record wins".
+- **The token travels unchanged.** The gateway adds no tenant header; each service reads the tenant from the verified token (see Tenants below).
+- **What a service sees.** Never `X-Tenant` or any caller's tenant header (the gateway strips them, in any letter case), and no tenant baggage. `X-Subject-Ref` arrives only on an `api-client` group from a client token, once and valid; there, twice or malformed it is 400 `FIELD_INVALID`. From a user token, or on any other group, it is dropped.
+- **Refusals.** The three tenant codes in the table above, plus `AUTH_REQUIRED` for a tenant route with no tenant, an unknown tenant or a removed one. A refusal by the tenant gate never ends the web session.
+- **Rate limits.** A tenant layer joins the others, in the order `ip`, `signin`, `tenant`, `user`, `route`; a tenant's `limits.requestsPerSecond` sets its rate. With a tenant, the user and route layers count the user within the tenant, as a subject reference (`ref:<id>`) is unique only there: two partners naming the same reference never share a bucket.
+- **Readiness.** The gateway is not ready until `platform.tenant.v1` has been read to the end once (health indicator `tenantRegistry`), and never serves a tenant from an empty copy. Until then no host is known to be a tenant's, so every route that needs a token, on any host, is 503 `TENANT_NOT_READY` with `Retry-After: 5` before its token is checked, and so is a sign-in start (but the shared realm's on a host the settings name). A Kafka outage after that keeps the copy.
+- **Web sign-in.** Per host: a realm tenant's host signs in to that tenant's realm; any other host to the shared realm, asking for the organization where a group uses that mode. Where no host belongs to one tenant, a tenant-code page (`GET /sign-in`) asks for the code and answers the same for any code it cannot use. Its sign-in returns to the shared host and the session lives there, so it needs the shared host's redirect and post-logout URIs on every realm tenant's gateway client, and a `realm` group on the shared host (the gateway README, `## Tenancy`, has the details).
+
+The settings, the groups and the provisioning the gateway needs are in `platform/gateway/README.md`, section `## Tenancy`; the tenant model is §18.
 
 A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
 
 How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
+
+### Tenants
+
+A service that serves tenants (§18, accepted: P51) reads the tenant from the verified token, as it
+reads the subject, and from nowhere else:
+
+- **`Caller.tenantId`.** `Caller` is `Caller(userId, roles, tenantId)`: the token's `tenant_id` claim
+  (a slug), or `null` without tenancy. A header, path, query, body or baggage never sets it. Unit tests
+  build one: `new Caller("user-a", Set.of("PATIENT"), "alpha")`.
+- **Tenant routes and platform routes.** Every `/api` route is one or the other:
+  `elioo.tenancy.tenant-routes` (default `/api/**`) need a caller with a tenant, and
+  `elioo.tenancy.platform-routes` serve shared data or operations and never bind one. `RouteRoleCheck`
+  refuses the start when a route is neither or both, a `public` route is a tenant route, or a platform
+  pattern matches no route. A service token (P42) is 401 on a tenant route.
+- **The modes, as a service sees them.** The token's `tenant_mode` is `realm` (the tenant's own realm
+  issued it: `elioo.tenancy.issuer-base`, §18), `organization` (the shared realm, the active
+  organisation) or `api-client` (the tenant's own system). The service admits a mode only when the
+  tenant's record lists it: otherwise 403 `TENANT_MODE_MISMATCH`. An unknown tenant is 503
+  `TENANT_NOT_READY` with `Retry-After: 5`, a suspended one 403 `TENANT_SUSPENDED`.
+- **`X-Subject-Ref`.** With an `api-client` token, the header (`[A-Za-z0-9._-]{1,128}`) names the
+  person the client acts for: `userId` becomes `ref:<value>`, roles and tenant stay the token's; a
+  malformed one is 400 `FIELD_INVALID`. From any other token it is ignored with one WARN. Its value is
+  never logged.
 
 ### In a functional repo
 
@@ -480,7 +531,9 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 - **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)
 - **Convention** One Keycloak realm serves one system; it is set up with platform/keycloak/apply-overlay.sh and proven with conformance.sh before go-live, and the realm export is the record. (accepted: P48)
-- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b); work with no user behind it goes through event messaging. (accepted: P48, P42)
+- **Convention** A call made for a user forwards that user's token; the one machine identity between services is a trusted internal service's own client-credentials token holding the `internal-service` role, which relays the `userId` it was sent (§7, P42 option b), and with tenancy the one other is a tenant's `api-client` token (§18, P51); work with no user behind it goes through event messaging. (accepted: P48, P42, P51)
 - **Convention** No secret (client secret, admin password, service-account key) in git, in overlay.env or in a realm export. (accepted: P48)
 - **Convention** A service is reached only through the gateway; no ingress, NodePort or route sends outside traffic to it directly. (accepted: P49)
 - **Convention** `x-identity` and `x-roles` are trusted only in `trust-gateway` mode; the gateway never sets them and strips them from every request. (accepted: P49)
+- **Convention** With tenancy on, every non-public route the gateway serves belongs to one route group, and each group names one mode: realm, organization or api-client; a request in no group is 404. (accepted: P51)
+- **Convention** The gateway takes the tenant only from the introspected token and its copy of the registry; it strips X-Tenant, tenant baggage and X-Subject-Ref from every request, and passes X-Subject-Ref on only on an api-client group from a client token. (accepted: P51)

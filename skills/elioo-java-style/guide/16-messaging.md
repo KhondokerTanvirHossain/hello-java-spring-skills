@@ -344,10 +344,44 @@ created by whoever runs Kafka, never by a service.
 - Cluster defaults: `default.replication.factor=3`, `min.insync.replicas=2`,
   `auto.create.topics.enable=false`. A one-node environment overrides every topic to one replica and
   `min.insync.replicas` 1.
+- Kafka Connect (accepted: P52, §19) runs beside the brokers for analytics: one image, a `KafkaConnect`
+  with `KafkaUser` `kafka-connect`, and its own compacted topics `connect.configs` (1 partition),
+  `connect.offsets` (25) and `connect.status` (5). Debezium writes `cdc.<context>.<table>`
+  (`delete`, 7 days, 6 partitions), `cdc.signal.<service>` and `cdc.heartbeat.<service>`, all declared
+  in `strimzi/topics/`. **A service never produces to or consumes a `cdc.*` topic**: they belong to the
+  analytics pipeline, and a service's events stay on the outbox.
 - Erasure: delete at the owner publishes `DELETED` and a tombstone. Copies elsewhere expire on their
   own clocks: published outbox rows after 7 days, a data topic's older records of a key after 7 days
   (then compacted), its tombstone 7 days after that, domain-event topics after 7 days, dead-letter
   topics after 14 days.
+
+### With tenancy
+
+A service that serves tenants (§18, accepted: P51) shares its topics between tenants, and every
+event carries its tenant:
+
+- **The header** `tenant-id` holds the slug of the tenant whose transaction wrote the event, beside
+  the CloudEvents headers. Audit events carry it too (§17).
+- **The key** is `<slug>:<id>` (`EventKey`), so one entity's events stay on one partition per tenant
+  and two tenants' ids never share a key; the tombstone has the same key. A consumer reads the id with
+  `EventKey.parse(record.key()).id()`, with tenancy or without.
+- **A consumer writes in the header's tenant.** `TenantRecordInterceptor`, on every listener container
+  factory, binds the header's tenant for the record, so the use case's transaction is that tenant's
+  and the copy lives in that tenant's schema. A record **without a tenant** (no `tenant-id`, or one
+  that is no slug) goes to the dead-letter topic at its first attempt, with no retry
+  (`MissingTenantException`): it could only be applied in the wrong tenant or none; so does one for a
+  tenant the directory holds as `removed`, and one whose `<slug>:<id>` key names another tenant than
+  its header. A tenant the directory does not hold yet is a transient
+  failure: the partition pauses and retries until it does.
+  A container built by hand or a batch listener has no interceptor: do not use one under tenancy.
+- **The outbox** is `platform.outbox_event`, one per database, its `tenant_id` filled by the tenant's
+  transaction (§9, §18). **The relay runs once per database alias**, each with its own advisory lock and
+  meters tagged `database=<alias>`, as the app login, which reads every tenant's rows there.
+- **Republish runs per tenant**: the `Republisher` runs once for each tenant placed in this context
+  (with `elioo.tenancy.isolation=rls`, each tenant not removed), in slug order, with that tenant bound,
+  so each page is written in the tenant's transaction and its events carry it. It logs
+  `Republished: topic=…, tenant=…, count=…` per tenant, then the total; the first tenant that fails
+  ends the run with 1.
 
 ### Tests
 
@@ -381,7 +415,8 @@ public void on(ConsumerRecord<String, String> record) {
 
 This is the one place a reactive service may call `block()`, and only in a `*Listener` class of
 `adapter/in/messaging/` (Checkstyle suppression scoped there; violation fixture
-`checkstyle_block_outside_listener`). Spring Kafka's `Mono`-returning listeners are never used: they
+`checkstyle_block_outside_listener`). The only other suppression is `block(Duration)` in an
+`adapter/in/schedule/*Job` class, the analytics refresh (§19). Spring Kafka's `Mono`-returning listeners are never used: they
 process a partition's records concurrently, so a failing record would not hold back the ones behind
 it. A kit test proves the listener never runs on a Reactor thread. A `Republisher` returns
 `Mono<Long>`.
@@ -401,11 +436,12 @@ outside Hikari. A `Republisher` returns `long`.
 - **Enforced (kit)** `OutboxWriter` writes only in the caller's transaction.
 - **Convention** Every use case that writes a published entity calls its change port after the persistence write, in the same `@Transactional` method, and has a `publishesChangeInSameTransaction` and a rollback test.
 - **Enforced (kit)** A `PublishedEntity`'s `version` is incremented by every `update` and `updateOwned` and is never a field key.
-- **Convention** Topic `<service>.<entity>.v<n>`, keyed by the entity id, carrying the full public view (a record per topic version, never the table's shape); a breaking change is a new topic version.
+- **Convention** Topic `<service>.<entity>.v<n>`, keyed by the entity id (with tenancy `<slug>:<id>`, `EventKey`, and the `tenant-id` header), carrying the full public view (a record per topic version, never the table's shape); a breaking change is a new topic version.
 - **Convention** A consumer applies an event only with the version-conditional write (`ViewSql`); `DELETED` keeps a marker; a tombstone deletes only `deleted = true` rows.
 - **Convention** Topics are declared in the system's `strimzi/topics/` and never created by a service.
 - **Convention** No payload, personal or health data in keys, headers, logs or topic names: log topic, partition, offset, key and event id.
 - **Convention** No request/reply over Kafka; a copy never decides what needs the owner's latest state.
-- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread (Checkstyle `blockCall` suppression; violation fixture `checkstyle_block_outside_listener`).
+- **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
+- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)

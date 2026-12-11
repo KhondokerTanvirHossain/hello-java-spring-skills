@@ -8,6 +8,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -98,7 +99,8 @@ class RouteRoleCheckTest {
         try (GenericApplicationContext context = new GenericApplicationContext()) {
             context.registerBean(RouterFunctionMapping.class, () -> new RouterFunctionMapping(nurseRoute()));
             context.refresh();
-            RouteRoleCheck check = new RouteRoleCheck(new SecurityProperties(null, null, "roles", List.of("patient"), null, null));
+            RouteRoleCheck check = new RouteRoleCheck(new SecurityProperties(null, null, "roles", List.of("patient"), null, null),
+                    new StaticListableBeanFactory().getBeanProvider(RouteTenancy.class));
 
             assertThatThrownBy(() -> check.onApplicationEvent(new ContextRefreshedEvent(context)))
                     .isInstanceOf(IllegalStateException.class)

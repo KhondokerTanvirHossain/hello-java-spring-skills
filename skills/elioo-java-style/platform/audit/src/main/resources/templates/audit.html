@@ -22,6 +22,10 @@
                 <input type="text" name="from" th:value="${form['from']}"></label>
             <label>To <input type="text" name="to" th:value="${form['to']}"></label>
         </p>
+        <p th:if="${tenantPicker}">
+            <label>Tenant (a slug, or - for the rows with no tenant)
+                <input type="text" name="tenant" th:value="${form['tenant']}"></label>
+        </p>
         <button type="submit">Search</button>
     </form>
     <p th:if="${error}" role="alert" th:text="${error}">error</p>

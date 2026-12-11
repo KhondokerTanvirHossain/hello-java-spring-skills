@@ -1,0 +1,61 @@
+# JMX exporter rules for Kafka Connect (referenced by kafka-connect.yaml metricsConfig).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: connect-metrics
+  labels:
+    app: strimzi
+data:
+  connect-metrics-config.yml: |
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    rules:
+      # A connector's and a task's state is a string attribute: one series per state with value 1, so the alert
+      # AnalyticsConnectorNotRunning (platform/analytics/k8s/prometheus-rules.yaml) reads state != "running".
+      - pattern: 'kafka.connect<type=connector-metrics, connector=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_connector_state
+        value: 1
+        type: GAUGE
+        labels:
+          connector: "$1"
+          state: "$2"
+      - pattern: 'kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>status: ([a-z-]+)'
+        name: kafka_connect_task_state
+        value: 1
+        type: GAUGE
+        labels:
+          connector: "$1"
+          task: "$2"
+          state: "$3"
+      - pattern: kafka.connect<type=connect-worker-metrics><>([a-z-]+)
+        name: kafka_connect_worker_$1
+        type: GAUGE
+      - pattern: kafka.connect<type=connect-worker-metrics, connector=(.+)><>([a-z-]+)
+        name: kafka_connect_worker_connector_$2
+        type: GAUGE
+        labels:
+          connector: "$1"
+      - pattern: kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>([a-z-]+)
+        name: kafka_connect_task_$3
+        type: GAUGE
+        labels:
+          connector: "$1"
+          task: "$2"
+      - pattern: kafka.connect<type=source-task-metrics, connector=(.+), task=(.+)><>([a-z-]+)
+        name: kafka_connect_source_task_$3
+        type: GAUGE
+        labels:
+          connector: "$1"
+          task: "$2"
+      - pattern: kafka.connect<type=sink-task-metrics, connector=(.+), task=(.+)><>([a-z-]+)
+        name: kafka_connect_sink_task_$3
+        type: GAUGE
+        labels:
+          connector: "$1"
+          task: "$2"
+      - pattern: debezium.postgres<type=connector-metrics, context=streaming, server=(.+), task=(.+)><>(MilliSecondsBehindSource|Connected|TotalNumberOfEventsSeen)
+        name: debezium_postgres_streaming_$3
+        type: GAUGE
+        labels:
+          server: "$1"
+          task: "$2"

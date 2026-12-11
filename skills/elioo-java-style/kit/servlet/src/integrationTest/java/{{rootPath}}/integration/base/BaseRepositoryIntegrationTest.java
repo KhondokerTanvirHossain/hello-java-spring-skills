@@ -804,8 +804,10 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
      */
     @Nested
     @DisplayName("with every pool connection taken")
+    // With tenancy the pool a connection with no tenant comes from is the platform database's (P51).
     @TestPropertySource(properties = {
         "spring.datasource.hikari.maximum-pool-size=2",
+        "elioo.tenancy.databases.shared-1.max-pool-size=2",
         "spring.datasource.hikari.connection-timeout=1000"
     })
     @DirtiesContext

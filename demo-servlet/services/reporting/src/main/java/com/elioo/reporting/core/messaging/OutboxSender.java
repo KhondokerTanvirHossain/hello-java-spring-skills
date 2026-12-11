@@ -17,7 +17,8 @@ import com.elioo.reporting.core.util.exception.ErrorCodes;
 
 /**
  * Sends one outbox row to Kafka (P50, spec §5.3, §5.5): the row's key and value, its CloudEvents
- * ({@code ce_*}) and {@code content-type} headers, and a null value for a tombstone. The stored
+ * ({@code ce_*}), {@code content-type} and {@code tenant-id} (P51) headers, and a null value for a
+ * tombstone. The stored
  * {@code traceparent} and {@code baggage} are not copied: they are opened as the current context
  * around the send ({@link TraceContextCodec#openStored}), so the template's producer observation
  * takes the stored context as its parent and writes the producer span's own headers.
@@ -68,7 +69,8 @@ public final class OutboxSender {
     private static RecordHeaders headersOf(Map<String, String> stored) {
         RecordHeaders headers = new RecordHeaders();
         stored.forEach((name, value) -> {
-            if (name.startsWith(CLOUD_EVENTS_PREFIX) || CloudEventHeaders.CONTENT_TYPE.equals(name)) {
+            if (name.startsWith(CLOUD_EVENTS_PREFIX) || CloudEventHeaders.CONTENT_TYPE.equals(name)
+                    || CloudEventHeaders.TENANT_ID.equals(name)) {
                 headers.add(name, value.getBytes(StandardCharsets.UTF_8));
             }
         });

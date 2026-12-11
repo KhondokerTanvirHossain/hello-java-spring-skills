@@ -1,0 +1,25 @@
+# What a SERVICE's database needs to join analytics (P52, A§5.1): a fragment of that service's CloudNativePG Cluster, not a
+# cluster of its own. Merge the postgresql.parameters into the Cluster the service already runs; the name below is an example.
+#   wal_level                logical, so Debezium can read the changes (every service database runs it, R17)
+#   max_slot_wal_keep_size   caps the WAL a lagging slot may hold: Postgres invalidates the slot before the disk fills
+#                            (the runbook then rebuilds raw). 8GB here, 1GB in compose.
+#   sync_replication_slots   the primary's logical slot is kept on the standby, so a failover keeps it; with
+#   hot_standby_feedback     the standby holds back the cleanup the slot needs. Render the source connector with
+#                            CDC_SLOT_FAILOVER=true (slot.failover=true) so the slot is created as a failover slot.
+# Postgres 17 or later. The migrator creates the login cdc_<service>, the publication and the heartbeat row; Debezium
+# creates the slot on first start.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: appointment-db
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  storage:
+    size: 20Gi
+  postgresql:
+    parameters:
+      wal_level: logical
+      max_slot_wal_keep_size: 8GB
+      sync_replication_slots: "on"
+      hot_standby_feedback: "on"

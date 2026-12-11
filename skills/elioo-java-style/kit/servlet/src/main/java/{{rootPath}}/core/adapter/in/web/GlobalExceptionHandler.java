@@ -208,7 +208,11 @@ public class GlobalExceptionHandler {
             log.warn("Application error at {}: {} {}", path, status, errorCode.name());
         }
         ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
-        return json(ResponseEntity.status(status), problem);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (errorCode.getRetryAfterSeconds() > 0) {
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+        }
+        return json(response, problem);
     }
 
     /**

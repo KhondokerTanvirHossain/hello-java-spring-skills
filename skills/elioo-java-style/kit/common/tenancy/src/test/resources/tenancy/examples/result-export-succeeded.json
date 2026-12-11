@@ -1,0 +1,13 @@
+{
+  "commandId": "7d6f0a52-3c1e-4b8a-9f64-2a1d5e8c9b03",
+  "tenantId": "gamma",
+  "kind": "export",
+  "service": "appointment",
+  "context": "appointment",
+  "status": "succeeded",
+  "location": "s3://tenant-exports/gamma/7d6f0a52-3c1e-4b8a-9f64-2a1d5e8c9b03/appointment-appointment.zip",
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "bytes": 48213,
+  "error": null,
+  "at": "2026-12-08T11:02:00Z"
+}

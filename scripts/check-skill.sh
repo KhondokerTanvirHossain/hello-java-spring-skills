@@ -85,7 +85,9 @@ GUIDE_HEADINGS='## 0. How to use this guide
 ## 14. Decisions
 ## 15. Feature flags
 ## 16. Messaging
-## 17. Audit and activity'
+## 17. Audit and activity
+## 18. Tenancy
+## 19. Analytics'
 
 # Required fixed-string phrases per section, "|"-separated.
 guide_phrases() {
@@ -95,8 +97,8 @@ guide_phrases() {
     3)  echo 'AutoConfiguration.imports|@ConditionalOnMissingBean|elioo.|java-library|maven-publish|implementation|internal|GitHub Packages|interface ErrorCode|ten steps|escape hatch|elioo.web.request-log|decided: D3' ;;
     4)  echo 'adapter/in/controller|application/port/in/dto/request|adapter/out/persistence/entity|adapter/out/api|core/|src/integrationTest|adapter/in/messaging' ;;
     5)  echo '*UseCase|*PersistenceAdapter|*EntityMapper|*ResponseMapper|ArchitectureTest|.block()|Clock|LocalDate|timestamptz|decided: D2|no_clock_free_now|record|dtos_are_records|slices_share_dtos_not_domain|L1|checkstyleDomain' ;;
-    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim|IdempotencyKey|Idempotency-Key|Behind the gateway|accepted: P49' ;;
-    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|context-propagation|keep their exception messages|userId|decided: D17|decided: D18|stdout|one JSON object per line|accepted: P43|traceparent|client-request-id|accepted: P42|baggage|At the gateway|gateway.activity.v1' ;;
+    6)  echo '@RestController|@Valid|adapter/in/router|adapter/in/handler|@RouterOperations|One style per service|elioo.security.mode|mockJwt|TestJwts|404, not 403|mock-oauth2-server|decided: D4|PageSizeRule|max-page-size|realm_access.roles|names the system|jwk-set-uri|roles-claim|IdempotencyKey|Idempotency-Key|Behind the gateway|accepted: P49|Tenancy at the gateway|TENANT_MODE_MISMATCH' ;;
+    7)  echo 'ErrorCodes.of|e.getMessage()|PiiMasker|DEBUG|header names|once|context-propagation|keep their exception messages|userId|decided: D17|decided: D18|stdout|one JSON object per line|accepted: P43|traceparent|client-request-id|accepted: P42|baggage|At the gateway|gateway.activity.v1|tenant-id' ;;
     8)  echo 'AppException|ErrorCode|ProblemDetail|ApiResponse|GlobalExceptionHandler|Mono.usingWhen|RFC 9457|decided: D1|HTTP_<status>|HandlerMethodValidationException|CannotCreateTransactionException|IDEMPOTENCY_KEY_REUSED|IDEMPOTENCY_IN_PROGRESS' ;;
     9)  echo 'Persistable<UUID>|selectByCriteria|findById|updateByFilter|TransactionalOperator|BaseService|SafeRepository|circuit breaker|MapStruct|unmappedTargetPolicy|decided: D9|UUIDv7|@CreatedBy|@Transactional|no_unfiltered_repository_reads|constraintName|decided: D8|selectAcrossOwnersByCriteria|findOwnedForUpdate|FOR UPDATE|IdempotencyPort.claim|idempotency_key|CachedLookup|serve-stale-for|read model|PublishedEntity' ;;
     10) echo 'db.changelog-master.yaml|include|COMMENT ON|deleted_at IS NULL|CHECK|P13|--changeset|--rollback|decided: D12' ;;
@@ -105,7 +107,9 @@ guide_phrases() {
     13) echo 'TDD|Postgres Testcontainers' ;;
     15) echo '@Unreleased|FEATURE_DISABLED|FeatureSwitches|HTTP_404|route.<METHOD>.<pattern>|never authorization|one switch per port type|*SwitchConfig|The flags server|/flags/registrations|register-token|never routed by the gateway|platform/flags-server' ;;
     16) echo 'OutboxWriter|outbox_event|pg_try_advisory_lock|source_version|ON CONFLICT|deleted = true|tombstone|.dlt.|block()|adapter/in/messaging|publishesChangeInSameTransaction|republish|platform/kafka|request/reply' ;;
-    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit' ;;
+    17) echo '@AuditSecret|@AuditSubject|AuditOutbox|auditsChangeInSameTransaction|auditsSensitiveRead|doesNotAuditFailedRead|findByIdForUpdate|VIEW_RECORD|.audit.v1|platform/audit|<slug>/<topic>:<partition>' ;;
+    19) echo 'analytics_<service>|allowlist.yaml|allowlist.lock|reason-identifying|identifying-columns.txt|wal_level=logical|Replica identity|KeepStoredValues|HmacHash|TenantId|render-connector.sh|cdc.signal|connect.configs|sources.yaml|analytics-viewer|analytics-admin|FORCE ROW LEVEL SECURITY|DOWNSTREAM_UNAVAILABLE|ANALYTICS_ENABLED|ANALYTICS_CDC_PASSWORD|AnalyticsAllowlistTest|GO-LIVE.md|accepted: P52' ;;
+    18) echo 'TenantContext|SET LOCAL search_path|WITH INHERIT FALSE|no_tenant|platform.tenant.v1|platform.tenant-migration.v1|platform.tenant-command.v1|--elioo.migrate=deploy|--elioo.export|MigrationStep|elioo.tenancy.isolation=rls|X-Subject-Ref|TENANT_NOT_READY|tenant_entities_name_no_schema|tenantRegistry|accepted: P51' ;;
   esac
 }
 
@@ -137,11 +141,11 @@ check_guide() {
   cat "$S"/guide/[0-9][0-9]-*.md > "$f"
   local actual; actual=$(grep '^## ' "$f")
   if [ "$actual" != "$GUIDE_HEADINGS" ]; then
-    fail guide "level-2 headings differ from the required 18 (§0–§17), in order:"
+    fail guide "level-2 headings differ from the required 20 (§0–§19), in order:"
     diff <(printf '%s\n' "$GUIDE_HEADINGS") <(printf '%s\n' "$actual") | sed 's/^/       /'
   fi
   # §0 and §14 (how to use, decisions) carry no rules of their own.
-  for n in $(seq 1 13) 15 16 17; do
+  for n in $(seq 1 13) 15 16 17 18 19; do
     body=$(guide_section "$f" "$n")
     [ -n "$body" ] || { fail guide "§$n: section empty or missing"; continue; }
     rules=$(printf '%s\n' "$body" | awk '/^### Rules$/ { on = 1; next } /^### / { on = 0 } on')
@@ -156,7 +160,7 @@ check_guide() {
         printf '%s\n' "$rl" | grep -qE '^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*' || continue
         tag=$(printf '%s\n' "$rl" | sed -nE 's/^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\* \[([^]]*)\].*/\2/p')
         if [ -n "$tag" ]; then
-          [ "$tag" = reactive ] || [ "$tag" = servlet ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
+          [ "$tag" = reactive ] || [ "$tag" = servlet ] || [ "$tag" = tenancy ] || fail guide "§$n unknown tag [$tag]: ${rl:0:60}"
         elif printf '%s\n' "$rl" | grep -qE 'Mono|Flux|R2dbc|R2DBC|WebFlux|WebClient|ServerHttpSecurity|StepVerifier|WebTestClient|reactive chain|JdbcClient|JdbcAggregateTemplate|RestClient|HikariCP|MockMvc|virtual thread'; then
           fail guide "§$n rule names a stack type but has no [reactive]/[servlet] tag: ${rl:0:60}"
         fi
@@ -304,6 +308,43 @@ TEMPLATE_SERVLET_AUDIT_FILES='main/application/port/out/{{Feature}}AuditPort.jav
 main/adapter/out/messaging/{{Feature}}AuditAdapter.java
 integrationTest/{{Feature}}AuditTrailIntegrationTest.java'
 
+# The analytics service kind (P52), relative to templates/common/analytics: rendered by build-sample.sh
+# --analytics-service, to the same paths without analytics/ (the stack's own files come with Tasks 9 and 10).
+TEMPLATE_COMMON_ANALYTICS_FILES='resources/analytics/sources.yaml
+resources/analytics/allowlists/{{source_service}}.v1.yaml
+resources/analytics.properties
+resources/db/changelog/analytics-include.yaml
+resources/db/changelog/analytics/create-raw-and-report-schemas.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-appointment-table.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-doctor-table.sql
+resources/db/changelog/analytics/create-raw-{{source_context}}-cdc-heartbeat-table.sql
+resources/db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
+resources/db/changelog/analytics/enable-row-level-security.sql
+main/domain/AppointmentsPerDoctorDay.java
+main/domain/ReportRange.java
+main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
+test/analytics/SourcesTest.java
+test/domain/ReportRangeTest.java
+test-resources/analytics/init-analytics.sql
+integrationTest/AnalyticsSchemaIntegrationTest.java'
+# The tenancy set (GUIDE §10, accepted: P51), relative to templates/common/tenancy,
+# templates/reactive/tenancy and templates/servlet/tenancy: the ref read example, copied only by a service that serves
+# tenants, to the same paths without tenancy/.
+TEMPLATE_COMMON_TENANCY_FILES='main/adapter/out/persistence/entity/{{Ref}}Entity.java
+main/application/port/out/dto/{{Ref}}View.java
+resources/db/changelog/ref/create-{{ref-kebab}}-table.sql
+resources/db/changelog/ref/ref-include.yaml'
+
+TEMPLATE_REACTIVE_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}R2dbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
+TEMPLATE_SERVLET_TENANCY_FILES='main/application/port/out/{{Ref}}ReadPort.java
+main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java
+main/adapter/out/persistence/repository/{{Ref}}JdbcRepository.java
+integrationTest/{{Ref}}ReadIntegrationTest.java'
+
 check_templates() {
   local before=$FAILS d=$S/templates rel hits
   [ -d "$d" ] || { fail templates "$d missing"; return; }
@@ -335,6 +376,28 @@ check_templates() {
   while IFS= read -r rel; do
     [ -f "$d/servlet/audit/$rel" ] || fail templates "missing servlet/audit/$rel"
   done <<< "$TEMPLATE_SERVLET_AUDIT_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/common/analytics/$rel" ] || fail templates "missing common/analytics/$rel"
+  done <<< "$TEMPLATE_COMMON_ANALYTICS_FILES"
+  # The test copy of the roles script is the original, byte for byte (the integration test runs the copy).
+  cmp -s "$S/platform/analytics/compose/init-analytics.sql" "$d/common/analytics/test-resources/analytics/init-analytics.sql" \
+    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql differs from platform/analytics/compose/init-analytics.sql"
+  # The allowlist copy is the demo allowlist (the golden fixture).
+  cmp -s "$S/platform/analytics/tests/golden/allowlist.yaml" "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" \
+    || fail templates "common/analytics allowlist copy differs from platform/analytics/tests/golden/allowlist.yaml"
+  while IFS= read -r rel; do
+    [ -f "$d/common/tenancy/$rel" ] || fail templates "missing common/tenancy/$rel"
+  done <<< "$TEMPLATE_COMMON_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/reactive/tenancy/$rel" ] || fail templates "missing reactive/tenancy/$rel"
+  done <<< "$TEMPLATE_REACTIVE_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -f "$d/servlet/tenancy/$rel" ] || fail templates "missing servlet/tenancy/$rel"
+  done <<< "$TEMPLATE_SERVLET_TENANCY_FILES"
+  # Every placeholder a template carries has a value in the sample's values.env (the render fills them from it).
+  while IFS= read -r key; do
+    grep -q "^$key=" tests/sample/values.env tests/sample/analytics/service.env || fail templates "placeholder {{$key}} has no value in tests/sample/values.env or tests/sample/analytics/service.env"
+  done < <(grep -rhoE '\{\{[A-Za-z_-]+\}\}' "$d" 2>/dev/null | tr -d '{}' | sort -u)
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
@@ -364,7 +427,8 @@ check_templates() {
     grep -q -- '^--changeset ' "$q" || fail templates "$q: no --changeset line"
     grep -q -- '^--rollback ' "$q" || fail templates "$q: no --rollback line"
     grep -v '^[[:space:]]*--' "$q" | grep -i 'IF NOT EXISTS' | grep -vqi 'CREATE SCHEMA IF NOT EXISTS' && fail templates "$q: IF NOT EXISTS outside CREATE SCHEMA"
-  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" -name '*.sql')
+  # db/tenancy/ holds the DBA's scripts and test-resources/ the scripts a test runs (the analytics roles script), not changesets.
+  done < <(find "$d" "$S/kit/common/src/main/resources/db" "$S/kit/common/messaging/src/main/resources/db" "$S/kit/common/tenancy/src/main/resources/db" -name '*.sql' ! -path '*/db/tenancy/*' ! -path '*/test-resources/*' 2>/dev/null)
   [ $FAILS -eq $before ] && ok templates
 }
 
@@ -397,6 +461,26 @@ src/main/java/{{rootPath}}/core/idempotency/Claim.java
 src/main/java/{{rootPath}}/core/idempotency/IdempotencyProperties.java
 src/main/java/{{rootPath}}/core/cache/CacheSettings.java
 src/main/java/{{rootPath}}/core/cache/CacheEntry.java
+src/main/java/{{rootPath}}/core/migrate/MigrateMode.java
+src/main/java/{{rootPath}}/core/migrate/MigrateProperties.java
+src/main/java/{{rootPath}}/core/migrate/MigrateModeEnvironment.java
+src/main/java/{{rootPath}}/core/migrate/ChangelogRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/SingleSchemaMigrationPlan.java
+src/main/java/{{rootPath}}/core/migrate/MigrateRunner.java
+src/main/java/{{rootPath}}/core/migrate/MigrationStep.java
+src/main/java/{{rootPath}}/core/migrate/MigrationSteps.java
+src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
+src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
+src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/resources/META-INF/spring.factories
+src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
+src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
+src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
+src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
+src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -406,6 +490,7 @@ src/main/java/{{rootPath}}/core/flags/FlagDocument.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
+src/main/java/{{rootPath}}/core/flags/TenantFlagProperty.java
 src/main/java/{{rootPath}}/core/flags/LocalExpressionStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalOfficeHourStrategy.java
 src/main/java/{{rootPath}}/core/flags/LocalServerFilterStrategy.java
@@ -427,18 +512,29 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/TenancyFile.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 src/main/java/{{rootPath}}/core/security/Caller.java
+src/main/java/{{rootPath}}/core/security/TenantJwtAuthenticationToken.java
+src/main/java/{{rootPath}}/core/security/TenantClaimsConverter.java
+src/main/java/{{rootPath}}/core/security/KitJwtConverter.java
+src/main/java/{{rootPath}}/core/security/CodedAuthenticationException.java
 src/main/java/{{rootPath}}/core/security/RolesClaim.java
+src/main/java/{{rootPath}}/core/security/RouteTenancy.java
 src/main/java/{{rootPath}}/core/base/BaseDomain.java
 src/main/java/{{rootPath}}/core/base/BaseEntity.java
 src/main/java/{{rootPath}}/core/base/PublishedEntity.java
 src/integrationTest/java/{{rootPath}}/integration/security/TestJwts.java
 src/integrationTest/java/{{rootPath}}/integration/LiquibaseMigrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/LogLines.java
+src/integrationTest/java/{{rootPath}}/integration/telemetry/RecordingSpans.java
 src/integrationTest/java/{{rootPath}}/integration/TestTraceparents.java
+src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
 src/test/java/{{rootPath}}/core/filters/UserIdBaggageTest.java
 src/test/java/{{rootPath}}/core/security/SecurityPropertiesTest.java
 src/test/java/{{rootPath}}/core/security/RolesClaimTest.java
+src/test/java/{{rootPath}}/core/security/CallerTest.java
+src/test/java/{{rootPath}}/core/security/TenantClaimsConverterTest.java
 src/test/java/{{rootPath}}/core/response/ProblemDetailTest.java
 src/test/java/{{rootPath}}/core/flags/FlagEngineTest.java
 src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
@@ -455,6 +551,7 @@ src/test/resources/flags/properties.json
 Dockerfile'
 
 KIT_REACTIVE_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
@@ -467,9 +564,15 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/SecurityChainCustomizer.java
+src/main/java/{{rootPath}}/core/security/TenantContext.java
+src/test/java/{{rootPath}}/core/security/TenantContextTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegrationTest.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageableConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/CappedPageableArgumentResolver.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -516,6 +619,7 @@ src/test/java/{{rootPath}}/core/cache/ReactiveCachedLookupsTest.java
 docker-compose.yml'
 
 KIT_SERVLET_FILES='gradle/service.build.gradle
+src/integrationTest/java/{{rootPath}}/integration/migrate/MigrateDeployIntegrationTest.java
 gradle/integration-test-suite.gradle
 config/checkstyle/checkstyle.xml
 src/main/resources/application.properties
@@ -526,6 +630,11 @@ src/main/java/{{rootPath}}/core/security/CallerContextFilter.java
 src/main/java/{{rootPath}}/core/security/CallerBaggageFilter.java
 src/main/java/{{rootPath}}/core/security/SecurityConfig.java
 src/main/java/{{rootPath}}/core/security/CallerArgumentResolver.java
+src/main/java/{{rootPath}}/core/security/SecurityChainCustomizer.java
+src/main/java/{{rootPath}}/core/security/TenantContext.java
+src/test/java/{{rootPath}}/core/security/TenantContextTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/security/CallerTenantOffIntegrationTest.java
 src/main/java/{{rootPath}}/core/security/TokenRevocationCheck.java
 src/main/java/{{rootPath}}/core/security/RouteRoleCheck.java
 src/main/java/{{rootPath}}/core/security/SecurityErrorWriter.java
@@ -533,6 +642,7 @@ src/main/java/{{rootPath}}/core/config/AuditingConfig.java
 src/main/java/{{rootPath}}/core/config/BaggageConfig.java
 src/main/java/{{rootPath}}/core/config/HttpClientConfig.java
 src/main/java/{{rootPath}}/core/config/PoolSettingsCheck.java
+src/main/java/{{rootPath}}/core/config/DatabaseAliases.java
 src/main/java/{{rootPath}}/core/config/PageSizeConfig.java
 src/main/java/{{rootPath}}/core/adapter/in/web/PageSizeInterceptor.java
 src/integrationTest/java/{{rootPath}}/integration/PageSizeIntegrationTest.java
@@ -604,6 +714,9 @@ src/main/java/{{rootPath}}/core/messaging/TraceContextCodec.java
 src/main/java/{{rootPath}}/core/messaging/OutboxSender.java
 src/main/java/{{rootPath}}/core/messaging/OutboxMetrics.java
 src/main/java/{{rootPath}}/core/messaging/DeadLetters.java
+src/main/java/{{rootPath}}/core/messaging/EventKey.java
+src/main/java/{{rootPath}}/core/messaging/MissingTenantException.java
+src/main/java/{{rootPath}}/core/messaging/RepublishTenants.java
 src/main/java/{{rootPath}}/core/messaging/MessagingErrorConfig.java
 src/main/java/{{rootPath}}/core/messaging/ListenersOffWhenRepublishing.java
 src/test/java/{{rootPath}}/core/messaging/ChangeTypeTest.java
@@ -615,6 +728,7 @@ src/test/java/{{rootPath}}/core/messaging/TransientFailuresTest.java
 src/test/java/{{rootPath}}/core/messaging/ViewSqlTest.java
 src/test/java/{{rootPath}}/core/messaging/OutboxMetricsTest.java
 src/test/java/{{rootPath}}/core/messaging/DeadLettersTest.java
+src/test/java/{{rootPath}}/core/messaging/EventKeyTest.java
 src/main/java/{{rootPath}}/core/audit/AuditSecret.java
 src/main/java/{{rootPath}}/core/audit/AuditSubject.java
 src/main/java/{{rootPath}}/core/audit/AuditAction.java
@@ -634,6 +748,7 @@ src/test/resources/audit/audit-event-v1.json'
 
 # The stack's messaging pieces: the writer, the relay and their configuration, the Kafka test base.
 KIT_REACTIVE_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -659,6 +774,7 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegr
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
 
 KIT_SERVLET_MESSAGING_FILES='src/main/java/{{rootPath}}/core/messaging/MessagingConfig.java
+src/main/java/{{rootPath}}/core/messaging/OutboxRelays.java
 src/main/java/{{rootPath}}/core/audit/AuditOutbox.java
 src/main/java/{{rootPath}}/core/audit/AuditJob.java
 src/main/java/{{rootPath}}/core/audit/AuditConfig.java
@@ -682,6 +798,176 @@ src/integrationTest/java/{{rootPath}}/integration/messaging/ProbeViewListener.ja
 src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/ListenerErrorsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/RepublishIntegrationTest.java'
+
+# The tenancy layer (P51), relative to kit/common/tenancy, kit/reactive/tenancy and kit/servlet/tenancy:
+# copied only by a service that serves tenants, to the same paths without tenancy/. REMOVES and
+# REPLACES list the kit files the layer deletes or overwrites; they are not copied.
+KIT_COMMON_TENANCY_FILES='REMOVES
+REPLACES
+gradle/tenancy.gradle
+src/main/resources/tenancy.properties
+src/integrationTest/resources/application-integration.properties
+src/test/resources/tenancy/platform.tenant.v1.schema.json
+src/test/resources/tenancy/platform.tenant-migration.v1.schema.json
+src/test/resources/tenancy/platform.tenant-command.v1.schema.json
+src/test/resources/tenancy/platform.tenant-command-result.v1.schema.json
+src/test/resources/tenancy/no-tenants.json
+src/test/resources/tenancy/examples/tenant-active.json
+src/test/resources/tenancy/examples/tenant-removed.json
+src/test/resources/tenancy/examples/migration-succeeded.json
+src/test/resources/tenancy/examples/migration-failed.json
+src/test/resources/tenancy/examples/command-export.json
+src/test/resources/tenancy/examples/result-export-succeeded.json
+src/test/resources/tenancy/examples/result-export-failed.json
+src/main/java/{{rootPath}}/core/tenancy/TenancyProperties.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutes.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRecord.java
+src/main/java/{{rootPath}}/core/tenancy/TenantStatus.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMode.java
+src/main/java/{{rootPath}}/core/tenancy/InvalidTenantRecordException.java
+src/main/java/{{rootPath}}/core/tenancy/RemovedTenantException.java
+src/main/java/{{rootPath}}/core/tenancy/TenantKeyMismatchException.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDirectory.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/KafkaTenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/FileTenantSource.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDirectoryHealth.java
+src/main/java/{{rootPath}}/core/tenancy/TenantNames.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmission.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuers.java
+src/main/java/{{rootPath}}/core/tenancy/TenantObservationFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSql.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabase.java
+src/main/java/{{rootPath}}/core/tenancy/TenantSchemaMigrator.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMigrationPlan.java
+src/main/java/{{rootPath}}/core/tenancy/TenantMigrationReporter.java
+src/main/java/{{rootPath}}/core/tenancy/MigrationResult.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyStartupCheck.java
+src/main/java/{{rootPath}}/core/tenancy/ExportDestination.java
+src/main/java/{{rootPath}}/core/tenancy/TenantExporter.java
+src/main/java/{{rootPath}}/core/tenancy/ExportRunner.java
+src/main/java/{{rootPath}}/core/tenancy/TenantCommandListener.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRecordInterceptor.java
+src/main/java/{{rootPath}}/core/tenancy/TenantListenerFactories.java
+src/main/java/{{rootPath}}/core/tenancy/DirectoryRepublishTenants.java
+src/main/java/{{rootPath}}/core/tenancy/TenantCommandResult.java
+src/main/java/{{rootPath}}/core/tenancy/TenantExportConfig.java
+src/main/resources/db/changelog/tenant/db.changelog-tenant.yaml
+src/main/resources/db/changelog/ref/db.changelog-ref.yaml
+src/main/resources/db/changelog/platform/db.changelog-platform.yaml
+src/main/resources/db/changelog/platform/create-outbox-event-table.sql
+src/main/resources/db/changelog/platform/create-idempotency-key-table.sql
+src/integrationTest/java/{{rootPath}}/integration/TestTenancy.java
+src/integrationTest/java/{{rootPath}}/integration/TenantChangelogMigrationTest.java
+src/integrationTest/resources/db/changelog/tenant-test/db.changelog-tenant-test.yaml
+src/integrationTest/resources/db/changelog/tenant-test/create-migrate-probe-table.sql
+src/integrationTest/resources/tenancy/test-tenants.json
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/main/resources/db/tenancy/bootstrap.sql
+src/test/resources/tenancy/provision-tenant.sql
+src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantRoutesTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantRecordTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantDirectoryTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantNamesTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantSqlTest.java
+src/test/java/{{rootPath}}/core/tenancy/FileTenantSourceTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantAdmissionTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuersTest.java
+src/test/java/{{rootPath}}/core/tenancy/MigrationResultTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantMigrationReporterTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantMigrationPlanTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenancyStartupCheckTest.java
+src/test/java/{{rootPath}}/core/tenancy/ExportDestinationTest.java
+src/test/java/{{rootPath}}/core/tenancy/ExportRunnerTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantExportConfigTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantCommandListenerTest.java'
+
+KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/AbstractTenancyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantTransactionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantPoolsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/test/java/{{rootPath}}/TenancyArchitectureTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
+
+KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
+src/main/java/{{rootPath}}/core/tenancy/TenantRoutingDataSource.java
+src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
+src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/AbstractTenancyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantTransactionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantPoolsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RouteTenancyCheckIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/DatabaseRolesIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/KafkaTenantSourceIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantRegistryReadinessIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantAdmissionIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RlsIsolationIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMetricsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantProbeRoute.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
+src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
+src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
+src/main/java/{{rootPath}}/core/tenancy/TenantContextAccessor.java
+src/test/java/{{rootPath}}/TenancyArchitectureTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java
+src/test/java/{{rootPath}}/core/tenancy/TenantContextAccessorTest.java'
+
+# The analytics layer (P52), relative to kit/common/analytics: copied only by a service that publishes
+# to analytics, without the analytics/ prefix (identifying-columns.txt goes to src/test/resources/analytics/).
+KIT_COMMON_ANALYTICS_FILES='gradle/analytics.gradle
+identifying-columns.txt
+src/main/java/{{rootPath}}/core/analytics/Allowlist.java
+src/main/java/{{rootPath}}/core/analytics/CdcSettings.java
+src/main/java/{{rootPath}}/core/analytics/CdcPublication.java
+src/main/java/{{rootPath}}/core/analytics/CdcMigrationStep.java
+src/main/java/{{rootPath}}/core/analytics/CdcConfig.java
+src/main/resources/analytics.properties
+src/main/resources/db/analytics/bootstrap-analytics.sql
+src/main/resources/db/changelog/platform/create-platform-schema.sql
+src/main/resources/db/changelog/platform/create-cdc-heartbeat-table.sql
+src/main/resources/db/changelog/platform/enable-cdc-heartbeat-row-level-security.sql
+src/integrationTest/java/{{rootPath}}/integration/analytics/CdcPublicationIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/analytics/CdcMigrationStepIntegrationTest.java
+src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
+src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
+src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
+src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java
+tenancy/src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateAnalyticsTenancyIntegrationTest.java'
 
 # A stack type in common/ means a file that one stack cannot compile.
 STACK_TYPES='reactor\.core|web\.reactive|r2dbc|R2dbc|jakarta\.servlet|web\.servlet|JdbcClient|JdbcAggregateTemplate|RestClient|web\.server|http\.server\.reactive|Reactive[A-Z]|web\.filter|data\.jdbc'
@@ -708,10 +994,38 @@ check_kit() {
   while IFS= read -r rel; do
     [ -z "$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "missing servlet/messaging/$rel"
   done <<< "$KIT_SERVLET_MESSAGING_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/tenancy/$rel" ] || fail kit "missing common/tenancy/$rel"
+  done <<< "$KIT_COMMON_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$r/tenancy/$rel" ] || fail kit "missing reactive/tenancy/$rel"
+  done <<< "$KIT_REACTIVE_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$sv/tenancy/$rel" ] || fail kit "missing servlet/tenancy/$rel"
+  done <<< "$KIT_SERVLET_TENANCY_FILES"
+  while IFS= read -r rel; do
+    [ -z "$rel" ] || [ -f "$c/analytics/$rel" ] || fail kit "missing common/analytics/$rel"
+  done <<< "$KIT_COMMON_ANALYTICS_FILES"
+  for stack_dir in "$r" "$sv"; do
+    [ -f "$stack_dir/analytics/src/integrationTest/java/{{rootPath}}/integration/analytics/MigrateAnalyticsIntegrationTest.java" ] \
+      || fail kit "missing ${stack_dir##*/}/analytics/.../MigrateAnalyticsIntegrationTest.java"
+  done
+  # A path in REMOVES or REPLACES is a kit file the layer deletes or overwrites: it must exist (a stale
+  # entry would delete or overwrite nothing, and the layer would think it had). Tenancy implies messaging,
+  # so a messaging layer file counts (the outbox changeset).
+  for list in REMOVES REPLACES; do
+    [ -f "$c/tenancy/$list" ] || continue
+    while IFS= read -r rel; do
+      case $rel in ''|\#*) continue ;; esac
+      [ -f "$c/$rel" ] || [ -f "$r/$rel" ] || [ -f "$sv/$rel" ] || [ -f "$c/messaging/$rel" ] \
+        || [ -f "$r/messaging/$rel" ] || [ -f "$sv/messaging/$rel" ] || fail kit "tenancy/$list names $rel, which is no kit file"
+    done < "$c/tenancy/$list"
+  done
   # common/ is laid down under every stack, so it holds nothing stack-specific. The catalog
   # (*.toml) names libraries, not code, and READMEs may name the stacks.
   hits=$(find "$c" "$S/templates/common" -type f ! -name '*.toml' ! -name '*.md' \
-           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null)
+           ! -path '*/build/*' ! -path '*/.gradle/*' -print0 2>/dev/null | xargs -0 grep -nE "$STACK_TYPES" 2>/dev/null \
+           | grep -vE '/(TenantDatabase|TestTenancy|TenancySql)\.java:[0-9]+:.*r2dbc|/tenancy\.properties:[0-9]+:.*r2dbc-url')   # a database alias names both stacks' URLs (P51)
   [ -z "$hits" ] || while IFS= read -r h; do fail kit "stack type in common/: $h"; done <<< "$hits"
   for base in "$c/src/main/java/{{rootPath}}/core/base" "$r/src/main/java/{{rootPath}}/core/base" "$sv/src/main/java/{{rootPath}}/core/base"; do
     [ -d "$base" ] || continue
@@ -864,7 +1178,7 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' '19-analytics.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
@@ -1056,11 +1370,13 @@ check_hygiene() {
   # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
   # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
   while IFS= read -r j; do
-    awk -v file="$j" '
+    # The analytics templates render with feature=appointmentsperdoctorday (it sorts before core); the others read as vitalsign.
+    feat=vitalsign; case $j in */templates/*/analytics/*) feat=appointmentsperdoctorday ;; esac
+    awk -v file="$j" -v feat="$feat" '
       function grp(n,  t) { split(n, t, "."); if (t[1]=="java") return 1; if (t[1]=="javax") return 2;
         if (t[1]=="jakarta") return 3; if (t[1]=="org") return 4; if (t[1]=="com") return 5; return 6 }
       /^import static / { blank = 0; next }
-      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, "vitalsign", n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); g = grp(n)
+      /^import / { n = $2; sub(/;$/, "", n); gsub(/\{\{root\}\}/, "com.elioo", n); gsub(/\{\{feature\}\}/, feat, n); gsub(/\{\{Feature\}\}/, "VitalSign", n); gsub(/\{\{owner\}\}/, "patient", n); gsub(/\{\{Owner\}\}/, "Patient", n); gsub(/\{\{Remote\}\}/, "DeviceHub", n); gsub(/\{\{Source\}\}/, "VitalSign", n); gsub(/\{\{source\}\}/, "vitalsign", n); gsub(/\{\{sourceCamel\}\}/, "vitalSign", n); gsub(/\{\{Ref\}\}/, "DeviceModel", n); g = grp(n)
         if (prev != "") {
           if (g < pg) printf "FAIL hygiene: import group order: %s:%d %s\n", file, NR, n
           else if (g == pg && n < prev) printf "FAIL hygiene: import not sorted: %s:%d %s\n", file, NR, n
@@ -1085,7 +1401,10 @@ check_platform_kafka() {
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/connect/kafka-connect.yaml strimzi/connect/rbac.yaml strimzi/connect/connect-metrics.yaml strimzi/users/kafka-connect.yaml \
+             strimzi/topics/connect.configs.yaml strimzi/topics/connect.offsets.yaml strimzi/topics/connect.status.yaml \
+             connect/Dockerfile connect/connect-distributed.properties connect/register-connectors.sh \
              compose.yml compose/render-topics.sh compose/create-topics.sh dlt-replay.sh check-manifests.sh README.md GO-LIVE.md; do
     [ -f "$k/$rel" ] || fail platform "missing platform/kafka/$rel"
   done
@@ -1093,8 +1412,28 @@ check_platform_kafka() {
   for f in "$k"/strimzi/topics/*.yaml; do
     [ -f "$f" ] || continue
     name=$(awk '/^  name:/ {print $2; exit}' "$f"); tn=$(awk '/^  topicName:/ {print $2; exit}' "$f")
-    [ -n "$tn" ] && [ "$tn" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
+    # A resource name holds no underscore (cdc.<context>.cdc_heartbeat is cdc.<context>.cdc-heartbeat), so it is compared with its dashes.
+    [ -n "$tn" ] && [ "${tn//_/-}" = "$name" ] || fail platform "$f: spec.topicName ($tn) must equal metadata.name ($name)"
     case $name in
+      connect.*)
+        # Connect's own storage topics (P52): compacted, 1/25/5 partitions by name.
+        case $name in connect.configs) n=1 ;; connect.offsets) n=25 ;; connect.status) n=5 ;; *) n=0 ;; esac
+        [ "$n" -gt 0 ] || fail platform "$f: unknown Connect topic $name"
+        for t in 'cleanup.policy: compact' "partitions: $n\$" '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: Connect topic lacks '$t'"
+        done ;;
+      cdc.signal.*)
+        for t in 'cleanup.policy: delete' 'partitions: 1$' 'retention.ms: 604800000'; do
+          grep -q "$t" "$f" || fail platform "$f: signal topic lacks '$t'"
+        done ;;
+      cdc.heartbeat.*)
+        for t in 'cleanup.policy: delete' 'partitions: 1$' 'retention.ms: 86400000'; do
+          grep -q "$t" "$f" || fail platform "$f: heartbeat topic lacks '$t'"
+        done ;;
+      cdc.*.*)
+        for t in 'cleanup.policy: delete' 'partitions: 6$' 'retention.ms: 604800000' '  replicas: 3' 'min.insync.replicas: 2'; do
+          grep -q "$t" "$f" || fail platform "$f: CDC topic lacks '$t'"
+        done ;;
       *.dlt.*)
         grep -q 'cleanup.policy: delete' "$f" && grep -q 'retention.ms: 1209600000' "$f" && grep -q 'partitions: 6' "$f" \
           || fail platform "$f: dead-letter topic needs delete, retention.ms 1209600000, 6 partitions" ;;
@@ -1119,6 +1458,18 @@ check_platform_kafka() {
           grep -q "$t" "$f" || fail platform "$f: data topic lacks '$t'"
         done ;;
     esac
+  done
+  # The analytics service with tenancy (P52): its login (Read platform.tenant.v1, group analytics-tenant-removal, Write
+  # analytics.dlt.), its dead-letter topic, both in each kustomization.
+  if [ -f "$k/strimzi/users/analytics.yaml" ]; then
+    for t in 'name: platform.tenant.v1' 'name: analytics-tenant-removal' 'name: analytics.dlt.' 'patternType: prefix'; do
+      grep -qF -- "$t" "$k/strimzi/users/analytics.yaml" || fail platform "strimzi/users/analytics.yaml lacks '$t'"
+    done
+  fi
+  for f in strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml; do
+    for t in topics/analytics.dlt.platform.tenant.v1.yaml users/analytics.yaml; do
+      grep -qF -- "$t" "$k/$f" || fail platform "$f does not list $t"
+    done
   done
   if [ -f "$k/strimzi/kafka.yaml" ]; then
     for t in 'auto.create.topics.enable: false' 'default.replication.factor: 3' 'min.insync.replicas: 2'; do
@@ -1150,13 +1501,25 @@ check_platform_kafka() {
     # The demos' kafka/ holds copies of the platform's scripts and their topics; a copy never drifts.
     for rel in dlt-replay.sh compose/render-topics.sh compose/create-topics.sh \
                topics/appointment.appointment.v1.yaml topics/reporting.dlt.appointment.appointment.v1.yaml \
-               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml; do
+               topics/analytics.dlt.platform.tenant.v1.yaml \
+               topics/appointment.audit.v1.yaml topics/gateway.activity.v1.yaml \
+               topics/platform.tenant.v1.yaml topics/platform.tenant-migration.v1.yaml \
+               topics/platform.tenant-command.v1.yaml topics/platform.tenant-command-result.v1.yaml \
+               topics/cdc.appointment.appointment.yaml topics/cdc.appointment.doctor.yaml topics/cdc.appointment.cdc-heartbeat.yaml \
+               topics/cdc.signal.appointment.yaml topics/cdc.heartbeat.appointment.yaml \
+               topics/connect.configs.yaml topics/connect.offsets.yaml topics/connect.status.yaml; do
       case $rel in topics/*) f=$k/strimzi/$rel ;; *) f=$k/$rel ;; esac
       cmp -s "$f" "$d/kafka/$rel" || fail platform "$d/kafka/$rel is not a copy of ${f#"$S"/}"
     done
   done
   [ "$n" -eq 1 ] || fail platform "apache/kafka tag differs or is missing (found: $(echo $tags))"
-  for f in "$k"/*.sh "$k"/compose/*.sh; do
+  # The Connect image's base is the Strimzi build of the same Kafka version (P52).
+  if [ -f "$k/connect/Dockerfile" ]; then
+    kv=${tags#apache/kafka:}
+    grep -qE "^FROM quay\.io/strimzi/kafka:[0-9.]+-kafka-$kv\$" "$k/connect/Dockerfile" \
+      || fail platform "connect/Dockerfile FROM must name strimzi/kafka:<strimzi>-kafka-$kv (the apache/kafka tag)"
+  fi
+  for f in "$k"/*.sh "$k"/compose/*.sh "$k"/connect/*.sh; do
     [ -f "$f" ] && { bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"; }
   done
   # dlt_replay_refuses_compacted_without_key
@@ -1280,6 +1643,7 @@ check_platform_gateway() {
       config/checkstyle/checkstyle.xml)   dest=config/checkstyle/checkstyle.xml ;;
       src/main/java/*)                    dest=services/gateway/src/main/java/${in#src/main/java/} ;;
       src/main/resources/*)               dest=services/gateway/src/main/resources/${in#src/main/resources/} ;;
+      *src/test/resources/*)              dest=services/gateway/src/test/resources/${in#*src/test/resources/} ;;
       *) fail platform "kit-files.txt: no destination for $rel"; continue ;;
     esac
     dest=$(printf '%s' "$dest" | gateway_render)
@@ -1314,6 +1678,9 @@ check_platform_gateway() {
   cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
     "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
     || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
+    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
   # The image, the manifests and the README (the rest of the gateway's delivery).
   for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
     [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
@@ -1330,13 +1697,328 @@ check_platform_gateway() {
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
+# platform/tenant-registry/ (P51): the kit files it copies must equal the kit's, rendered with its kit-values.env
+# (kit-files.txt lists them; a copy lives at its path without the layer prefix). The Keycloak overlay's two scripts
+# and the four event JSON Schemas are byte copies; the catalog is a superset of the kit's. The Kubernetes rules are
+# the audit service's (one writer, no owner credentials, secrets by reference), and the README names its contract.
+# scripts/build-tenant-registry.sh does not run this part; check-skill.sh platform does.
+check_platform_tenant_registry() {
+  local before=$FAILS p=$S/platform/tenant-registry rel in dest line f schema
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-tenant-registry.sh ] || fail platform "scripts/build-tenant-registry.sh missing"
+  for rel in kit-values.env kit-files.txt settings.gradle build.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle \
+             gradle/spotless.gradle config/checkstyle/checkstyle.xml compose/init-users.sql docker/context-db-bootstrap.sql \
+             src/main/resources/application.properties src/main/resources/application-owner.properties \
+             src/main/resources/logback-spring.xml src/main/resources/db/changelog/db.changelog-master.yaml \
+             src/main/resources/db/changelog/create-registry-schema.sql src/main/resources/db/changelog/create-tenant-table.sql \
+             src/main/resources/db/changelog/create-tenant-host-table.sql src/main/resources/db/changelog/create-tenant-step-table.sql \
+             src/main/resources/db/changelog/create-migration-report-table.sql src/main/resources/db/changelog/create-command-result-table.sql \
+             src/main/resources/db/changelog/create-tenant-history-table.sql src/main/resources/db/changelog/grant-runtime-user.sql; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f "$p/kit-values.env" ] && [ -f "$p/kit-files.txt" ] || return
+  # Kit drift: each listed file, rendered with kit-values.env, equals the copy.
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=$(printf '%s' "$rel" | sed -E 's#^(common/messaging|servlet/messaging|common|servlet)/##')
+    case $in in
+      src/main/*) dest=$in ;;
+      *) fail platform "tenant-registry kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | GW_VALUES=$p/kit-values.env gateway_render)
+    if [ ! -f "$p/$dest" ]; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/} (missing)"
+    elif ! GW_VALUES=$p/kit-values.env gateway_render "$S/kit/$rel" | diff -q - "$p/$dest" >/dev/null 2>&1; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/}"
+    fi
+  done < "$p/kit-files.txt"
+  # The Keycloak overlay's scripts the registry runs from its own image: byte copies.
+  for f in apply-overlay.sh overlay-lib.sh; do
+    cmp -s "$S/platform/keycloak/$f" "$p/overlay/$f" \
+      || fail platform "tenant-registry overlay/$f is not a copy of platform/keycloak/$f"
+  done
+  # The four event JSON Schemas (R-C): byte copies of the kit's test resources, so producer and consumers never drift.
+  for schema in platform.tenant.v1 platform.tenant-migration.v1 platform.tenant-command.v1 platform.tenant-command-result.v1; do
+    cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
+      || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
+  done
+  # The catalog: every line of the kit's, unchanged, and the registry's own on top.
+  if [ -f "$p/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$p/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "tenant-registry catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  # The image, the compose stack and the documents (the registry's delivery), and the manifests: one writer, and never the
+  # owner's credentials.
+  for rel in Dockerfile .dockerignore compose.yml README.md GO-LIVE.md compose/tenant-registry.yaml compose/overlay.env \
+             k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml k8s/migrate-job.yaml \
+             k8s/configmap.yaml; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f tests/tenant-registry/up.sh ] || fail platform "tests/tenant-registry/up.sh missing"
+  if [ -f "$p/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 1$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'replicas: 1' (one engine)"
+    grep -qE '^    type: Recreate$' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: needs 'type: Recreate'"
+    grep -q 'REGISTRY_DB_MIGRATION' "$p/k8s/deployment.yaml" && fail platform "tenant-registry deployment.yaml: the service never holds the owner's credentials"
+    grep -q 'REGISTRY_CONFIG' "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: REGISTRY_CONFIG (the mounted config file) is not set"
+    for var in REGISTRY_OIDC_ISSUER_URI REGISTRY_CONSOLE_CLIENT_ID REGISTRY_CONSOLE_CLIENT_SECRET REGISTRY_COOKIE_SECURE REGISTRY_SESSION_IDLE \
+               REGISTRY_JWT_ISSUER_URI REGISTRY_JWT_AUDIENCE; do
+      grep -q "name: $var\$" "$p/k8s/deployment.yaml" || fail platform "tenant-registry deployment.yaml: $var is not set"
+    done
+  fi
+  if [ -f "$p/k8s/migrate-job.yaml" ]; then
+    grep -q 'REGISTRY_DB_MIGRATION_PASSWORD' "$p/k8s/migrate-job.yaml" || fail platform "tenant-registry migrate-job.yaml: the owner's password is not set"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
+  for f in "$p"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
+  done
+  # The README names what the other plans and the operators look for.
+  if [ -f "$p/README.md" ]; then
+    for phrase in platform-admin tenant_provisioner platform.tenant.v1 platform.tenant-command.v1; do
+      grep -qF -- "$phrase" "$p/README.md" || fail platform "tenant-registry README.md does not mention $phrase"
+    done
+  fi
+  [ $FAILS -eq $before ] && ok platform_tenant_registry
+}
+
+# A platform service's ErrorCode.java may differ from the kit's in its codes, never in the fields
+# and constructor the kit's copied files call (e.g. getRetryAfterSeconds). Every field the kit's
+# enum declares must be declared in each platform copy.
+check_platform_error_codes() {
+  local before=$FAILS kit f field
+  kit=$S/kit/common/src/main/java/{{rootPath}}/core/validation/ErrorCode.java
+  for f in "$S"/platform/flags-server/src/main/java/com/elioo/flags/core/validation/ErrorCode.java \
+           "$S"/platform/audit/src/main/java/com/elioo/audit/core/validation/ErrorCode.java \
+           "$S"/platform/tenant-registry/src/main/java/com/elioo/tenants/core/validation/ErrorCode.java \
+           "$S"/platform/gateway/services/gateway/src/main/java/com/elioo/gateway/core/validation/ErrorCode.java; do
+    [ -f "$f" ] || { fail platform "missing $f"; continue; }
+    while IFS= read -r field; do
+      grep -qE "^[[:space:]]+private final [A-Za-z]+ $field;" "$f" \
+        || fail platform "${f#"$S"/} lacks the field '$field' the kit's ErrorCode declares"
+    done < <(sed -nE 's/^[[:space:]]+private final [A-Za-z]+ ([A-Za-z]+);.*/\1/p' "$kit")
+  done
+  [ $FAILS -eq $before ] && ok platform_error_codes
+}
+
+# The demos' tenancy overlay (P51, R21): docker-compose.tenancy.yml laid over docker-compose.yml. The two demos' overlays
+# differ only in their image lines, and what they mount (tenancy/, gateway/application-tenancy.yml) is the same in both.
+# The Postgres init folder holds copies: each service's tenancy bootstrap.sql and the registry's context-db-bootstrap.sql.
+# The tenants' create bodies are JSON (checked when jq is installed).
+check_platform_demo_tenancy() {
+  local d svc f
+  for d in demo demo-servlet; do
+    [ -f "$d/docker-compose.tenancy.yml" ] || { fail platform "$d/docker-compose.tenancy.yml missing"; continue; }
+    for f in gateway/application-tenancy.yml tenancy/seed-tenants.sh tenancy/overlay.env tenancy/tenant-registry.yaml \
+             tenancy/postgres-init/init-tenancy.sh tenancy/postgres-init/sql/hosp-databases.sql \
+             tenancy/tenants/acme.json tenancy/tenants/beta.json tenancy/tenants/hosp.json tenancy/tenants/partner.json; do
+      [ -f "$d/$f" ] || fail platform "$d/$f missing"
+    done
+    for svc in appointment reporting; do
+      cmp -s "$d/services/$svc/src/main/resources/db/tenancy/bootstrap.sql" "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql" \
+        || fail platform "$d/tenancy/postgres-init/sql/bootstrap-$svc.sql is not a copy of services/$svc/src/main/resources/db/tenancy/bootstrap.sql"
+    done
+    cmp -s "$S/platform/tenant-registry/docker/context-db-bootstrap.sql" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
+      || fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql is not a copy of platform/tenant-registry/docker/context-db-bootstrap.sql"
+    for f in "$d"/tenancy/seed-tenants.sh "$d"/tenancy/postgres-init/init-tenancy.sh; do
+      [ -f "$f" ] || continue
+      [ -x "$f" ] || fail platform "$f is not executable"
+      bash -n "$f" 2>/dev/null || fail platform "bash -n failed: $f"
+      grep -q '^set -u -o pipefail' "$f" || fail platform "$f lacks 'set -u -o pipefail'"
+    done
+    if command -v jq >/dev/null 2>&1; then
+      for f in "$d"/tenancy/tenants/*.json; do
+        [ -f "$f" ] && { jq -e 'type == "object" and (.id | type == "string") and (.name | type == "string")' "$f" >/dev/null 2>&1 \
+          || fail platform "$f is not a tenant create body (JSON with id and name)"; }
+      done
+    fi
+  done
+  [ -f demo/docker-compose.tenancy.yml ] && [ -f demo-servlet/docker-compose.tenancy.yml ] || return
+  diff -q <(sed -E '/^[[:space:]]*image:/d' demo/docker-compose.tenancy.yml) \
+          <(sed -E '/^[[:space:]]*image:/d' demo-servlet/docker-compose.tenancy.yml) >/dev/null \
+    || fail platform "demo/ and demo-servlet/ docker-compose.tenancy.yml differ in more than their image lines"
+  diff -rq demo/tenancy demo-servlet/tenancy >/dev/null 2>&1 \
+    || fail platform "demo/tenancy and demo-servlet/tenancy differ (one overlay, laid over each demo)"
+  cmp -s demo/gateway/application-tenancy.yml demo-servlet/gateway/application-tenancy.yml \
+    || fail platform "demo/ and demo-servlet/ gateway/application-tenancy.yml differ"
+}
+
+# platform/analytics/k8s/prometheus-rules.yaml: the five alerts exist, and the slot alert matches both the
+# postgres_exporter and the CloudNativePG metric names (R-M2). promtool, when installed, validates the file.
+# The demos' copies of the analytics kit and templates equal what the skill renders (P52). Part one: appointment's kit-analytics
+# files (the kit's common and stack folders, without tenancy/ and without MigrateAnalyticsIntegrationTest, which build-sample.sh
+# patches) equal the kit with {{root}}, {{rootPath}}, {{schema}} and {{service}} replaced. Part two: the analytics service's
+# template-rendered files equal the templates with tests/sample/values.env and tests/sample/analytics/service.env laid in
+# (sources.yaml without its published: line). A copy edited by hand in a demo fails here.
+check_demo_analytics_drift() {
+  local S=$S d stack layer k f rel dest t tf sub n kv args=() dst
+  local appt_args=(-e 's|{{root}}|com.elioo.appointment|g' -e 's|{{rootPath}}|com/elioo/appointment|g'
+                   -e 's|{{schema}}|appointment|g' -e 's|{{service}}|appointment|g')
+  kv=$(mktemp)
+  # service.env wins over values.env, as in build-sample.sh
+  awk -F= '/^[A-Za-z_][A-Za-z_0-9-]*=/{a[$1]=substr($0,index($0,"=")+1)} END{for(k in a)print k "=" a[k]}' \
+    tests/sample/values.env tests/sample/analytics/service.env > "$kv"
+  while IFS='=' read -r k f; do args+=(-e "s|{{$k}}|$f|g"); done < "$kv"
+  rm -f "$kv"
+  for d in demo demo-servlet; do
+    case $d in demo) stack=reactive ;; *) stack=servlet ;; esac
+    n=0
+    for layer in common "$stack"; do
+      k=$S/kit/$layer/analytics
+      [ -d "$k" ] || continue
+      while IFS= read -r f; do
+        f=${f#./}
+        case $f in tenancy/*|*/MigrateAnalyticsIntegrationTest.java) continue ;; esac
+        rel=${f//\{\{rootPath\}\}/com/elioo/appointment}
+        case $f in
+          identifying-columns.txt) dest=$d/services/appointment/src/test/resources/analytics/$f ;;
+          gradle/*) dest=$d/$f ;;
+          *) dest=$d/services/appointment/$rel ;;
+        esac
+        n=$((n + 1))
+        [ -f "$dest" ] || { fail platform_analytics "$dest is missing (kit $layer/analytics/$f)"; continue; }
+        sed "${appt_args[@]}" "$k/$f" | cmp -s - "$dest" \
+          || fail platform_analytics "$dest differs from the kit's $layer/analytics/$f (rendered for appointment)"
+      done < <(cd "$k" && find . -type f | sort)
+    done
+    [ $n -gt 0 ] || fail platform_analytics "no kit analytics files compared for $d"
+    t=$S/templates/common/analytics
+    while IFS= read -r tf; do
+      tf=${tf#./}
+      sub=$(printf '%s' "$tf" | sed "${args[@]}")
+      case $tf in
+        resources/analytics/sources.yaml)
+          dst=$d/services/analytics/src/main/resources/analytics/sources.yaml
+          [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
+          diff <(sed "${args[@]}" "$t/$tf" | grep -v '^[[:space:]]*published:') <(grep -v '^[[:space:]]*published:' "$dst") >/dev/null \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (the published: line aside)"
+          ;;
+        resources/db/changelog/analytics/*|resources/analytics.properties|test-resources/*)
+          case $sub in
+            resources/*) dst=$d/services/analytics/src/main/resources/${sub#resources/} ;;
+            test-resources/*) dst=$d/services/analytics/src/test/resources/${sub#test-resources/} ;;
+          esac
+          [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
+          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
+          ;;
+        main/*.java|test/*.java)
+          # the feature folders sit between the root and the layer: find the one file of that name
+          dst=$(find "$d/services/analytics/src" -name "$(basename "$sub")" -not -path '*/build/*' 2>/dev/null)
+          [ -n "$dst" ] && [ "$(printf '%s\n' "$dst" | wc -l)" -eq 1 ] \
+            || { fail platform_analytics "$d/services/analytics: not exactly one $(basename "$sub") (template $tf)"; continue; }
+          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+            || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
+          ;;
+      esac
+    done < <(cd "$t" && find . -type f | sort)
+  done
+}
+
+check_platform_analytics() {
+  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp
+  for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
+             compose/init-analytics.sql compose/secrets/system.properties compose/secrets/sink.properties \
+             k8s/analytics-cluster.yaml k8s/source-database-settings.yaml k8s/prometheus-rules.yaml \
+             smt/build.gradle smt/settings.gradle tests/render-test.sh tests/pipeline.sh tests/pipeline-compose.yml \
+             tests/golden/allowlist.yaml; do
+    [ -f "$a/$rel" ] || fail platform_analytics "missing platform/analytics/$rel"
+  done
+  [ -f "$S/guide/19-analytics.md" ] || fail platform_analytics "missing guide/19-analytics.md"
+  for rel in kit/common/analytics/identifying-columns.txt kit/common/analytics/gradle/analytics.gradle \
+             kit/common/analytics/src/main/resources/db/analytics/bootstrap-analytics.sql; do
+    [ -f "$S/$rel" ] || fail platform_analytics "missing $rel"
+  done
+  for rel in HmacHash KeepStoredValues TenantId SchemaCopy; do
+    [ -f "$a/smt/src/main/java/com/elioo/analytics/smt/$rel.java" ] || fail platform_analytics "missing platform/analytics/smt/.../$rel.java"
+  done
+  compgen -G "$a/k8s/connectors/*.yaml" >/dev/null || fail platform_analytics "no platform/analytics/k8s/connectors/*.yaml"
+  # Every script parses.
+  while IFS= read -r c; do
+    bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"
+  done < <(find "$a" "$S/platform/kafka/connect" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' | sort)
+  # The renderer against its golden files (needs Python 3 with PyYAML).
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+    [ ! -f "$a/tests/render-test.sh" ] || bash "$a/tests/render-test.sh" >/dev/null 2>&1 || fail platform_analytics "tests/render-test.sh fails"
+  else
+    echo "skipped: render-test.sh needs python3 with PyYAML"
+  fi
+  # The demos' committed connector files equal a fresh render of their allowlist: the plain pair, the tenancy pair and the source of
+  # the tenant's own database (tests/analytics/tenancy.env names its alias; its host is the demo's second Postgres).
+  own=$(sed -n 's/^TENANT_OWN_DB_ALIAS=//p' tests/analytics/tenancy.env 2>/dev/null)
+  local unset_render=(env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER)
+  for d in demo demo-servlet; do
+    rel=$d/services/appointment/src/main/resources/analytics/allowlist.yaml
+    [ -f "$rel" ] || { fail platform_analytics "missing $rel"; continue; }
+    [ -f "$d/analytics/secrets/appointment.properties" ] || fail platform_analytics "missing $d/analytics/secrets/appointment.properties"
+    # appointment's addendum is the kit's with its service name; the tenancy demo's database init runs a copy of it.
+    cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
+      <(sed 's/{{service}}/appointment/g' "$S/kit/common/analytics/src/main/resources/db/analytics/bootstrap-analytics.sql") \
+      || fail platform_analytics "$d/services/appointment/.../db/analytics/bootstrap-analytics.sql is not the kit's bootstrap-analytics.sql for appointment"
+    cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
+      "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql" \
+      || fail platform_analytics "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql is not a copy of services/appointment/.../db/analytics/bootstrap-analytics.sql"
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+      tmp=$(mktemp -d)
+      mkdir -p "$tmp/plain" "$tmp/tenancy"
+      # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
+      # except the one the own-database source deliberately sets.
+      "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
+        && "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
+        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
+          --database "${own:-appointment-hosp}" --out "$tmp/tenancy" >/dev/null 2>&1 \
+        || fail platform_analytics "render-connector.sh failed on $rel"
+      diff -r "$tmp/plain" "$d/analytics/connectors" >/dev/null 2>&1 \
+        || fail platform_analytics "$d/analytics/connectors is not a fresh render of $rel (render-connector.sh $rel appointment appointment)"
+      diff -r "$tmp/tenancy" "$d/analytics/connectors-tenancy" >/dev/null 2>&1 \
+        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
+      rm -rf "$tmp"
+    else
+      echo "skipped: the demos' connector re-render needs python3 with PyYAML"
+    fi
+  done
+  check_demo_analytics_drift
+  # The identifying-column list names the columns the guide promises (P52).
+  al=$S/kit/common/analytics/identifying-columns.txt
+  if [ -f "$al" ]; then
+    for c in full_name email phone mobile address notes date_of_birth; do
+      grep -v '^#' "$al" | tr -s ' \t' '\n\n' | grep -qxF "$c" || fail platform_analytics "identifying-columns.txt lacks $c"
+    done
+  fi
+  if [ ! -f "$f" ]; then fail platform_analytics "missing $f"; return; fi
+  for a in AnalyticsConnectorNotRunning AnalyticsSlotWalRetained AnalyticsSinkLag AnalyticsRawStale AnalyticsReportRefreshFailing; do
+    grep -qE "^[[:space:]]*- alert: $a\$" "$f" || fail platform_analytics "prometheus-rules.yaml: no alert $a"
+  done
+  expr=$(awk '/- alert: AnalyticsSlotWalRetained$/{f=1;next} /- alert: /{f=0} f && /^[[:space:]]*expr:/{e=1} f && /^[[:space:]]*(for|labels|annotations|keep_firing_for):/{e=0} f && e' "$f")
+  printf '%s\n' "$expr" | grep -qE '(^|[^_[:alnum:]])pg_replication_slots_pg_wal_lsn_diff' \
+    || fail platform_analytics "AnalyticsSlotWalRetained: no unprefixed pg_replication_slots_pg_wal_lsn_diff"
+  printf '%s\n' "$expr" | grep -qF 'cnpg_pg_replication_slots_pg_wal_lsn_diff' \
+    || fail platform_analytics "AnalyticsSlotWalRetained: no cnpg_pg_replication_slots_pg_wal_lsn_diff"
+  if command -v promtool >/dev/null 2>&1; then
+    # the file is a PrometheusRule resource; promtool wants the bare rule groups
+    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+    promtool check rules "${TMPDIR:-/tmp}/analytics-rules.$$.yaml" >/dev/null || fail platform_analytics "promtool check rules failed"
+    rm -f "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+  else
+    echo "skipped: promtool not installed"
+  fi
+  [ $FAILS -eq $before ] && ok platform_analytics
+}
+
 check_platform() {
   local before=$FAILS
+  check_platform_error_codes
+  check_platform_demo_tenancy
   check_platform_kafka
   check_platform_auth
   check_platform_audit
   check_platform_flags_server
   check_platform_gateway
+  check_platform_analytics
+  check_platform_tenant_registry
   [ $FAILS -eq $before ] && ok platform
 }
 
@@ -1344,7 +2026,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac

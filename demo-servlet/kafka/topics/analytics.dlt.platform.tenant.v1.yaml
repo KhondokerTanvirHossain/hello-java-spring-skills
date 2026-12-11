@@ -1,0 +1,16 @@
+# Dead-letter topic of analytics for platform.tenant.v1 (tenant removal, P52): <consumer>.dlt.<source topic>,
+# the same partition count as its source, kept 14 days. Only the analytics service with tenancy writes it.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: analytics.dlt.platform.tenant.v1
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  topicName: analytics.dlt.platform.tenant.v1
+  partitions: 6
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    min.insync.replicas: 2
+    retention.ms: 1209600000

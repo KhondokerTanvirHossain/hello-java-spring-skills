@@ -1,0 +1,67 @@
+-- Tenancy bootstrap (P51). A DBA runs this once per database, as a superuser, before the first deploy; the
+-- compose files and the kit's tests run it too. It is idempotent: a second run changes nothing.
+--
+--   Logins    app_appointment       the service at run time; reaches a tenant only through SET ROLE
+--             migrator_appointment  the migrator; owns the schemas and the tables in them
+--   Roles     tenant_owner     owns every tenant schema and creates its tables (granted to the migrator)
+--             ref_writer       writes the shared ref schema
+--             ref_reader       reads the shared ref schema (inherited by every tenant role)
+--             tenant_platform  uses the platform schema (inherited by every tenant role)
+--   Schemas   no_tenant  empty, granted to nobody: the app login's search_path, so a query outside a tenant
+--                        transaction finds nothing
+--             ref        reference data shared by every tenant, read-only for tenants
+--             platform   the kit's own tables (outbox, idempotency keys)
+--
+-- Passwords are set out of band (ALTER ROLE ... PASSWORD): none is written here. Roles are cluster-wide, the
+-- schemas and the grants belong to the database this script runs in.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_appointment') THEN
+        CREATE ROLE app_appointment LOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'migrator_appointment') THEN
+        CREATE ROLE migrator_appointment LOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tenant_owner') THEN
+        CREATE ROLE tenant_owner NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ref_writer') THEN
+        CREATE ROLE ref_writer NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ref_reader') THEN
+        CREATE ROLE ref_reader NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tenant_platform') THEN
+        CREATE ROLE tenant_platform NOLOGIN;
+    END IF;
+END
+$$;
+
+-- The migrator creates tenant tables as tenant_owner (SET ROLE), so each table is owned by it.
+GRANT tenant_owner TO migrator_appointment;
+
+CREATE SCHEMA IF NOT EXISTS no_tenant AUTHORIZATION migrator_appointment;
+CREATE SCHEMA IF NOT EXISTS ref AUTHORIZATION migrator_appointment;
+CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION migrator_appointment;
+
+-- ref: tenant roles read it through ref_reader; platform routes read it through the app login itself.
+GRANT USAGE ON SCHEMA ref TO ref_reader, ref_writer;
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator_appointment IN SCHEMA ref GRANT SELECT ON TABLES TO ref_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator_appointment IN SCHEMA ref
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ref_writer;
+GRANT ref_reader TO app_appointment;
+
+-- platform: tenant roles reach the kit's tables through tenant_platform, the relay and the cleanup jobs
+-- through the app login.
+GRANT USAGE ON SCHEMA platform TO tenant_platform, app_appointment;
+
+-- The names below belong to this database, so the statements are built with it.
+DO $$
+BEGIN
+    EXECUTE format('ALTER ROLE app_appointment IN DATABASE %I SET search_path = no_tenant', current_database());
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_appointment, migrator_appointment', current_database());
+END
+$$;
+
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;

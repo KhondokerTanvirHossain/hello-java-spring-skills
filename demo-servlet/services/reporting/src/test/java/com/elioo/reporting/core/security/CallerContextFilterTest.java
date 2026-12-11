@@ -43,7 +43,7 @@ import ch.qos.logback.core.read.ListAppender;
 @DisplayName("CallerContextFilter")
 class CallerContextFilterTest {
 
-    private final CallerContextFilter filter = new CallerContextFilter(new SecurityProperties(null, null, "roles", null, null, null));
+    private final CallerContextFilter filter = new CallerContextFilter(new SecurityProperties(null, null, "roles", null, null, null), null);
     private final List<String> seen = new ArrayList<>();
     private final FilterChain recordUserId = (request, response) -> seen.add(MDC.get(MDCKeys.USER_ID));
 

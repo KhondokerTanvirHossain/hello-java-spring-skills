@@ -30,6 +30,11 @@ metadata:
 data:
   application-k8s.yml: |
     elioo:
+      # Tenancy is opt-in and off (README, Tenancy). To turn it on: set ELIOO_TENANCY_ENABLED to "true" in the
+      # deployment and uncomment the two blocks marked "tenancy" (this one and the groups at the end). It needs the
+      # Keycloak provider and KAFKA_BOOTSTRAP_SERVERS. Groups left in with tenancy off stop the gateway at start.
+      # tenancy:
+      #   enabled: true
       gateway:
         # The ingress controller's pod ranges: the only addresses whose X-Forwarded-For is believed.
         trusted-proxies: 10.42.0.0/16
@@ -55,3 +60,18 @@ data:
               "[POST /api/v2/appointment/patient/documents]": 10MB
           health-record:
             uri: http://health-record:8080
+        # tenancy: route groups, tried in this order; the first whose host side and path side both match decides.
+        # tenancy:
+        #   groups:
+        #     - name: app                      # a tenant's own users, on the tenant's own host
+        #       mode: realm                    # realm, organization or api-client
+        #       tenant-hosts: true             # the hosts the registry lists for each tenant
+        #       paths: ["/api/**"]
+        #     - name: members                  # shared realm: the caller's organization names the tenant
+        #       mode: organization
+        #       hosts: ["app.example"]
+        #       paths: ["/api/**"]
+        #     - name: partners                 # machine callers with a client token
+        #       mode: api-client
+        #       hosts: ["api.example"]
+        #       paths: ["/api/*/partner/**"]

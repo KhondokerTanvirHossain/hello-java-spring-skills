@@ -1,0 +1,30 @@
+# The analytics database for development, demos and the pipeline proof (P52): Postgres 17 with the database "analytics",
+# created by the local login elioo, and the four roles of compose/init-analytics.sql (migrator_analytics, raw_owner,
+# sink_analytics, app_analytics; every local password equals its login name), which also hands the database to
+# migrator_analytics: a migrate deploy works only on a database its migrator owns (R-8b). The pipeline test includes this file; a
+# demo includes it or extends the service.
+#   docker compose -f compose.yml up -d
+# The service reaches it at analytics-postgres:5432 inside the network, at localhost:${ANALYTICS_POSTGRES_PORT:-5437} from the host.
+name: ${COMPOSE_PROJECT_NAME:-elioo-platform-analytics}
+
+services:
+  analytics-postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:${ANALYTICS_POSTGRES_PORT:-5437}:5432"
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_USER: elioo
+      POSTGRES_PASSWORD: elioo
+    volumes:
+      - ./compose/init-analytics.sql:/docker-entrypoint-initdb.d/10-init-analytics.sql:ro
+      - analytics-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U elioo -d analytics"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  analytics-data:

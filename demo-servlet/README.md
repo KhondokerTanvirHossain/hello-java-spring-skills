@@ -36,6 +36,8 @@ console their client secrets through the volume `demo-secrets`, never through co
 | a doctor | `doctor1` | `Demo-Local-Pass-1` |
 | reporting's admin | `admin1` | `Demo-Local-Pass-1` |
 | an auditor (audit console only) | `auditor1` | `Demo-Local-Pass-1` |
+| an analytics viewer | `viewer1` | `Demo-Local-Pass-1` |
+| an analytics admin | `analyst1` | `Demo-Local-Pass-1` |
 | the flags console | `admin` | `Temporary-Pass-1`, changed at the first sign-in |
 | Keycloak's master admin (`kcadm.sh` only) | `admin` | `admin` |
 
@@ -51,9 +53,10 @@ user name: the realm's password policy).
 | `localhost:18090` | the audit console |
 | `localhost:3000` | Grafana (traces in Tempo, metrics in Prometheus) |
 | `localhost:8085` | Kafka's read-only UI |
+| `localhost:8083` | Kafka Connect's REST API (the analytics pipeline's connectors) |
 | `localhost:18080` | Keycloak itself, for `kcadm.sh`; its admin console is not routed (the browser address is the auth host) |
 
-Databases: appointment 5433, reporting 5434, flags 5435, audit 5436 (user and password in `docker-compose.yml`). Each port
+Databases: appointment 5433, reporting 5434, flags 5435, audit 5436, analytics 5438 (user and password in `docker-compose.yml`). Each port
 moves with its variable (`GATEWAY_PORT`, `KEYCLOAK_PORT`, `AUDIT_PORT`, ...); `GATEWAY_PORT` and `AUDIT_PORT` also move
 Keycloak's public address and the redirect URIs, so set them before the first `up`.
 
@@ -133,6 +136,21 @@ per request, its path masked (`/api/v1/appointment/patient/appointments/{id}`), 
 Every response carries `Trace-Id`. In Grafana (`http://localhost:3000`), Explore, Tempo, search that id: the gateway's
 span, the call to appointment and the service's own spans. The service's log lines carry the same `traceId` and the
 user as `userId` (`docker compose logs appointment`).
+
+### 7. The analytics pipeline
+
+Appointment's `appointment-migrate` keeps its analytics publication (GUIDE §19, P52); Kafka Connect, registered by
+`connect-register` from `analytics/connectors/`, streams the columns `appointment`'s `allowlist.yaml` lists (the patient's id
+hashed) into the analytics database; the `analytics` service refreshes a report from them every minute. Book an appointment
+(step 2), wait up to two and a half minutes, then, signed in as `viewer1` (the gateway's session, or a token as in step 2):
+
+```
+GET http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per-doctor-day?from=2026-01-01&to=2027-12-31
+```
+
+`analyst1` (role `analytics-admin`) reads the same report under `/api/v1/analytics/analytics-admin/...`. The connectors are
+rendered files (`platform/analytics/render-connector.sh`, checked by `scripts/check-skill.sh`); with tenants,
+the tenancy overlay `docker-compose.tenancy.yml` carries the analytics pieces too (its header says how).
 
 ## Stop
 

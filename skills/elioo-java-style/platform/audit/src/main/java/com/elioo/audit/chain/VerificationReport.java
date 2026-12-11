@@ -32,13 +32,17 @@ public record VerificationReport(boolean intact, Instant checkedAt, List<StreamR
         /** A signed digest's head is not the row or anchor at its seq: the chain was rewritten. */
         DIGEST_MISMATCH,
         /** A digest's signature does not hold: the digest was edited, or signed with another key. */
-        DIGEST_SIGNATURE_INVALID
+        DIGEST_SIGNATURE_INVALID,
+        /** A row of a tenant's stream names another tenant, or none; or a stream of no tenant names one. */
+        TENANT_MISMATCH,
+        /** A signed digest's head of a removed stream is past the head recorded when it was removed, or differs at it. */
+        REMOVED_HEAD_MISMATCH
     }
 
     /**
      * One stream's result.
      *
-     * @param stream         {@code <topic>:<partition>} or {@code console}
+     * @param stream         {@code <topic>:<partition>}, {@code <slug>/<topic>:<partition>} or {@code console}
      * @param rowsChecked    the rows read, up to and including the first broken one
      * @param firstBrokenSeq the seq the problem is at; null when the stream is intact
      * @param problem        the first problem; null when the stream is intact

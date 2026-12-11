@@ -3,6 +3,7 @@ package com.elioo.reporting.appointment.application.service;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.elioo.reporting.appointment.application.port.in.ApplyAppointmentChangeUseCase;
 import com.elioo.reporting.appointment.application.port.in.dto.request.ApplyAppointmentChangeRequestDto;
@@ -31,6 +32,7 @@ public class ApplyAppointmentChangeService implements ApplyAppointmentChangeUseC
 
     private final AppointmentViewPort appointmentViewPort;
 
+    @Transactional
     @Override
     public void apply(ApplyAppointmentChangeRequestDto change) {
         log.debug("Applying appointment change: id={}, version={}, deleted={}",
@@ -49,6 +51,7 @@ public class ApplyAppointmentChangeService implements ApplyAppointmentChangeUseC
         }
     }
 
+    @Transactional
     @Override
     public void removeTombstoned(UUID id) {
         log.debug("Removing deleted appointment copy: id={}", id);

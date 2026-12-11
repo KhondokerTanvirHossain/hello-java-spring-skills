@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.elioo.audit.store.ActivityRow;
 import com.elioo.audit.store.AuditRow;
 import com.elioo.audit.store.ChangeLine;
 
@@ -24,6 +25,9 @@ public final class CsvExport {
             "service_version", "entity_type", "entity_id", "subject_id", "action", "actor", "actor_type",
             "actor_roles", "trace_id", "client_request_id", "purpose", "changes");
 
+    private static final List<String> ACTIVITY_COLUMNS = List.of("occurred_at", "id", "user_id", "method", "route",
+            "status", "duration_ms", "trace_id", "client_ip", "app_version", "platform", "gateway_instance");
+
     private CsvExport() {
     }
 
@@ -36,6 +40,19 @@ public final class CsvExport {
 
     public static String columnRow() {
         return String.join(",", COLUMNS) + EOL;
+    }
+
+    /** The column row of the activity records (the tenant export). */
+    public static String activityColumnRow() {
+        return String.join(",", ACTIVITY_COLUMNS) + EOL;
+    }
+
+    public static String activityRow(ActivityRow row) {
+        List<String> cells = List.of(row.occurredAt().toString(), text(row.id()), nullToEmpty(row.userId()),
+                row.method(), row.route(), Integer.toString(row.status()), Integer.toString(row.durationMs()),
+                nullToEmpty(row.traceId()), nullToEmpty(row.clientIp()), nullToEmpty(row.appVersion()),
+                nullToEmpty(row.platform()), nullToEmpty(row.gatewayInstance()));
+        return cells.stream().map(CsvExport::cell).collect(Collectors.joining(",")) + EOL;
     }
 
     public static String row(AuditRow row) {

@@ -1,5 +1,8 @@
 # GUIDE §10. The ordered list of changesets. New work appends one include at the end;
 # never edit an applied file.
+# Without tenancy (the default) Liquibase applies it at start-up, in the service's schema. With tenancy (P51,
+# ELIOO_TENANCY_ENABLED=true) it is not used: the migrator applies tenant/ (the same tables, naming no schema, in
+# every tenant's schema), ref/ and platform/ (the kit's tables), and a new table goes in both.
 databaseChangeLog:
   - include:
       file: db/changelog/create-schema.sql
@@ -15,3 +18,7 @@ databaseChangeLog:
       file: db/changelog/add-appointment-version-column.sql
   - include:
       file: db/changelog/create-outbox-event-table.sql
+  - include:
+      file: db/changelog/platform/create-platform-schema.sql
+  - include:
+      file: db/changelog/platform/create-cdc-heartbeat-table.sql

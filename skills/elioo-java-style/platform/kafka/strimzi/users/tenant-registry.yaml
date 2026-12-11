@@ -1,0 +1,39 @@
+# The tenant registry (P51): writes the tenant records and the commands, reads the migration reports and the
+# command results. Group "tenant-registry" for the two listeners.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: tenant-registry
+  labels:
+    strimzi.io/cluster: elioo-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: platform.tenant.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-migration.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: platform.tenant-command-result.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: tenant-registry
+          patternType: literal
+        operations: [Read]

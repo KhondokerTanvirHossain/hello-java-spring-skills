@@ -10,7 +10,7 @@ resources/test folders named below), then replace every placeholder. A slice tak
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
 (`--stack servlet`) in controller style, (`--messaging`) the messaging set on both stacks, and
-(`--audit`, which implies `--messaging`) the audited slice.
+(`--audit`, which implies `--messaging`) the audited slice, and (`--analytics-service`) the analytics service kind.
 Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders
@@ -36,6 +36,9 @@ Where a repo's own code differs (package root, routing style, migration tool), t
 | `{{Source}}` / `{{source}}` / `{{sourceCamel}}` | Messaging only: the entity whose topic the slice copies (class, package segment, variable) | `Appointment` / `appointment` / `appointment` |
 | `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
 | `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
+| `{{source_service}}` / `{{source_context}}` | Analytics service only: the service whose allowlist is copied, and the context its raw tables are prefixed with (`raw.<context>_<table>`) | `appointment` / `appointment` |
+| `{{Ref}}` / `{{refCamel}}` | Tenancy only: the reference data the slice reads (class, variable) | `DeviceModel` / `deviceModel` |
+| `{{ref_table}}` / `{{ref-kebab}}` | Tenancy only: its table in the `ref` schema, and the changeset's file name | `device_model` / `device-model` |
 
 After filling, run `./gradlew spotlessApply` once: imports are listed owner-slice first, which
 is the sorted order only when the owner's package sorts before the feature's.
@@ -139,7 +142,7 @@ with the outbox changeset in the master changelog) and, to publish, an entity th
 | `common` | `main/adapter/out/messaging/{{Feature}}ChangedV1.java` | Publish: the topic's public view, the event's `data` (`// FILL:` only what consumers need) |
 | `common` | `test/adapter/out/messaging/{{Feature}}ChangedV1ContractTest.java`, `test-resources/contracts/{{service}}.{{feature}}.v1.json` | Publish: the producer writes the checked-in example; a consumer reads it, and an added optional field breaks nothing |
 | `<stack>` | `integrationTest/{{Feature}}OutboxIntegrationTest.java` | Publish: a create writes one `CREATED` row; a use case that fails after the write leaves neither row |
-| `<stack>` | `main/adapter/in/messaging/{{Source}}ChangeListener.java` | Consume: one record at a time, a plain `void` method (reactive: `.block()`, the one place it is allowed); logs ids at DEBUG, never the value |
+| `<stack>` | `main/adapter/in/messaging/{{Source}}ChangeListener.java` | Consume: one record at a time, a plain `void` method (reactive: `.block()`, the one place an unbounded `block()` is allowed); logs ids at DEBUG, never the value |
 | `common` | `main/adapter/in/messaging/dto/{{Source}}ChangedV1.java` | Consume: this service's copy of the owner's public view |
 | `<stack>`, `common` | `main/application/port/in/Apply{{Source}}ChangeUseCase.java`, `main/application/service/Apply{{Source}}ChangeService.java` (`<stack>`), `main/application/port/in/dto/request/Apply{{Source}}ChangeRequestDto.java` (`common`) | Consume: `DELETED` marks the copy, anything else upserts it, a tombstone removes a marked copy |
 | `common` | `main/domain/{{Source}}View.java`, `test/domain/{{Source}}ViewTest.java` | Consume: the copy; `create` refuses a missing id or field and a version below 1 (`FIELD_INVALID`) |
@@ -167,6 +170,23 @@ Republish (`--elioo.messaging.republish=<topic>`) has no template: a slice that 
 own `Republisher` in `application/service`, naming `{{Feature}}ChangePort.TOPIC` and paging its live
 rows `FOR SHARE`, each page its own transaction, read to its end before its events are written
 (GUIDE §16).
+
+## Tenancy
+
+A service that serves tenants (`kit/{common,<stack>}/tenancy/`, GUIDE §10, accepted: P51) reads shared reference data from
+the `ref` schema. The files under `templates/{common,<stack>}/tenancy/` show how, copied to the same destinations as the
+files above without `tenancy/`; `scripts/build-sample.sh --tenancy` is the one render that holds them, and no plain render
+holds a `{{Ref}}` file. `resources/db/changelog/ref/ref-include.yaml` goes at the end of
+`db/changelog/ref/db.changelog-ref.yaml`, which the kit leaves empty.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `main/adapter/out/persistence/entity/{{Ref}}Entity.java` | The `ref.{{ref_table}}` row: a record that names the `ref` schema (the one schema an entity may name), never a `BaseEntity` (ArchUnit `ref_entities_are_read_only`) |
+| `common` | `main/application/port/out/dto/{{Ref}}View.java` | What the application reads: a record |
+| `common` | `resources/db/changelog/ref/create-{{ref-kebab}}-table.sql`, `ref-include.yaml` | The table, a stated exception to the table rules (GUIDE §10); applied once per database by the migrator, not per tenant |
+| `<stack>` | `main/application/port/out/{{Ref}}ReadPort.java`, `main/adapter/out/persistence/{{Ref}}PersistenceAdapter.java` | `findByCode` (reactive: `Mono`), read in the caller's tenant transaction; any failure is `DATABASE_ERROR` |
+| `<stack>` | `main/adapter/out/persistence/repository/{{Ref}}{R2dbc\|Jdbc}Repository.java` | A plain Spring Data `Repository`, never a `GenericRepository`: the service does not write `ref` |
+| `<stack>` | `integrationTest/{{Ref}}ReadIntegrationTest.java` | A row seeded as `ref_writer` is read in alpha's transaction and is the same row for beta; a write through the application's pool is refused (42501) |
 
 ## Audit
 
@@ -212,3 +232,85 @@ in the sample, after messaging's):
 
 Delete the audit port, adapter, view, mapper and `*AuditTrailIntegrationTest`, and the calls above,
 when the slice is not audited (§17).
+
+## Analytics service
+
+The design and the rules are GUIDE [§19](../guide/19-analytics.md); `platform/analytics/` is the platform side.
+
+The analytics service kind (GUIDE P52, analytics through CDC) is a service of its own, not a slice: it reads
+the raw copies the Debezium sink writes, and serves reports from them. It adds the files under
+`templates/{common,<stack>}/analytics/`, copied to the same destinations as the files above without `analytics/`
+(`test-resources/…` goes to `src/test/resources/`). It takes the kit alone: no plain slice, no analytics layer of
+the kit, and no messaging or tenancy layer unless it serves tenants (below). `scripts/build-sample.sh --analytics-service` renders it, with
+`tests/sample/analytics/service.env` laid over `values.env`: `service=analytics`, `schema=analytics`,
+`root=com.elioo.analytics`, `feature=appointmentsperdoctorday`, `source_service=appointment` and
+`source_context=appointment`.
+
+Its database is `analytics`, with the roles `platform/analytics/compose/init-analytics.sql` creates. Two logins
+serve one service: the migrator `migrator_analytics` runs the changelog (it owns the database `analytics` itself, R-8b:
+the migrate deploy creates the schemas and Liquibase's tables there and only works on a database its migrator owns, so
+the script runs `ALTER DATABASE ... OWNER TO migrator_analytics`; it also owns the schemas `raw` and `report`, the
+report tables and the kit's own schema), and the service connects as `app_analytics`, which owns nothing. Spring Boot
+already separates the two: `spring.liquibase.user` and `.password` name the migrator, `spring.r2dbc.username` and
+`.password` the app (a deploy sets them from `DB_USERNAME`/`DB_PASSWORD` and the migrator's own secret). The changelog
+grants the app login what it may touch: `grant-app-on-kit-tables.sql` gives it the kit's idempotency table, and each
+raw and report changeset gives it its own tables. The integration tests start Postgres, run that script (kept as
+`test-resources/analytics/init-analytics.sql`, equal to the original) and run the changelog as the migrator.
+
+| Folder | Template | What it is |
+|---|---|---|
+| `common` | `resources/analytics/sources.yaml` | Where the data comes from: per source its context, the allowlist versions it accepts, the copy kept here and the path of the source's published file; per report, the columns it reads |
+| `common` | `resources/analytics/allowlists/{{source_service}}.v1.yaml` | The copy of the source's allowlist; `platform/analytics/pull-allowlist.sh` refreshes it |
+| `common` | `resources/db/changelog/analytics/*.sql`, `analytics-include.yaml` | The schemas `raw` and `report`, one raw table for every table of the copy and the heartbeat, the report tables, and (Liquibase context `tenancy` only) the tenant column and forced row-level security; the include is appended after the kit's |
+| `common` | `resources/analytics.properties` | Joined to the one `spring.config.import` line of `application.properties`: the refresh interval, `spring.liquibase.contexts=${ANALYTICS_MODE:single}` (a migrate deploy honours it) and the roles `analytics-viewer`, `analytics-admin`; with tenancy, `elioo.tenancy.tenant-routes` is the viewer's route and `elioo.tenancy.platform-routes` the admin's |
+| `common` | `main/domain/AppointmentsPerDoctorDay.java`, `ReportRange.java` | A report row, and the range a request may ask for (366 days at most, both ends included) |
+| `common` | `main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java` | The response row; `tenantId` is in the JSON on the admin route of a tenancy service only |
+| `common` | `test/analytics/SourcesTest.java`, `test/domain/ReportRangeTest.java` | `sources.yaml` against its copies, and the range rule at its boundaries |
+| `common` | `integrationTest/AnalyticsSchemaIntegrationTest.java` | The roles' limits (the app login cannot write raw or create in raw, report or the kit's schema), the raw columns and their types, `__ingested_at`, and with the `tenancy` context the forced row-level security |
+| `servlet`, `reactive` | `integrationTest/AnalyticsMigrateDeployIntegrationTest.java` | `--elioo.migrate=deploy` as `migrator_analytics` on the database the init script sets up, exit 0 in the contexts `single` (no tenant column, no row-level security) and `tenancy` (forced row-level security), a second deploy changes nothing, and a database anyone else owns exits 1 |
+| `common` | `resources/db/changelog/analytics/grant-app-on-kit-tables.sql` | What the app login may touch in the kit's own schema (`USAGE`, and the idempotency table); first in the include |
+| `reactive` | `main/application/port/in/AppointmentsPerDoctorDayUseCase.java`, `RefreshReportUseCase.java` | The report's two reads (viewer, admin) and the refresh |
+| `reactive` | `main/application/port/out/AppointmentsPerDoctorDayPersistencePort.java` | `find(tenantScope, range, doctorId)` and `refreshIncrementally(now)`; the scope is a slug, `"*"`, or null without tenancy |
+| `reactive` | `main/application/service/AppointmentsPerDoctorDayService.java`, `RefreshReportService.java` | The scope rules, decided by `elioo.tenancy.enabled` (default false): a viewer reads `caller.tenantId()` (none: `AUTH_FORBIDDEN`, WARN); an admin reads the named tenant or `"*"`; null without tenancy. The refresh is timed and counted (`elioo.analytics.report.refresh.duration`, `.failures`, tag `report`) |
+| `reactive` | `main/adapter/in/controller/AppointmentsPerDoctorDayController.java` | `GET /api/v1/<service>/analytics-viewer/appointments-per-doctor-day` and `…/analytics-admin/…`: `from`, `to`, optional `doctorId`, admin only `tenantId` |
+| `reactive` | `main/adapter/in/schedule/ReportRefreshJob.java` | `@Scheduled` by `elioo.analytics.refresh-interval` (first run one interval after the start); waits for the refresh on a bounded-elastic thread, with `block(Duration)` (`elioo.analytics.refresh-timeout-seconds` plus ten seconds). The one `block(Duration)` outside a messaging listener; the kit's Checkstyle suppresses `blockCall` for `adapter/in/schedule/*Job.java`, but not `blockUnbounded`, so an unbounded `block()` there fails the build. It carries `@EnableScheduling`. It holds one scheduler thread while it waits, so `analytics.properties` sets `spring.task.scheduling.pool.size=2` and the gauge's poll is `fixedRate` |
+| `reactive` | `main/adapter/out/persistence/AppointmentsPerDoctorDayPersistenceAdapter.java`, `repository/AppointmentsPerDoctorDayR2dbcRepository.java` and `Impl` | A transaction round every read (and, with a scope, `set_config('app.tenant', $1, true)` as its first statement) and the refresh, which runs at read committed. The refresh is R12's steps in one transaction, over temporary tables. It is bounded by `elioo.analytics.refresh-timeout-seconds` (default 120) twice: the run is cancelled in the application, and a local `statement_timeout` ends the statement the server is running (cancelling alone would leave the rollback waiting behind it). With tenancy the first statement sets `app.tenant = '*'` (R11) and every table but `refresh_state` is keyed by `tenant_id` first. No connection, or a driver error whose SQLSTATE says the server or connection is gone, is `DOWNSTREAM_UNAVAILABLE`; any other failure `DATABASE_ERROR` (one package-private helper, `DatabaseFailures`, decides, for this adapter and the tenant removal's) |
+| `reactive` | `main/adapter/out/persistence/RawLagGauge.java` | `elioo.analytics.raw.lag` (seconds; tags `source`, `database`), polled `fixedRate` every `elioo.analytics.raw-lag-interval` (default 30 s) without blocking, with a 10 s bound; with tenancy the read runs under `app.tenant = '*'` |
+| `reactive` | `test/application/service/*ServiceTest.java`, `test/adapter/in/controller/AppointmentsPerDoctorDayControllerTest.java` | The scope rules both ways, the order, the metrics, and the routes' binding and roles |
+| `reactive` | `integrationTest/AppointmentsPerDoctorDayRefreshIntegrationTest.java`, `…ApiIntegrationTest.java`, `RawLagGaugeIntegrationTest.java`, `AnalyticsSchedulingIntegrationTest.java`, `AbstractAnalyticsIntegrationTest.java`, `RawRows.java` | The refresh and the routes on a real Postgres, the app as `app_analytics`, raw rows written as `sink_analytics` writes them (`RawRows`: with tenancy each row carries the default caller's tenant, `forTenant` another's). `concurrentRefreshRunsOnce` holds the advisory lock on a second connection; `failedRefreshKeepsLastGoodTable` makes a trigger on `report.refresh_state` fail the run after the source rows and the report were written; the scheduling test holds a refresh in the database and shows the gauge still updates and the held run ends at the timeout |
+| `reactive` | `tenancy/…` (tenancy only; `build-sample.sh` lays it down without the `tenancy/` prefix) | `adapter/in/messaging/TenantRemovedListener.java` (`platform.tenant.v1`, group `analytics-tenant-removal`; `status == "removed"` calls `RemoveTenantDataUseCase.remove(slug)`, every other status is skipped; `@ConditionalOnProperty("elioo.tenancy.enabled")`), `RemoveTenantDataService`, `TenantDataPersistencePort`, the adapter and `TenantDataR2dbcRepository`/`Impl`: one transaction, `set_config('app.tenant', slug, true)` first so row-level security bounds the deletes (R19), then a `DELETE` from every table of `raw` and `report` that has a `tenant_id` (listed from `information_schema.columns`, identifiers checked and quoted); idempotent, so a replay of the topic is harmless. Tests: `RemoveTenantDataServiceTest`, `TenantRemovedListenerTest`, `AnalyticsRowLevelSecurityIntegrationTest` (a viewer of one tenant gets no row of another, no tenant is refused, an admin sees every tenant or one, and R18: no tenant pools, routing factory, tenant transaction manager or migrate plan, the relay off), `TenantRemovedIntegrationTest` (the second tenant is `north-clinic`, a slug with a dash that the test directory knows) |
+| `servlet` | `main/application/port/in/…`, `port/out/…`, `service/…` (the same files) | Plain values: `List<AppointmentsPerDoctorDayResponseDto>`, `List<AppointmentsPerDoctorDay>`, `int refresh()` and `int refreshIncrementally(now)`; the scope and metric rules are the reactive ones |
+| `servlet` | `main/adapter/in/controller/AppointmentsPerDoctorDayController.java` | The same two routes, with plain return types (the request runs on its own virtual thread) |
+| `servlet` | `main/adapter/in/schedule/ReportRefreshJob.java` | `@Scheduled` by `elioo.analytics.refresh-interval`; calls `refresh()` directly, with no `block()` and no suppression. The refresh is `fixedDelay`, which Spring's `SimpleAsyncTaskScheduler` runs on its one scheduler thread, so `RawLagGauge`'s poll is `fixedRate` (a new virtual thread per run) and a long refresh never delays it; the refresh's transaction timeout bounds the thread |
+| `servlet` | `main/adapter/out/persistence/AppointmentsPerDoctorDayPersistenceAdapter.java`, `repository/AppointmentsPerDoctorDayJdbcRepository.java` and `Impl` | `JdbcClient` SQL. Each method opens its `@Transactional`; with a scope, `set_config('app.tenant', ?, true)` is the first statement. The refresh runs at read committed (the advisory lock is the first statement, after only the `app.tenant` setting with tenancy, so no snapshot of raw is taken before it) and has a transaction timeout, `elioo.analytics.refresh-timeout-seconds` (default 120), which Spring passes to every statement as its query timeout. With tenancy the first statement sets `app.tenant = '*'` (R11) and every table but `refresh_state` is keyed by `tenant_id` first. A connection that cannot be had or is lost is `DOWNSTREAM_UNAVAILABLE`, any other failure (a trigger's `RAISE`, a statement the server cancelled) `DATABASE_ERROR`; one package-private helper, `DatabaseFailures`, decides, for this adapter and the tenant removal's |
+| `servlet` | `main/adapter/out/persistence/RawLagGauge.java` | The same gauge on `JdbcClient`, polled `fixedRate` every `elioo.analytics.raw-lag-interval` (default 30 s) with a 10 s query timeout, so it never waits behind the refresh; with tenancy the read runs in a transaction under `app.tenant = '*'` |
+| `servlet` | the tests, as the reactive ones | `RestTestClient`, `JdbcClient` and AssertJ. `concurrentRefreshRunsOnce` holds the advisory lock on a second connection; `failedRefreshKeepsLastGoodTable` makes a trigger on `report.refresh_state` (added by the migrator) fail the run after the source rows and the report were written |
+| `servlet` | `tenancy/…` (tenancy only; `build-sample.sh` lays it down without the `tenancy/` prefix) | The reactive tenancy files in the servlet forms: `TenantRemovedListener` (a plain `void` method; `int remove(slug)`), `RemoveTenantDataService`, `TenantDataPersistencePort`, the adapter and `TenantDataJdbcRepository`/`Impl` (one `@Transactional` method: `set_config('app.tenant', ?, true)` first, the refresh's advisory lock, a `DELETE` per table of `raw` and `report` with a `tenant_id`). Tests: `RemoveTenantDataServiceTest`, `TenantRemovedListenerTest`, `AnalyticsRowLevelSecurityIntegrationTest`, `TenantRemovedIntegrationTest`, as the reactive ones (the second tenant is `north-clinic`, a slug with a dash that the test directory knows); R18 asserts no tenant pools, routing `DataSource`, tenant transaction manager or migrate plan |
+
+A raw table is written by the sink through `raw_owner`, so the migrator hands each table over inside its changeset:
+Postgres lets a role take a table only when it has `CREATE` on the schema, so the changeset grants that, changes the
+owner and takes it back.
+
+The kit's tests need these changes in a rendered analytics service (`scripts/build-sample.sh --analytics-service` makes
+them), because they would run the changelog as a superuser and the service as the same one, on a database without the roles:
+
+1. Delete the kit's `src/integrationTest/java/.../integration/LiquibaseMigrationTest.java`. `AnalyticsSchemaIntegrationTest` replaces it: it runs the changelog as the migrator, with a rollback of every changeset. Delete `integration/base/` and `integration/idempotency/` too (both stacks): their tests create and drop probe tables in the service's schema, which the app login may not do. Delete `integration/migrate/` as well: its deploy test runs the changelog as the container's superuser, where the roles do not exist.
+2. Copy `platform/analytics/compose/init-analytics.sql` (byte-identical to the `test-resources` copy) to `src/integrationTest/resources/analytics/init-analytics.sql`, and in the kit's `AbstractIntegrationTest` add `.withInitScript("analytics/init-analytics.sql")` to the Postgres container, after `.withPassword("test")`. The script creates the roles before the changelog runs.
+3. In the same base (with tenancy also in `TestTenancy.prepare`, below), register `app_analytics` for `spring.r2dbc.username` and `.password` (servlet: `spring.datasource.username` and `.password`) and `migrator_analytics` for `spring.liquibase.user` and `.password` (both passwords equal the login names; the servlet base has no liquibase entries yet, so add them), and add `"elioo.analytics.refresh-interval=PT24H"` to its `@TestPropertySource`, so no cached test context refreshes the report behind a test.
+4. Make the `elioo.security.roles` line of `application.properties` list both roles, `analytics-viewer,analytics-admin`: the base reads the service's roles from that file, not from `analytics.properties`.
+
+With tenancy (`--analytics-service --tenancy`, R18: identity only) the harness also lays down the kit's messaging layer
+(the tenant-removed listener consumes Kafka; the service publishes nothing, so `analytics.properties` turns the outbox relay off,
+`elioo.messaging.relay.enabled=${MESSAGING_RELAY_ENABLED:false}`: `app_analytics` has no grant on the kit's outbox table and the relay would fail every round) and its tenancy layer in the rls mode, and the Liquibase context defaults to
+`tenancy`. It deletes the layer's tests that bootstrap databases and logins of their own (they reset the passwords of
+`app_analytics` and `migrator_analytics`, the names they give the service's logins), the messaging tests that create probe
+tables (`RepublishIntegrationTest`, `ListenerIntegrationTest`, `ListenerErrorsIntegrationTest`), and does not copy the
+init script twice (the tenancy build already reads `src/test/resources`).
+
+A tenancy analytics service needs `MESSAGING_ENABLED=true` for tenant removal (R19) to run: the tenant-removed listener is part of the messaging layer, and with messaging off no tenant's data is ever removed. Offboarding has one more duty outside this service: stop or drain the analytics source connector for that tenant's data before the registry emits `removed`. A change the connector delivers after the removal would write raw rows again, and `removed` does not fire a second time (the topic is compacted, so the record is read again only on a replay), so those rows would stay until the next removal.
+
+With tenancy, Liquibase does not run at start-up (`tenancy.properties` sets `spring.liquibase.enabled=false`): the kit's
+`TestTenancy.prepare` applies the master changelog once per run, over a connection it opens itself. The kit's copy uses the
+container's superuser, so the schemas `raw` and `report` would belong to it and `migrator_analytics` would have no `USAGE`
+on `report`. The harness patches that connection to `migrator_analytics` (step 3 above, for the one place the tenancy render
+runs the changelog); a service that copies the same change keeps the test schema owned as in production.
