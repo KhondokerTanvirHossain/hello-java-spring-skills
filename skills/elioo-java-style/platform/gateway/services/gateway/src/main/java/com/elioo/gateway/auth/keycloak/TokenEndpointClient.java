@@ -10,8 +10,9 @@ import com.elioo.gateway.auth.AuthServerUnavailableException;
 import reactor.core.publisher.Mono;
 
 /**
- * The gateway's calls to Keycloak's token endpoint (the sign-in's code exchange and every session refresh)
- * on a pool of their own, {@code elioo-auth-token}, within the token endpoint's budget. A call that gets
+ * The gateway's calls to Keycloak for web sessions (the sign-in's code exchange, the ID token's key set and
+ * userinfo at the callback, and every session refresh) on a pool of their own, {@code elioo-auth-token},
+ * within the token endpoint's budget. A call that gets
  * no answer (connect error, timeout, no pooled connection in time) or a 5xx is an
  * {@link AuthServerUnavailableException}, answered 503: it says nothing about the user, so it must never
  * read as a refused grant (401). A 4xx goes on to Spring's token response reader, which reads its

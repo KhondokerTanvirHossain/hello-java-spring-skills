@@ -60,7 +60,7 @@ variable with the default shown; the Kubernetes example keeps the plain ones in 
 | `GATEWAY_UPSTREAM_MAX_CONNECTIONS`, `GATEWAY_UPSTREAM_ACQUIRE_TIMEOUT_MS` | `500`, `1000` | the upstream pool |
 | `INTROSPECTION_CONNECT_TIMEOUT`, `INTROSPECTION_RESPONSE_TIMEOUT` | `300ms`, `1s` | introspection budget |
 | `INTROSPECTION_MAX_CONNECTIONS`, `INTROSPECTION_ACQUIRE_TIMEOUT`, `INTROSPECTION_ACQUIRE_MAX_PENDING` | `200`, `500ms`, `1000` | pool `elioo-auth-server` |
-| `TOKEN_ENDPOINT_*` | see `application.properties` | the sign-in code exchange and refreshes, pool `elioo-auth-token` |
+| `TOKEN_ENDPOINT_*` | see `application.properties` | the sign-in's calls (code exchange, the ID token's key set, userinfo) and refreshes, pool `elioo-auth-token`; Keycloak down at the callback is 503 `DOWNSTREAM_UNAVAILABLE` |
 | `KAFKA_BOOTSTRAP_SERVERS` | empty | required while activity is on |
 | `ACTIVITY_ENABLED`, `ACTIVITY_TOPIC`, `ACTIVITY_QUEUE_CAPACITY` | `true`, `gateway.activity.v1`, `10000` | activity records |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | traces and metrics over OTLP |
