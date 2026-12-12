@@ -177,6 +177,9 @@ through `TenantNames` from a checked slug and context, so nothing else reaches t
   `tenant_use_cases_are_transactional`). That holds even for a method with no persistence port, a pure
   computation: the rule cannot tell which use case reaches the database, and one that later does must
   not run in `no_tenant`. The plain templates keep today's text; a tenancy slice adds the annotations.
+  The one exception is a `Republisher`'s `topic()` and `republishAll()` (§16): the second opens a
+  transaction per page itself, in the tenant the runner binds, and the first reads nothing; neither
+  carries `@Transactional`, and the republisher stays in `application/service` on both stacks.
 - **Read-only twice.** An insert in a read-only tenant transaction is refused by the driver's read-only
   transaction first (SQLSTATE 25006), on both stacks; the `_ro` role is the second layer (42501).
 - **One tenant per transaction.** A transactional entry, a join or a new transaction, that sees a
@@ -591,7 +594,7 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 
 - **Enforced** Under tenancy a tenant entity names no schema: an `@Table` that names one names `ref` (`TenancyArchitectureTest.tenant_entities_name_no_schema`). (accepted: P51)
 - **Enforced** A `ref` entity is never a `BaseEntity` and has no `GenericRepository`: the service never writes `ref` (`TenancyArchitectureTest.ref_entities_are_read_only`). (accepted: P51)
-- **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
+- **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port; a `Republisher`'s `topic()` and `republishAll()` are the exception, the second opening a transaction per page itself (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
 - **Enforced (kit)** Every `/api` route is exactly one of a tenant route or a platform route, no `public` route is a tenant route, and every platform pattern matches a route, or the service does not start (`RouteRoleCheck`, `RouteTenancyCheckIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; `elioo.tenancy.internal-issuer-base` without `issuer-base`; `spring.application.name` `platform` or `tenant`, which the platform's own topics (`platform.*`, passed with no tenant check) and the tenant flag overrides (`tenant.<slug>.<feature>`) use (`core/config/ServiceNames`, which `FeatureFlagsConfig` checks too, so a service without tenancy refuses them as well); with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`, `ServiceNamesTest`). (accepted: P51)
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, any tenant before the directory has caught up, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)

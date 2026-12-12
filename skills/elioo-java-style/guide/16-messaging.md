@@ -171,7 +171,11 @@ live rows (`deleted_at IS NULL`) by id, each page in its own transaction, and:
   page above the driver's read-ahead (256 rows) never ends.
 
 The kit's `RepublishRunner` takes the `Republisher` beans only when a run republishes, so a
-republisher that reaches its repository needs no `@Lazy`.
+republisher that reaches its repository needs no `@Lazy`. Its two methods carry no `@Transactional`,
+with tenancy too: a transaction around `republishAll()` would take in every page's and grow with the
+table, and the reactive `topic()` has no reactive type to run one on. Under tenancy they are the one
+exception to `tenant_use_cases_are_transactional` (§18): each page's transaction is the tenant's, as
+the runner binds each tenant around the run.
 
 ```java
 // Servlet: application/service/PatientRepublishService.java
