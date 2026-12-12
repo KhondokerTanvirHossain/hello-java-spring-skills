@@ -33,15 +33,25 @@ public record TenancyProperties(
         groups = groups == null ? List.of() : List.copyOf(groups);
     }
 
-    /** Never the values of {@code kafka}: a SASL login holds a password (D17, P32). Its keys only. */
+    /**
+     * Never the values of {@code kafka}: a SASL login holds a password (D17, P32). Its keys only, and {@code none}
+     * for a null or empty map. {@code groups} and {@code signIn} print through their own explicit {@code toString},
+     * which names each field it shows, so a field added to them later stays out until someone adds it there.
+     */
     @Override
     public String toString() {
         return "TenancyProperties[topic=" + topic + ", bootstrapServers=" + bootstrapServers + ", kafka="
-                + (kafka == null ? "none" : kafka.keySet()) + ", feedEnabled=" + feedEnabled + ", groups=" + groups
-                + ", signIn=" + signIn + "]";
+                + (kafka == null || kafka.isEmpty() ? "none" : kafka.keySet()) + ", feedEnabled=" + feedEnabled
+                + ", groups=" + groups + ", signIn=" + signIn + "]";
     }
 
     /** Web sign-in settings. */
     public record SignIn(@DefaultValue("false") boolean tenantCodePage) {
+
+        /** Names each field it shows: a field added later is not printed until it is added here (D17, P32). */
+        @Override
+        public String toString() {
+            return "SignIn[tenantCodePage=" + tenantCodePage + "]";
+        }
     }
 }
