@@ -82,7 +82,9 @@ public class VitalSignController {
         return useCase.listOwn(caller, type)
             .collectList()
             .map(readings -> ResponseEntity.ok(
-                ApiResponse.ok(readings, "Vital signs retrieved successfully", PaginationMeta.single(readings.size()))));
+                ApiResponse.ok(readings, "Vital signs retrieved successfully", PaginationMeta.single(readings.size()))))
+            .doOnSuccess(response -> log.debug("GET /patient/vitals done: status={}", response.getStatusCode()))
+            .doOnError(e -> log.debug("GET /patient/vitals failed: error={}", ErrorCodes.of(e)));
     }
 }
 ```
@@ -160,7 +162,8 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
 | Setting | Value |
 |---|---|
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | the identity provider's public issuer |
-| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | the provider's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer; not set when the provider has one public URL. With tenant realms (§18) it serves the shared issuer only |
+| `elioo.tenancy.internal-issuer-base` | with tenant realms only (§18): the internal address of the realms, ending in `/realms/`, so each realm's keys are fetched inside the cluster too; not set when the provider has one public URL |
 | `JWT_AUDIENCE` | the system's audience |
 | `elioo.security.roles-claim` | `roles` by default, or the provider's path (`realm_access.roles`); every dot separates names, so a claim whose own name holds a dot (a URL-style name) is read as a path and cannot be named |
 
@@ -252,7 +255,7 @@ What any provider must give, and what the kit and the gateway assume:
 | C10 | Refresh tokens used once (rotation) | realm setting (overlay) | Firebase's own |
 | C11 | Lockout after repeated failed sign-ins | brute-force detection (overlay) | **Firebase's own abuse limits (relaxed: not configurable)** |
 | C12 | Sign-out ends the session, and C7 then says "inactive" | RP-initiated logout; session end | **sign-out does not revoke; revoking a user does (relaxed)** |
-| C13 | Roles and accounts managed outside the services | Keycloak admin console | the role tool (§5.7) |
+| C13 | Roles and accounts managed outside the services | Keycloak admin console | the role tool (`platform/firebase/README.md`) |
 
 **Firebase relaxations, in one place.** The guide lists C6, C7, C8, C11 and C12 as relaxed on
 Firebase, with what each costs: a stolen token works up to an hour unless the user is revoked;
@@ -265,7 +268,8 @@ leaves the last token valid until it expires. The rule in the guide:
 | Setting | Where | Keycloak | Firebase |
 |---|---|---|---|
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` | every service | `https://<kc-host>/realms/<realm>` | `https://securetoken.google.com/<project>` |
-| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2) | not set |
+| `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | every service | Keycloak's internal key-set URL, so keys are fetched inside the cluster while `iss` is checked against the public issuer (gateway design §5.2); with tenant realms, the shared realm's | not set |
+| `elioo.tenancy.internal-issuer-base` | a service with tenant realms (§18) | Keycloak's internal `…/realms/` address, so each tenant realm's keys are fetched inside the cluster too | not set |
 | `JWT_AUDIENCE` | every service | the system's audience | the project id |
 | `elioo.security.roles-claim` | every service | `realm_access.roles` | `roles` (the default) |
 | provider and its credentials | the gateway (gateway design) | `keycloak`: issuer, client id, client secret | `firebase`: project id, service-account key |
@@ -326,7 +330,7 @@ With tenancy on (`ELIOO_TENANCY_ENABLED=true`, off by default and then nothing b
 
 The settings, the groups and the provisioning the gateway needs are in `platform/gateway/README.md`, section `## Tenancy`; the tenant model is §18.
 
-A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers).
+A service behind the gateway sets `jwk-set-uri` to Keycloak's internal address, and `issuer-uri` to the public one, so keys are fetched inside the cluster while `iss` is still checked against the public issuer (the table under Auth providers). A service with tenant realms also sets `elioo.tenancy.internal-issuer-base` to Keycloak's internal `…/realms/` address, so each realm's keys are fetched inside the cluster as well (§18).
 
 How the gateway is built, its settings, routes, limits and Kubernetes manifests are in `platform/gateway/README.md`.
 
@@ -350,8 +354,10 @@ reads the subject, and from nowhere else:
   `TENANT_NOT_READY` with `Retry-After: 5`, a suspended one 403 `TENANT_SUSPENDED`.
 - **`X-Subject-Ref`.** With an `api-client` token, the header (`[A-Za-z0-9._-]{1,128}`) names the
   person the client acts for: `userId` becomes `ref:<value>`, roles and tenant stay the token's; a
-  malformed one is 400 `FIELD_INVALID`. From any other token it is ignored with one WARN. Its value is
-  never logged.
+  malformed one is 400 `FIELD_INVALID`. From any other token it is ignored with one WARN. A valid value
+  is the caller's subject: `userId=ref:<value>` is on every log line and in the baggage, like any
+  subject, not hashed (P30). So the client sends an opaque id, never a name or an email. A malformed
+  or ignored value is never logged.
 
 ### In a functional repo
 
@@ -510,7 +516,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
 - **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
-- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
+- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A filter that picks a kind of record (an enum such as `type`) may be a query parameter; values about the person (readings, names, diagnoses, severity) may not. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
 - **Enforced (kit)** Roles come from `elioo.security.roles-claim`, a claim name or a dotted path (`realm_access.roles`); a missing path or a non-list value means no roles, never an error; role names match regardless of case, from a token or the trust-gateway roles header (`RolesClaimPathIntegrationTest`, `TrustGatewayModeIntegrationTest`). (decided: D4)

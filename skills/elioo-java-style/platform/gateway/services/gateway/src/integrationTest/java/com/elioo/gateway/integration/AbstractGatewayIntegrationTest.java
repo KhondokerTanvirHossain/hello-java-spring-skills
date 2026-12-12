@@ -44,7 +44,7 @@ public abstract class AbstractGatewayIntegrationTest {
     protected WebTestClient client;
 
     private static WireMockServer start() {
-        WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
         server.start();
         return server;
     }

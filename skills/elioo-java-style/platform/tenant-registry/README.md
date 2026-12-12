@@ -33,7 +33,7 @@ A tenant is one row (`registry.tenant`) and its hosts. The event on `platform.te
 | `offboarding` | The policy, set at creation or by PATCH until offboarding begins: `exportRequired` (default true), `graceDays` (90), `dataRetentionDays` (0), `auditRetention` (`with-data` or a period such as `P2Y`). |
 | `limits` | `requestsPerSecond`, the registry's default (50) when absent. |
 
-A removed tenant's record stays on the topic as proof; it is never tombstoned. It keeps its hosts too: the record proves
+A removed tenant's record stays on the topic as proof; it is never tombstoned, and a republish writes it again with the rest. It keeps its hosts too: the record proves
 which hosts the removed tenant had, and a host of a removed tenant is never given to a new tenant (the claim on it is
 permanent; a new tenant uses another host).
 
@@ -121,7 +121,7 @@ curl -s -X PATCH "$REG/api/tenants/smoke-a" -H "$AUTH" -H 'Content-Type: applica
 curl -s -X POST "$REG/api/tenants/smoke-a/offboard" -H "$AUTH"                       # then poll GET data.status until removed
 
 # Confirm the hand-over of an export (the handover step waits for it), retry failed steps, move a placement (suspended only),
-# publish every tenant again.
+# publish every tenant again (removed ones too, as proof).
 curl -s -X POST "$REG/api/tenants/smoke-a/handover" -H "$AUTH" -H 'Content-Type: application/json' -d '{"note": "sent by the account manager"}'
 curl -s -X POST "$REG/api/tenants/smoke-a/retry" -H "$AUTH"
 curl -s -X POST "$REG/api/tenants/smoke-a/export/skip" -H "$AUTH" -H 'Content-Type: application/json' -d '{"reason": "the tenant agreed"}'

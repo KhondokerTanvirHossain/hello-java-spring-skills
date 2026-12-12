@@ -40,7 +40,8 @@ class HttpClientConfigTest {
     // Reactor Pool's exception, by simple name: Reactor Netty shades the library into an internal package.
     private static final String POOL_FULL = "PoolAcquirePendingLimitException";
 
-    private static final WireMockServer DOWNSTREAM = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer DOWNSTREAM =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(WebClientAutoConfiguration.class))

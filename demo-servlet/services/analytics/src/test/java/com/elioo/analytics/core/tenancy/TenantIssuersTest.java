@@ -17,7 +17,7 @@ class TenantIssuersTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantIssuers issuers = new TenantIssuers(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null), SHARED);
+            new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED);
 
     private void tenant(String id, String status, String modes, String realm) {
         directory.apply(id, """
@@ -106,7 +106,7 @@ class TenantIssuersTest {
     @DisplayName("with no issuer base no realm issuer is trusted or pending; with no shared issuer none is trusted")
     void noBaseNoRealms() {
         tenant("alpha", "active", "\"realm\"", "t-alpha");
-        TenantIssuers none = new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null), null);
+        TenantIssuers none = new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, null), null);
 
         assertThat(none.trusted(BASE + "t-alpha")).isFalse();
         assertThat(none.pending(BASE + "t-alpha")).isFalse();
@@ -118,7 +118,7 @@ class TenantIssuersTest {
     @DisplayName("a shared issuer that lives under the base is trusted and never pending")
     void sharedIssuerUnderTheBaseIsNotPending() {
         TenantIssuers underBase = new TenantIssuers(directory,
-                new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null), BASE + "shared");
+                new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), BASE + "shared");
 
         assertThat(underBase.trusted(BASE + "shared")).isTrue();
         assertThat(underBase.pending(BASE + "shared")).isFalse();
@@ -134,5 +134,38 @@ class TenantIssuersTest {
 
         assertThat(issuers.trusted(BASE + "t-epsilon")).isTrue();
         assertThat(issuers.pending(BASE + "t-epsilon")).isFalse();
+    }
+
+    /** The settings with the issuer base and, when not null, the internal one. */
+    private static TenancyProperties withInternalBase(String internalBase) {
+        return new TenancyProperties(true, "meds", null, null, null, null, BASE, internalBase, null, null, null);
+    }
+
+    @Test
+    @DisplayName("a decoder's key set: the shared issuer's jwk-set-uri first, then the internal base for a realm, else "
+            + "none (found from the issuer)")
+    void keySetSourceOrder() {
+        String internal = "http://keycloak:8080/realms/";
+        String sharedKeys = "http://keycloak:8080/realms/shared/protocol/openid-connect/certs";
+        String underBase = BASE + "shared";
+        String realmKeys = internal + "t-alpha/protocol/openid-connect/certs";
+
+        assertThat(TenantIssuers.keySetUri(withInternalBase(internal), SHARED, sharedKeys, SHARED))
+                .as("the shared issuer with a jwk-set-uri").contains(sharedKeys);
+        assertThat(TenantIssuers.keySetUri(withInternalBase(internal), underBase, sharedKeys, underBase))
+                .as("jwk-set-uri first, even for a shared issuer under the base").contains(sharedKeys);
+        assertThat(TenantIssuers.keySetUri(withInternalBase(internal), SHARED, sharedKeys, BASE + "t-alpha"))
+                .as("a realm with the internal base").contains(realmKeys);
+        assertThat(TenantIssuers.keySetUri(withInternalBase("http://keycloak:8080/realms"), SHARED, null,
+                BASE + "t-alpha")).as("the internal base without its last slash").contains(realmKeys);
+
+        assertThat(TenantIssuers.keySetUri(withInternalBase(internal), SHARED, " ", SHARED))
+                .as("the shared issuer with a blank jwk-set-uri").isEmpty();
+        assertThat(TenantIssuers.keySetUri(withInternalBase(null), SHARED, sharedKeys, BASE + "t-alpha"))
+                .as("a realm with no internal base").isEmpty();
+        assertThat(TenantIssuers.keySetUri(withInternalBase(""), SHARED, sharedKeys, BASE + "t-alpha"))
+                .as("a realm with an empty internal base (tenancy.properties' default)").isEmpty();
+        assertThat(TenantIssuers.keySetUri(withInternalBase(internal), SHARED, sharedKeys,
+                "https://elsewhere.example.org/realms/t-alpha")).as("an issuer outside the base").isEmpty();
     }
 }

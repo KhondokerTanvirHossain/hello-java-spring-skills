@@ -71,17 +71,27 @@ token and checks it as above, whatever the mode:
   `identity.realm`. The service then verifies each token against the keys of its own issuer: the
   shared one (`spring.security.oauth2.resourceserver.jwt.issuer-uri`) or a realm the directory holds
   (`TenantIssuers`, the stack's `TenantIssuerResolver`). A realm no record names yet is 503
-  `TENANT_NOT_READY`, without any key fetch; any other issuer is 401. On that path the kit builds the
-  shared issuer's decoder itself, so Boot's `jwk-set-uri` and `jws-algorithms` for the shared issuer
-  are not used. Without `issuer-base` the service verifies the one `issuer-uri` only, and a realm
-  tenant's token is refused 401 (`RealmIssuerIntegrationTest`).
+  `TENANT_NOT_READY`, without any key fetch; any other issuer is 401. On that path the kit builds
+  every issuer's decoder itself, and picks where its keys come from. The shared issuer's come from
+  Boot's `jwk-set-uri` when it is set. A realm's come from `elioo.tenancy.internal-issuer-base` when
+  it is set: the address where the realms are reached inside the cluster, ending in `/realms/` like
+  `issuer-base` (start-up refuses any other ending), so a realm's keys are read from that plus
+  `<realm>/protocol/openid-connect/certs`. Otherwise the keys are found from the issuer itself.
+  Whatever the source, the token's `iss` is checked against the public issuer (`issuer-base` plus
+  the realm, or `issuer-uri`), and the audience as without realms. A decoder that reads a key-set
+  URL accepts the algorithms Boot's `jws-algorithms` lists (RS256 when unset, Keycloak's default);
+  one that finds its keys from the issuer accepts those its key set names. Without `issuer-base` the
+  service verifies the one `issuer-uri` only, and a realm tenant's token is refused 401
+  (`RealmIssuerIntegrationTest`).
 - **`organization`**: tenants share one realm; the active organisation is mapped to `tenant_id`.
 - **`api-client`**: a tenant's own system calls with a client-credentials token whose `tenant_id`
   is set on its client. It may name the person it acts for in `X-Subject-Ref`
   (`[A-Za-z0-9._-]{1,128}`): the caller's `userId` becomes `ref:<value>`, roles and tenant stay the
   token's. A malformed header is 400 `FIELD_INVALID` ("Invalid header: X-Subject-Ref"); no header
   means the caller is the client itself. From any other token the header is ignored with one WARN.
-  The value is never logged (`SubjectRefIntegrationTest`).
+  A valid value is the caller's subject, so `userId=ref:<value>` is on every log line and in the
+  baggage (P30: logged as it is, not hashed); the client sends an opaque id, never a name or an
+  email. A malformed or ignored value is never logged (`SubjectRefIntegrationTest`).
 
 ### Placement and pools
 
@@ -129,7 +139,10 @@ that provisions tenant schemas. The kit's script creates the logins `app_<servic
 `migrator_<service>` (the migrator), the roles `tenant_owner` (owns every tenant schema; granted to the
 migrator), `ref_writer`, `ref_reader` and `tenant_platform`, the schemas `no_tenant`, `ref` and
 `platform`, and sets `app_<service>`'s `search_path` to `no_tenant` in that database. Passwords are
-set out of band.
+set out of band. The two logins keep the service's name as it is, so a service whose name holds a `-`
+(`health-record`) has the login `app_health-record`: every SQL statement that names one quotes it
+(`ALTER ROLE "app_health-record" PASSWORD ...`), as the kit's scripts and changelogs and the registry's
+`DatabaseProvisioner` do, while a JDBC user name and a `rolname = '...'` comparison take it unquoted.
 
 **Provisioning a tenant** (the registry does it; `kit/common/tenancy/src/test/resources/tenancy/provision-tenant.sql`
 is the reference) creates `t_<slug>` owned by `tenant_owner`, the roles `t_<slug>__<context>_rw` and
@@ -137,7 +150,7 @@ is the reference) creates `t_<slug>` owned by `tenant_owner`, the roles `t_<slug
 roles members of `ref_reader` and `tenant_platform`, and grants them to the app login set-only:
 
 ```sql
-GRANT t_alpha__meds_rw, t_alpha__meds_ro TO app_meds WITH INHERIT FALSE, SET TRUE;
+GRANT t_alpha__meds_rw, t_alpha__meds_ro TO "app_meds" WITH INHERIT FALSE, SET TRUE;
 ```
 
 Postgres 17 is the floor (`postgres:17-alpine`, Testcontainers included).
@@ -240,8 +253,9 @@ A migrate run (and an export run) sets seven properties above everything the ser
 (`MigrateModeEnvironment`): `spring.main.web-application-type=none`, `spring.liquibase.enabled=false`,
 `elioo.messaging.enabled=false`, `spring.kafka.listener.auto-startup=false`,
 `elioo.flags.enabled=false`, `elioo.audit.enabled=false` and `spring.main.lazy-initialization=true`.
-`@NotMigrating` on a `@Bean` method (or configuration class) keeps a scheduled job, a lifecycle or a
-runner out of such a run; the kit's own carry it, a service puts it on its own.
+`@NotMigrating` keeps a scheduled job, a lifecycle or a runner out of such a run: on the class of a
+scanned `@Component`, or on the `@Bean` method (or configuration class) of a bean a method makes,
+never on that bean's class. The kit's own carry it, a service puts it on its own.
 
 **Deploy** (`TenantMigrationPlan`, `TenantSchemaMigrator`, which takes the `Clock`):
 1. waits for the tenant directory to catch up, at most `elioo.migrate.directory-timeout` (60 s); past
@@ -359,7 +373,9 @@ With tenancy, events carry the tenant (§16):
   would stall the partition for every tenant; and so does one whose key is `<slug>:<uuid>` with another
   slug than its header (`TenantKeyMismatchException`, `headerAndKeyTenantMismatchGoesToDlt`; a key of
   another form, such as the audit trail's, is not compared). A record for a tenant the directory does not hold yet is
-  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it.
+  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it. A record of
+  a platform topic (`platform.*`, `TenantRecordInterceptor.PLATFORM_TOPIC_PREFIX`) passes unchanged with no tenant
+  bound: it is about a tenant, not data in one, so analytics' `TenantRemovedListener` gets a removed tenant's record.
 - **The interceptor is on the factories only.** A container built by hand, and a batch listener, get
   no tenant bound and no dead letter for a missing one: under tenancy every listener is a
   `@KafkaListener` on a kit factory, one record at a time.
@@ -561,11 +577,11 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 - **Enforced** A `ref` entity is never a `BaseEntity` and has no `GenericRepository`: the service never writes `ref` (`TenancyArchitectureTest.ref_entities_are_read_only`). (accepted: P51)
 - **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
 - **Enforced (kit)** Every `/api` route is exactly one of a tenant route or a platform route, no `public` route is a tenant route, and every platform pattern matches a route, or the service does not start (`RouteRoleCheck`, `RouteTenancyCheckIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`). (accepted: P51)
+- **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; `elioo.tenancy.internal-issuer-base` without `issuer-base`; `spring.application.name` `platform` or `tenant`, which the platform's own topics (`platform.*`, passed with no tenant check) and the tenant flag overrides (`tenant.<slug>.<feature>`) use (`core/config/ServiceNames`, which `FeatureFlagsConfig` checks too, so a service without tenancy refuses them as well); with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`, `ServiceNamesTest`). (accepted: P51)
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)

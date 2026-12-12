@@ -28,6 +28,7 @@ import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.tenant.Tenant;
 import com.elioo.tenants.tenant.TenantFixtures;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 /** The flags steps against a stand-in for the flags server's tenant API. */
 @DisplayName("Flags steps")
@@ -41,7 +42,7 @@ class FlagsStepsIntegrationTest {
 
     @BeforeAll
     static void start() {
-        server = new WireMockServer(0);
+        server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
         server.start();
     }
 

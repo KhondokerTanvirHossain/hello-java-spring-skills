@@ -8,6 +8,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 /** {@code elioo.flags.*} (P41): a service runs without an ff4j server, and with one it needs its URL. */
 @DisplayName("FlagsProperties")
@@ -70,6 +72,19 @@ class FlagsPropertiesTest {
         assertThatThrownBy(() -> new FlagsProperties(false, null, Duration.ofSeconds(10), Duration.ZERO, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("elioo.flags.registration-interval");
+    }
+
+    @Test
+    @DisplayName("a local tenant override (tenant.<slug>.<feature>=true|false) is a property, not a feature")
+    void localTenantOverrideIsAProperty() {
+        MapConfigurationPropertySource source = new MapConfigurationPropertySource(Map.of(
+                "elioo.flags.refresh-interval", "10s",
+                "elioo.flags.local.[tenant.beta.meds.rounding]", "false",
+                "elioo.flags.local.[meds.rounding]", "true"));
+        FlagDocument local = new Binder(source).bind("elioo.flags", FlagsProperties.class).get().localFlags();
+
+        assertThat(local.properties()).containsEntry("tenant.beta.meds.rounding", "false");
+        assertThat(local.features()).containsOnlyKeys("meds.rounding");
     }
 
     @Test

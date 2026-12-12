@@ -4,8 +4,9 @@
 # JDBC sink and the report refresh, within 150 s; the patient's id is hashed on the way, a column the allowlist does not name
 # never arrives, a cancel leaves the report, the heartbeat is fresh, a patient cannot read the report, and the analytics
 # admin can. With --tenancy (the demo's docker-compose.tenancy.yml over docker-compose.yml, names from
-# tests/analytics/tenancy.env): tenant A's rows never reach tenant B's viewer, B's own row reaches B, and the platform admin
-# sees both tenants' rows with their tenantId.
+# tests/analytics/tenancy.env): tenant A's rows never reach tenant B's viewer, B's own row reaches B, the platform admin
+# sees both tenants' rows with their tenantId, and tenant B's removed record on platform.tenant.v1 (as the registry writes
+# it at the end of an offboarding) leaves no row of B in raw and report within 150 s, while A's rows stay.
 #
 # Usage: bash tests/analytics/up.sh <demo dir> [--tenancy]      (demo or demo-servlet)
 # Compose project elioo-analytics-smoke. Every host port can be set from the environment; the defaults (562xx, 582xx, 592xx)
@@ -373,5 +374,53 @@ fresh=$(psql_a "select count(*) from raw.appointment_cdc_heartbeat where beat_at
 [ "${fresh:-0}" -eq "$NSOURCES" ] || fail "raw.appointment_cdc_heartbeat has [$fresh] rows within 90 s, not $NSOURCES (latest: $(psql_a 'select max(beat_at) from raw.appointment_cdc_heartbeat'))" \
   analytics-postgres kafka-connect
 echo "heartbeat rows within 90 s: $fresh"
+
+if [ "$TENANCY" = 1 ]; then
+  step offboarding_erases_the_tenant
+  # As production offboards (P52, R19): B's removed record on platform.tenant.v1, as the registry's last offboarding step
+  # writes it (TenantEvents: key the slug, value B's record with status removed, the ce_* headers and tenant-id); analytics'
+  # TenantRemovedListener deletes B's rows from raw, the source table and the report, and A's rows stay. The record is B's
+  # last one on the topic with its status and updatedAt changed: the registry's own offboard cannot finish here, as its
+  # delete-audit-with-data step waits for the audit service, which this smoke does not start.
+  # tenant_rows SLUG: the tenant's rows in raw (appointments), the report's source table and the report.
+  tenant_rows() {
+    psql_a "select (select count(*) from raw.appointment_appointment where tenant_id = '$1')
+      + (select count(*) from report.appointments_per_doctor_day_src where tenant_id = '$1')
+      + (select count(*) from report.appointments_per_doctor_day where tenant_id = '$1')"
+  }
+  b_rows=$(tenant_rows "$TENANT_B") || fail "psql on the analytics database failed ($TENANT_B's rows)" analytics-postgres
+  a_rows=$(tenant_rows "$TENANT_A") || fail "psql on the analytics database failed ($TENANT_A's rows)" analytics-postgres
+  [ "${b_rows:-0}" -gt 0 ] || fail "$TENANT_B has no row in raw and report before the offboard [$b_rows]" analytics-postgres
+  last=$(compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+    --topic platform.tenant.v1 --from-beginning --formatter-property print.key=true --timeout-ms 10000 2>/dev/null \
+    | awk -F '\t' -v k="$TENANT_B" '$1 == k { v = $2 } END { print v }' || true)
+  [ -n "$last" ] || fail "no record of $TENANT_B on platform.tenant.v1" kafka tenant-registry
+  # One line for the console producer: "<headers>\t<key>\t<value>", the headers "name:value,...".
+  removed=$(python3 -c '
+import datetime, json, sys, uuid
+slug, record = sys.argv[1], json.loads(sys.argv[2])
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+record["status"], record["updatedAt"] = "removed", now
+headers = [("ce_specversion", "1.0"), ("ce_id", str(uuid.uuid4())), ("ce_type", "platform.tenant.removed"),
+           ("ce_source", "/tenant-registry"), ("ce_time", now), ("content-type", "application/json"), ("tenant-id", slug)]
+print(",".join(k + ":" + v for k, v in headers) + "\t" + slug + "\t" + json.dumps(record, separators=(",", ":")))' \
+    "$TENANT_B" "$last") || fail "$TENANT_B's last record on platform.tenant.v1 is no JSON object" kafka
+  printf '%s\n' "$removed" | compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 \
+    --topic platform.tenant.v1 --reader-property parse.key=true --reader-property parse.headers=true >/dev/null \
+    || fail "could not write $TENANT_B's removed record on platform.tenant.v1" kafka
+  echo "$TENANT_B's removed record written on platform.tenant.v1 ($b_rows rows in raw and report)"
+  from=$(now_ms) rows_left=""
+  while :; do
+    rows_left=$(tenant_rows "$TENANT_B" || true)
+    [ "$rows_left" = 0 ] && { echo "$TENANT_B's $b_rows rows gone after $(( ($(now_ms) - from) / 1000 )) s"; break; }
+    [ $(( $(now_ms) - from )) -lt 150000 ] \
+      || fail "$TENANT_B still has [${rows_left:-?}] rows in raw and report 150 s after its removed record (dead-lettered?)" analytics
+    disk_ok
+    sleep 5
+  done
+  a_now=$(tenant_rows "$TENANT_A") || fail "psql on the analytics database failed ($TENANT_A's rows)" analytics-postgres
+  [ "$a_now" = "$a_rows" ] || fail "$TENANT_A has [$a_now] rows in raw and report after $TENANT_B's removal, not [$a_rows]" analytics
+  echo "$TENANT_A keeps its $a_rows rows"
+fi
 
 echo "SMOKE OK"

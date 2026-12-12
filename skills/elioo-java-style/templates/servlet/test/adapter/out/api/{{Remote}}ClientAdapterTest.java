@@ -56,7 +56,8 @@ class {{Remote}}ClientAdapterTest {
 
     private static final String PATH = "/{{resource}}";
     private static final Duration TIMEOUT = Duration.ofSeconds(1);
-    private static final WireMockServer REMOTE = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer REMOTE =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     /** The kit's pool, with a response timeout (the gap between reads) longer than the adapter's whole-call timeout. */
     private final ApplicationContextRunner httpClient = new ApplicationContextRunner()

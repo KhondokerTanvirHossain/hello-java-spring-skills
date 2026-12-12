@@ -13,6 +13,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -669,6 +670,23 @@ class FlagEngineTest {
         }
 
         @Test
+        @DisplayName("local flags (no flags server) keep another service's override as a property, and it changes nothing")
+        void localFlagsKeepAForeignOverrideThatChangesNothing() {
+            FlagsProperties local = new FlagsProperties(false, null, Duration.ofSeconds(10), Map.of(
+                    "meds.rounding", "true",
+                    "tenant.beta.meds.rounding", "false",
+                    "tenant.beta.billing.export", "false"));
+
+            engine.replace(local.localFlags());
+
+            assertThat(engine.isOn("meds.rounding", BETA)).as("an override of this service's feature").contains(false);
+            assertThat(engine.isOn("meds.rounding", ALPHA)).contains(true);
+            assertThat(engine.isOn("billing.export", BETA)).as("another service's feature is no feature here").isEmpty();
+            assertThat(engine.property("tenant.beta.billing.export")).as("kept: local flags have no group to filter by")
+                    .contains("false");
+        }
+
+        @Test
         @DisplayName("true replaces only the on/off state: permissions and strategy still narrow the feature")
         void trueStillRunsPermissionsAndStrategy() {
             engine.replace(with(Map.of("tenant.beta.p", "true", "tenant.beta.s", "true"),
@@ -701,6 +719,22 @@ class FlagEngineTest {
             assertThat(TenantFlagProperty.parse("False")).contains(false);
             assertThat(TenantFlagProperty.parse("1")).isEmpty();
             assertThat(TenantFlagProperty.parse(null)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("the feature a property name overrides: tenant.<slug>.<feature>, nothing for any other name")
+        void featureOfPropertyName() {
+            assertThat(TenantFlagProperty.featureOf("tenant.north-clinic.route.GET./x")).contains("route.GET./x");
+            assertThat(TenantFlagProperty.featureOf(TenantFlagProperty.name("beta", "meds.rounding")))
+                    .contains("meds.rounding");
+            assertThat(TenantFlagProperty.featureOf("meds.rounding")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant.beta")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant.beta.")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf("tenant..meds.rounding")).isEmpty();
+            assertThat(TenantFlagProperty.featureOf(null)).isEmpty();
+            assertThat(TenantFlagProperty.isOverride("tenant.beta.meds.rounding")).isTrue();
+            assertThat(TenantFlagProperty.isOverride("meds.tenant.x")).isFalse();
+            assertThat(TenantFlagProperty.isOverride(null)).isFalse();
         }
     }
 

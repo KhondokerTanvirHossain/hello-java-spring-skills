@@ -4,15 +4,15 @@ The suffix of a class decides its package; the package says what it is.
 
 | Suffix | Lives only in | Is |
 |---|---|---|
-| `*Controller` | `adapter/in/controller` | `@RestController`: HTTP binding, `@Valid`, the identity header, wraps in `ApiResponse` |
+| `*Controller` | `adapter/in/controller` | `@RestController`: HTTP binding, `@Valid`, takes the `Caller` (§6), wraps in `ApiResponse` |
 | `*UseCase` | `application/port/in` | The slice's public surface: the only thing another slice may call |
-| `*RequestDto` / `*ResponseDto` | `application/port/in/dto/{request,response}` | Wire shapes; Bean Validation on requests, `static from(domain)` on responses |
+| `*RequestDto` / `*ResponseDto` | `application/port/in/dto/{request,response}` | Wire shapes, as records; Bean Validation on requests; a response is mapped by the slice's `*ResponseMapper` (§9) |
 | `*Service` | `application/service` | Implements the use case; business rules live here and in the domain |
 | `*PersistencePort` / `*ClientPort` | `application/port/out` | What the service needs from outside, in domain types only |
 | `*PersistenceAdapter` | `adapter/out/persistence` | Implements the port; maps entity ↔ domain; wraps database errors in `AppException(DATABASE_ERROR)` |
-| `*ClientAdapter` | `adapter/out/api` | Outbound HTTP; `WebClient` in `client/`, wire DTOs in `dto/` |
+| `*ClientAdapter` | `adapter/out/api` | Outbound HTTP; `WebClient` (reactive) or `RestClient` (servlet) in `client/`, wire DTOs in `dto/` |
 | `*Entity` | `adapter/out/persistence/entity` | `@Table`, `Persistable<UUID>`, `isNew()` = `createdAt == null` |
-| `*R2dbcRepository` + `*R2dbcRepositoryImpl` | `adapter/out/persistence/repository` | `OwnedRepository` or `GenericRepository` plus a fragment named exactly `{Name}Impl` |
+| `*R2dbcRepository` + `*R2dbcRepositoryImpl` (reactive), `*JdbcRepository` + `*JdbcRepositoryImpl` (servlet) | `adapter/out/persistence/repository` | `OwnedRepository` or `GenericRepository` plus a fragment named exactly `{Name}Impl` |
 | `*Router` / `*Handler` | `adapter/in/router` / `adapter/in/handler` | Functional repos only (§6) |
 | `*EntityMapper` | `adapter/out/persistence/mapper` | MapStruct interface: domain → entity, and entity → domain through `restore(…)` (§9) |
 | `*ResponseMapper` | `application/mapper` | MapStruct interface: domain → response DTO (§9) |
@@ -24,7 +24,9 @@ Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_
 
 ### Never
 
-- A version suffix on a class (`…V2`). The package or the path says the version.
+- A version suffix on a class (`…V2`). The package or the path says the version. The one
+  exception is an event's payload record, one per topic version (`{{Feature}}ChangedV1` in
+  `adapter/out/messaging/`, its copy `{{Source}}ChangedV1` in `adapter/in/messaging/dto/`, §16).
 - A mapper outside the two places above, or a hand-written mapping MapStruct could write.
   ModelMapper is not used: it maps by reflection at run time, so a dropped field is silent.
 - Package names with `_` or capitals.
@@ -74,7 +76,7 @@ public final class VitalSign implements BaseDomain {
         if (!isAllowed(type, value)) {
             throw new AppException(ErrorCode.VITAL_SIGN_VALUE_INVALID);
         }
-        return new VitalSign(null, patientId, type, value, …);
+        return new VitalSign(Ids.newId(), patientId, type, value, …);
     }
 
     /** A stored row, rebuilt by the persistence adapter: no rule check (the row passed it when written). */
@@ -212,7 +214,7 @@ wired on Reactor Netty (§9). On this stack `application_is_free_of_web_types` a
 - **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) and `.block(Duration)` in an `adapter/in/schedule/*Job` (§19) (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
 - **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
-- **Convention** Domain classes carry no suffix; no class carries a version suffix.
+- **Convention** Domain classes carry no suffix; no class carries a version suffix, except an event's payload record, one per topic version (`{{Feature}}ChangedV1`, §16).
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)

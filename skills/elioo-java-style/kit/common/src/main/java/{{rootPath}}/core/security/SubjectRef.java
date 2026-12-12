@@ -7,8 +7,10 @@ import java.util.regex.Pattern;
  * The {@code X-Subject-Ref} header (P51, R16): a tenant's API client names the person it acts for as
  * an opaque reference, and the caller's {@code userId} becomes {@code ref:<value>}. The kit trusts the
  * header with an {@code api-client} token only ({@link TenantJwtAuthenticationToken#API_CLIENT}); the
- * filters decide that, this class only says what a value may look like. The value is never logged
- * (GUIDE §7, decided: D17).
+ * filters decide that, this class only says what a value may look like. A valid value is the caller's
+ * subject: {@code userId=ref:<value>} is on every log line and in the baggage, as it is, not hashed
+ * (GUIDE §7, accepted: P30). So the client sends an opaque id, never a name or an email. A malformed
+ * or ignored value is never logged (decided: D17).
  */
 public final class SubjectRef {
 

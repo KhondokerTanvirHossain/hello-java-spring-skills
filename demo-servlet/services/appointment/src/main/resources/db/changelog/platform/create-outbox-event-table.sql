@@ -28,12 +28,12 @@ ALTER TABLE platform.outbox_event ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_rows ON platform.outbox_event TO tenant_platform
     USING (tenant_id = current_setting('app.tenant', true))
     WITH CHECK (tenant_id = current_setting('app.tenant', true));
-CREATE POLICY service_jobs ON platform.outbox_event TO app_appointment USING (true);
+CREATE POLICY service_jobs ON platform.outbox_event TO "app_appointment" USING (true);
 
 -- A tenant transaction only adds events; the relay reads, marks and deletes them.
 GRANT INSERT ON platform.outbox_event TO tenant_platform;
 GRANT USAGE ON SEQUENCE platform.outbox_event_seq_seq TO tenant_platform;
-GRANT SELECT, UPDATE, DELETE ON platform.outbox_event TO app_appointment;
+GRANT SELECT, UPDATE, DELETE ON platform.outbox_event TO "app_appointment";
 
 COMMENT ON TABLE platform.outbox_event IS 'Events of every tenant in this database, sent to Kafka in seq order by the relay (P50, P51). A stated exception to the table rules (P50, P44, P51): seq key, tenant_id column, no audit columns, rows are deleted after the retention; one table per database, under row-level security.';
 COMMENT ON COLUMN platform.outbox_event.seq IS 'The order of sending; taken at insert, after the entity row''s lock, so it follows commit order per key. A stated exception to the table rules.';

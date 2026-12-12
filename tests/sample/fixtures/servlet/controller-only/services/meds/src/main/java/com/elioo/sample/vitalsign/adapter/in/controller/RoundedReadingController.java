@@ -1,17 +1,18 @@
 package com.elioo.sample.vitalsign.adapter.in.controller;
 
-import java.math.BigDecimal;
+import jakarta.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.elioo.sample.core.flags.Unreleased;
 import com.elioo.sample.core.response.ApiResponse;
 import com.elioo.sample.core.util.exception.ErrorCodes;
 import com.elioo.sample.vitalsign.application.port.in.RoundedReadingUseCase;
+import com.elioo.sample.vitalsign.application.port.in.dto.request.RoundReadingRequestDto;
 import com.elioo.sample.vitalsign.application.port.in.dto.response.RoundedReadingResponseDto;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,11 +22,12 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Sample fixture (GUIDE §15): an unreleased endpoint. Until its flag
- * {@code route.GET./api/v1/meds/patient/rounded-readings} exists and is on, it answers exactly like
+ * {@code route.POST./api/v1/meds/patient/rounded-readings} exists and is on, it answers exactly like
  * a route that does not exist (404 {@code HTTP_404}).
  *
  * <ul>
- *   <li>GET /api/v1/meds/patient/rounded-readings?value= - a reading rounded for display</li>
+ *   <li>POST /api/v1/meds/patient/rounded-readings - a reading rounded for display; the reading is in
+ *       the body, never in the URL (P33)</li>
  * </ul>
  */
 @RestController
@@ -42,16 +44,17 @@ public class RoundedReadingController {
         description = "Unreleased: 404 HTTP_404 until its flag is on. The rounding follows the meds.reading.rounding switch."
     )
     @Unreleased
-    @GetMapping
-    public ResponseEntity<ApiResponse<RoundedReadingResponseDto>> round(@RequestParam("value") BigDecimal value) {
-        log.debug("GET /patient/rounded-readings");
+    @PostMapping
+    public ResponseEntity<ApiResponse<RoundedReadingResponseDto>> round(
+            @Valid @RequestBody RoundReadingRequestDto request) {
+        log.debug("POST /patient/rounded-readings");
         try {
             ResponseEntity<ApiResponse<RoundedReadingResponseDto>> response =
-                ResponseEntity.ok(ApiResponse.ok(useCase.round(value), "Reading rounded successfully"));
-            log.debug("GET /patient/rounded-readings done: status={}", response.getStatusCode());
+                ResponseEntity.ok(ApiResponse.ok(useCase.round(request.value()), "Reading rounded successfully"));
+            log.debug("POST /patient/rounded-readings done: status={}", response.getStatusCode());
             return response;
         } catch (RuntimeException e) {
-            log.debug("GET /patient/rounded-readings failed: error={}", ErrorCodes.of(e));
+            log.debug("POST /patient/rounded-readings failed: error={}", ErrorCodes.of(e));
             throw e;
         }
     }

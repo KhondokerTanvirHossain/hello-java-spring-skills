@@ -9,7 +9,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Convention** A repo with one service and nothing to share is a single module with a `core/` package; it becomes multi-module only when a second service needs the same code.
 - **Convention** Multi-module layout is `shared/<module>/` for infrastructure and `services/<service>/` for deployables, with one root `settings.gradle`, `build.gradle`, `gradle/libs.versions.toml` and `config/checkstyle/`.
-- **Enforced** `shared/` never depends on `services/` (Gradle refuses the project cycle).
+- **Convention** `shared/` never depends on `services/`; Gradle refuses only a project cycle, not the dependency itself.
 - **Convention** Nothing in `shared/` holds business logic; a retry policy for one partner's API is service code.
 - **Convention** A service in a multi-module repo has no copy of `core/`.
 
@@ -27,7 +27,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Convention** A shared module registers through `META-INF/spring/…AutoConfiguration.imports`; services never component-scan a shared package.
 - **Convention** Every bean in a shared module is `@ConditionalOnMissingBean`, and the module can be switched off with `elioo.<module>.enabled=false`.
-- **Convention** A shared module has one `@ConfigurationProperties` class with prefix `elioo.<module>`.
+- **Convention** A shared module has one `@ConfigurationProperties` class of its own with prefix `elioo.<module>`; a class carried over from the kit keeps its own prefix.
 - **Convention** Package root `com.elioo.shared.<module>`; plugins `java-library` and `maven-publish`.
 - **Convention** Vendor SDKs are `implementation`, never `api`; `api` is for the module's own types and the starter it wraps.
 - **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).
@@ -36,7 +36,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from the team's package registry (GitHub Packages); `includeBuild` for local work on both.
 - **Convention** A service changes library behaviour by property, then extension point; replacing a library bean is a dated escape hatch with a ticket. (decided: D3)
 - **Convention** A library is published in ten steps: test with `ApplicationContextRunner`, semver, deprecate before removing, BOM, changelog, green build, publish from a CI tag, announce, Renovate bumps, security fixes for the previous major. (decided: D3)
-- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the handler's base package and problem URL are properties. (accepted: P12)
+- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the problem URL is a property, and the one handler covers every controller (§8). (accepted: P12)
 - **Convention** Infrastructure is published as shared starters instead of copied between repos. (accepted: P5)
 
 ## §4 Package layout, file by file (`guide/04-package-layout.md`)
@@ -66,7 +66,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** [reactive] No blocking call outside tests: `.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`, except `.block()` in an `adapter/in/messaging/*Listener` (§16) and `.block(Duration)` in an `adapter/in/schedule/*Job` (§19) (Checkstyle; violation fixtures `checkstyle_block_*`).
 - **Enforced** [servlet] No `reactor.core.publisher` type (`Mono`, `Flux`) outside `core.config`: blocking is the model (`ArchitectureTest.no_reactor_types_in_application`).
 - **Enforced** [servlet] `application` depends on no `jakarta.servlet` type either (`application_is_free_of_web_types`). (decided: D7)
-- **Convention** Domain classes carry no suffix; no class carries a version suffix.
+- **Convention** Domain classes carry no suffix; no class carries a version suffix, except an event's payload record, one per topic version (`{{Feature}}ChangedV1`, §16).
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
@@ -80,7 +80,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** `*Controller` classes live only in `adapter.in.controller` (ArchitectureTest).
 - **Convention** New services and slices use `@RestController`; One style per service, and a functional repo stays functional.
 - **Convention** Paths are `/api/v<n>/<service>/<role>/<resource>`; endpoints without a token go under `public`.
-- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
+- **Convention** No health data or personal data in a URL: not in the path, not in the query string. Ids only; values go in the body. A filter that picks a kind of record (an enum such as `type`) may be a query parameter; values about the person (readings, names, diagnoses, severity) may not. A URL reaches access logs, browser history and, since D17's amendment, stack traces. (accepted: P33)
 - **Enforced (kit)** Every request except health, info, API docs and `public` routes needs a caller; in `standard` and `strict` the service verifies the JWT itself (`SecurityIntegrationTest`). (decided: D4)
 - **Enforced (kit)** A route under a role segment needs that role; anything else is denied (`SecurityIntegrationTest`: a patient token on a doctor route is 403). (accepted: P20)
 - **Enforced (kit)** Roles come from `elioo.security.roles-claim`, a claim name or a dotted path (`realm_access.roles`); a missing path or a non-list value means no roles, never an error; role names match regardless of case, from a token or the trust-gateway roles header (`RolesClaimPathIntegrationTest`, `TrustGatewayModeIntegrationTest`). (decided: D4)
@@ -204,7 +204,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy: `--elioo.migrate=deploy` as the migrator, with `LIQUIBASE_AT_STARTUP=false` on the app. (decided: D12, accepted: P51)
 - **Enforced (kit)** Under tenancy Liquibase never runs at start-up: `spring.liquibase.enabled=true` refuses the start, and the migrator applies `tenant/` to every tenant schema and `ref/` and `platform/` once per database (`TenancyStartupCheck`, `MigrateTenantsIntegrationTest`). (accepted: P51)
 - **Convention** Under tenancy a changeset only adds (expand, then contract); a removal ships in a later release, once no running code reads it. (accepted: P51)
-- **Convention** Tables are snake_case singular with a named schema (a tenant table names none, §18), a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `outbox_event` and `*_view`, §16). (decided: D10, D11)
+- **Convention** Tables are snake_case singular with a named schema (a tenant table names none, §18), a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `idempotency_key`, §9; `outbox_event` and `*_view`, §16). (decided: D10, D11)
 - **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
 - **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
 - **Convention** `COMMENT ON` the table and every column; PHI columns are marked.
@@ -225,6 +225,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** A port that must stay down in a test is a socket bound to `127.0.0.1` that never listens, held open for the whole test; a port picked free and then closed can be taken by another process.
 - **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
 - **Convention** A regression test is replayed against the old code and its failure names the bug.
 
@@ -232,7 +233,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Enforced** Spotless: import order `java`, `javax`, `jakarta`, `org`, `com`, others; no unused imports; no trailing whitespace; final newline; 4-space indent.
 - **Enforced** Checkstyle: no `System.out`/`System.err`, no inline fully-qualified project type, lowercase packages, files ≤ 900 lines, methods ≤ 120 lines, ≤ 13 parameters; limits only go down. Only `build/generated/` is excluded.
-- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), except `.block()` in an `adapter/in/messaging/*Listener` (§16).
+- **Enforced** [reactive] Checkstyle: no blocking call in main code (`.block()`, `.block(Duration)`, `blockFirst`, `blockLast`, `blockOptional`, `toFuture().get()`), except `.block()` in an `adapter/in/messaging/*Listener` (§16) and `.block(Duration)` in an `adapter/in/schedule/*Job` (§19).
 - **Enforced** ArchUnit `ArchitectureTest` runs in every build.
 - **Enforced** JaCoCo floor 70% line / 50% branch in `check`, raised over time.
 - **Convention** The Sonar quality gate is waited on in CI (`sonar.qualitygate.wait=true`).
@@ -285,7 +286,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
-- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)
+- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
 
 ## §17 Audit and activity (`guide/17-audit-and-activity.md`)
 
@@ -305,11 +306,11 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** A `ref` entity is never a `BaseEntity` and has no `GenericRepository`: the service never writes `ref` (`TenancyArchitectureTest.ref_entities_are_read_only`). (accepted: P51)
 - **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
 - **Enforced (kit)** Every `/api` route is exactly one of a tenant route or a platform route, no `public` route is a tenant route, and every platform pattern matches a route, or the service does not start (`RouteRoleCheck`, `RouteTenancyCheckIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`). (accepted: P51)
+- **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; `elioo.tenancy.internal-issuer-base` without `issuer-base`; `spring.application.name` `platform` or `tenant`, which the platform's own topics (`platform.*`, passed with no tenant check) and the tenant flag overrides (`tenant.<slug>.<feature>`) use (`core/config/ServiceNames`, which `FeatureFlagsConfig` checks too, so a service without tenancy refuses them as well); with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`, `ServiceNamesTest`). (accepted: P51)
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)

@@ -20,13 +20,13 @@ class TenantRoutesTest {
             "/api/v1/meds/patient/readings", "/api/v1/meds/doctor/readings/{id}", "/api/v1/meds/internal/tenants");
 
     private static TenantRoutes routes(List<String> tenantRoutes, List<String> platformRoutes) {
-        return new TenantRoutes(new TenancyProperties(true, "meds", tenantRoutes, platformRoutes, null, null, null, null, null, null));
+        return new TenantRoutes(new TenancyProperties(true, "meds", tenantRoutes, platformRoutes, null, null, null, null, null, null, null));
     }
 
     @Test
     @DisplayName("the default makes every /api route a tenant route and no platform route exists")
     void defaultMakesEveryApiRouteATenantRoute() {
-        TenancyProperties defaults = new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null);
+        TenancyProperties defaults = new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, null);
 
         assertThat(defaults.tenantRoutes()).containsExactly("/api/**");
         assertThat(defaults.platformRoutes()).isEmpty();

@@ -36,7 +36,7 @@ class RealmTokenCheckTest {
 
     @BeforeAll
     static void start() {
-        server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
         server.start();
         // The tokens' issuers are the public ones, as Keycloak puts them in; the calls go to WireMock.
         demo = new FakeKeycloak(server, PUBLIC + "demo", "demo");

@@ -11,11 +11,11 @@ silently. Two stacks, **reactive** and **servlet**, and one stack per repository
 
 Files next to this one:
 - `RULES.md`: every rule, one line each, under its section; read it first
-- `guide/`: the guide, one file per section, `00-how-to-use.md` to `15-feature-flags.md`, `16-messaging.md`, `17-audit-and-activity.md`, `18-tenancy.md` and `19-analytics.md` (`§7` is `guide/07-logging.md`)
+- `guide/`: the guide, one file per section, `00-how-to-use.md` to `19-analytics.md` (`§7` is `guide/07-logging.md`)
 - `decisions.md`: every proposal and verdict (accepted, rejected, proposed)
 - `templates/`: one file per kind of file you write, with `{{placeholders}}`, in `common/` plus `reactive/` or `servlet/` (see `templates/README.md`)
 - `kit/`: files a **new** project copies on day one, split the same way (see `kit/README.md`)
-- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), analytics through CDC (`platform/analytics/`, §19: connector renderer, SMTs, the analytics database, alerts, runbook), the gateway (`platform/gateway/`: the one door: routes, token check, BFF sign-in, limits, breakers, trace start; guide §6 "Behind the gateway"; when asked to set up the gateway, API gateway or BFF sign-in), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
+- `platform/`: what runs beside the services, or is copied whole: the flags server (`platform/flags-server/`, §15; copy it whole when asked to set up the flags server or ff4j console, see its README), Kafka (`platform/kafka/`, §16), the audit service (`platform/audit/`, §17), the tenant registry (`platform/tenant-registry/`, §18), analytics through CDC (`platform/analytics/`, §19: connector renderer, SMTs, the analytics database, alerts, runbook), the gateway (`platform/gateway/`: the one door: routes, token check, BFF sign-in, limits, breakers, trace start; guide §6 "Behind the gateway"; when asked to set up the gateway, API gateway or BFF sign-in), auth on a Keycloak realm (`platform/keycloak/`) or Firebase (`platform/firebase/`)
 
 ## First, read the repo
 
@@ -195,6 +195,6 @@ Gradle 9.9.2, Java 25); still run `./gradlew build` before calling it done.
 - Never claim a build passed without running it.
 - Never a flag read in `domain` or `application`, and never a flag as authorization, a contract change or a permanent business rule (§15).
 - Never a data change sent to Kafka outside the outbox, a topic created by a service, or request/reply over Kafka (§16).
-- `[reactive]` Never a blocking call outside tests (`.block()` and its kin, except `.block()` in an `adapter/in/messaging/*Listener`, §16), and never blocking JDBC or `RestClient` calls in a reactive repo.
+- `[reactive]` Never a blocking call outside tests (`.block()` and its kin, except `.block()` in an `adapter/in/messaging/*Listener`, §16, and `.block(Duration)` in an `adapter/in/schedule/*Job`, §19), and never blocking JDBC or `RestClient` calls in a reactive repo.
 - `[servlet]` Never `Mono`, `Flux`, WebFlux, R2DBC or the reactive kit; never JPA, a functional router, or the JDK `HttpClient` as the
-  HTTP engine; never an outbound client off the kit's `RestClient.Builder` (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).
+  HTTP engine; never an outbound client that leaves the kit's `RestClient.Builder` and its sized pool (`RestClientSsl`, `.requestFactory(…)`, `RestClient.create()`: §9).

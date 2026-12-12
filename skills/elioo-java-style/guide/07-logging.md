@@ -33,9 +33,10 @@ shows its whole path.
 - No logging inside validators or repository interfaces.
 
 ```java
-public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
     log.debug("Recording vital sign");
 
+    // The key's claim (first) and complete (last) are left out here: §9, Idempotency.
     return resolvePatient(caller)
             .flatMap(patient -> {
                 VitalSign reading;
@@ -102,7 +103,7 @@ DEBUG; at INFO each request is two to four lines.
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
 400 wrong shape
-  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_VALUE_SHAPE_INVALID
 · DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
   WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
 

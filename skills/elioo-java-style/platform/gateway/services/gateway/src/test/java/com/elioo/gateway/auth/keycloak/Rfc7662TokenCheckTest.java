@@ -43,7 +43,7 @@ class Rfc7662TokenCheckTest {
 
     @BeforeAll
     static void start() {
-        server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
         server.start();
         String base = server.baseUrl();
         keycloak = new FakeKeycloak(server, base + "/realms/demo");

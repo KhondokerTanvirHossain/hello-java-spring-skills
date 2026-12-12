@@ -41,13 +41,18 @@ abstract class AbstractAnalyticsIntegrationTest extends AbstractIntegrationTest 
     protected static final UUID DOCTOR_A = UUID.fromString("00000000-0000-7000-8000-00000000000a");
     protected static final UUID DOCTOR_B = UUID.fromString("00000000-0000-7000-8000-00000000000b");
     protected static final Instant DEC_10_9AM = Instant.parse("2026-12-10T09:00:00Z");
+    /**
+     * The raw and report tables emptied before each test: by this base, and by a test of the layer that cannot extend it
+     * ({@code TenantRemovedIntegrationTest}).
+     */
+    protected static final List<String> EMPTIED_TABLES = List.of(REPORT, SOURCE_ROWS, "report.refresh_state",
+            RawRows.APPOINTMENT, RawRows.HEARTBEAT, "raw.{{source_context}}_doctor");
 
     protected final RawRows raw = new RawRows(POSTGRES.getJdbcUrl(), TestTenancy.defaultTenant().orElse(null));
 
     @BeforeEach
     void emptyRawAndReport() {
-        for (String table : List.of(REPORT, SOURCE_ROWS, "report.refresh_state", RawRows.APPOINTMENT, RawRows.HEARTBEAT,
-                "raw.{{source_context}}_doctor")) {
+        for (String table : EMPTIED_TABLES) {
             testData.sql("DELETE FROM " + table).update();
         }
     }

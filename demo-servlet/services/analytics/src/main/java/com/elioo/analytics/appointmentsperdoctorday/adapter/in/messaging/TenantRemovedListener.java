@@ -26,11 +26,16 @@ import tools.jackson.databind.json.JsonMapper;
  * container's thread, a plain {@code void} method that returns once the use case's transaction has committed, so
  * the offset is committed only after it.
  *
+ * <p>{@value #GROUP} is one fixed group for every instance of the service: Kafka hands each record to one member of
+ * the group, so one instance handles each removal, in the one analytics database every instance shares. The listener
+ * assumes that single group; a group per instance would have every instance delete the same rows (harmless, as the use
+ * case is idempotent, but each removal would run once per instance).
+ *
  * <p>The value is the tenant record itself, not an event envelope. Only {@code status == "removed"} acts; every other
- * state, and a record with no value, is skipped; a record with no status is invalid. The use case is idempotent: the topic can be read again from its start
- * (a source retry replays it), and a second removal finds nothing to delete. A record that cannot be read
- * ({@link InvalidEventException}) goes to the dead-letter topic after its attempts; a database that is down pauses the
- * partition (the kit's error handler).
+ * state, and a record with no value, is skipped; a record with no status is invalid. The use case is idempotent: the
+ * topic can be read again from its start (a source retry replays it), and a second removal finds nothing to delete. A
+ * record that cannot be read ({@link InvalidEventException}) goes to the dead-letter topic after its attempts; a
+ * database that is down pauses the partition (the kit's error handler).
  *
  * <p>Each record is logged once at DEBUG by its ids (topic, partition, offset, key, event id), never its value.
  */

@@ -10,4 +10,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties("elioo.gateway.auth.keycloak")
 public record KeycloakProperties(URI publicIssuer, URI internalUrl, String clientId, String clientSecret,
-        URI publicBaseUrl) {}
+        URI publicBaseUrl) {
+
+    /** Never the client secret: shown as {@code ***} when set, {@code none} when blank (D17, P32). */
+    @Override
+    public String toString() {
+        return "KeycloakProperties[publicIssuer=" + publicIssuer + ", internalUrl=" + internalUrl + ", clientId="
+                + clientId + ", clientSecret=" + (clientSecret == null || clientSecret.isBlank() ? "none" : "***")
+                + ", publicBaseUrl=" + publicBaseUrl + "]";
+    }
+}

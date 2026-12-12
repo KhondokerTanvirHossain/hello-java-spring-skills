@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -83,6 +84,9 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private FlagEngine flagEngine;
+
+    @Value("${spring.application.name}")
+    private String service;
 
     /** A body only the unreleased POST takes: its schema must not reach the API docs. */
     record UnreleasedBody(String codeName) {
@@ -287,8 +291,17 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
             disabledReason = "A tenant flag override needs a caller with a tenant: a service without tenancy has none")
     @DisplayName("a route's flag switched off for one tenant only (tenant.beta.<flag>=false): alpha answers, beta is 503 FEATURE_DISABLED")
     void routeFlagOffForOneTenantOnly() {
-        flagEngine.replace(new FlagDocument(Map.of(flagOf(RELEASED), new Feature(flagOf(RELEASED), true)),
-                Map.of("tenant.beta." + flagOf(RELEASED), "false")));
+        // What the flags server serves (the service's group, the shared property store), read the way the
+        // refresher reads it: FlagDocument.forService, never a hand-built snapshot.
+        String group = """
+                [{"uid":"%s","enable":true,"description":null,"group":"%s","permissions":[],
+                  "flippingStrategy":null,"customProperties":{}}]
+                """.formatted(flagOf(RELEASED), service);
+        String properties = """
+                [{"name":"tenant.beta.%s","type":"org.ff4j.property.PropertyString","value":"false",
+                  "fixedValues":["false","true"]}]
+                """.formatted(flagOf(RELEASED));
+        flagEngine.replace(FlagDocument.forService(service, group, properties));
 
         EntityExchangeResult<String> alpha = get(RELEASED, TestJwts.tenantToken("u1", "alpha", "organization", "KIT-A"));
         EntityExchangeResult<String> beta = get(RELEASED, TestJwts.tenantToken("u1", "beta", "organization", "KIT-A"));

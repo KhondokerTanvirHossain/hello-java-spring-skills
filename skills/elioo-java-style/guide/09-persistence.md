@@ -61,7 +61,9 @@ used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
   `@Table(name = "vital_sign")`, and is found through the tenant transaction's `search_path`; a
   shared `ref` entity keeps `@Table(schema = "ref", name = …)` (ArchUnit
   `tenant_entities_name_no_schema`, `ref_entities_are_read_only`).
-- `implements BaseEntity` (which is `Persistable<UUID>`); `isNew()` is `createdAt == null`,
+- `implements OwnedEntity` when every row belongs to someone, as a patient's vital sign does
+  (P21); `implements BaseEntity` only for a table with no owner. Both are `Persistable<UUID>`
+  (`OwnedEntity` extends `BaseEntity`); `isNew()` is `createdAt == null`,
   with **no side effect**: auditing asks it before the insert, so an `isNew()` that minted the
   id would turn the insert into an update.
 - `@Column("snake_case")` on every field.
@@ -76,7 +78,7 @@ used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class VitalSignEntity implements BaseEntity {
+public class VitalSignEntity implements OwnedEntity {
 
     @Id
     private UUID id;
@@ -129,8 +131,9 @@ The repository, its `{Name}Impl` fragment and a filtered, paged read for each st
   (`findLiveByIdAndOwner(id, patientId)`): another owner's id reads as empty, and the
   service answers `*_NOT_FOUND`, never 403, so a record's existence is not revealed.
 - The adapter implements it, maps through its `*EntityMapper` (MapStruct writes domain →
-  entity; entity → domain is a `default` method calling the domain's `restore(…)`), and turns
-  every database error into
+  entity; entity → domain is a `default` method calling the domain's `restore(…)`). A constraint
+  violation becomes `AppException(ErrorCode.CONFLICT)` ("Constraint violations" below), an
+  `AppException` passes through as it is, and every other database error becomes
   `AppException(ErrorCode.DATABASE_ERROR, detail, cause)`, logging ERROR with the exception
   once, here.
 - A page is at most 100 rows: a request for more is refused at the door (§6, `PageSizeRule`), and
@@ -143,11 +146,14 @@ On the reactive stack (the servlet adapter is under `### Servlet` below):
 ```java
 @Override
 public Mono<VitalSign> create(VitalSign vitalSign) {
-    return repository.save(toEntity(vitalSign))
-            .map(this::toDomain)
+    return repository.save(mapper.toEntity(vitalSign))
+            .map(mapper::toDomain)
             .doOnSuccess(saved -> log.debug("Vital sign persisted: id={}", saved.getId()))
-            .doOnError(e -> log.error("Vital sign insert failed: patientId={}", vitalSign.getPatientId(), e))
-            .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e));
+            .onErrorMap(DataIntegrityViolationException.class, e -> refused(vitalSign, e))
+            .doOnError(e -> !(e instanceof AppException),
+                    e -> log.error("Vital sign insert failed: id={}, patientId={}", vitalSign.getId(), vitalSign.getPatientId(), e))
+            .onErrorMap(e -> !(e instanceof AppException),
+                    e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e));
 }
 ```
 
@@ -337,8 +343,7 @@ the others on most requests. Calling the owner every time ties each reader's lat
 it. One rule picks what a reader does instead (accepted: P45):
 
 - **The service consumes events for that data: a read model.** It keeps its own table of only the
-  fields it uses, applied from the owner's change events (messaging, the other half of P45; its
-  own section comes with the messaging kit).
+  fields it uses, applied from the owner's change events (messaging, the other half of P45; §16).
 - **It does not: a cached client.** A small in-process cache in front of the outbound call, below.
 - **It must never be stale** (a permission just revoked, a balance): neither; call every time.
 
@@ -508,7 +513,8 @@ through the `R2dbcTransactionManager` Boot configures:
 ```java
 @Override
 @Transactional
-public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     return resolvePatient(caller)
             .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
             .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
@@ -744,8 +750,8 @@ The port speaks plain values: the created `VitalSign`, an `Optional` for a read 
 base layer's own refusal (a sort property the entity does not map, `FIELD_INVALID`) is the caller's
 error. Every other failure (a `DataAccessException`, a pool with no free connection included, or a
 row the mapper cannot read back, such as a type the code no longer knows) is logged once at ERROR
-with the exception and thrown as `AppException(DATABASE_ERROR, detail, cause)`: the same code the
-reactive adapter answers for every error.
+with the exception and thrown as `AppException(DATABASE_ERROR, detail, cause)`, and a constraint
+violation is `CONFLICT` (below): the same codes the reactive adapter answers.
 
 ```java
 @Override
@@ -762,7 +768,7 @@ public VitalSign create(VitalSign vitalSign) {
         if (e instanceof DataAccessException dataAccess && dataAccess.contains(DataIntegrityViolationException.class)) {
             throw refused(vitalSign, dataAccess);
         }
-        log.error("Vital sign insert failed: patientId={}", vitalSign.getPatientId(), e);
+        log.error("Vital sign insert failed: id={}, patientId={}", vitalSign.getId(), vitalSign.getPatientId(), e);
         throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to save vital sign", e);
     }
 }
@@ -810,7 +816,8 @@ it uses the same connection.
 ```java
 @Override
 @Transactional
-public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     PatientRefDto patient = resolvePatient(caller);
     VitalSign saved = persistencePort.create(VitalSign.create(patient.id(), …));
     auditPort.record(saved.getId());

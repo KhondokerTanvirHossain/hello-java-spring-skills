@@ -30,9 +30,10 @@ class TenantOverridesIntegrationTest extends AbstractTenantTest {
     }
 
     @Test
-    @DisplayName("the property feed holds tenant.<slug>.<route>, and the kit's FlagDocument reads it")
+    @DisplayName("the property feed holds tenant.<slug>.<route>, and the kit's refresher filter (forService) keeps it")
     void propertyFeedShowsTheOverride() {
         String uid = route("feed");
+        String service = "svc-" + tag;
 
         HttpResponse<String> put = send("PUT", overridesPath(), TENANT_TOKEN, body(uid, false));
 
@@ -41,7 +42,10 @@ class TenantOverridesIntegrationTest extends AbstractTenantTest {
         assertThat(tree(put).at("/unchanged").asInt()).isZero();
         HttpResponse<String> feed = send("GET", "/ff4j/propertyStore/properties", READ_TOKEN, null);
         assertThat(feed.statusCode()).isEqualTo(200);
-        FlagDocument document = FlagDocument.parse("[]", feed.body());
+        HttpResponse<String> group = send("GET", "/ff4j/store/groups/" + service, READ_TOKEN, null);
+        assertThat(group.statusCode()).isEqualTo(200);
+        FlagDocument document = FlagDocument.forService(service, group.body(), feed.body());
+        assertThat(document.features()).containsKey(uid);
         assertThat(document.properties()).containsEntry("tenant." + slug + "." + uid, "false");
         assertThat(tree(feed).toString()).contains("\"fixedValues\"");
         HttpResponse<String> read = send("GET", overridesPath(), TENANT_TOKEN, null);

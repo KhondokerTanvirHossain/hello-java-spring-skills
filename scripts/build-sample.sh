@@ -37,7 +37,9 @@
 #                    stripped), then runs tests/sample/audit/apply.sh after messaging's, which wires the
 #                    audit port into the service and its test and sets elioo.audit.enabled=true. Without
 #                    it every audit/ path is skipped, and no plain or --messaging render holds an Audit class.
-#   --tenancy        a modifier, with the default mode, --kit-only, --violation and --audit; implies --messaging
+#   --tenancy        a modifier, with the default mode, --kit-only or --violation (and beside --audit or --analytics),
+#                    with --analytics-service (its identity-only tenancy, R18) and with --demo-analytics (the demo's
+#                    tenancy overlay); implies --messaging
 #                    (tenancy rides the outbox and Kafka). Multi-tenancy (P51): lays down kit/common/tenancy/ then
 #                    kit/<stack>/tenancy/ (the tenancy/ prefix stripped), applies gradle/tenancy.gradle and
 #                    imports tenancy.properties beside messaging.properties. A layer path listed in its REPLACES
@@ -622,7 +624,7 @@ elif [ "$MODE" != kit-only ]; then
     TPL_NO_REPLACE=0
   fi
 
-  # Tenancy templates (templates/README.md "Tenancy", GUIDE §10, P51): the same destinations without tenancy/, the ref
+  # Tenancy templates (templates/README.md "Tenancy", GUIDE §18, P51): the same destinations without tenancy/, the ref
   # read example. A tenancy template never replaces a plain, messaging or audit one.
   if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
     TPL_NO_REPLACE=1

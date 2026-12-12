@@ -9,14 +9,16 @@ FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /workspace
 
 # Build files first: dependency resolution is cached until one of them changes.
+# The Gradle cache is sharing=locked: images built side by side (compose) take turns on it
+# instead of timing out on Gradle's lock.
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle ./gradle
 COPY config ./config
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew dependencies --no-daemon -q > /dev/null
 
 COPY src src
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew bootJar -x test --no-daemon -q
 
 # Spring Boot's own layering: dependencies change rarely, the application often.
@@ -26,11 +28,9 @@ RUN java -Djarmode=tools -jar build/libs/flags-server.jar extract --layers --des
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-# A non-root user. The log directory belongs to it, so a volume mounted there is writable.
+# A non-root user. Logs go to stdout (P43): the image writes no file.
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home app \
-    && mkdir -p /var/log/elioo \
-    && chown 10001:10001 /var/log/elioo
+    && useradd --system --uid 10001 --gid app --no-create-home app
 
 COPY --from=builder /workspace/extracted/dependencies/ ./
 COPY --from=builder /workspace/extracted/spring-boot-loader/ ./

@@ -56,8 +56,12 @@ import {{root}}.integration.security.TestSecurityConfig;
  * {@code @DynamicPropertySource} can turn them back on (the telemetry export test does): dynamic
  * properties outrank these, while the base's dynamic properties are registered after a subclass's
  * and would win.
+ *
+ * <p>The server listens on 127.0.0.1 only ({@code server.address}), where the client reaches it. On
+ * the wildcard address, port 0 can be a port another process already holds on 127.0.0.1 (the OS
+ * lets both bind), and every request to localhost then reaches that process instead.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
 @Import({TestSecurityConfig.class, TestPublicRoute.class})

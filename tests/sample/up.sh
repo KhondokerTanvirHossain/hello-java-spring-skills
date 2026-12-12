@@ -9,6 +9,8 @@
 #   SMOKE_PROJECT, SMOKE_IMAGE, POSTGRES_PORT, AUTH_PORT, APP_PORT,
 #   OTLP_GRPC_PORT, OTLP_HTTP_PORT, GRAFANA_PORT, TEMPO_PORT, PROMETHEUS_PORT (defaults below).
 set -euo pipefail
+# shellcheck source=tests/lib/health.sh
+. "$(dirname "$0")/../lib/health.sh"
 cd "$1"
 
 export IMAGE=${SMOKE_IMAGE:-elioo-sample-meds:smoke}
@@ -34,10 +36,10 @@ cleanup
 compose up -d --no-build
 for i in $(seq 1 90); do
   health=$(curl -s "localhost:$APP_PORT/actuator/health" || true)
-  case $health in *'"UP"'*) break ;; esac
+  health_up <<<"$health" && break
   sleep 2
 done
-case ${health:-} in *'"UP"'*) echo "health=UP" ;; *) echo "FAIL: health never UP: ${health:-none}"; compose logs --tail 80 meds; exit 1 ;; esac
+if health_up <<<"${health:-}"; then echo "health=UP"; else echo "FAIL: health never UP: ${health:-none}"; compose logs --tail 80 meds; exit 1; fi
 
 step "token from the mock issuer (issuer as the service sees it: http://mock-auth:8080/default)"
 token=$(curl -s -H "Host: mock-auth:8080" -X POST "localhost:$AUTH_PORT/default/token" \

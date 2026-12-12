@@ -116,6 +116,7 @@ class TenantConsoleIntegrationTest {
         }
         all.add("--AUDIT_DIGEST_DESTINATION=" + digests.toUri());
         all.add("--server.port=0");
+        all.add("--server.address=127.0.0.1");
         all.add("--spring.security.oauth2.client.provider.keycloak.issuer-uri=http://idp.invalid/realms/main");
         all.add("--AUDIT_CONSOLE_CLIENT_SECRET=test-secret");
         all.add("--spring.security.oauth2.client.provider.keycloak.authorization-uri=http://idp.invalid/auth");

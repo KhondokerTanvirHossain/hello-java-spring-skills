@@ -41,7 +41,7 @@ subprojects {
         }
     }
 
-    // The Boot BOM manages Testcontainers at 1.x; the catalog's version must win.
+    // The catalog's Testcontainers version wins over the one the Boot BOM manages; bump it in the catalog only.
     ext['testcontainers.version'] = libs.versions.testcontainers.get()
 
     dependencyManagement {
@@ -71,7 +71,7 @@ subprojects {
         maxWarnings = 0
         ignoreFailures = false
     }
-    // Checkstyle 10.x pulls in both guava and the legacy google-collections; prefer guava.
+    // If a Checkstyle release pulls in the legacy google-collections beside guava, prefer guava.
     configurations.checkstyle {
         resolutionStrategy.capabilitiesResolution.withCapability('com.google.collections:google-collections') {
             select('com.google.guava:guava:0')
@@ -103,8 +103,8 @@ What each block is for:
   reflection; without it, binding by name breaks.
 - **Checkstyle, JaCoCo, Spotless** applied to every module (§12). Checkstyle is off for
   `checkstyleTest` and `checkstyleIntegrationTest`: tests may `.block()` and have long fixtures.
-- **`ext['testcontainers.version']`**: the Boot BOM pins Testcontainers at 1.x; this makes the
-  catalog's version win.
+- **`ext['testcontainers.version']`**: the Boot BOM manages a Testcontainers version too; this
+  makes the catalog's win, so a bump happens in the catalog only.
 
 Kit: `kit/common/gradle/build.gradle`, `kit/common/gradle/spotless.gradle`.
 

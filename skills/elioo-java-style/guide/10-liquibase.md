@@ -46,7 +46,8 @@ java -jar app.jar --elioo.migrate=deploy
   (`spring.liquibase.enabled=${LIQUIBASE_AT_STARTUP:true}`), so the app applies nothing at start-up.
 - The run switches off the web server, start-up Liquibase, Kafka, flags and audit, and makes beans
   lazy (`MigrateModeEnvironment`); `@NotMigrating` keeps a service's own scheduled job, lifecycle or
-  runner out of it.
+  runner out of it: on the class of a scanned `@Component`, or on the `@Bean` method (or configuration
+  class) of a bean a method makes, never on that bean's class.
 - Without tenancy it applies `db.changelog-master.yaml` (`SingleSchemaMigrationPlan`), only the
   changesets of `spring.liquibase.contexts` when it is set, as start-up Liquibase does, then logs
   `Migrated: database=main, status=succeeded, changesets=<n>, ms=<n>` (INFO), or on a failure
@@ -127,10 +128,7 @@ CREATE TABLE health_record.vital_sign (
     id               uuid                   NOT NULL,
     patient_id       uuid                   NOT NULL,
     type             character varying(32)  NOT NULL,
-    value            numeric(8, 2)          NOT NULL,
-    secondary_value  numeric(8, 2),
-    unit             character varying(16)  NOT NULL,
-    measured_at      timestamp with time zone NOT NULL,
+    value            numeric(10, 2)         NOT NULL,
     created_by       character varying(128) NOT NULL,
     created_at       timestamp with time zone NOT NULL,
     updated_by       character varying(128) NOT NULL,
@@ -139,18 +137,17 @@ CREATE TABLE health_record.vital_sign (
     CONSTRAINT vital_sign_pkey PRIMARY KEY (id),
     CONSTRAINT vital_sign_patient_id_fkey FOREIGN KEY (patient_id)
         REFERENCES health_record.patient (id),
-    CONSTRAINT vital_sign_shape_chk CHECK (
-        (type = 'BLOOD_PRESSURE') = (secondary_value IS NOT NULL)
-    )
+    -- The rule VitalSign.create() applies in code, enforced here too.
+    CONSTRAINT vital_sign_value_chk CHECK (value > 0)
 );
 
-CREATE INDEX idx_vital_sign_patient_type_measured
-    ON health_record.vital_sign (patient_id, type, measured_at DESC)
+CREATE INDEX idx_vital_sign_patient_type_created
+    ON health_record.vital_sign (patient_id, type, created_at DESC)
     WHERE deleted_at IS NULL;
 
 COMMENT ON TABLE  health_record.vital_sign                 IS 'Vital-sign readings recorded by a patient.';
 COMMENT ON COLUMN health_record.vital_sign.id              IS 'Primary key - UUIDv7 assigned by the application.';
-COMMENT ON COLUMN health_record.vital_sign.value           IS 'Primary value; systolic for BLOOD_PRESSURE. PHI.';
+COMMENT ON COLUMN health_record.vital_sign.value           IS 'The reading, in the unit of its type. PHI.';
 -- … one COMMENT ON per column …
 
 --rollback DROP TABLE health_record.vital_sign;
@@ -177,7 +174,7 @@ Templates: `templates/common/resources/db/changelog/create-{{table-kebab}}-table
 - **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy: `--elioo.migrate=deploy` as the migrator, with `LIQUIBASE_AT_STARTUP=false` on the app. (decided: D12, accepted: P51)
 - **Enforced (kit)** Under tenancy Liquibase never runs at start-up: `spring.liquibase.enabled=true` refuses the start, and the migrator applies `tenant/` to every tenant schema and `ref/` and `platform/` once per database (`TenancyStartupCheck`, `MigrateTenantsIntegrationTest`). (accepted: P51)
 - **Convention** Under tenancy a changeset only adds (expand, then contract); a removal ships in a later release, once no running code reads it. (accepted: P51)
-- **Convention** Tables are snake_case singular with a named schema (a tenant table names none, §18), a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `outbox_event` and `*_view`, §16). (decided: D10, D11)
+- **Convention** Tables are snake_case singular with a named schema (a tenant table names none, §18), a `uuid` primary key (UUIDv7), named foreign keys, NOT NULL audit columns with no default, and `deleted_at` (exceptions: `idempotency_key`, §9; `outbox_event` and `*_view`, §16). (decided: D10, D11)
 - **Convention** Indexes for live-row queries are partial: `WHERE deleted_at IS NULL`.
 - **Convention** Every rule the domain enforces has a `CHECK` (or other constraint) in the database.
 - **Convention** `COMMENT ON` the table and every column; PHI columns are marked.

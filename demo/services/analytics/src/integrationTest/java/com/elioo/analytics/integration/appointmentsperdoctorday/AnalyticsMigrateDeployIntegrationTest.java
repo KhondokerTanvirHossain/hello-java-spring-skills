@@ -27,6 +27,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.elioo.analytics.appointmentsperdoctorday.adapter.in.schedule.ReportRefreshJob;
+import com.elioo.analytics.appointmentsperdoctorday.adapter.out.persistence.RawLagGauge;
 import com.elioo.analytics.core.migrate.MigrateProperties;
 import com.elioo.analytics.core.migrate.MigrateRunner;
 import com.elioo.analytics.core.migrate.MigrationPlan;
@@ -42,7 +44,9 @@ import com.elioo.analytics.integration.security.TestSecurityConfig;
  * ({@code single} and {@code tenancy}). The database is owned by the migrator: the deploy, which creates the schemas
  * and Liquibase's own tables, has no other right to do it, and on a database someone else owns it exits 1. Each test
  * runs the real application ({@link SpringApplication}) on a database of its own on a Postgres of its own; the exit is
- * recorded, never {@code System.exit}. The servlet stack's test of the same name asks the same questions.
+ * recorded, never {@code System.exit}. A deploy starts no scheduled work: neither {@code ReportRefreshJob} nor
+ * {@code RawLagGauge} is a bean of the run ({@code @NotMigrating}). The servlet stack's test of the same name asks
+ * the same questions.
  */
 @Testcontainers
 @DisplayName("Analytics migrate deploy on the reactive stack")
@@ -59,6 +63,7 @@ class AnalyticsMigrateDeployIntegrationTest {
 
     private static final List<Integer> EXITS = new CopyOnWriteArrayList<>();
     private static final List<Class<?>> PLANS = new CopyOnWriteArrayList<>();
+    private static final List<String> SCHEDULED_BEANS = new CopyOnWriteArrayList<>();
     private static int databases;
 
     private String database;
@@ -67,6 +72,7 @@ class AnalyticsMigrateDeployIntegrationTest {
     void freshDatabase() {
         EXITS.clear();
         PLANS.clear();
+        SCHEDULED_BEANS.clear();
         database = "deploy_" + (++databases);
     }
 
@@ -78,6 +84,7 @@ class AnalyticsMigrateDeployIntegrationTest {
         deploy("single");
 
         assertThat(EXITS).containsExactly(0);
+        assertThat(SCHEDULED_BEANS).as("scheduled beans in a migrate run (@NotMigrating)").isEmpty();
         assertThat(count("SELECT count(*) FROM databasechangelog")).as("changesets applied").isPositive();
         assertThat(count("SELECT count(*) FROM information_schema.columns WHERE table_schema IN ('raw', 'report')"
                 + " AND column_name = 'tenant_id'")).as("tenant columns in a single-tenant database").isZero();
@@ -97,6 +104,7 @@ class AnalyticsMigrateDeployIntegrationTest {
         assertThat(EXITS).containsExactly(0);
         assertThat(PLANS).as("R18: the deploy's plan is the one-schema plan, tenancy or not")
                 .containsExactly(SingleSchemaMigrationPlan.class);
+        assertThat(SCHEDULED_BEANS).as("scheduled beans in a migrate run (@NotMigrating)").isEmpty();
         assertThat(count("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
                 + " WHERE n.nspname = 'raw' AND c.relname = 'appointment_appointment' AND c.relforcerowsecurity"))
                 .as(RAW_APPOINTMENT + " has forced row-level security").isEqualTo(1);
@@ -204,12 +212,18 @@ class AnalyticsMigrateDeployIntegrationTest {
         }
     }
 
-    /** The exit goes to {@link #EXITS}; the service's own runner would end the JVM. */
+    /**
+     * The exit goes to {@link #EXITS}; the service's own runner would end the JVM. Made while the context starts, with
+     * every bean defined: records the scheduled beans the run defines in {@link #SCHEDULED_BEANS}, which a migrate run
+     * must leave out.
+     */
     @Configuration(proxyBeanMethods = false)
     static class RecordedExit {
         @Bean
         MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan, ConfigurableApplicationContext context) {
             PLANS.add(plan.getClass());
+            SCHEDULED_BEANS.addAll(List.of(context.getBeanNamesForType(ReportRefreshJob.class, true, false)));
+            SCHEDULED_BEANS.addAll(List.of(context.getBeanNamesForType(RawLagGauge.class, true, false)));
             return new MigrateRunner(properties, plan, context, EXITS::add);
         }
     }

@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.elioo.analytics.appointmentsperdoctorday.application.port.in.RefreshReportUseCase;
+import com.elioo.analytics.core.migrate.NotMigrating;
 import com.elioo.analytics.core.util.exception.ErrorCodes;
 
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +33,7 @@ import reactor.core.scheduler.Schedulers;
  * interval tries again.
  */
 @Component
+@NotMigrating
 @EnableScheduling
 @Slf4j
 public class ReportRefreshJob {

@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -20,27 +21,34 @@ import org.junit.jupiter.api.Test;
 class DatabaseRolesIntegrationTest {
 
     private static final String SERVICE = "{{service}}";
+    private static final String CONTEXT = TenancySql.CONTEXT;
     private static final String APP = "app_" + SERVICE;
     private static final String MIGRATOR = "migrator_" + SERVICE;
     private static final String PASSWORD = "secret";
-    private static final String ALPHA_RW = "t_alpha__" + SERVICE + "_rw";
-    private static final String ALPHA_RO = "t_alpha__" + SERVICE + "_ro";
+    private static final String ALPHA_RW = "t_alpha__" + CONTEXT + "_rw";
+    private static final String ALPHA_RO = "t_alpha__" + CONTEXT + "_ro";
     private static final String DATABASE = "tenancy_roles_test";
+    /** The analytics layer's DBA addendum (P52), on the classpath only when the service has that layer too. */
+    private static final String ANALYTICS_ADDENDUM = "db/analytics/bootstrap-analytics.sql";
+    /** The platform changelog's files (P51, R9): plain SQL naming the app login, quoted, in its policies and grants. */
+    private static final List<String> PLATFORM_CHANGELOGS = List.of(
+            "db/changelog/platform/create-outbox-event-table.sql",
+            "db/changelog/platform/create-idempotency-key-table.sql");
 
     @BeforeAll
     static void prepare() throws SQLException {
         TenancySql.createDatabase(DATABASE);
         try (Connection superuser = TenancySql.superuser(DATABASE); Statement statement = superuser.createStatement()) {
             TenancySql.bootstrap(superuser);
-            TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
-            TenancySql.provision(superuser, "beta", SERVICE, SERVICE);
+            TenancySql.provision(superuser, "alpha", CONTEXT, SERVICE);
+            TenancySql.provision(superuser, "beta", CONTEXT, SERVICE);
             // Passwords are set out of band; the test sets its own.
-            statement.execute("ALTER ROLE " + APP + " PASSWORD '" + PASSWORD + "'");
+            statement.execute("ALTER ROLE " + TenancySql.quote(APP) + " PASSWORD '" + PASSWORD + "'");
             statement.execute("SET ROLE tenant_owner");
             statement.execute("CREATE TABLE t_alpha.vital_sign (id int PRIMARY KEY, reading text)");
             statement.execute("CREATE TABLE t_beta.vital_sign (id int PRIMARY KEY, reading text)");
             statement.execute("RESET ROLE");
-            statement.execute("SET ROLE " + MIGRATOR);
+            statement.execute("SET ROLE " + TenancySql.quote(MIGRATOR));
             statement.execute("CREATE TABLE ref.code (id int PRIMARY KEY, label text)");
             statement.execute("RESET ROLE");
         }
@@ -149,12 +157,92 @@ class DatabaseRolesIntegrationTest {
     }
 
     @Test
+    @DisplayName("a service whose name holds a '-' gets its logins: bootstrap, provision, the platform tables, "
+            + "connect, switch role")
+    void hyphenatedServiceProvisions() throws SQLException {
+        String service = "health-record";
+        String context = "health_record";
+        String appLogin = "app_" + service;
+        String migratorLogin = "migrator_" + service;
+        String database = TenancySql.createDatabase("tenancy_hyphen_test");
+        try {
+            boolean analytics = TenancySql.class.getClassLoader().getResource(ANALYTICS_ADDENDUM) != null;
+            try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
+                TenancySql.bootstrap(superuser, service);
+                if (analytics) {
+                    statement.execute(TenancySql.script(ANALYTICS_ADDENDUM, service));
+                }
+                TenancySql.provision(superuser, "alpha", context, service);
+                statement.execute("ALTER ROLE " + TenancySql.quote(appLogin) + " PASSWORD '" + PASSWORD + "'");
+                // The migrator applies the platform changelog as itself (it owns the platform schema), rendered for
+                // this name.
+                statement.execute("SET ROLE " + TenancySql.quote(migratorLogin));
+                for (String changelog : PLATFORM_CHANGELOGS) {
+                    statement.execute(TenancySql.script(changelog, service));
+                }
+                statement.execute("RESET ROLE");
+            }
+            try (Connection app = TenancySql.connect(database, appLogin, PASSWORD); Statement statement = app.createStatement()) {
+                for (String table : List.of("platform.outbox_event", "platform.idempotency_key")) {
+                    try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM " + table)) {
+                        assertThat(rows.next()).as("the app login reads " + table + " (its grant and policy)").isTrue();
+                    }
+                }
+                try (ResultSet path = statement.executeQuery("SHOW search_path")) {
+                    assertThat(path.next()).isTrue();
+                    assertThat(path.getString(1)).isEqualTo("no_tenant");
+                }
+                statement.execute("SET ROLE t_alpha__" + context + "_rw");
+                try (ResultSet role = statement.executeQuery("SELECT current_user")) {
+                    assertThat(role.next()).isTrue();
+                    assertThat(role.getString(1)).isEqualTo("t_alpha__" + context + "_rw");
+                }
+            }
+            if (analytics) {
+                try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement();
+                        ResultSet migrator = statement.executeQuery("""
+                                SELECT rolcreaterole, rolreplication, has_database_privilege(rolname, current_database(), 'CREATE')
+                                  FROM pg_roles WHERE rolname = '%s'""".formatted(migratorLogin))) {
+                    assertThat(migrator.next()).isTrue();
+                    assertThat(migrator.getBoolean(1)).as("CREATEROLE").isTrue();
+                    assertThat(migrator.getBoolean(2)).as("REPLICATION").isTrue();
+                    assertThat(migrator.getBoolean(3)).as("CREATE on the database").isTrue();
+                }
+            }
+        } finally {
+            dropLogins(database, appLogin, migratorLogin);
+        }
+    }
+
+    /**
+     * Logins are cluster-wide, so the test's own leave with it, whatever its outcome: what they own or were granted in
+     * its database first ({@code DROP OWNED BY}), then the logins themselves.
+     */
+    private static void dropLogins(String database, String... logins) throws SQLException {
+        try (Connection superuser = TenancySql.superuser(database); Statement statement = superuser.createStatement()) {
+            for (String login : logins) {
+                try (ResultSet exists = statement.executeQuery("SELECT 1 FROM pg_roles WHERE rolname = '" + login + "'")) {
+                    if (!exists.next()) {
+                        continue;
+                    }
+                }
+                statement.execute("DROP OWNED BY " + TenancySql.quote(login));
+            }
+        }
+        try (Connection superuser = TenancySql.superuser(null); Statement statement = superuser.createStatement()) {
+            for (String login : logins) {
+                statement.execute("DROP ROLE IF EXISTS " + TenancySql.quote(login));
+            }
+        }
+    }
+
+    @Test
     @DisplayName("running the bootstrap and a provision again makes no error")
     void bootstrapIsIdempotent() throws SQLException {
         try (Connection superuser = TenancySql.superuser(DATABASE)) {
             assertThatCode(() -> {
                 TenancySql.bootstrap(superuser);
-                TenancySql.provision(superuser, "alpha", SERVICE, SERVICE);
+                TenancySql.provision(superuser, "alpha", CONTEXT, SERVICE);
             }).doesNotThrowAnyException();
         }
     }

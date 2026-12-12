@@ -54,11 +54,14 @@ import com.elioo.audit.chain.VerificationReport.Problem;
 import com.elioo.audit.chain.VerificationReport.StreamResult;
 import com.elioo.audit.core.messaging.ResultSender;
 import com.elioo.audit.digest.DigestJob;
+import com.elioo.audit.store.QuarantineStore;
+import com.elioo.audit.store.QuarantinedRecord;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -112,6 +115,7 @@ class TenantRemovalIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--AUDIT_DIGEST_DESTINATION=" + digests.toUri(),
                 "--AUDIT_DIGEST_KEY=" + AuditDatabase.DIGEST_KEY,
                 "--MESSAGING_ENABLED=true",
@@ -355,6 +359,7 @@ class TenantRemovalIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--AUDIT_DIGEST_DESTINATION=" + digests.toUri(),
                 "--AUDIT_DIGEST_KEY=" + AuditDatabase.DIGEST_KEY)) {
             assertThat(off.getBeanNamesForType(TenantCommandListener.class)).isEmpty();
@@ -424,6 +429,39 @@ class TenantRemovalIntegrationTest {
         assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isGreaterThanOrEqualTo(4);
         VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
         assertThat(report.intact()).as(report.toString()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a removed tenant's audit record that cannot be read is dropped and counted, never quarantined")
+    void removedTenantsMalformedRecordIsDroppedNotQuarantined() throws Exception {
+        MeterRegistry meters = context.getBean(MeterRegistry.class);
+        awaitResult(command("remove-audit", "beta"));
+        double before = meters.counter("audit.removed-tenant.dropped").count();
+        double quarantinedBefore = quarantinedCount(meters);
+
+        send(APPOINTMENT, "beta", "{not json".getBytes(StandardCharsets.UTF_8));
+        // Records on a partition are handled in order: once the later acme record is stored, the beta one was handled.
+        send(APPOINTMENT, "acme", event());
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'") == 4);
+
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isZero();
+        assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isEqualTo(1);
+        // Only the recoverer counts this: a record read before its tenant was looked at would fail 3 times, reach the
+        // recoverer and be refused by the store there, which the two lines above cannot tell from a drop.
+        assertThat(quarantinedCount(meters) - quarantinedBefore).as("records that reached the recoverer").isZero();
+    }
+
+    @Test
+    @DisplayName("the quarantine refuses a removed tenant's record under the tenant's lock; a live tenant's is stored")
+    void quarantineRefusesARemovedTenant() throws Exception {
+        QuarantineStore quarantine = context.getBean(QuarantineStore.class);
+        awaitResult(command("remove-audit", "beta"));
+
+        quarantine.quarantine(quarantined(7L), IllegalArgumentException.class, "beta");
+        quarantine.quarantine(quarantined(8L), IllegalArgumentException.class, "acme");
+
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'acme'")).isEqualTo(2);
     }
 
     @Test
@@ -500,6 +538,16 @@ class TenantRemovalIntegrationTest {
                 .formatted(UUID.randomUUID(), UUID.randomUUID(), Instant.now()).getBytes(StandardCharsets.UTF_8);
     }
 
+    /** {@code elioo.audit.quarantined} for the appointment topic: counted by the listeners' recoverer only. */
+    private static double quarantinedCount(MeterRegistry meters) {
+        Counter counter = meters.find("elioo.audit.quarantined").tag("topic", APPOINTMENT).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    private static QuarantinedRecord quarantined(long offset) {
+        return new QuarantinedRecord(APPOINTMENT, 0, offset, null, "{not json".getBytes(StandardCharsets.UTF_8), List.of());
+    }
+
     private static byte[] activity() {
         return ("""
                 {"time":"%s","status":200,"durationMs":42,"userId":"user-7","method":"GET","route":"/api/v2/bookings/{id}",
@@ -536,5 +584,32 @@ class TenantRemovalIntegrationTest {
             assertThat(rs.next()).isTrue();
             return rs.getString(1);
         }
+    }
+
+    @Test
+    @DisplayName("a quarantined record holds the tenant's lock from the removed-tenant check to its INSERT: one"
+            + " transaction, so a removal cannot commit between them")
+    void quarantineChecksAndInsertsInOneTransaction() throws Exception {
+        QuarantineStore quarantine = context.getBean(QuarantineStore.class);
+        java.util.concurrent.CompletableFuture<Boolean> stored;
+        try (Connection owner = AuditDatabase.asOwner()) {
+            owner.setAutoCommit(false);
+            try (Statement statement = owner.createStatement()) {
+                // SHARE lets reads through and holds every write: the INSERT waits here, after the check ran.
+                statement.execute("LOCK TABLE audit.audit_quarantine IN SHARE MODE");
+            }
+            stored = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> quarantine.quarantine(quarantined(9L), IllegalArgumentException.class, "beta"));
+            await().atMost(WAIT).until(() -> count("SELECT count(*) FROM pg_locks WHERE locktype = 'relation'"
+                    + " AND relation = 'audit.audit_quarantine'::regclass AND NOT granted") > 0);
+
+            // The INSERT waits and the tenant's lock is still held: a removal could not take it now. Were the check
+            // and the INSERT two transactions, the lock would have gone with the check's.
+            assertThat(count("SELECT CASE WHEN pg_try_advisory_xact_lock(hashtext('audit-tenant:beta')) THEN 1 ELSE 0"
+                    + " END")).as("the tenant's lock taken while the INSERT waits").isZero();
+            owner.rollback();
+        }
+        assertThat(stored.get(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isEqualTo(1);
     }
 }

@@ -1,7 +1,8 @@
 ## 14. Decisions
 
-`decisions.md`, next to this file, records every proposed improvement and Tanvir's verdict:
-P1–P7, P9–P14 and P16–P18 accepted; P8 rejected; P15 superseded by D18. Its "Team review
+`decisions.md`, next to `SKILL.md` (`../decisions.md` from this file), records every proposed
+improvement and Tanvir's verdict: each `P<n>` entry carries its `Status:` line (accepted, rejected or
+proposed), so read the status there, not from a list here. Its "Team review
 2026-11-21" table lists D1–D20, and "Fixed defects" lists what was fixed at once under D20.
 
 - The guide holds only what Tanvir has accepted. A rule that came from a proposal says

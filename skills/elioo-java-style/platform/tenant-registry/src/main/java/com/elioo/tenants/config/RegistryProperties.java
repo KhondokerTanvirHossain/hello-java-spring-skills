@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import jakarta.validation.Valid;
@@ -55,22 +56,33 @@ public record RegistryProperties(
     private static final Pattern SERVICE_NAME = Pattern.compile("^[a-z][a-z0-9-]{0,58}$");
     /** A database alias: the rule of {@code placements.*.database} in the {@code platform.tenant.v1} schema. */
     private static final Pattern DATABASE_ALIAS = Pattern.compile("^[a-z][a-z0-9-]{0,30}$");
+    /**
+     * The names no service may take, as the kit's {@code core.config.ServiceNames} has them (P51): {@code platform.*}
+     * topics pass the tenant interceptor as the platform's own, and {@code tenant.*} is the tenant flag overrides'.
+     */
+    private static final Set<String> RESERVED_SERVICE_NAMES = Set.of("platform", "tenant");
+    /** Why a reserved name is refused: the kit's {@code ServiceNames.REFUSAL}, word for word. */
+    static final String RESERVED_SERVICE_NAME_REFUSAL = "spring.application.name must not be platform or tenant"
+            + " (the platform's topics and the tenant flag overrides)";
 
     /** True when the text is a context name, as {@code DatabaseProvisioner} needs one to build a role name. */
     public static boolean validContextName(String name) {
         return name != null && CONTEXT_NAME.matcher(name).matches();
     }
 
-    /** True when the text is a service name, as {@code DatabaseProvisioner} needs one to build a login name. */
+    /**
+     * True when the text is a service name, as {@code DatabaseProvisioner} needs one to build a login name, and not
+     * one of the names reserved for the platform ({@code platform}, {@code tenant}).
+     */
     public static boolean validServiceName(String name) {
-        return name != null && SERVICE_NAME.matcher(name).matches();
+        return name != null && SERVICE_NAME.matcher(name).matches() && !RESERVED_SERVICE_NAMES.contains(name);
     }
 
     /**
      * Refuses a start whose contexts cannot be provisioned or whose names cannot be told apart: a name Postgres would
-     * truncate, a database alias the event schema refuses, an unknown database, no service, two contexts in one default
-     * database (R11: one database holds at most one context of a tenant), or a shared or admin realm that a tenant's realm
-     * could be named.
+     * truncate, a database alias the event schema refuses, an unknown database, no service, a service named
+     * {@code platform} or {@code tenant}, two contexts in one default database (R11: one database holds at most one
+     * context of a tenant), or a shared or admin realm that a tenant's realm could be named.
      */
     public RegistryProperties {
         if (databases != null) {
@@ -120,6 +132,10 @@ public record RegistryProperties(
                     if (service == null || !SERVICE_NAME.matcher(service).matches()) {
                         throw new IllegalArgumentException("Context '" + name + "' names '" + service
                                 + "', which is not a service name (" + SERVICE_NAME.pattern() + ")");
+                    }
+                    if (RESERVED_SERVICE_NAMES.contains(service)) {
+                        throw new IllegalArgumentException("Context '" + name + "' names a reserved service: "
+                                + RESERVED_SERVICE_NAME_REFUSAL);
                     }
                 });
             });

@@ -31,7 +31,7 @@ import org.testcontainers.utility.MountableFile;
 // The tests reach the server over plain HTTP: a Secure session cookie would never come back, so they
 // set the environment name application.properties reads (FLAGS_COOKIE_SECURE), as a local run does. A
 // subclass that wants the production default declares its own @SpringBootTest without it.
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "FLAGS_COOKIE_SECURE=false")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"FLAGS_COOKIE_SECURE=false", "server.address=127.0.0.1"})
 @AutoConfigureRestTestClient
 @ActiveProfiles({"test", "integration"})
 public abstract class AbstractFlagsServerTest {

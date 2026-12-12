@@ -46,7 +46,6 @@ public class ActivityListener {
     static final String STORED = "activity.stored";
     static final String SANITISED = "activity.sanitised";
     static final String POISON_DROPPED = "activity.poison.dropped";
-    static final String REMOVED_TENANT_DROPPED = "audit.removed-tenant.dropped";
 
     private final List<String> topics;
     private final ActivityRecordReader reader;
@@ -84,9 +83,7 @@ public class ActivityListener {
         this.poisonDropped = Counter.builder(POISON_DROPPED)
                 .description("Activity records dropped because they could not be read")
                 .register(registry);
-        this.removedTenantDropped = Counter.builder(REMOVED_TENANT_DROPPED)
-                .description("Records dropped because their tenant was removed whole")
-                .register(registry);
+        this.removedTenantDropped = RemovedTenantDrops.counter(registry);
     }
 
     /** The topics this listener consumes, for its {@code @KafkaListener} expression. */

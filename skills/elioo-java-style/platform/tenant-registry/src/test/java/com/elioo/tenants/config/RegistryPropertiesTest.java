@@ -88,6 +88,22 @@ class RegistryPropertiesTest {
     }
 
     @Test
+    @DisplayName("a service named platform or tenant is refused, as the kit refuses it; a name that only starts so is not")
+    void reservedServiceNamesRefused() {
+        for (String reserved : new String[] {"platform", "tenant"}) {
+            assertThatThrownBy(() -> with(Map.of("clinic", new Context("main", List.of("appointment", reserved)))))
+                    .as(reserved).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("spring.application.name must not be platform or tenant"
+                            + " (the platform's topics and the tenant flag overrides)");
+            assertThat(RegistryProperties.validServiceName(reserved)).as(reserved).isFalse();
+        }
+        for (String service : new String[] {"platforms", "tenant-registry", "platform-x", "health-record"}) {
+            assertThat(with(Map.of("clinic", new Context("main", List.of(service)))).contexts()).as(service).hasSize(1);
+            assertThat(RegistryProperties.validServiceName(service)).as(service).isTrue();
+        }
+    }
+
+    @Test
     @DisplayName("a database alias the tenant event's schema refuses is refused at start")
     void databaseAliasMustMatchTheEventSchema() {
         Map<String, Context> contexts = Map.of("clinic", new Context("main", List.of("appointment")));

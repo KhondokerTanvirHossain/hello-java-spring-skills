@@ -55,12 +55,14 @@ die() {
 }
 # The _csrf token of a page fetched with the cookie jar.
 csrf_of() { sed -nE 's/.*name="_csrf"[[:space:]]+value="([^"]+)".*/\1/p' | head -1; }
+# shellcheck source=tests/lib/health.sh
+. "$REPO/tests/lib/health.sh"
 # Waits up to $1 seconds for a URL's health to be UP.
 wait_up() {
   local health="" _
   for _ in $(seq 1 "$1"); do
     health=$(curl -s "$2/actuator/health" || true)
-    case $health in *'"UP"'*) echo "$2 health=UP"; return 0 ;; esac
+    if health_up <<<"$health"; then echo "$2 health=UP"; return 0; fi
     sleep 1
   done
   die "$2 health never UP: ${health:-none}"
@@ -72,12 +74,16 @@ call_route() {
 }
 # A console request with the cookie jar: prints "<status> <redirect target>" (000: no answer).
 console() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$JAR" -c "$JAR" "$@" || true; }
-# Dies unless a console answer is a 2xx, or a 3xx that does not send the browser to sign in.
+# Dies unless a console answer is a 2xx, or a 3xx with a non-empty Location whose path is not /login.
 console_ok() {
-  local code=${2%% *} location=${2#* }
+  local code=${2%% *} location=${2#* } path
   case $code in
     2??) ;;
-    3??) case $location in *"/login"*) die "$1 redirected to sign-in ($location)" ;; esac ;;
+    3??)
+      [ "$code" != "$2" ] && [ -n "$location" ] || die "$1 answered $code with no Location"
+      path=${location#*://}; path=/${path#*/}; path=${path%%[?#]*}
+      [ "$path" != "/login" ] || die "$1 redirected to sign-in ($location)"
+      ;;
     *) die "$1 answered $code" ;;
   esac
 }

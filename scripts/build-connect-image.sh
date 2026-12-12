@@ -67,6 +67,19 @@ cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$WRAPPER_CACHE/gradle/wra
   grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
   fail "the SMT tests or the jar failed"
 }
+# count [attribute]: the sum of tests="" (or of skipped="") over the JUnit reports (the same construct as build-audit.sh).
+count() {
+  local files
+  files=$(find "$OUT/build/test-results/test" -name 'TEST-*.xml' 2>/dev/null)
+  [ -n "$files" ] || { echo 0; return; }
+  # shellcheck disable=SC2086 # one path per word; none holds a space
+  cat $files | grep -o '<testsuite [^>]*>' | grep -o " ${1:-tests}=\"[0-9]*\"" | grep -o '[0-9]*' | paste -sd+ - | bc
+}
+total=$(count)
+[ "${total:-0}" -gt 0 ] || fail "no SMT test ran"
+# A test that was skipped (@Disabled, a failed assumption) proved nothing.
+skipped=$(count skipped)
+[ "${skipped:-0}" -eq 0 ] || fail "$skipped SMT test(s) skipped"
 JAR=$OUT/build/libs/elioo-analytics-smt.jar
 [ -f "$JAR" ] || fail "no $JAR"
 if [ "$TEST_ONLY" = 1 ]; then

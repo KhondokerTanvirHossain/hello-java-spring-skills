@@ -15,7 +15,8 @@ import static org.springframework.web.reactive.function.server.RouterFunctions.r
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -87,7 +88,8 @@ class ReactiveFlagRegistrationTest {
                     new FlagRegistration.Route("route.POST./api/v1/meds/patient/b/{id}", false)),
             List.of(new FlagRegistration.Switch("meds.appointment.cancellation", List.of("plain", "refund"), "refund")));
 
-    private static final WireMockServer SERVER = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer SERVER =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private static final SecurityErrorWriter WRITER =
             new SecurityErrorWriter(Clock.systemUTC(), JsonMapper.builder().build(), "https://example.org/errors/");
@@ -329,29 +331,30 @@ class ReactiveFlagRegistrationTest {
     @Test
     @DisplayName("the context starts while the flags server is down; the registration fails with one WARN, after startup")
     void contextStartsWhileTheServerIsDown() throws Exception {
-        String down;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            down = "http://localhost:" + socket.getLocalPort();
-        }
-        String base = down;
-        new ApplicationContextRunner()
-                .withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
-                .withBean(SecurityErrorWriter.class, () -> WRITER)
-                .withPropertyValues("spring.application.name=" + SERVICE, "elioo.flags.enabled=true",
-                        "elioo.flags.server.base-url=" + base, "elioo.flags.server.register-token=" + REGISTER_TOKEN,
-                        "elioo.flags.refresh-interval=1h", "elioo.flags.registration-interval=24h",
-                        "elioo.flags.server.connect-timeout=200ms", "elioo.flags.server.response-timeout=1s")
-                .run(context -> {
-                    assertThat(context).hasNotFailed().hasSingleBean(FlagRegistrar.class)
-                            .hasSingleBean(ReactiveFlagRefresher.class);
-                    await(() -> !events(Level.WARN).isEmpty());
+        // Bound, never listening: a connection to the port is refused, and no listener can take it during the test.
+        try (Socket held = new Socket()) {
+            held.bind(new InetSocketAddress("127.0.0.1", 0));
+            String down = "http://127.0.0.1:" + held.getLocalPort();
+            new ApplicationContextRunner()
+                    .withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
+                    .withBean(SecurityErrorWriter.class, () -> WRITER)
+                    .withPropertyValues("spring.application.name=" + SERVICE, "elioo.flags.enabled=true",
+                            "elioo.flags.server.base-url=" + down,
+                            "elioo.flags.server.register-token=" + REGISTER_TOKEN,
+                            "elioo.flags.refresh-interval=1h", "elioo.flags.registration-interval=24h",
+                            "elioo.flags.server.connect-timeout=200ms", "elioo.flags.server.response-timeout=1s")
+                    .run(context -> {
+                        assertThat(context).hasNotFailed().hasSingleBean(FlagRegistrar.class)
+                                .hasSingleBean(ReactiveFlagRefresher.class);
+                        await(() -> !events(Level.WARN).isEmpty());
 
-                    assertThat(events(Level.WARN)).singleElement().satisfies(warn -> {
-                        assertThat(warn.getThreadName()).startsWith(ReactiveFlagRefresher.POOL_NAME);
-                        assertThat(warn.getFormattedMessage()).startsWith("Flag registration failing")
-                                .doesNotContain(base).doesNotContain(REGISTER_TOKEN);
+                        assertThat(events(Level.WARN)).singleElement().satisfies(warn -> {
+                            assertThat(warn.getThreadName()).startsWith(ReactiveFlagRefresher.POOL_NAME);
+                            assertThat(warn.getFormattedMessage()).startsWith("Flag registration failing")
+                                    .doesNotContain(down).doesNotContain(REGISTER_TOKEN);
+                        });
                     });
-                });
+        }
     }
 
     /** The service's controller route. */

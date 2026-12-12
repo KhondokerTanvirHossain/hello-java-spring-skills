@@ -23,7 +23,8 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 @Import(WhoAmIRoute.class)
 class JwtValidationIntegrationTest extends AbstractIntegrationTest {
 
-    static final WireMockServer ISSUER = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    static final WireMockServer ISSUER =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     static {
         ISSUER.start();

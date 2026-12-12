@@ -55,7 +55,7 @@ answers 401 `AUTH_REQUIRED`; an anonymous browser request is redirected to `/log
 The server refuses to start without both token lists or with a token shorter than 32 characters.
 Also read, all optional: `SERVER_PORT` (`8080`), `APP_LOG_LEVEL` (`INFO`), `TRACING_SAMPLING`
 (`1.0`), `OTEL_EXPORTER_OTLP_ENDPOINT` (`http://localhost:4318`: traces and metrics over OTLP, as the kit, P43),
-`SERVICE_VERSION` and `DEPLOYMENT_ENVIRONMENT` (`unknown`), `LOG_DIR` (`/var/log/elioo`).
+`SERVICE_VERSION` and `DEPLOYMENT_ENVIRONMENT` (`unknown`). Logs go to stdout as JSON, one object per line; the `local` profile prints coloured text.
 
 ## Database users
 

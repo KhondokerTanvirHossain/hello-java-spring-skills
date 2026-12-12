@@ -48,7 +48,8 @@ class TenantMetricsIntegrationTest extends AbstractIntegrationTest {
     private static final String DOWNSTREAM_PATH = "/downstream";
 
     /** The stand-in downstream service. Never stopped: the cached context's client points at it. */
-    static final WireMockServer DOWNSTREAM = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    static final WireMockServer DOWNSTREAM =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     static {
         DOWNSTREAM.start();

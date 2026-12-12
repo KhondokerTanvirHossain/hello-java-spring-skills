@@ -165,7 +165,8 @@ gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.
 - **Stores** each audit event in `audit_event` (monthly partitions on `occurred_at`) and chains the
   rows of one stream (a topic partition, plus `console` for its own rows) by `hash = SHA-256(prev_hash
   ‖ canonical JSON)`. A record that cannot be stored for a reason other than a transient one goes to
-  `audit_quarantine`, never to a dead-letter topic; a poison activity record is dropped and counted.
+  `audit_quarantine`, never to a dead-letter topic, except a record of a removed tenant, which is
+  dropped and counted (`audit.removed-tenant.dropped`); a poison activity record is dropped and counted.
   The runtime database user cannot update or delete an audit row.
 - **Digests**: a daily HMAC-signed digest of every stream's head goes outside the database (an
   object-locked bucket, or a directory the operator ships), so an edit with owner rights is caught.

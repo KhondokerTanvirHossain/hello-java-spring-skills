@@ -5,6 +5,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import {{root}}.{{feature}}.application.port.in.RefreshReportUseCase;
+import {{root}}.core.migrate.NotMigrating;
 import {{root}}.core.util.exception.ErrorCodes;
 
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
  * interval tries again.
  */
 @Component
+@NotMigrating
 @EnableScheduling
 @RequiredArgsConstructor
 @Slf4j

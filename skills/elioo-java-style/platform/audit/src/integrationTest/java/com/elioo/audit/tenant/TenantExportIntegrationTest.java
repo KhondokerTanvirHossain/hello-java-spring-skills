@@ -83,7 +83,7 @@ class TenantExportIntegrationTest {
             resultSchema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
                     .getSchema(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
-        context = AuditApplication.start(AuditDatabase.runArgs("--server.port=0", "--AUDIT_CONSOLE_ENABLED=false",
+        context = AuditApplication.start(AuditDatabase.runArgs("--server.port=0", "--server.address=127.0.0.1", "--AUDIT_CONSOLE_ENABLED=false",
                 "--AUDIT_TENANCY_ENABLED=true", "--AUDIT_TENANT_ISSUER_BASE_URI=http://idp.invalid/realms/",
                 "--AUDIT_TENANT_EXPORT_DESTINATION=" + exports.toUri()));
         ResultSender sender = (topic, key, value) -> SENT.add(new Sent(topic, key, JSON.readTree(value)));

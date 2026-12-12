@@ -53,15 +53,18 @@ public record FlagsProperties(boolean enabled, @Valid Server server, @NotNull Du
     /**
      * The {@link #local} flags as one snapshot, loaded once when the refresher is off: a value of
      * {@code true} or {@code false} (any case) is a feature, any other value a property (a switch).
-     * Spring keeps the dots of a key; a key with other characters needs brackets, as every route
-     * flag does: {@code elioo.flags.local.[route.GET./api/v1/meds/patient/readings]=false}.
+     * A tenant override ({@link TenantFlagProperty}, {@code tenant.<slug>.<feature>}) is always a
+     * property, as the flags server serves it. Spring keeps the dots of a key; a key with other
+     * characters needs brackets, as every route flag does:
+     * {@code elioo.flags.local.[route.GET./api/v1/meds/patient/readings]=false}.
      */
     public FlagDocument localFlags() {
         Map<String, Feature> features = new LinkedHashMap<>();
         Map<String, String> properties = new LinkedHashMap<>();
         local.forEach((name, value) -> {
             String trimmed = value == null ? "" : value.strip();
-            if ("true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed)) {
+            if (!TenantFlagProperty.isOverride(name)
+                    && ("true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed))) {
                 features.put(name, new Feature(name, Boolean.parseBoolean(trimmed)));
             } else {
                 properties.put(name, value);

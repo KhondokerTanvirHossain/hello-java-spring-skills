@@ -145,6 +145,10 @@ and exits: for a new topic version, a lost topic, or a consumer that cannot repl
 after first enabling a publisher on an entity that already has rows: the outbox holds only the
 changes made since, so without it a consumer never sees the rows that changed before.
 
+A slice republishes its live rows only: a deleted row already sent its `DELETED` event and tombstone. The
+tenant registry (`platform/tenant-registry`) is the exception: a removed tenant is never tombstoned, its record
+stays on `platform.tenant.v1` as proof, so its `POST /api/tenants/republish` writes removed tenants again with the rest.
+
 ```
 java -jar app.jar --elioo.messaging.republish=patient.patient.v1
 ```
@@ -372,7 +376,8 @@ event carries its tenant:
   (`MissingTenantException`): it could only be applied in the wrong tenant or none; so does one for a
   tenant the directory holds as `removed`, and one whose `<slug>:<id>` key names another tenant than
   its header. A tenant the directory does not hold yet is a transient
-  failure: the partition pauses and retries until it does.
+  failure: the partition pauses and retries until it does. A record of a platform topic (`platform.*`)
+  passes unchanged with no tenant bound: it is about a tenant, not data in one (§18).
   A container built by hand or a batch listener has no interceptor: do not use one under tenancy.
 - **The outbox** is `platform.outbox_event`, one per database, its `tenant_id` filled by the tenant's
   transaction (§9, §18). **The relay runs once per database alias**, each with its own advisory lock and
@@ -444,4 +449,4 @@ outside Hikari. A `Republisher` returns `long`.
 - **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
-- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)
+- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)

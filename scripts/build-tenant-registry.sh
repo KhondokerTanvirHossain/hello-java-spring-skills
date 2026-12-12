@@ -141,16 +141,22 @@ cd "$OUT" || exit 2
 checked=$(grep -ho '<file name=' build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
 [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file"
 
+# count <suite dir> [attribute]: the sum of tests="" (or of skipped="") over a suite's JUnit reports.
 count() {
   local files
   files=$(find "build/test-results/$1" -name 'TEST-*.xml' 2>/dev/null)
   [ -n "$files" ] || { echo 0; return; }
   # shellcheck disable=SC2086 # one path per word; none holds a space
-  cat $files | grep -o '<testsuite [^>]*>' | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' | paste -sd+ - | bc
+  cat $files | grep -o '<testsuite [^>]*>' | grep -o " ${2:-tests}=\"[0-9]*\"" | grep -o '[0-9]*' | paste -sd+ - | bc
 }
 unit=$(count test)
 integration=$(count integrationTest)
 [ "${unit:-0}" -gt 0 ] || fail "no unit test ran"
 [ "${integration:-0}" -gt 0 ] || fail "no integration test ran"
+# A test that was skipped (@Disabled, a failed assumption) proved nothing.
+skipped_unit=$(count test skipped)
+skipped_integration=$(count integrationTest skipped)
+skipped=$(( ${skipped_unit:-0} + ${skipped_integration:-0} ))
+[ "$skipped" -eq 0 ] || fail "$skipped test(s) skipped"
 
 echo "ok   tenant-registry build (unit tests $unit, integration tests $integration, Checkstyle checked $checked files)"

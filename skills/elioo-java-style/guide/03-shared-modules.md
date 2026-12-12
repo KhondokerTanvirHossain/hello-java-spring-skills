@@ -10,6 +10,7 @@ A shared module is a real Spring Boot starter, not a folder of classes a service
 - Every bean is `@ConditionalOnMissingBean`, so a service replaces one by declaring its own;
   the whole module switches off with `elioo.<module>.enabled=false`.
 - Settings come from one `@ConfigurationProperties` class with the prefix `elioo.<module>`.
+  A class carried over from the kit (`RequestLogProperties`) keeps its own prefix: it is the kit's, not the module's.
 - Package root is `com.elioo.shared.<module>`, separate from every service root.
 - Gradle plugins `java-library` and `maven-publish`. `api` only for types other modules
   compile against (the module's own types, and the starter it wraps); everything else,
@@ -30,7 +31,7 @@ description = 'Request/response logging, MDC propagation, one exception handler'
 
 dependencies {
     api project(':shared:core-commons')
-    api 'org.springframework.boot:spring-boot-starter-webflux'
+    api 'org.springframework.boot:spring-boot-starter-webflux'     // servlet stack: spring-boot-starter-webmvc
     api 'io.micrometer:micrometer-tracing-bridge-otel'
 
     implementation 'org.springframework.boot:spring-boot-autoconfigure'
@@ -58,7 +59,7 @@ package com.elioo.shared.web;
  * and the whole starter switched off with {@code elioo.web.enabled=false}.
  */
 @AutoConfiguration
-@EnableConfigurationProperties(WebStarterProperties.class)
+@EnableConfigurationProperties({WebStarterProperties.class, RequestLogProperties.class})
 @ConditionalOnProperty(prefix = "elioo.web", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class WebStarterAutoConfiguration {
 
@@ -70,7 +71,7 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ContextPropagationConfig contextPropagationConfig() {
+    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit only; the servlet kit needs none
         return new ContextPropagationConfig();
     }
 
@@ -85,8 +86,8 @@ public class WebStarterAutoConfiguration {
 ### How a service uses one
 
 1. **Automatic.** Add the dependency and write nothing. Spring Boot reads
-   `AutoConfiguration.imports` and registers the filter, the context propagation and the
-   exception handler. To replace one, declare your own bean of that type; to drop the starter, set
+   `AutoConfiguration.imports` and registers the filter, the request-context propagation (reactive only:
+   `ContextPropagationConfig`; the servlet stack needs none) and the exception handler. To replace one, declare your own bean of that type; to drop the starter, set
    `elioo.web.enabled=false`.
 2. **Direct calls.** Plain imports from `core-commons`: `throw new AppException(…)`,
    `Ids.newId()`, `ApiResponse.created(…)`. Ordinary Java classes, no Spring.
@@ -187,7 +188,6 @@ public enum HealthRecordErrorCode implements ErrorCode {
 ```
 
 ```properties
-elioo.web.exception-handler.base-packages=com.elioo.healthrecord
 elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 ```
 
@@ -196,9 +196,9 @@ elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 | Module | Holds |
 |---|---|
 | `core-commons` | `ApiResponse`, `ProblemDetail`, `interface ErrorCode`, `AppException`, `ErrorCodes`, `PiiMasker` (plain Java, no auto-configuration) |
-| `web-starter` | `IWebFilter`, `ContextPropagationConfig`, `GlobalExceptionHandler`, `core/security` |
+| `web-starter` | `IWebFilter`, `ContextPropagationConfig` (reactive only; the servlet stack needs none), `GlobalExceptionHandler`, `core/security` |
 | `observability-starter` | `logback-spring.xml`, tracing |
-| `db-starter` | R2DBC configuration, `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
+| `db-starter` | R2DBC configuration (reactive; servlet: Spring Data JDBC), `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
 
 Start with `web-starter`. Until the starters exist, a new project gets the same code as a
 `core/` package from `kit/` (§4); when a second service appears, that package moves into
@@ -208,7 +208,7 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 
 - **Convention** A shared module registers through `META-INF/spring/…AutoConfiguration.imports`; services never component-scan a shared package.
 - **Convention** Every bean in a shared module is `@ConditionalOnMissingBean`, and the module can be switched off with `elioo.<module>.enabled=false`.
-- **Convention** A shared module has one `@ConfigurationProperties` class with prefix `elioo.<module>`.
+- **Convention** A shared module has one `@ConfigurationProperties` class of its own with prefix `elioo.<module>`; a class carried over from the kit keeps its own prefix.
 - **Convention** Package root `com.elioo.shared.<module>`; plugins `java-library` and `maven-publish`.
 - **Convention** Vendor SDKs are `implementation`, never `api`; `api` is for the module's own types and the starter it wraps.
 - **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).
@@ -217,5 +217,5 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 - **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from the team's package registry (GitHub Packages); `includeBuild` for local work on both.
 - **Convention** A service changes library behaviour by property, then extension point; replacing a library bean is a dated escape hatch with a ticket. (decided: D3)
 - **Convention** A library is published in ten steps: test with `ApplicationContextRunner`, semver, deprecate before removing, BOM, changelog, green build, publish from a CI tag, announce, Renovate bumps, security fixes for the previous major. (decided: D3)
-- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the handler's base package and problem URL are properties. (accepted: P12)
+- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the problem URL is a property, and the one handler covers every controller (§8). (accepted: P12)
 - **Convention** Infrastructure is published as shared starters instead of copied between repos. (accepted: P5)

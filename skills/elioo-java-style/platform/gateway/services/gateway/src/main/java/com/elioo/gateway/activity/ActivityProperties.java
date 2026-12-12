@@ -22,4 +22,15 @@ public record ActivityProperties(
         @DefaultValue("10000") int queueCapacity,
         String bootstrapServers,
         @DefaultValue Map<String, String> kafka) {
+
+    /**
+     * Never the values of {@code kafka}: a SASL login holds a password (D17, P32). Its keys only, and {@code none}
+     * for a null or empty map.
+     */
+    @Override
+    public String toString() {
+        return "ActivityProperties[enabled=" + enabled + ", topic=" + topic + ", queueCapacity=" + queueCapacity
+                + ", bootstrapServers=" + bootstrapServers + ", kafka="
+                + (kafka == null || kafka.isEmpty() ? "none" : kafka.keySet()) + "]";
+    }
 }

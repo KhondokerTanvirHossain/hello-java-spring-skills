@@ -11,9 +11,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 /**
  * The session cookie with {@code FLAGS_COOKIE_SECURE} unset: what application.properties defaults to.
  * Its own {@code @SpringBootTest} replaces the base class's, which sets {@code FLAGS_COOKIE_SECURE=false}
- * for plain-HTTP tests, and adds no override.
+ * for plain-HTTP tests, and adds no override but the loopback bind.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @DisplayName("Session cookie in production")
 class SecureCookieIntegrationTest extends AbstractFlagsServerTest {
 

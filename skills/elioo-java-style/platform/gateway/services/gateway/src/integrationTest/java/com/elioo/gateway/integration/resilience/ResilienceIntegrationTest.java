@@ -7,9 +7,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.time.Duration;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +36,8 @@ class ResilienceIntegrationTest extends AbstractGatewayIntegrationTest {
 
     private static final String APPOINTMENT = "/api/v2/appointment/public/x";
     private static final String SLOW_KEY = "appointment:GET /api/v2/appointment/admin/reports/**";
-    private static final int GHOST_PORT = freePort();
+    /** Bound to loopback, never listening: the upstream that is down. A connection to it is refused. */
+    private static Socket ghost;
 
     @Autowired
     private CircuitBreakerRegistry registry;
@@ -47,15 +51,19 @@ class ResilienceIntegrationTest extends AbstractGatewayIntegrationTest {
         r.add("elioo.gateway.services.appointment.slow-routes[GET /api/v2/appointment/admin/reports/**]", () -> "300ms");
         r.add("elioo.gateway.services.appointment.slow-routes[GET /api/v2/appointment/public/download/**]", () -> "2s");
         r.add("elioo.gateway.services.lab.uri", appointment::baseUrl);
-        r.add("elioo.gateway.services.ghost.uri", () -> "http://127.0.0.1:" + GHOST_PORT);
+        r.add("elioo.gateway.services.ghost.uri", () -> "http://127.0.0.1:" + ghost.getLocalPort());
     }
 
-    private static int freePort() {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
+    /** Held for the whole class: no other listener can take the port between picking it and using it. */
+    @BeforeAll
+    static void holdGhostPort() throws IOException {
+        ghost = new Socket();
+        ghost.bind(new InetSocketAddress("127.0.0.1", 0));
+    }
+
+    @AfterAll
+    static void releaseGhostPort() throws IOException {
+        ghost.close();
     }
 
     @BeforeEach

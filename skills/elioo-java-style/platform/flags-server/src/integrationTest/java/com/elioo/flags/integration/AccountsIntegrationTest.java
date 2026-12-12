@@ -391,10 +391,10 @@ class AccountsIntegrationTest extends AbstractFlagsServerTest {
             admin.postForm(USERS_PAGE, Map.of("username", name("logged"), "password", TEMPORARY));
         });
         @SuppressWarnings("unchecked")
-        OutputStreamAppender<ILoggingEvent> jsonFile = (OutputStreamAppender<ILoggingEvent>) root().getAppender("JsonFile");
+        OutputStreamAppender<ILoggingEvent> jsonAppender = (OutputStreamAppender<ILoggingEvent>) root().getAppender("Json");
 
         List<JsonNode> lines = events.stream()
-                .map(event -> json.readTree(new String(jsonFile.getEncoder().encode(event), StandardCharsets.UTF_8)))
+                .map(event -> json.readTree(new String(jsonAppender.getEncoder().encode(event), StandardCharsets.UTF_8)))
                 .toList();
 
         assertThat(lines).anySatisfy(line -> assertThat(line.path("consoleUser").asString()).isEqualTo(ADMIN_USERNAME));

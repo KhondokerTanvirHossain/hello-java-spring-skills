@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 
+import com.elioo.analytics.core.config.ServiceNames;
 import com.elioo.analytics.core.migrate.NotMigrating;
 import com.elioo.analytics.core.security.SecurityErrorWriter;
 
@@ -42,7 +43,9 @@ import dev.openfeature.sdk.OpenFeatureAPI;
  *
  * One OpenFeature API per application context ({@link OpenFeatureAPI#createIsolated()}), never
  * OpenFeature's global one: two contexts in one JVM (tests) never share a provider. The provider is
- * registered under a domain named after the service ({@code spring.application.name}).
+ * registered under a domain named after the service ({@code spring.application.name}). A service named
+ * {@code platform} or {@code tenant} refuses to start ({@link ServiceNames}): its flags' properties would sit in the
+ * tenant overrides' namespace, and its topics in the platform's.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(FlagsProperties.class)
@@ -70,6 +73,7 @@ public class FeatureFlagsConfig {
     @Bean(destroyMethod = "shutdown")
     public OpenFeatureAPI flagsOpenFeatureApi(Ff4jFlagProvider ff4jFlagProvider,
                                               @Value("${spring.application.name}") String service) {
+        ServiceNames.requireUsable(service);
         OpenFeatureAPI api = OpenFeatureAPI.createIsolated();
         api.setProviderAndWait(service, ff4jFlagProvider);
         return api;

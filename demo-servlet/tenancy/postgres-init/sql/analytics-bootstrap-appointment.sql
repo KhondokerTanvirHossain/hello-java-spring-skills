@@ -27,20 +27,20 @@
 -- analytics_appointment once, and the migrator keeps neither right; the step would then only grant columns and ALTER
 -- the publication it was given.
 --
--- The migrator login is the one the tenancy bootstrap makes, migrator_appointment. Roles are cluster-wide, the
--- database grant belongs to the database this script runs in.
+-- The migrator login is the one the tenancy bootstrap makes, migrator_appointment, quoted as it is there: a service's
+-- name may hold a '-'. Roles are cluster-wide, the database grant belongs to the database this script runs in.
 
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'migrator_appointment') THEN
-        CREATE ROLE migrator_appointment LOGIN;
+        CREATE ROLE "migrator_appointment" LOGIN;
     END IF;
 END
 $$;
 
 DO $$
 BEGIN
-    EXECUTE format('GRANT CREATE ON DATABASE %I TO migrator_appointment', current_database());
+    EXECUTE format('GRANT CREATE ON DATABASE %I TO "migrator_appointment"', current_database());
 END
 $$;
 
@@ -48,16 +48,16 @@ $$;
 -- later REVOKE CONNECT FROM PUBLIC, GO-LIVE), and only an owner or a holder of the grant option may grant it.
 DO $$
 BEGIN
-    EXECUTE format('GRANT CONNECT ON DATABASE %I TO migrator_appointment WITH GRANT OPTION', current_database());
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO "migrator_appointment" WITH GRANT OPTION', current_database());
 END
 $$;
 
-ALTER ROLE migrator_appointment CREATEROLE;
+ALTER ROLE "migrator_appointment" CREATEROLE;
 
 -- Alternative A (the default, elioo.analytics.replication-grant=attribute): the migrator holds REPLICATION itself.
 -- Not available where the platform withholds the attribute (a managed service): use alternative B there.
-ALTER ROLE migrator_appointment REPLICATION;
+ALTER ROLE "migrator_appointment" REPLICATION;
 
 -- Alternative B (elioo.analytics.replication-grant=<role>, for example rds_replication): the migrator may hand out that
 -- role, so it needs ADMIN OPTION on it. Comment out alternative A, and the line below goes live.
--- GRANT rds_replication TO migrator_appointment WITH ADMIN OPTION;
+-- GRANT rds_replication TO "migrator_appointment" WITH ADMIN OPTION;

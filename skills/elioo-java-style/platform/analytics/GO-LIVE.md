@@ -52,8 +52,12 @@ incremental snapshot of that table.
       is `Ready`. The first start takes the initial snapshot (`snapshot.mode=when_needed`).
 - [ ] **The alerts:** `kubectl apply -f k8s/prometheus-rules.yaml`. Check Prometheus reads `kafka_connect_connector_state`,
       `kafka_connect_task_state`, `pg_replication_slots_pg_wal_lsn_diff` (postgres_exporter) or
-      `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG; the alert matches both), `kafka_consumergroup_lag` and
-      `elioo_analytics_raw_lag_seconds`; an alert on a metric that does not exist never fires.
+      `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG; the alert matches both), `kafka_consumergroup_lag`,
+      `elioo_analytics_raw_lag_seconds` and `elioo_analytics_report_refresh_failures_total`; an alert on a metric that does not
+      exist never fires. The Connect exporter (`platform/kafka/strimzi/connect/connect-metrics.yaml`) also exports Debezium's
+      streaming metrics `debezium_postgres_streaming_MilliSecondsBehindSource`, `debezium_postgres_streaming_Connected` and
+      `debezium_postgres_streaming_TotalNumberOfEventsSeen` (label `server`, the topic prefix): check they are scraped, as the
+      way to see how far behind the source a connector streams.
 - [ ] **A first check:** insert a row in a source table, and see it in `raw.<context>_<table>` within a minute;
       `SELECT beat_at FROM raw.<context>_cdc_heartbeat` is under 2 minutes old.
 
@@ -141,7 +145,7 @@ deleted at the source during the gap stays in `raw` and in the reports. Check af
 whenever `AnalyticsConnectorNotRunning` or `AnalyticsSlotWalRetained` fired for a source (no alert reports a snapshot by
 itself, because Postgres keeps no slot creation time to compare):
 
-- Debezium's snapshot metrics: `kafka.connect:type=connector-metrics,context=snapshot,server=<service>,task=0,connector=<name>`
+- Debezium's snapshot metrics: `debezium.postgres:type=connector-metrics,context=snapshot,server=<topic.prefix>`
   (JMX, `SnapshotCompleted`, `SnapshotRunning`, `SnapshotDurationInSeconds`); a completed snapshot nobody planned is the sign.
 - The connector's log: `Snapshot step 1 - Preparing`.
 - The slot: `SELECT slot_name, active, wal_status, restart_lsn FROM pg_replication_slots;` A `restart_lsn` that jumped far

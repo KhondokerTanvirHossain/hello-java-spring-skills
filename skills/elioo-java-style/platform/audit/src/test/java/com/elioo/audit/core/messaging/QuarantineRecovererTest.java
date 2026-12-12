@@ -7,6 +7,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.DisplayName;
@@ -29,12 +30,25 @@ class QuarantineRecovererTest {
     @DisplayName("a poison record is stored with the listener's own failure, not Spring's wrapper, and counted by topic")
     void poisonRecordIsQuarantinedAndCounted() {
         IllegalArgumentException poison = new IllegalArgumentException("bad json");
+        when(quarantine.store(record, poison)).thenReturn(true);
 
         recoverer.accept(record, new ListenerExecutionFailedException("wrapper", poison));
 
         verify(quarantine).store(record, poison);
         assertThat(registry.get(QuarantineRecoverer.QUARANTINED).tag("topic", "appointment.audit.v1").counter().count())
                 .isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("a record the quarantine refuses on purpose (its tenant was removed) is not counted as quarantined")
+    void refusedRecordIsNotCounted() {
+        IllegalArgumentException poison = new IllegalArgumentException("bad json");
+        when(quarantine.store(record, poison)).thenReturn(false);
+
+        recoverer.accept(record, poison);
+
+        verify(quarantine).store(record, poison);
+        assertThat(registry.find(QuarantineRecoverer.QUARANTINED).counter()).as("nothing counted").isNull();
     }
 
     @Test

@@ -17,6 +17,8 @@ FAILS=0
 
 fail() { echo "FAIL $1: $2"; FAILS=$((FAILS + 1)); }
 ok()   { echo "ok   $1"; }
+# copy_fault <copy path> <original>: "differs from <original>", or "is missing" when the copy is not there at all.
+copy_fault() { if [ -e "$1" ]; then echo "differs from $2"; else echo "is missing (a copy of $2)"; fi; }
 
 # --- names -----------------------------------------------------------------
 # Employer/platform names never appear in the skill, the README or the page.
@@ -194,7 +196,7 @@ Version catalog||common/gradle/libs.versions.toml'
       on && /^```/ { if (inb) exit; inb = 1; next }
       on && inb { print }' "$f")
     if [ -z "$block" ] || [ "$block" != "$(cat "$S/kit/$rel")" ]; then
-      fail guide "§2 '$heading' block differs from kit/$rel"
+      if [ -f "$S/kit/$rel" ]; then fail guide "§2 '$heading' block differs from kit/$rel"; else fail guide "§2 '$heading': kit/$rel is missing"; fi
     fi
   done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
@@ -381,10 +383,10 @@ check_templates() {
   done <<< "$TEMPLATE_COMMON_ANALYTICS_FILES"
   # The test copy of the roles script is the original, byte for byte (the integration test runs the copy).
   cmp -s "$S/platform/analytics/compose/init-analytics.sql" "$d/common/analytics/test-resources/analytics/init-analytics.sql" \
-    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql differs from platform/analytics/compose/init-analytics.sql"
+    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql $(copy_fault "$d/common/analytics/test-resources/analytics/init-analytics.sql" platform/analytics/compose/init-analytics.sql)"
   # The allowlist copy is the demo allowlist (the golden fixture).
   cmp -s "$S/platform/analytics/tests/golden/allowlist.yaml" "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" \
-    || fail templates "common/analytics allowlist copy differs from platform/analytics/tests/golden/allowlist.yaml"
+    || fail templates "common/analytics allowlist copy $(copy_fault "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" platform/analytics/tests/golden/allowlist.yaml)"
   while IFS= read -r rel; do
     [ -f "$d/common/tenancy/$rel" ] || fail templates "missing common/tenancy/$rel"
   done <<< "$TEMPLATE_COMMON_TENANCY_FILES"
@@ -481,6 +483,7 @@ src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
+src/test/java/{{rootPath}}/core/config/ServiceNamesTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -512,6 +515,7 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/ServiceNames.java
 src/main/java/{{rootPath}}/core/config/TenancyFile.java
 src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 src/main/java/{{rootPath}}/core/security/Caller.java
@@ -541,6 +545,7 @@ src/test/java/{{rootPath}}/core/flags/Ff4jFlagProviderTest.java
 src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
+src/test/java/{{rootPath}}/core/flags/FlagDocumentTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
@@ -885,6 +890,7 @@ src/test/java/{{rootPath}}/core/tenancy/TenantExportConfigTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantCommandListenerTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
+src/test/java/{{rootPath}}/core/tenancy/BoundTenant.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
@@ -915,6 +921,7 @@ src/test/java/{{rootPath}}/TenancyArchitectureTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
+src/test/java/{{rootPath}}/core/tenancy/BoundTenant.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingDataSource.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
@@ -965,6 +972,7 @@ src/integrationTest/java/{{rootPath}}/integration/analytics/CdcPublicationIntegr
 src/integrationTest/java/{{rootPath}}/integration/analytics/CdcMigrationStepIntegrationTest.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
+src/test/java/{{rootPath}}/core/analytics/CdcSettingsTest.java
 src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
 src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java
 tenancy/src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateAnalyticsTenancyIntegrationTest.java'
@@ -1178,10 +1186,14 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' '19-analytics.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '00-how-to-use.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
+  # The guide's file range ends at its last section, so a new section moves the range end.
+  phrase=$(basename "$(ls "$S"/guide/[0-9][0-9]-*.md | tail -n 1)")
+  grep -qF -- "\`00-how-to-use.md\` to \`$phrase\`" "$f" \
+    || fail skill "the guide's file range is not '\`00-how-to-use.md\` to \`$phrase\`', its last section"
   [ $FAILS -eq $before ] && ok skill
 }
 
@@ -1327,13 +1339,16 @@ check_platform_flags_server() {
       fail platform "flags-server core/$core differs from kit/$layer/.../core/$core (rendered with {{root}} = com.elioo.flags)"
     fi
   done <<< "$PLATFORM_FLAGS_SERVER_CORE"
-  # The contract test parses the server's answers with the clients' own parser: its copy of
-  # FlagDocument must be the kit's file, rendered with {{root}} = com.elioo.flags.kit.
-  copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/FlagDocument.java"
-  kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/FlagDocument.java"
-  if [ -f "$copy" ] && ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
-    fail platform "flags-server FlagDocument copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
-  fi
+  # The contract test parses the server's answers with the clients' own parser: its copies of
+  # FlagDocument and TenantFlagProperty (the override name it filters by) must be the kit's files,
+  # rendered with {{root}} = com.elioo.flags.kit.
+  for core in FlagDocument TenantFlagProperty; do
+    copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/$core.java"
+    kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/$core.java"
+    if ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
+      fail platform "flags-server $core copy $(copy_fault "$copy" "the kit's (rendered with {{root}} = com.elioo.flags.kit)")"
+    fi
+  done
   for lib in spring-boot ff4j; do
     v_kit=$(catalog_version "$S/kit/common/gradle/libs.versions.toml" "$lib")
     v_server=$(catalog_version "$p/gradle/libs.versions.toml" "$lib" 2>/dev/null)
@@ -1742,6 +1757,16 @@ check_platform_tenant_registry() {
     cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
       || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
   done
+  # The registry keeps a hand copy of the kit's reserved-service-name refusal text: every literal of it must appear there.
+  refusal=$(awk '/REFUSAL =/{on=1} on{print} on&&/;[[:space:]]*$/{exit}' "$S/kit/common/src/main/java/{{rootPath}}/core/config/ServiceNames.java" | grep -o '"[^"]*"')
+  if [ -z "$refusal" ]; then
+    fail platform "kit ServiceNames.REFUSAL literal not found"
+  else
+    while IFS= read -r lit; do
+      grep -qF -- "$lit" "$p/src/main/java/com/elioo/tenants/config/RegistryProperties.java" \
+        || fail platform "tenant-registry RegistryProperties lacks the kit's ServiceNames.REFUSAL text: $lit"
+    done <<< "$refusal"
+  fi
   # The catalog: every line of the kit's, unchanged, and the registry's own on top.
   if [ -f "$p/gradle/libs.versions.toml" ]; then
     while IFS= read -r line; do

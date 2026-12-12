@@ -18,8 +18,8 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 ### Shape of every test class
 
 - `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
-  test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
-- Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
+  test, `@DisplayName("create()")`; `@DisplayName` in plain words on every test.
+- Constants at the top (`IDENTITY`, `PATIENT_ID`) and small `stub…()` and
   builder helpers.
 - Values are asserted with AssertJ; every `Mono`/`Flux` (reactive) with `StepVerifier`; a thrown
   error (servlet) with `assertThatThrownBy`.
@@ -36,10 +36,16 @@ The service test per stack is under `### Reactive` and `### Servlet` below. Temp
 
 `AbstractIntegrationTest` (kit) is the base of every integration test:
 
-- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the stack's HTTP test client
-  (`@AutoConfigureWebTestClient` or `@AutoConfigureRestTestClient`),
-  `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
+- `@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "server.address=127.0.0.1")`, the
+  stack's HTTP test client (`@AutoConfigureWebTestClient` or `@AutoConfigureRestTestClient`),
+  `@ActiveProfiles({"test", "integration"})`, and `@Import` of test configs that replace outside
   services (identity provider, notification sender).
+  - Every listener a test opens binds to loopback: the server through `server.address`, WireMock
+    with `bindAddress("127.0.0.1")`, and a socket a test opens itself on
+    `InetAddress.getLoopbackAddress()` (a port that must stay down is held this way and never
+    listens; see the Rules below). On the wildcard address, port 0 can be a port another
+    process already holds on 127.0.0.1, and the test's requests then reach that process. A
+    separate management port needs `management.server.address: 127.0.0.1` as well.
 - One `PostgreSQLContainer` started once in a static block and shared by every subclass
   (singleton), wired in with `@DynamicPropertySource`.
 - `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
@@ -59,7 +65,7 @@ Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, and the st
 ### Guards that must fail for the right reason
 
 - **A regression test is replayed against the old code** before it counts. It must fail
-  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
+  there, and its failure message must name the bug (`expected: VITAL_SIGN_VALUE_INVALID
   but was: …`), not a `NullPointerException` in the test's own setup.
 - **For a rule with two directions** (accept X, still reject Y), write both tests before the
   implementation. A one-directional fix passes the safe case and hides the dangerous one.
@@ -85,10 +91,19 @@ class VitalSignServiceTest {
     private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
 
+    /** The port is mocked, so the key needs no fingerprint: the service only hands it on. */
+    private static final IdempotencyKey KEY =
+            IdempotencyKey.of(CALLER.userId(), "key-1", "POST", "/patient/vitals", Map.of(), null);
+
     @Mock private PatientUseCase patientUseCase;
     @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Mock private IdempotencyPort idempotencyPort;
     @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
     @InjectMocks private VitalSignService service;
+
+    private void stubKeyIsFree() {
+        when(idempotencyPort.claim(KEY)).thenReturn(Mono.just(new Claim.Claimed()));
+    }
 
     private void stubPatientResolves() {
         when(patientUseCase.findByIdentity(CALLER.userId()))
@@ -96,30 +111,29 @@ class VitalSignServiceTest {
     }
 
     @Nested
-    @DisplayName("recordOwn()")
-    class RecordOwn {
+    @DisplayName("create()")
+    class Create {
 
-        // Both directions of the shape rule, written before the code:
+        // Both directions of the value rule, written before the code:
         @Test
-        @DisplayName("rejects blood pressure without a diastolic value")
-        void rejectsBloodPressureWithOneValue() {
+        @DisplayName("refuses a value of zero and never touches the port")
+        void refusesInvalidValue() {
+            stubKeyIsFree();
             stubPatientResolves();
 
-            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+            // request(value) builds a CreateVitalSignRequestDto
+            StepVerifier.create(service.create(CALLER, request("0"), KEY))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
-                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
+                            .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID))
                     .verify();
 
             verify(vitalSignPersistencePort, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
 
         @Test
-        @DisplayName("persists blood pressure with both values, the patient FK and its unit")
-        void persistsBloodPressure() { … }
-
-        @Test
-        @DisplayName("rejects a pulse that carries a second value")
-        void rejectsPulseWithTwoValues() { … }
+        @DisplayName("persists a valid value for the caller's patient")
+        void persistsValidValue() { … }
 
         @Test
         @DisplayName("errors PATIENT_NOT_FOUND and never touches the port when the patient is unknown")
@@ -146,17 +160,19 @@ void cleanDatabase() {
 
 ```java
 @Test
-@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
-void databaseRefusesWrongShape() {
-    String patientId = givenPatient("PT123456789");
+@DisplayName("the CHECK constraint refuses a value of zero, even past the service")
+void databaseRefusesNonPositiveValue() {
+    UUID patientId = givenPatient("PT123456789");
 
     StepVerifier.create(databaseClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
-                    VALUES ('x', :p, 'PULSE', 72, 1, 'bpm', now())
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value,
+                                                          created_by, created_at, updated_by, updated_at)
+                    VALUES (:id, :p, 'PULSE', 0, 'test', now(), 'test', now())
                     """)
+                    .bind("id", UUID.randomUUID())
                     .bind("p", patientId)
                     .then())
-            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_shape_chk"))
+            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_value_chk"))
             .verify();
 }
 ```
@@ -175,7 +191,8 @@ nothing needs `StepVerifier`.
   advice, filters and MVC configurers only, so the kit's security chain is imported by hand:
   `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class,
   GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (`ClockConfig` and
-  `LoggingConfig` for the kit's request filter and error writers), with
+  `LoggingConfig` for the kit's request filter and error writers), plus `IdempotencyWebConfig` when the
+  test reaches a marked create route, which then sends `Idempotency-Key` (§6), with
   `spring.security.oauth2.resourceserver.jwt.audiences` set and a `@MockitoBean JwtDecoder`. Without
   the import the test runs Boot's default chain and proves nothing about the service's: no
   role rule, no envelope on a refusal.
@@ -196,27 +213,35 @@ class VitalSignServiceTest {
     private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
 
+    /** The port is mocked, so the key needs no fingerprint: the service only hands it on. */
+    private static final IdempotencyKey KEY =
+            IdempotencyKey.of(CALLER.userId(), "key-1", "POST", "/patient/vitals", Map.of(), null);
+
     @Mock private PatientUseCase patientUseCase;
     @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Mock private IdempotencyPort idempotencyPort;
     @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
     @InjectMocks private VitalSignService service;
 
     @Nested
-    @DisplayName("recordOwn()")
-    class RecordOwn {
+    @DisplayName("create()")
+    class Create {
 
         @Test
-        @DisplayName("rejects blood pressure without a diastolic value")
-        void rejectsBloodPressureWithOneValue() {
+        @DisplayName("refuses a value of zero and never touches the port")
+        void refusesInvalidValue() {
+            when(idempotencyPort.claim(KEY)).thenReturn(new Claim.Claimed());
             when(patientUseCase.findByIdentity(CALLER.userId()))
                     .thenReturn(new PatientRefDto(PATIENT_ID));   // plain: no Mono to unwrap
 
-            assertThatThrownBy(() -> service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+            // request(value) builds a CreateVitalSignRequestDto
+            assertThatThrownBy(() -> service.create(CALLER, request("0"), KEY))
                     .isInstanceOf(AppException.class)
                     .satisfies(e -> assertThat(((AppException) e).getErrorCode())
-                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
+                            .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID));
 
             verify(vitalSignPersistencePort, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
     }
 }
@@ -226,7 +251,7 @@ class VitalSignServiceTest {
 @WebMvcTest(controllers = VitalSignController.class,
         properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class, LoggingConfig.class})
+        ClockConfig.class, LoggingConfig.class, IdempotencyWebConfig.class})
 class VitalSignControllerTest {
 
     @Autowired private MockMvcTester mvc;
@@ -238,6 +263,7 @@ class VitalSignControllerTest {
     void invalidBodyIs400() {
         MvcTestResult result = mvc.post().uri("/api/v2/health-record/patient/vitals")
                 .with(jwt().jwt(token -> token.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))
+                .header(IdempotencyKey.HEADER, "0b7c6f1e-8d2a-4c11-9f3e-5a6b7c8d9e0f")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         { "type": "PULSE", "value": -1 }
@@ -246,7 +272,7 @@ class VitalSignControllerTest {
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
-        verify(useCase, never()).recordOwn(any(), any());
+        verify(useCase, never()).create(any(), any(), any());
     }
 }
 ```
@@ -255,18 +281,19 @@ The constraint, past the service:
 
 ```java
 @Test
-@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
-void databaseRefusesWrongShape() {
+@DisplayName("the CHECK constraint refuses a value of zero, even past the service")
+void databaseRefusesNonPositiveValue() {
     UUID patientId = givenPatient("PT123456789");
 
     assertThatThrownBy(() -> jdbcClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
-                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now())
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value,
+                                                          created_by, created_at, updated_by, updated_at)
+                    VALUES (:id, :p, 'PULSE', 0, 'test', now(), 'test', now())
                     """)
                     .param("id", UUID.randomUUID())
                     .param("p", patientId)
                     .update())
-            .hasMessageContaining("vital_sign_shape_chk");
+            .hasMessageContaining("vital_sign_value_chk");
 }
 ```
 
@@ -289,5 +316,6 @@ one on `JdbcClient`). Templates: `templates/servlet/test/…`, including
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** A port that must stay down in a test is a socket bound to `127.0.0.1` that never listens, held open for the whole test; a port picked free and then closed can be taken by another process.
 - **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
 - **Convention** A regression test is replayed against the old code and its failure names the bug.

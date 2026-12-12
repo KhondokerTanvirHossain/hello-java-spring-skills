@@ -27,8 +27,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Header;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -761,13 +767,17 @@ class OffboardingFlowIntegrationTest {
         UUID command = commandOf(id, "export");
         double before = meters.counter("registry.results.invalid").count();
 
-        kafka.send(CommandResult.TOPIC, id + ":x", "{\"tenantId\":\"" + id + "\",\"secret\":\"do-not-log\"}");
-        await().atMost(WAIT).untilAsserted(() -> assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 1));
+        RecordMetadata invalid = kafka.send(CommandResult.TOPIC, id + ":x",
+                "{\"tenantId\":\"" + id + "\",\"secret\":\"do-not-log\"}").join().getRecordMetadata();
+        // The barrier is the group's committed offset, not the counter: the listener returned, so the count is final.
+        await().atMost(WAIT).until(() -> handled(invalid));
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 1);
 
-        kafka.send(CommandResult.TOPIC, "nobody:audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"nobody-" + newId()
+        RecordMetadata unknown = kafka.send(CommandResult.TOPIC, "nobody:audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"nobody-" + newId()
                 + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\",\"status\":\"failed\",\"location\":null,"
-                + "\"sha256\":null,\"bytes\":null,\"error\":\"X\",\"at\":\"" + Instant.now() + "\"}");
-        await().atMost(WAIT).untilAsserted(() -> assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2));
+                + "\"sha256\":null,\"bytes\":null,\"error\":\"X\",\"at\":\"" + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(unknown));
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
 
         answer(command, id, "export", AUDIT, AUDIT, "succeeded", null);
         assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
@@ -782,14 +792,31 @@ class OffboardingFlowIntegrationTest {
         UUID command = commandOf(id, "export");
         answer(command, id, "export", AUDIT, AUDIT, "succeeded", null);
 
-        kafka.send(CommandResult.TOPIC, id + ":audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"" + id
+        RecordMetadata failed = kafka.send(CommandResult.TOPIC, id + ":audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"" + id
                 + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\",\"status\":\"failed\",\"location\":null,"
-                + "\"sha256\":null,\"bytes\":null,\"error\":\"exists\",\"at\":\"" + Instant.now().plusSeconds(5) + "\"}");
+                + "\"sha256\":null,\"bytes\":null,\"error\":\"exists\",\"at\":\"" + Instant.now().plusSeconds(5) + "\"}")
+                .join().getRecordMetadata();
+        // The barrier: the registry's group committed past the failed record, so its listener returned. A counter
+        // another record could move is no barrier.
+        await().atMost(WAIT).until(() -> handled(failed));
         answer(command, id, "export", APPOINTMENT, CLINIC, "succeeded", null);
 
         assertThat(results.ofCommand(command)).filteredOn(row -> row.service().equals(AUDIT)).singleElement()
                 .satisfies(row -> assertThat(row.status()).isEqualTo("succeeded"));
         poll(id);
         assertThat(state(id, "export")).isEqualTo(StepState.DONE);
+    }
+
+    /**
+     * True once the registry's group has committed an offset past {@code sent} on its partition: ack mode record commits
+     * a record's offset only after its listener returned, so the record was handled. No other record can make it true.
+     */
+    private static boolean handled(RecordMetadata sent) throws Exception {
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
+                KafkaSupport.KAFKA.getBootstrapServers()))) {
+            OffsetAndMetadata committed = admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata()
+                    .get(30, TimeUnit.SECONDS).get(new TopicPartition(sent.topic(), sent.partition()));
+            return committed != null && committed.offset() > sent.offset();
+        }
     }
 }

@@ -390,15 +390,15 @@ class TenantApiIntegrationTest extends ApiTestBase {
     }
 
     @Test
-    @DisplayName("republish writes the tenants that are not removed, and the provisioning ones only once their database step is done")
-    void republishWritesEveryNonRemovedTenant() throws Exception {
+    @DisplayName("republish writes the removed tenants as proof too, and the provisioning ones only once their database step is done")
+    void republishIncludesRemovedTenants() throws Exception {
         String active = activeTenant();
         String provisioning = create(slug());
         String provisioned = create(slug());
         setStep(provisioned, "database", "done");
         String removed = activeTenant();
         jdbc.sql("UPDATE registry.tenant SET status = 'removed' WHERE id = :id").param("id", removed).update();
-        int expected = jdbc.sql("SELECT count(*) FROM registry.tenant t WHERE t.status NOT IN ('removed', 'provisioning')"
+        int expected = jdbc.sql("SELECT count(*) FROM registry.tenant t WHERE t.status <> 'provisioning'"
                 + " OR (t.status = 'provisioning' AND EXISTS (SELECT 1 FROM registry.tenant_step s WHERE s.tenant_id = t.id"
                 + " AND s.process = 'provision' AND s.step = 'database' AND s.state = 'done'))").query(Integer.class).single();
 
@@ -409,7 +409,8 @@ class TenantApiIntegrationTest extends ApiTestBase {
         // R2: a provisioning tenant is first published by the migrate step, after its schemas and roles exist.
         assertThat(outboxTypes(provisioning)).isEmpty();
         assertThat(outboxTypes(provisioned)).containsExactly("platform.tenant.provisioning");
-        assertThat(outboxTypes(removed)).isEmpty();
+        // A removed tenant is never tombstoned: its record is sent again as proof.
+        assertThat(outboxTypes(removed)).containsExactly("platform.tenant.removed");
     }
 
     @Test
@@ -485,5 +486,21 @@ class TenantApiIntegrationTest extends ApiTestBase {
         clearInvocations(overlay);
         send(patch("/api/tenants/" + id), admin("bob"), "{\"name\":\"Other name\"}").andExpect(status().isOk());
         verify(overlay, never()).run(any());
+    }
+
+    @Test
+    @DisplayName("republish sends a removed tenant's record as it was: its updatedAt is the stored one, not moved")
+    void republishedRemovedTenantKeepsItsUpdatedAt() throws Exception {
+        String removed = activeTenant();
+        // Removed a day ago: a republish that stamped the record with its own time would show.
+        jdbc.sql("UPDATE registry.tenant SET status = 'removed', updated_at = now() - interval '1 day' WHERE id = :id")
+                .param("id", removed).update();
+        String updatedAt = store.get(removed).updatedAt().toString();
+
+        send(post("/api/tenants/republish"), admin("bob"), null).andExpect(status().isOk());
+
+        assertThat(outboxTypes(removed)).containsExactly("platform.tenant.removed");
+        assertThat(lastPayloadField(removed, "updatedAt")).isEqualTo(updatedAt);
+        assertThat(store.get(removed).updatedAt()).hasToString(updatedAt);
     }
 }

@@ -88,17 +88,85 @@ shopt -s nullglob
 manifests=("$SRC"/k8s/*.yaml)
 shopt -u nullglob
 [ ${#manifests[@]} -gt 0 ] || fail "no k8s manifests"
+# The offline manifest check. kubectl never reads the caller's kubeconfig here: it gets a throwaway one whose only
+# cluster is http://127.0.0.1:1 (nothing listens) with no credentials, so it asks no real cluster anything and
+# cannot prompt (stdin is /dev/null). With no API server, `kubectl apply --dry-run=client --validate=false`
+#   CAN catch: invalid YAML/JSON, a document with no "kind", an empty file
+#   CANNOT catch: a missing apiVersion or metadata.name, a wrong field type, an unknown kind (each needs API
+#                 discovery, i.e. a server; kubectl then only reports it cannot reach one)
+# The YAML parse after it (run for every manifest) therefore also requires apiVersion, kind and metadata.name in each document.
+# The build fails only when kubectl's output names a problem in the file itself, one of (kubectl 1.3x):
+#   "unable to decode"                       e.g. unable to decode "x.yaml": Object 'Kind' is missing in '{...}'
+#   "Object 'Kind' is missing"
+#   "error parsing"                          e.g. error parsing x.yaml: error converting YAML to JSON: yaml: line 1: ...
+#   "error converting YAML to JSON"
+#   "json: cannot unmarshal"
+#   "couldn't get version/kind"
+#   "no objects passed to apply"             an empty file
+# Any other output (connection refused, unable to recognize ... Get "http://127.0.0.1:1/api", a credentials prompt,
+# a warning) is "no server to ask" and falls back to the YAML parse below, which every document must pass.
+KUBECTL_MANIFEST_ERROR="unable to decode|Object 'Kind' is missing|error parsing|error converting YAML to JSON|json: cannot unmarshal|couldn't get version/kind|no objects passed to apply"
+KUBECONFIG_ISOLATED=$(mktemp)
+trap 'rm -f "$KUBECONFIG_ISOLATED"' EXIT
+cat >"$KUBECONFIG_ISOLATED" <<'KUBECONFIG_EOF'
+apiVersion: v1
+kind: Config
+clusters:
+- name: none
+  cluster: {server: "http://127.0.0.1:1"}
+contexts:
+- name: none
+  context: {cluster: none, user: none}
+current-context: none
+users:
+- name: none
+  user: {}
+KUBECONFIG_EOF
 for f in "${manifests[@]}"; do
-  if command -v kubectl >/dev/null 2>&1 \
-     && kubectl apply --dry-run=client --validate=false -f "$f" >>"$LOG" 2>&1; then
-    continue
+  if command -v kubectl >/dev/null 2>&1; then
+    kubectl_out=$(KUBECONFIG="$KUBECONFIG_ISOLATED" kubectl apply --dry-run=client --validate=false -f "$f" 2>&1 </dev/null) \
+      && kubectl_rc=0 || kubectl_rc=$?
+    echo "$kubectl_out" >>"$LOG"
+    if [ "$kubectl_rc" -ne 0 ] && echo "$kubectl_out" | grep -qE "$KUBECTL_MANIFEST_ERROR"; then
+      fail "kubectl rejects ${f#$REPO/}: $(echo "$kubectl_out" | grep -m1 -iE '^error' || echo "$kubectl_out" | tail -1)"
+    fi
   fi
-  # No kubectl, or no cluster for it to ask: every document must still parse.
+  # kubectl found no manifest error (or is missing): every document must still parse, and carry the three fields
+  # kubectl cannot check offline: apiVersion, kind and metadata.name. An empty document (a stray "---") is skipped.
   if python3 -c 'import yaml' 2>/dev/null; then
-    python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f" >>"$LOG" 2>&1 \
-      || fail "${f#$REPO/} does not parse"
+    python3 -c '
+import sys, yaml
+bad = []
+for i, d in enumerate(yaml.safe_load_all(open(sys.argv[1])), 1):
+    if d is None:
+        continue
+    if not isinstance(d, dict):
+        bad.append("document %d is not a mapping" % i)
+        continue
+    meta = d.get("metadata")
+    for field, ok in (("apiVersion", d.get("apiVersion")), ("kind", d.get("kind")),
+                      ("metadata.name", meta.get("name") if isinstance(meta, dict) else None)):
+        if not ok:
+            bad.append("document %d has no %s" % (i, field))
+if bad:
+    sys.exit("; ".join(bad))
+' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse or lacks apiVersion, kind or metadata.name: $(tail -1 "$LOG")"
   elif command -v ruby >/dev/null 2>&1; then
-    ruby -ryaml -e 'YAML.load_stream(File.read(ARGV[0]))' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse"
+    ruby -ryaml -e '
+bad = []
+YAML.load_stream(File.read(ARGV[0])).each_with_index do |d, i|
+  next if d.nil?
+  unless d.is_a?(Hash)
+    bad << "document #{i + 1} is not a mapping"
+    next
+  end
+  meta = d["metadata"]
+  [["apiVersion", d["apiVersion"]], ["kind", d["kind"]], ["metadata.name", meta.is_a?(Hash) ? meta["name"] : nil]].each do |field, v|
+    bad << "document #{i + 1} has no #{field}" if v.nil? || v.to_s.empty?
+  end
+end
+abort(bad.join("; ")) unless bad.empty?
+' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse or lacks apiVersion, kind or metadata.name: $(tail -1 "$LOG")"
   else
     fail "no kubectl, PyYAML or ruby to check ${f#$REPO/}"
   fi

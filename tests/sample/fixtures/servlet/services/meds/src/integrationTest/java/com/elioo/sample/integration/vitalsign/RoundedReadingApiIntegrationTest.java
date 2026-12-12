@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.EntityExchangeResult;
 
 import com.elioo.sample.core.flags.FlagDocument;
@@ -23,14 +24,18 @@ import tools.jackson.databind.json.JsonMapper;
  * The sample's feature-flag proof (GUIDE §15): an {@code @Unreleased} endpoint answers like a
  * missing route until its flag is on, and then rounds through the {@code meds.reading.rounding}
  * switch, half-up by default. Flags are set by replacing the context's {@link FlagEngine} snapshot.
+ * The reading travels in the body, never in the URL (P33).
  */
 @DisplayName("Rounded reading API: an unreleased endpoint behind a switch")
 class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
 
     private static final String URI = "/api/v1/meds/patient/rounded-readings";
     private static final String MISSING = "/api/v1/meds/patient/no-such-readings";
-    private static final String ROUTE_FLAG = "route.GET." + URI;
+    private static final String ROUTE_FLAG = "route.POST." + URI;
     private static final String SWITCH_FLAG = "meds.reading.rounding";
+    private static final String READING = """
+            { "value": 72.45 }
+            """;
     private static final String ROLE = "PATIENT";
     private static final String IDENTITY = "user-a";
     private static final JsonMapper JSON = new JsonMapper();
@@ -49,9 +54,11 @@ class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
                 rounding == null ? Map.of() : Map.of(SWITCH_FLAG, rounding)));
     }
 
-    private EntityExchangeResult<String> get(String uri) {
-        return restTestClient.get().uri(uri)
+    private EntityExchangeResult<String> post(String uri, String body) {
+        return restTestClient.post().uri(uri)
                 .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
                 .exchange()
                 .expectBody(String.class)
                 .returnResult();
@@ -64,8 +71,8 @@ class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("no flag: 404 HTTP_404, the same answer as a route that does not exist")
     void unreleasedIsMissing() {
-        EntityExchangeResult<String> unreleased = get(URI + "?value=72.45");
-        EntityExchangeResult<String> missing = get(MISSING + "?value=72.45");
+        EntityExchangeResult<String> unreleased = post(URI, READING);
+        EntityExchangeResult<String> missing = post(MISSING, READING);
 
         assertThat(unreleased.getStatus().value()).isEqualTo(404);
         assertThat(missing.getStatus().value()).isEqualTo(404);
@@ -81,7 +88,7 @@ class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
     void releasedRoundsHalfUpByDefault() {
         released(null);
 
-        EntityExchangeResult<String> result = get(URI + "?value=72.45");
+        EntityExchangeResult<String> result = post(URI, READING);
 
         assertThat(result.getStatus().value()).isEqualTo(200);
         assertThat(body(result).path("data").path("value").decimalValue()).isEqualByComparingTo("72.5");
@@ -92,10 +99,21 @@ class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
     void releasedRoundsDownWithFloor() {
         released("floor");
 
-        EntityExchangeResult<String> result = get(URI + "?value=72.45");
+        EntityExchangeResult<String> result = post(URI, READING);
 
         assertThat(result.getStatus().value()).isEqualTo(200);
         assertThat(body(result).path("data").path("value").decimalValue()).isEqualByComparingTo("72.4");
+    }
+
+    @Test
+    @DisplayName("released, no value in the body: 400 FIELD_INVALID")
+    void releasedRefusesAMissingValue() {
+        released(null);
+
+        EntityExchangeResult<String> result = post(URI, "{}");
+
+        assertThat(result.getStatus().value()).isEqualTo(400);
+        assertThat(body(result).path("error").path("code").asString()).isEqualTo("FIELD_INVALID");
     }
 
     @Test
@@ -103,7 +121,7 @@ class RoundedReadingApiIntegrationTest extends AbstractIntegrationTest {
     void flagOffIsStillMissing() {
         flagEngine.replace(new FlagDocument(Map.of(ROUTE_FLAG, new Feature(ROUTE_FLAG, false)), Map.of()));
 
-        EntityExchangeResult<String> result = get(URI + "?value=72.45");
+        EntityExchangeResult<String> result = post(URI, READING);
 
         assertThat(result.getStatus().value()).isEqualTo(404);
         assertThat(body(result).path("error").path("code").asString()).isEqualTo("HTTP_404");

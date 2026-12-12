@@ -23,10 +23,10 @@ class TenantAdmissionTest {
 
     private final TenantDirectory directory = new TenantDirectory();
     private final TenantAdmission admission = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null), ISSUER);
+            new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, null), ISSUER);
     /** Realm issuers under {@code elioo.tenancy.issuer-base} beside the shared issuer, as a Keycloak-backed service runs. */
     private final TenantAdmission underIssuerBase = new TenantAdmission(directory,
-            new TenancyProperties(true, "meds", null, null, null, null, ISSUER + "/realms/", null, null, null), ISSUER);
+            new TenancyProperties(true, "meds", null, null, null, null, ISSUER + "/realms/", null, null, null, null), ISSUER);
 
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
         directory.apply(id, """
@@ -128,7 +128,7 @@ class TenantAdmissionTest {
     void sharedIssuerWithRealmModeIs401() {
         tenant("shared", "active", "\"realm\", \"organization\"", "shared", "meds");
         TenantAdmission sharedRealm = new TenantAdmission(directory,
-                new TenancyProperties(true, "meds", null, null, null, null, ISSUER + "/realms/", null, null, null),
+                new TenancyProperties(true, "meds", null, null, null, null, ISSUER + "/realms/", null, null, null, null),
                 ISSUER + "/realms/shared");
 
         assertThat(sharedRealm.check(caller("shared"), "realm", ISSUER + "/realms/shared", false)).contains(ErrorCode.AUTH_REQUIRED);
@@ -148,7 +148,7 @@ class TenantAdmissionTest {
     @DisplayName("isolation=rls: no placement is needed, and every other refusal still applies (R20)")
     void rlsAdmitsTenantWithoutPlacement() {
         TenantAdmission rls = new TenantAdmission(directory,
-                new TenancyProperties(true, "meds", null, null, null, null, null, null, null, TenancyProperties.RLS), ISSUER);
+                new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, TenancyProperties.RLS), ISSUER);
         tenant("alpha", "active", "\"organization\"", null, "other-service");
         tenant("gamma", "suspended", "\"organization\"", null, "other-service");
 

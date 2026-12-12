@@ -252,16 +252,23 @@ class CachedLookupTest {
         @Test
         @DisplayName("with no tenant bound (a platform route, another thread), the key is the caller's tenant: alpha's entry is never beta's")
         void noTenantContextScopesByTheCallersTenant() {
+            // Three keys (alpha, beta, none) must all stay: with max-size 2 Caffeine may evict
+            // alpha's entry in the background, and the last read would load again.
+            CachedLookup<String, String> roomy = new CachedLookups(new MockEnvironment()
+                    .withProperty("elioo.cache.device-hub.max-size", "10")
+                    .withProperty("elioo.cache.device-hub.expire-after-write", "5m")
+                    .withProperty("elioo.cache.device-hub.serve-stale-for", "1h"), clock, new SimpleMeterRegistry())
+                    .create(NAME);
             try {
                 authenticateAs("alpha");
-                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
-                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                assertThat(roomy.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                assertThat(roomy.get("p1", CachedLookupTest.this::load)).contains("p1#1");
                 authenticateAs("beta");
-                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#2");
+                assertThat(roomy.get("p1", CachedLookupTest.this::load)).contains("p1#2");
                 authenticateAs(null);
-                assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#3");
+                assertThat(roomy.get("p1", CachedLookupTest.this::load)).contains("p1#3");
                 try (TenantContext.Scope alpha = TenantContext.open("alpha")) {
-                    assertThat(lookup.get("p1", CachedLookupTest.this::load)).contains("p1#1");
+                    assertThat(roomy.get("p1", CachedLookupTest.this::load)).contains("p1#1");
                 }
             } finally {
                 SecurityContextHolder.clearContext();

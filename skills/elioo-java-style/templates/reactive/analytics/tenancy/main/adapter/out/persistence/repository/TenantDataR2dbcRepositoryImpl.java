@@ -19,6 +19,9 @@ import reactor.core.publisher.Mono;
  * table a later changeset adds is covered. The names come from the catalog, are checked against a plain-identifier
  * pattern and quoted before they go into a statement. Each {@code DELETE} also names the tenant, so the bound is stated
  * twice: by the policy and by the statement.
+ *
+ * <p>The names are read to the end ({@code collectList()}) before the first {@code DELETE}: the statements share the
+ * transaction's one connection, which takes a statement only once the last one's rows are all read (GUIDE §16).
  */
 @Repository
 public class TenantDataR2dbcRepositoryImpl implements TenantDataR2dbcRepository {
@@ -48,7 +51,9 @@ public class TenantDataR2dbcRepositoryImpl implements TenantDataR2dbcRepository 
                 .then(databaseClient.sql(LOCK).fetch().all().then())
                 .thenMany(Flux.defer(() -> databaseClient.sql(TABLES)
                         .map(row -> quoted(row.get("table_schema", String.class), row.get("table_name", String.class)))
-                        .all()))
+                        .all()
+                        .collectList()
+                        .flatMapMany(Flux::fromIterable)))
                 .concatMap(table -> databaseClient.sql("DELETE FROM " + table + " WHERE tenant_id = :slug")
                         .bind("slug", slug).fetch().rowsUpdated())
                 .reduce(0L, Long::sum)
