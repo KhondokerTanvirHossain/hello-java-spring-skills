@@ -767,13 +767,17 @@ class OffboardingFlowIntegrationTest {
         UUID command = commandOf(id, "export");
         double before = meters.counter("registry.results.invalid").count();
 
-        kafka.send(CommandResult.TOPIC, id + ":x", "{\"tenantId\":\"" + id + "\",\"secret\":\"do-not-log\"}");
-        await().atMost(WAIT).untilAsserted(() -> assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 1));
+        RecordMetadata invalid = kafka.send(CommandResult.TOPIC, id + ":x",
+                "{\"tenantId\":\"" + id + "\",\"secret\":\"do-not-log\"}").join().getRecordMetadata();
+        // The barrier is the group's committed offset, not the counter: the listener returned, so the count is final.
+        await().atMost(WAIT).until(() -> handled(invalid));
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 1);
 
-        kafka.send(CommandResult.TOPIC, "nobody:audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"nobody-" + newId()
+        RecordMetadata unknown = kafka.send(CommandResult.TOPIC, "nobody:audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"nobody-" + newId()
                 + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\",\"status\":\"failed\",\"location\":null,"
-                + "\"sha256\":null,\"bytes\":null,\"error\":\"X\",\"at\":\"" + Instant.now() + "\"}");
-        await().atMost(WAIT).untilAsserted(() -> assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2));
+                + "\"sha256\":null,\"bytes\":null,\"error\":\"X\",\"at\":\"" + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(unknown));
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
 
         answer(command, id, "export", AUDIT, AUDIT, "succeeded", null);
         assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);

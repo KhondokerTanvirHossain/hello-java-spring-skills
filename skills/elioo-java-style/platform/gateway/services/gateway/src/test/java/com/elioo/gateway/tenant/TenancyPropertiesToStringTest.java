@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@code elioo.gateway.tenancy.*}: a SASL password in {@code kafka} never reaches a log line through the record's text,
- * and the nested route groups and sign-in settings print only the fields their own {@code toString} names (D17, P32).
+ * and the nested route groups and sign-in settings print in a pinned format, field by field (D17, P32).
  */
 @DisplayName("TenancyProperties")
 class TenancyPropertiesToStringTest {
@@ -38,7 +38,7 @@ class TenancyPropertiesToStringTest {
     }
 
     @Test
-    @DisplayName("toString prints the groups and sign-in through their explicit field lists")
+    @DisplayName("toString prints the groups and sign-in in a pinned format")
     void toStringPrintsTheNestedRecordsFieldByField() {
         RouteGroup group = new RouteGroup("staff", TenantMode.REALM, false, true, List.of("admin.example.test"),
                 List.of("/api/**"));

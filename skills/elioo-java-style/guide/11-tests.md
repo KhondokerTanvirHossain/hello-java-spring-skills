@@ -19,7 +19,7 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 
 - `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
   test, `@DisplayName("create()")`; `@DisplayName` in plain words on every test.
-- Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
+- Constants at the top (`IDENTITY`, `PATIENT_ID`) and small `stub…()` and
   builder helpers.
 - Values are asserted with AssertJ; every `Mono`/`Flux` (reactive) with `StepVerifier`; a thrown
   error (servlet) with `assertThatThrownBy`.
@@ -112,7 +112,7 @@ class VitalSignServiceTest {
 
     @Nested
     @DisplayName("create()")
-    class RecordOwn {
+    class Create {
 
         // Both directions of the value rule, written before the code:
         @Test
@@ -225,7 +225,7 @@ class VitalSignServiceTest {
 
     @Nested
     @DisplayName("create()")
-    class RecordOwn {
+    class Create {
 
         @Test
         @DisplayName("refuses a value of zero and never touches the port")

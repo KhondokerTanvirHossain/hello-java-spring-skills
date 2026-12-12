@@ -483,6 +483,7 @@ src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
+src/test/java/{{rootPath}}/core/config/ServiceNamesTest.java
 src/test/java/{{rootPath}}/core/cache/MutableClock.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyKeyTest.java
 src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
@@ -514,6 +515,7 @@ src/main/java/{{rootPath}}/core/filters/HeaderNames.java
 src/main/java/{{rootPath}}/core/filters/TraceIds.java
 src/main/java/{{rootPath}}/core/filters/UserIdBaggage.java
 src/main/java/{{rootPath}}/core/config/ClockConfig.java
+src/main/java/{{rootPath}}/core/config/ServiceNames.java
 src/main/java/{{rootPath}}/core/config/TenancyFile.java
 src/main/java/{{rootPath}}/core/config/DatabaseAliasesCondition.java
 src/main/java/{{rootPath}}/core/security/Caller.java
@@ -888,6 +890,7 @@ src/test/java/{{rootPath}}/core/tenancy/TenantExportConfigTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantCommandListenerTest.java'
 
 KIT_REACTIVE_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantR2dbcTransactionManager.java
+src/test/java/{{rootPath}}/core/tenancy/BoundTenant.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingConnectionFactory.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
@@ -918,6 +921,7 @@ src/test/java/{{rootPath}}/TenancyArchitectureTest.java
 src/test/java/{{rootPath}}/core/tenancy/TenantIssuerResolverTest.java'
 
 KIT_SERVLET_TENANCY_FILES='src/main/java/{{rootPath}}/core/tenancy/TenantJdbcTransactionManager.java
+src/test/java/{{rootPath}}/core/tenancy/BoundTenant.java
 src/main/java/{{rootPath}}/core/tenancy/TenantRoutingDataSource.java
 src/main/java/{{rootPath}}/core/tenancy/TenantDatabases.java
 src/main/java/{{rootPath}}/core/tenancy/TenancyDataConfig.java
@@ -1753,6 +1757,98 @@ check_platform_tenant_registry() {
     cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
       || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
   done
+  # The registry keeps a hand copy of the kit's reserved-service-name refusal text: the two must stay equal.
+  refusal=$(awk '/REFUSAL =/{on=1} on{print} on&&/;[[:space:]]*$/{exit}' "$S/kit/common/src/main/java/{{rootPath}}/core/config/ServiceNames.java" | grep -o '"[^"]*"')
+  if [ -z "$refusal" ]; then
+    fail platform "kit ServiceNames.REFUSAL literal not found"
+  else
+    while IFS= read -r lit; do
+      grep -qF -- "$lit" "$p/src/main/java/com/elioo/tenants/config/RegistryProperties.java" \
+        || fail platform "tenant-registry RegistryProperties lacks the kit's ServiceNames.REFUSAL text: $lit"
+    done <<< "$refusal"
+  fi
+  # The catalog: every line of the kit's, unchanged, and the gateway's own on top.
+  if [ -f "$g/gradle/libs.versions.toml" ]; then
+    while IFS= read -r line; do
+      catalog_lines "$g/gradle/libs.versions.toml" | grep -qxF -- "$line" \
+        || fail platform "gateway catalog lacks the kit's line: $line"
+    done < <(catalog_lines "$S/kit/common/gradle/libs.versions.toml")
+  fi
+  # The activity record's contract: a byte copy of the audit service's, so producer and consumer never drift.
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1.json" \
+    || fail platform "gateway activity-record-v1.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1.json"
+  cmp -s "$S/platform/audit/src/test/resources/contract/activity-record-v1-tenant.json" \
+    "$g/services/gateway/src/test/resources/activity/activity-record-v1-tenant.json" \
+    || fail platform "gateway activity-record-v1-tenant.json is not a copy of platform/audit/src/test/resources/contract/activity-record-v1-tenant.json"
+  # The image, the manifests and the README (the rest of the gateway's delivery).
+  for rel in README.md Dockerfile k8s/deployment.yaml k8s/service.yaml k8s/pdb.yaml k8s/configmap.yaml k8s/ingress.yaml kit-files.txt; do
+    [ -f "$g/$rel" ] || fail platform "missing gateway/$rel"
+  done
+  if [ -f "$g/k8s/deployment.yaml" ]; then
+    grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
+  fi
+  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  for f in "$g"/k8s/*.yaml; do
+    [ -f "$f" ] || continue
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+  done
+  [ $FAILS -eq $before ] && ok platform_gateway
+}
+
+# platform/tenant-registry/ (P51): the kit files it copies must equal the kit's, rendered with its kit-values.env
+# (kit-files.txt lists them; a copy lives at its path without the layer prefix). The Keycloak overlay's two scripts
+# and the four event JSON Schemas are byte copies; the catalog is a superset of the kit's. The Kubernetes rules are
+# the audit service's (one writer, no owner credentials, secrets by reference), and the README names its contract.
+# scripts/build-tenant-registry.sh does not run this part; check-skill.sh platform does.
+check_platform_tenant_registry() {
+  local before=$FAILS p=$S/platform/tenant-registry rel in dest line f schema
+  [ -d "$p" ] || { fail platform "$p missing"; return; }
+  [ -f scripts/build-tenant-registry.sh ] || fail platform "scripts/build-tenant-registry.sh missing"
+  for rel in kit-values.env kit-files.txt settings.gradle build.gradle gradle/libs.versions.toml gradle/integration-test-suite.gradle \
+             gradle/spotless.gradle config/checkstyle/checkstyle.xml compose/init-users.sql docker/context-db-bootstrap.sql \
+             src/main/resources/application.properties src/main/resources/application-owner.properties \
+             src/main/resources/logback-spring.xml src/main/resources/db/changelog/db.changelog-master.yaml \
+             src/main/resources/db/changelog/create-registry-schema.sql src/main/resources/db/changelog/create-tenant-table.sql \
+             src/main/resources/db/changelog/create-tenant-host-table.sql src/main/resources/db/changelog/create-tenant-step-table.sql \
+             src/main/resources/db/changelog/create-migration-report-table.sql src/main/resources/db/changelog/create-command-result-table.sql \
+             src/main/resources/db/changelog/create-tenant-history-table.sql src/main/resources/db/changelog/grant-runtime-user.sql; do
+    [ -f "$p/$rel" ] || fail platform "missing tenant-registry/$rel"
+  done
+  [ -f "$p/kit-values.env" ] && [ -f "$p/kit-files.txt" ] || return
+  # Kit drift: each listed file, rendered with kit-values.env, equals the copy.
+  while IFS= read -r rel; do
+    case $rel in ''|\#*) continue ;; esac
+    in=$(printf '%s' "$rel" | sed -E 's#^(common/messaging|servlet/messaging|common|servlet)/##')
+    case $in in
+      src/main/*) dest=$in ;;
+      *) fail platform "tenant-registry kit-files.txt: no destination for $rel"; continue ;;
+    esac
+    dest=$(printf '%s' "$dest" | GW_VALUES=$p/kit-values.env gateway_render)
+    if [ ! -f "$p/$dest" ]; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/} (missing)"
+    elif ! GW_VALUES=$p/kit-values.env gateway_render "$S/kit/$rel" | diff -q - "$p/$dest" >/dev/null 2>&1; then
+      fail platform "tenant-registry kit drift in ${dest#src/main/java/com/elioo/tenants/}"
+    fi
+  done < "$p/kit-files.txt"
+  # The Keycloak overlay's scripts the registry runs from its own image: byte copies.
+  for f in apply-overlay.sh overlay-lib.sh; do
+    cmp -s "$S/platform/keycloak/$f" "$p/overlay/$f" \
+      || fail platform "tenant-registry overlay/$f is not a copy of platform/keycloak/$f"
+  done
+  # The four event JSON Schemas (R-C): byte copies of the kit's test resources, so producer and consumers never drift.
+  for schema in platform.tenant.v1 platform.tenant-migration.v1 platform.tenant-command.v1 platform.tenant-command-result.v1; do
+    cmp -s "$S/kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json" "$p/src/main/resources/tenancy/$schema.schema.json" \
+      || fail platform "tenant-registry $schema.schema.json is not a copy of kit/common/tenancy/src/test/resources/tenancy/$schema.schema.json"
+  done
+  # The registry keeps a hand copy of the kit's reserved-service-name refusal text: the two must stay equal.
+  refusal=$(sed -n 's/.*REFUSAL = \("[^"]*"\)$/\1/p' "$S/kit/common/src/main/java/{{rootPath}}/core/config/ServiceNames.java")
+  if [ -z "$refusal" ]; then
+    fail platform "kit ServiceNames.REFUSAL literal not found"
+  elif ! grep -qF -- "$refusal" "$p/src/main/java/com/elioo/tenants/config/RegistryProperties.java"; then
+    fail platform "tenant-registry RegistryProperties lacks the kit's ServiceNames.REFUSAL text"
+  fi
   # The catalog: every line of the kit's, unchanged, and the registry's own on top.
   if [ -f "$p/gradle/libs.versions.toml" ]; then
     while IFS= read -r line; do

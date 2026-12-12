@@ -9,6 +9,9 @@ import java.util.Set;
  * ({@code platform.*}, passed with no tenant check), and one named {@code tenant} would put its properties in the
  * namespace of the tenant flag overrides ({@code tenant.<slug>.<feature>}). Refused at start-up by the flags
  * configuration ({@code FeatureFlagsConfig}) and, in a service with tenancy, by {@code TenancyStartupCheck}.
+ *
+ * <p>{@code platform/tenant-registry}'s {@code RegistryProperties} holds a hand copy of {@link #REFUSAL}'s text
+ * and must stay equal to it.
  */
 public final class ServiceNames {
 

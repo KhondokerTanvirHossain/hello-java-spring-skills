@@ -196,7 +196,6 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 /* proposals */
 .prop-summary { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; font-size: 14px; }
 .prop-summary b { font-family: var(--font-mono); font-size: 18px; }
-.dbstate { font-size: 13px; color: var(--muted); }
 .props { display: grid; gap: 12px; }
 .prop { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--b-pro); border-radius: 8px; padding: 16px 18px; display: grid; gap: 10px; min-width: 0; }
 .prop.v-accept { border-left-color: var(--ok); }
@@ -851,7 +850,7 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit; the servlet kit has BaggageConfig
+    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit only; the servlet kit needs none
         return new ContextPropagationConfig();
     }
 
@@ -4759,7 +4758,7 @@ client-request-id: local-{{$uuid}}
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
 
-  /* ---------------- proposals + decision store ---------------- */
+  /* ---------------- proposals ---------------- */
   const PROPS = [
     { id: "P1", title: "The request filter logs header names, never header values", where: "core/filters/IWebFilter.java:56-73 (the reference service)",
       now: "Every request is logged at INFO with request.getHeaders(): the Authorization bearer token and the username header value (a doctor's mobile number) reach every log file. Your own rulebook forbids both.",

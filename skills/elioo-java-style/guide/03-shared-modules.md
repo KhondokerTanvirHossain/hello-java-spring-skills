@@ -71,7 +71,7 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit; the servlet kit has BaggageConfig
+    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit only; the servlet kit needs none
         return new ContextPropagationConfig();
     }
 
@@ -86,8 +86,8 @@ public class WebStarterAutoConfiguration {
 ### How a service uses one
 
 1. **Automatic.** Add the dependency and write nothing. Spring Boot reads
-   `AutoConfiguration.imports` and registers the filter, the request-context propagation (reactive:
-   `ContextPropagationConfig`; servlet: `BaggageConfig`) and the exception handler. To replace one, declare your own bean of that type; to drop the starter, set
+   `AutoConfiguration.imports` and registers the filter, the request-context propagation (reactive only:
+   `ContextPropagationConfig`; the servlet stack needs none) and the exception handler. To replace one, declare your own bean of that type; to drop the starter, set
    `elioo.web.enabled=false`.
 2. **Direct calls.** Plain imports from `core-commons`: `throw new AppException(…)`,
    `Ids.newId()`, `ApiResponse.created(…)`. Ordinary Java classes, no Spring.
@@ -196,7 +196,7 @@ elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 | Module | Holds |
 |---|---|
 | `core-commons` | `ApiResponse`, `ProblemDetail`, `interface ErrorCode`, `AppException`, `ErrorCodes`, `PiiMasker` (plain Java, no auto-configuration) |
-| `web-starter` | `IWebFilter`, `ContextPropagationConfig` (reactive; servlet: `BaggageConfig`), `GlobalExceptionHandler`, `core/security` |
+| `web-starter` | `IWebFilter`, `ContextPropagationConfig` (reactive only; the servlet stack needs none), `GlobalExceptionHandler`, `core/security` |
 | `observability-starter` | `logback-spring.xml`, tracing |
 | `db-starter` | R2DBC configuration (reactive; servlet: Spring Data JDBC), `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
 
