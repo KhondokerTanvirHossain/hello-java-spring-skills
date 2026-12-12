@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -24,7 +27,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import {{root}}.core.config.DatabaseAliases;
 
@@ -32,7 +40,7 @@ import {{root}}.core.config.DatabaseAliases;
  * {@link IdempotencyStore#complete} stores what a replay answers (P44): a result with no type, no id
  * or a status no HTTP response has is a bug in the use case, refused before anything is written. The
  * store's SQL names the table {@code elioo.idempotency.table} sets (P51), and the purge runs once per database when
- * the service has several (P51, R9).
+ * the service has several (P51, R9). A key the purge deletes between a claim's insert and its read is claimed again.
  */
 @DisplayName("IdempotencyStore")
 class IdempotencyStoreTest {
@@ -105,6 +113,81 @@ class IdempotencyStoreTest {
             return deleted;
         });
         return client;
+    }
+
+    /** A transaction with no database behind it: the claim's statements are the client's, its synchronization real. */
+    private static final class NoDatabaseTransactions extends AbstractPlatformTransactionManager {
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+        }
+    }
+
+    /**
+     * A client whose insert meets an existing row and whose select then finds none: the purge deleted the expired key
+     * between the two statements. The next insert takes the key, or, {@code everyTime}, meets a row again. Returns the
+     * insert's result, to count the inserts.
+     */
+    @SuppressWarnings("unchecked")
+    private static JdbcClient.MappedQuerySpec<String> purgedBetween(JdbcClient client, boolean everyTime) {
+        JdbcClient.StatementSpec other = mock(JdbcClient.StatementSpec.class);
+        JdbcClient.StatementSpec insert = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+        JdbcClient.StatementSpec select = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+        JdbcClient.MappedQuerySpec<String> inserted = mock(JdbcClient.MappedQuerySpec.class);
+        JdbcClient.MappedQuerySpec<Object> read = mock(JdbcClient.MappedQuerySpec.class);
+        when(client.sql(anyString())).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            return sql.contains("INSERT INTO") ? insert : sql.contains("SELECT fingerprint") ? select : other;
+        });
+        when(insert.query(String.class)).thenReturn(inserted);
+        when(inserted.list()).thenReturn(List.of(), everyTime ? List.of() : List.of("scope"));
+        when(select.query(any(RowMapper.class))).thenReturn(read);
+        when(read.optional()).thenReturn(Optional.empty());
+        return inserted;
+    }
+
+    /** {@link IdempotencyStore#claim} in a transaction that rolls back, so the claimed key needs no result. */
+    private static Claim claimRolledBack(IdempotencyStore store) {
+        return new TransactionTemplate(new NoDatabaseTransactions()).execute(status -> {
+            status.setRollbackOnly();
+            return store.claim(KEY);
+        });
+    }
+
+    @Test
+    @DisplayName("a key the purge deletes between the claim's insert and its read is claimed again, not a 500")
+    void keyPurgedBetweenInsertAndReadIsClaimedAgain() {
+        JdbcClient client = mock(JdbcClient.class);
+        JdbcClient.MappedQuerySpec<String> inserted = purgedBetween(client, false);
+        IdempotencyStore racing = new IdempotencyStore(client, PLATFORM, oneDatabase());
+
+        assertThat(claimRolledBack(racing)).isInstanceOf(Claim.Claimed.class);
+        verify(inserted, times(2)).list();
+    }
+
+    @Test
+    @DisplayName("a key deleted before every read gives up after the bounded attempts")
+    void keyPurgedEveryTimeGivesUp() {
+        JdbcClient client = mock(JdbcClient.class);
+        JdbcClient.MappedQuerySpec<String> inserted = purgedBetween(client, true);
+        IdempotencyStore racing = new IdempotencyStore(client, PLATFORM, oneDatabase());
+
+        assertThatThrownBy(() -> claimRolledBack(racing)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("deleted before it could be read");
+        verify(inserted, times(IdempotencyStore.CLAIM_ATTEMPTS)).list();
     }
 
     @Test

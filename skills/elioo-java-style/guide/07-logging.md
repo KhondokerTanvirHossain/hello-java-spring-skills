@@ -276,9 +276,10 @@ try {
 ```
 
 `CallerContextFilter`, also a `OncePerRequestFilter`, sits in the security chain right after
-authentication and does the same for `userId`. It is not a bean: as one, the servlet container
+authentication and does the same for `userId` (and `tenantId`). It is not a bean: as one, the servlet container
 would run it a second time, outside the chain. The request line is logged before authentication
-and carries no `userId`; every line after authentication does.
+and carries no `userId`; every line after authentication does, a refusal's included (the revocation
+check's, a malformed `X-Subject-Ref`'s: §6).
 
 The MDC does not follow work to another thread. A task a request hands to an executor or to
 `CompletableFuture.supplyAsync` logs with an empty context, or with a pooled thread's stale one.

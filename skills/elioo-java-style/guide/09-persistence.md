@@ -69,8 +69,10 @@ used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
 - `@Column("snake_case")` on every field.
 - Audit columns filled by Spring Data auditing (decided: D11): `@CreatedBy` `created_by`,
   `@CreatedDate` `created_at`, `@LastModifiedBy` `updated_by`, `@LastModifiedDate`
-  `updated_at`; and `deleted_at` (NULL = live). `core/config/AuditingConfig` takes the caller
-  from the security context (`system` when there is none) and the time from the `Clock`.
+  `updated_at`; and `deleted_at` (NULL = live). `core/config/AuditingConfig` takes the
+  request's recorded caller (`ref:<value>` under `X-Subject-Ref`, §6, as the log lines and the
+  audit trail), else the token's subject (`system` when there is none), and the time from the
+  `Clock`. Tested by `SubjectRefIntegrationTest`.
 - `@Data @NoArgsConstructor @AllArgsConstructor`; no logic beyond `isNew()`.
 
 ```java
@@ -256,7 +258,8 @@ and the key both commit or neither does (accepted: P44):
    `idempotency_key` in that transaction with `INSERT … ON CONFLICT DO NOTHING`, which never
    raises a unique violation, so the transaction stays usable and the constraint mapping above
    never sees the claim. The answer is a `Claim`:
-   - `Claimed`: the key was free; the use case does its work.
+   - `Claimed`: the key was free; the use case does its work. A key the purge deleted after the
+     insert met it and before its read is free too: the kit inserts again (`IdempotencyStoreTest`).
    - `Replay`: the same request already committed; the use case replays it (3.).
    - The same key with another request (another fingerprint) is 422 `IDEMPOTENCY_KEY_REUSED`.
 2. **Complete last.** After the write, `complete(key, resultType, resultId, statusCode)` records
@@ -969,7 +972,7 @@ circuit) or `TimeoutException`, anywhere in the cause chain.
 - **Convention** Every repository is `OwnedRepository<E>` (rows that belong to someone) or `GenericRepository<E>` (no owner), plus a fragment named exactly `{Name}Impl` extending `OwnedRepositoryCustomImpl<E>` or `BaseRepositoryCustomImpl<E>`.
 - **Enforced** An `OwnedEntity`'s repository is never a `GenericRepository`, so no owned row is read or updated by id alone (`ArchitectureTest.owned_entities_use_owned_repositories`). (accepted: P21)
 - **Enforced (kit)** `updateOwned` refuses the owner column as a key: a row cannot be moved to another owner (the template's `…PersistenceIntegrationTest`). (accepted: P21)
-- **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. (accepted: P21)
+- **Enforced (kit)** `DynamicCriteriaBuilder` takes each endpoint's allow-list of filter keys and refuses any other (`DynamicCriteriaBuilderTest`); the owner is never on it. A value is converted to its property's type (text, numbers, `Instant`, `LocalDate`, `UUID`, enums; a boolean is `true` or `false` only) or refused 400 `FIELD_INVALID` naming the property, never read as something else. (accepted: P21)
 - **Enforced (kit)** The kit's `GenericRepository` exposes no `findById`/`findAll`; reads go through `findLiveById`, `findByIdForUpdate`, `selectByCriteria`, `countByCriteria` or a hand-written query.
 - **Enforced (kit)** [servlet] `update`/`updateOwned` build their `UPDATE` with `JdbcClient` from the entity mapping only: columns quoted as Spring Data JDBC quotes them, values bound, `updated_at`/`updated_by` stamped, the owner and `deleted_at IS NULL` in the `WHERE`; the id, an audit column or an unmapped key is `FIELD_INVALID` and nothing is written (`BaseRepositoryIntegrationTest`).
 - **Enforced (kit)** [servlet] Every sort property is resolved through the entity mapping before any SQL is built; an unmapped one is `FIELD_INVALID` naming it, never written into `ORDER BY` (`BaseRepositoryIntegrationTest`).

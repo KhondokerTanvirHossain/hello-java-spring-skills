@@ -126,15 +126,21 @@ public class RouteRoleCheck implements ApplicationListener<ContextRefreshedEvent
         return collector.patterns;
     }
 
-    /** Walks a router: nested path predicates push a prefix, each route adds prefix + its own paths. */
+    /**
+     * Walks a router: nested path predicates push their prefixes, each route adds every prefix + each
+     * of its own paths. A predicate may name more than one path ({@code path(a).or(path(b))}); every
+     * one is kept, so no branch escapes the check. Spring nests by matching the prefix and handing
+     * the remainder, which always starts with {@code /}, to the inner routes: plain concatenation is
+     * the pattern a request matches ({@code PathPattern.combine} would replace a wildcard instead).
+     */
     private static final class PatternCollector implements RouterFunctions.Visitor, RequestPredicates.Visitor {
 
         private final List<String> patterns = new ArrayList<>();
-        private final Deque<String> prefixes = new ArrayDeque<>();
+        private final Deque<List<String>> prefixes = new ArrayDeque<>();
         private List<String> paths = new ArrayList<>();
 
-        private String prefix() {
-            return prefixes.isEmpty() ? "" : prefixes.peek();
+        private List<String> prefixes() {
+            return prefixes.isEmpty() ? List.of("") : prefixes.peek();
         }
 
         private List<String> pathsOf(RequestPredicate predicate) {
@@ -143,10 +149,19 @@ public class RouteRoleCheck implements ApplicationListener<ContextRefreshedEvent
             return paths;
         }
 
+        /** Every prefix followed by every own path; the prefixes alone when the predicate names no path. */
+        private List<String> under(List<String> own) {
+            if (own.isEmpty()) {
+                return prefixes();
+            }
+            List<String> combined = new ArrayList<>();
+            prefixes().forEach(prefix -> own.forEach(path -> combined.add(prefix + path)));
+            return combined;
+        }
+
         @Override
         public void startNested(RequestPredicate predicate) {
-            List<String> own = pathsOf(predicate);
-            prefixes.push(prefix() + (own.isEmpty() ? "" : own.get(0)));
+            prefixes.push(under(pathsOf(predicate)));
         }
 
         @Override
@@ -156,12 +171,7 @@ public class RouteRoleCheck implements ApplicationListener<ContextRefreshedEvent
 
         @Override
         public void route(RequestPredicate predicate, HandlerFunction<?> handlerFunction) {
-            List<String> own = pathsOf(predicate);
-            if (own.isEmpty()) {
-                patterns.add(prefix());
-            } else {
-                own.forEach(path -> patterns.add(prefix() + path));
-            }
+            patterns.addAll(under(pathsOf(predicate)));
         }
 
         @Override

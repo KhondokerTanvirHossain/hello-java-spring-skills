@@ -19,6 +19,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.EntityExchangeResult;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -99,6 +100,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 switch (((HttpServletRequest) request).getRequestURI()) {
                     case BASE + "/filter-boom" -> throw new IllegalStateException("filter-boom-detail");
                     case BASE + "/filter-too-large" -> throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
+                    case BASE + "/filter-odd-status" -> throw new ResponseStatusException(HttpStatusCode.valueOf(499));
                     case BASE + "/filter-db-down" -> throw new AppException(ErrorCode.DATABASE_ERROR);
                     default -> chain.doFilter(request, response);
                 }
@@ -292,6 +294,16 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .header("Authorization", bearer()), 413);
 
         assertThat(error.path("code").asString()).isEqualTo("HTTP_413");
+    }
+
+    @Test
+    @DisplayName("a status error raised in a filter with a status HttpStatus does not name keeps it, as HTTP_<status>")
+    void filterStatusErrorWithAnUnnamedStatusKeepsIt() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/filter-odd-status")
+                .header("Authorization", bearer()), 499);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_499");
+        assertThat(error.path("title").asString()).isEqualTo("HTTP 499");
     }
 
     @Test
