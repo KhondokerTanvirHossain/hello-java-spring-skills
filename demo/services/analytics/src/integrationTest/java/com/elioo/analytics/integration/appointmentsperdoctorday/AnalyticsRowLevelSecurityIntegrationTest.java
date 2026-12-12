@@ -66,6 +66,10 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                 .containsExactly("alpha 2026-12-10 " + DOCTOR_A, "north-clinic 2026-12-11 " + DOCTOR_B);
     }
 
+    /**
+     * Only the rows are searched for tenant B, never the whole body: the body's {@code meta.timestamp} holds today's
+     * date, which on 2026-12-11 is tenant B's day.
+     */
     @Test
     @DisplayName("a viewer of tenant A gets no row of tenant B: not its day, not its doctor")
     void viewerOfTenantAGetsNoRowOfTenantB() {
@@ -74,9 +78,11 @@ class AnalyticsRowLevelSecurityIntegrationTest extends AbstractAnalyticsIntegrat
                     .headers(headers -> headers.setBearerAuth(viewer("alpha")))
                     .exchange()
                     .expectStatus().isOk()
-                    .expectBody(String.class)
-                    .value(body -> assertThat(body)
-                            .doesNotContain(DOCTOR_B.toString(), DEC_11, "north-clinic", "tenantId"));
+                    .expectBody()
+                    .jsonPath("$.data[?(@.doctorId == '" + DOCTOR_B + "')]").doesNotExist()
+                    .jsonPath("$.data[?(@.day == '" + DEC_11 + "')]").doesNotExist()
+                    .jsonPath("$.data[?(@.tenantId == 'north-clinic')]").doesNotExist()
+                    .jsonPath("$.data[*].tenantId").doesNotExist();
         }
         webTestClient.get().uri(VIEWER_URI + RANGE)
                 .headers(headers -> headers.setBearerAuth(viewer("alpha")))
