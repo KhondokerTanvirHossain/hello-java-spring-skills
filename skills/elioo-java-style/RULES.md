@@ -27,7 +27,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 
 - **Convention** A shared module registers through `META-INF/spring/…AutoConfiguration.imports`; services never component-scan a shared package.
 - **Convention** Every bean in a shared module is `@ConditionalOnMissingBean`, and the module can be switched off with `elioo.<module>.enabled=false`.
-- **Convention** A shared module has one `@ConfigurationProperties` class with prefix `elioo.<module>`.
+- **Convention** A shared module has one `@ConfigurationProperties` class of its own with prefix `elioo.<module>`; a class carried over from the kit keeps its own prefix.
 - **Convention** Package root `com.elioo.shared.<module>`; plugins `java-library` and `maven-publish`.
 - **Convention** Vendor SDKs are `implementation`, never `api`; `api` is for the module's own types and the starter it wraps.
 - **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).
@@ -285,7 +285,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
 - **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
-- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`). (accepted: P51)
+- **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
 
 ## §17 Audit and activity (`guide/17-audit-and-activity.md`)
 
@@ -309,7 +309,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
-- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)

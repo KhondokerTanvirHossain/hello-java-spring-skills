@@ -33,9 +33,10 @@ shows its whole path.
 - No logging inside validators or repository interfaces.
 
 ```java
-public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
     log.debug("Recording vital sign");
 
+    // The key's claim (first) and complete (last) are left out here: §9, Idempotency.
     return resolvePatient(caller)
             .flatMap(patient -> {
                 VitalSign reading;

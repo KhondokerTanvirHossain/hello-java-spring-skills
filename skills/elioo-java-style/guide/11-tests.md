@@ -85,10 +85,19 @@ class VitalSignServiceTest {
     private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
 
+    /** The port is mocked, so the key needs no fingerprint: the service only hands it on. */
+    private static final IdempotencyKey KEY =
+            IdempotencyKey.of(CALLER.userId(), "key-1", "POST", "/patient/vitals", Map.of(), null);
+
     @Mock private PatientUseCase patientUseCase;
     @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Mock private IdempotencyPort idempotencyPort;
     @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
     @InjectMocks private VitalSignService service;
+
+    private void stubKeyIsFree() {
+        when(idempotencyPort.claim(KEY)).thenReturn(Mono.just(new Claim.Claimed()));
+    }
 
     private void stubPatientResolves() {
         when(patientUseCase.findByIdentity(CALLER.userId()))
@@ -103,14 +112,17 @@ class VitalSignServiceTest {
         @Test
         @DisplayName("rejects blood pressure without a diastolic value")
         void rejectsBloodPressureWithOneValue() {
+            stubKeyIsFree();
             stubPatientResolves();
 
-            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+            // request(type, value, secondaryValue) builds a RecordVitalSignRequestDto
+            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null), KEY))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
                     .verify();
 
             verify(vitalSignPersistencePort, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
 
         @Test
@@ -199,8 +211,13 @@ class VitalSignServiceTest {
     private static final Caller CALLER = new Caller("user-a", Set.of());
     private static final UUID PATIENT_ID = UUID.fromString("00000000-0000-7000-8000-000000000001");
 
+    /** The port is mocked, so the key needs no fingerprint: the service only hands it on. */
+    private static final IdempotencyKey KEY =
+            IdempotencyKey.of(CALLER.userId(), "key-1", "POST", "/patient/vitals", Map.of(), null);
+
     @Mock private PatientUseCase patientUseCase;
     @Mock private VitalSignPersistencePort vitalSignPersistencePort;
+    @Mock private IdempotencyPort idempotencyPort;
     @Spy private VitalSignResponseMapper responseMapper = Mappers.getMapper(VitalSignResponseMapper.class);
     @InjectMocks private VitalSignService service;
 
@@ -211,15 +228,18 @@ class VitalSignServiceTest {
         @Test
         @DisplayName("rejects blood pressure without a diastolic value")
         void rejectsBloodPressureWithOneValue() {
+            when(idempotencyPort.claim(KEY)).thenReturn(new Claim.Claimed());
             when(patientUseCase.findByIdentity(CALLER.userId()))
                     .thenReturn(new PatientRefDto(PATIENT_ID));   // plain: no Mono to unwrap
 
-            assertThatThrownBy(() -> service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null)))
+            // request(type, value, secondaryValue) builds a RecordVitalSignRequestDto
+            assertThatThrownBy(() -> service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null), KEY))
                     .isInstanceOf(AppException.class)
                     .satisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
 
             verify(vitalSignPersistencePort, never()).create(any());
+            verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
         }
     }
 }

@@ -10,6 +10,7 @@ A shared module is a real Spring Boot starter, not a folder of classes a service
 - Every bean is `@ConditionalOnMissingBean`, so a service replaces one by declaring its own;
   the whole module switches off with `elioo.<module>.enabled=false`.
 - Settings come from one `@ConfigurationProperties` class with the prefix `elioo.<module>`.
+  A class carried over from the kit (`RequestLogProperties`) keeps its own prefix: it is the kit's, not the module's.
 - Package root is `com.elioo.shared.<module>`, separate from every service root.
 - Gradle plugins `java-library` and `maven-publish`. `api` only for types other modules
   compile against (the module's own types, and the starter it wraps); everything else,
@@ -207,7 +208,7 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 
 - **Convention** A shared module registers through `META-INF/spring/…AutoConfiguration.imports`; services never component-scan a shared package.
 - **Convention** Every bean in a shared module is `@ConditionalOnMissingBean`, and the module can be switched off with `elioo.<module>.enabled=false`.
-- **Convention** A shared module has one `@ConfigurationProperties` class with prefix `elioo.<module>`.
+- **Convention** A shared module has one `@ConfigurationProperties` class of its own with prefix `elioo.<module>`; a class carried over from the kit keeps its own prefix.
 - **Convention** Package root `com.elioo.shared.<module>`; plugins `java-library` and `maven-publish`.
 - **Convention** Vendor SDKs are `implementation`, never `api`; `api` is for the module's own types and the starter it wraps.
 - **Convention** Internals live in `..internal..`, package-private where possible; services never import them (an ArchUnit rule for this is not yet in any source repo).

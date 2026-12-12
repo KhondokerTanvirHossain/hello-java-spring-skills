@@ -513,7 +513,8 @@ through the `R2dbcTransactionManager` Boot configures:
 ```java
 @Override
 @Transactional
-public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     return resolvePatient(caller)
             .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
             .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
@@ -815,7 +816,8 @@ it uses the same connection.
 ```java
 @Override
 @Transactional
-public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request) {
+public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto request, IdempotencyKey key) {
+    // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     PatientRefDto patient = resolvePatient(caller);
     VitalSign saved = persistencePort.create(VitalSign.create(patient.id(), …));
     auditPort.record(saved.getId());
