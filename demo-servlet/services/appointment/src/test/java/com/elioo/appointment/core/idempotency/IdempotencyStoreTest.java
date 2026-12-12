@@ -36,6 +36,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.appointment.core.config.DatabaseAliases;
 
+import tools.jackson.databind.json.JsonMapper;
+
 /**
  * {@link IdempotencyStore#complete} stores what a replay answers (P44): a result with no type, no id
  * or a status no HTTP response has is a bug in the use case, refused before anything is written. The
@@ -47,6 +49,9 @@ class IdempotencyStoreTest {
 
     private static final IdempotencyKey KEY = IdempotencyKey.of("user-a", "key-1", "POST", "/api/v1/test/x",
             Map.of(), null);
+    /** A key as a request brings it: with the command's fingerprint, which a claim reads. */
+    private static final IdempotencyKey RACING_KEY = IdempotencyKey.of("user-a", "key-1", "POST", "/api/v1/test/x",
+            Map.of(), new RequestFingerprint(JsonMapper.builder().build())).withCommand("body");
     private static final UUID ID = UUID.fromString("0190a000-0000-7000-8000-000000000001");
 
     private static final IdempotencyProperties PLATFORM =
@@ -163,7 +168,7 @@ class IdempotencyStoreTest {
     private static Claim claimRolledBack(IdempotencyStore store) {
         return new TransactionTemplate(new NoDatabaseTransactions()).execute(status -> {
             status.setRollbackOnly();
-            return store.claim(KEY);
+            return store.claim(RACING_KEY);
         });
     }
 
