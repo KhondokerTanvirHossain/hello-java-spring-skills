@@ -10,6 +10,6 @@ CREATE SCHEMA IF NOT EXISTS flags;
 
 COMMENT ON SCHEMA flags IS 'The flags server: ff4j flags and properties, console accounts, the audit trail and service registrations.';
 
-GRANT USAGE ON SCHEMA flags TO ${runtimeUser};
+GRANT USAGE ON SCHEMA flags TO "${runtimeUser}";
 
 --rollback DROP SCHEMA flags;

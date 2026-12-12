@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # GUIDE §12 (decided: D14). Two stages: Gradle builds the jar; a layered copy runs on the JRE as
-# a non-root user. Build context: this directory (the repository root of the server).
+# a non-root user. Build context: this directory with the Gradle wrapper added (gradlew and
+# gradle/wrapper/gradle-wrapper.jar are not kept in the skill repository: scripts/build-flags-server.sh
+# puts them into its copy under build/flags-server/).
 
 # --- build ---------------------------------------------------------------------------------
 # The project's own wrapper picks the Gradle version (gradle/wrapper/gradle-wrapper.properties),

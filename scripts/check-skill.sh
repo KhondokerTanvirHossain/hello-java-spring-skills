@@ -1279,6 +1279,7 @@ src/main/java/com/elioo/flags/store/RegisteredFlags.java
 src/main/resources/application-local.properties
 src/main/resources/db/changelog/add-console-user-credentials-version.sql
 src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/db/changelog/revoke-runtime-flag-registration-delete.sql
 src/main/resources/static/img/db/db-audited.png
 src/main/resources/templates/audit.html
 src/main/resources/templates/layout.html
@@ -2044,8 +2045,20 @@ check_platform_analytics() {
   [ $FAILS -eq $before ] && ok platform_analytics
 }
 
+# A platform changeset always quotes the role a changelog parameter names ("${runtimeUser}"), so a name with a
+# hyphen or capitals is taken exactly as written. Unquoted, a hyphen is a syntax error and capitals
+# fold to lower case.
+check_platform_quoted_roles() {
+  local before=$FAILS hits h
+  hits=$(find "$S/platform" -path '*/src/main/resources/db/changelog/*.sql' -exec grep -HnE '(TO|FROM)[[:space:]]+\$\{runtimeUser\}' {} + 2>/dev/null \
+    | grep -vE ':[0-9]+:[[:space:]]*--[[:space:]]')
+  [ -z "$hits" ] || while IFS= read -r h; do fail platform "unquoted \${runtimeUser} in a changeset: $h"; done <<< "$hits"
+  [ $FAILS -eq $before ] && ok platform_quoted_roles
+}
+
 check_platform() {
   local before=$FAILS
+  check_platform_quoted_roles
   check_platform_error_codes
   check_platform_demo_tenancy
   check_platform_kafka
