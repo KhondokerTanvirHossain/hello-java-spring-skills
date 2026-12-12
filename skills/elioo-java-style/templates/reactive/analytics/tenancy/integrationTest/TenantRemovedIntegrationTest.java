@@ -3,6 +3,7 @@ package {{root}}.integration.{{feature}};
 import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.DEC_10_9AM;
 import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.DOCTOR_A;
 import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.DOCTOR_B;
+import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.EMPTIED_TABLES;
 import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.REPORT;
 import static {{root}}.integration.{{feature}}.AbstractAnalyticsIntegrationTest.SOURCE_ROWS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -72,11 +73,10 @@ class TenantRemovedIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private String deadLetterTopic;
 
-    /** As {@code AbstractAnalyticsIntegrationTest} empties raw and report; then two tenants' bookings, refreshed. */
+    /** The analytics base's tables (EMPTIED_TABLES), emptied here too; then two tenants' bookings, refreshed. */
     @BeforeEach
     void twoTenantsHaveBookings() {
-        for (String table : List.of(REPORT, SOURCE_ROWS, "report.refresh_state", RawRows.APPOINTMENT,
-                RawRows.HEARTBEAT, "raw.{{source_context}}_doctor")) {
+        for (String table : EMPTIED_TABLES) {
             testData.sql("DELETE FROM " + table).then().block();
         }
         ensureTopic(TenantRemovedListener.TOPIC, true);

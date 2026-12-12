@@ -585,4 +585,31 @@ class TenantRemovalIntegrationTest {
             return rs.getString(1);
         }
     }
+
+    @Test
+    @DisplayName("a quarantined record holds the tenant's lock from the removed-tenant check to its INSERT: one"
+            + " transaction, so a removal cannot commit between them")
+    void quarantineChecksAndInsertsInOneTransaction() throws Exception {
+        QuarantineStore quarantine = context.getBean(QuarantineStore.class);
+        java.util.concurrent.CompletableFuture<Boolean> stored;
+        try (Connection owner = AuditDatabase.asOwner()) {
+            owner.setAutoCommit(false);
+            try (Statement statement = owner.createStatement()) {
+                // SHARE lets reads through and holds every write: the INSERT waits here, after the check ran.
+                statement.execute("LOCK TABLE audit.audit_quarantine IN SHARE MODE");
+            }
+            stored = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> quarantine.quarantine(quarantined(9L), IllegalArgumentException.class, "beta"));
+            await().atMost(WAIT).until(() -> count("SELECT count(*) FROM pg_locks WHERE locktype = 'relation'"
+                    + " AND relation = 'audit.audit_quarantine'::regclass AND NOT granted") > 0);
+
+            // The INSERT waits and the tenant's lock is still held: a removal could not take it now. Were the check
+            // and the INSERT two transactions, the lock would have gone with the check's.
+            assertThat(count("SELECT CASE WHEN pg_try_advisory_xact_lock(hashtext('audit-tenant:beta')) THEN 1 ELSE 0"
+                    + " END")).as("the tenant's lock taken while the INSERT waits").isZero();
+            owner.rollback();
+        }
+        assertThat(stored.get(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isEqualTo(1);
+    }
 }

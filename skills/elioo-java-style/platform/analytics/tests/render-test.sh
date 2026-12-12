@@ -10,32 +10,41 @@ trap 'rm -rf "$WORK"' EXIT
 rc=0
 
 # Same environment for every render: no inherited CDC_*/ANALYTICS_* values.
-# Each render keeps its stderr in its own file, $WORK/err.<out dir name>; a failed render prints it.
-render() { # args end with: --out <dir>
-  local out="${*: -1}" err
-  err="$WORK/err.$(basename "$out")"
+# render <name> <render-connector.sh args...>: <name> (also the output dir name under $WORK) names the render's
+# stderr file, $WORK/err.<name>; a failed render prints it and leaves $WORK/failed.<name> for the checks that need it.
+render() {
+  local name="$1" err; shift
+  err="$WORK/err.$name"
   if ! env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP \
     -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER "$RENDER" "$@" >/dev/null 2>"$err"; then
-    echo "FAIL render $(basename "$out")"; sed 's/^/  | /' "$err"; rc=1
+    echo "FAIL render $name"; sed 's/^/  | /' "$err"; rc=1; : >"$WORK/failed.$name"
   fi
 }
 check() { # name, command...
   local name="$1"; shift
   if "$@"; then echo "ok $name"; else echo "FAIL $name"; rc=1; fi
 }
+# check_after "<render names>" name, command...: runs the check only when none of those renders failed.
+check_after() {
+  local needs="$1" n; shift
+  for n in $needs; do
+    if [ -e "$WORK/failed.$n" ]; then echo "skipped: render failed ($1 needs $n)"; return; fi
+  done
+  check "$@"
+}
 same_dir() { [ -n "$(ls -A "$1")" ] && diff -r "$1" "$2" >/dev/null; }
 same_dir_nonempty() { same_dir "$@"; }
 
 mkdir -p "$WORK/single" "$WORK/tenancy" "$WORK/own" "$WORK/again" "$WORK/strimzi"
-render "$FIX" appointment appointment --out "$WORK/single"
-render "$FIX" appointment appointment --tenancy --out "$WORK/tenancy"
-render "$FIX" appointment appointment --tenancy --database own1 --out "$WORK/own"
-render "$FIX" appointment appointment --tenancy --out "$WORK/again"
-render "$FIX" appointment appointment --tenancy --format strimzi --out "$WORK/strimzi"
+render single "$FIX" appointment appointment --out "$WORK/single"
+render tenancy "$FIX" appointment appointment --tenancy --out "$WORK/tenancy"
+render own "$FIX" appointment appointment --tenancy --database own1 --out "$WORK/own"
+render again "$FIX" appointment appointment --tenancy --out "$WORK/again"
+render strimzi "$FIX" appointment appointment --tenancy --format strimzi --out "$WORK/strimzi"
 
-check renders_golden_single same_dir "$WORK/single" "$GOLD/single"
-check renders_golden_tenancy same_dir "$WORK/tenancy" "$GOLD/tenancy"
-check renders_golden_own_db same_dir "$WORK/own" "$GOLD/own-db"
+check_after "single" renders_golden_single same_dir "$WORK/single" "$GOLD/single"
+check_after "tenancy" renders_golden_tenancy same_dir "$WORK/tenancy" "$GOLD/tenancy"
+check_after "own" renders_golden_own_db same_dir "$WORK/own" "$GOLD/own-db"
 
 no_secret_value() {
   python3 -I - "$WORK" <<'PY'
@@ -55,16 +64,16 @@ for p in pathlib.Path(sys.argv[1]).rglob("*"):
 sys.exit(0 if seen else 1)
 PY
 }
-check noSecretValueInRenderedConfig no_secret_value
+check_after "single tenancy own again strimzi" noSecretValueInRenderedConfig no_secret_value
 
 unlisted_absent() { [ -s "$WORK/single/analytics-source-appointment.json" ] && ! grep -rq reason "$WORK/single" "$WORK/tenancy" "$WORK/own" "$WORK/strimzi"; }
-check unlisted_column_absent unlisted_absent
+check_after "single tenancy own strimzi" unlisted_column_absent unlisted_absent
 
 heartbeat_included() {
   grep -q 'platform\\\\.cdc_heartbeat' "$WORK/single/analytics-source-appointment.json" &&
     grep -q 'cdc.appointment.cdc_heartbeat' "$WORK/single/analytics-sink-appointment.json"
 }
-check heartbeat_always_included heartbeat_included
+check_after "single" heartbeat_always_included heartbeat_included
 
 strimzi_valid() {
   python3 -I - "$WORK/strimzi" <<'PY'
@@ -93,7 +102,7 @@ for p in files:
 sys.exit(0)
 PY
 }
-check strimzi_format_validates strimzi_valid
+check_after "strimzi" strimzi_format_validates strimzi_valid
 
-check rerender_is_identical same_dir_nonempty "$WORK/tenancy" "$WORK/again"
+check_after "tenancy again" rerender_is_identical same_dir_nonempty "$WORK/tenancy" "$WORK/again"
 exit $rc

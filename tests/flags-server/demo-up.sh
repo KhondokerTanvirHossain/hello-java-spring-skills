@@ -74,12 +74,16 @@ call_route() {
 }
 # A console request with the cookie jar: prints "<status> <redirect target>" (000: no answer).
 console() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$JAR" -c "$JAR" "$@" || true; }
-# Dies unless a console answer is a 2xx, or a 3xx that does not send the browser to sign in.
+# Dies unless a console answer is a 2xx, or a 3xx with a non-empty Location whose path is not /login.
 console_ok() {
-  local code=${2%% *} location=${2#* }
+  local code=${2%% *} location=${2#* } path
   case $code in
     2??) ;;
-    3??) case $location in *"/login"*) die "$1 redirected to sign-in ($location)" ;; esac ;;
+    3??)
+      [ "$code" != "$2" ] && [ -n "$location" ] || die "$1 answered $code with no Location"
+      path=${location#*://}; path=/${path#*/}; path=${path%%[?#]*}
+      [ "$path" != "/login" ] || die "$1 redirected to sign-in ($location)"
+      ;;
     *) die "$1 answered $code" ;;
   esac
 }

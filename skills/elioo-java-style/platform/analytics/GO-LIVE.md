@@ -54,7 +54,10 @@ incremental snapshot of that table.
       `kafka_connect_task_state`, `pg_replication_slots_pg_wal_lsn_diff` (postgres_exporter) or
       `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG; the alert matches both), `kafka_consumergroup_lag`,
       `elioo_analytics_raw_lag_seconds` and `elioo_analytics_report_refresh_failures_total`; an alert on a metric that does not
-      exist never fires.
+      exist never fires. The Connect exporter (`platform/kafka/strimzi/connect/connect-metrics.yaml`) also exports Debezium's
+      streaming metrics `debezium_postgres_streaming_MilliSecondsBehindSource`, `debezium_postgres_streaming_Connected` and
+      `debezium_postgres_streaming_TotalNumberOfEventsSeen` (label `server`, the topic prefix): check they are scraped, as the
+      way to see how far behind the source a connector streams.
 - [ ] **A first check:** insert a row in a source table, and see it in `raw.<context>_<table>` within a minute;
       `SELECT beat_at FROM raw.<context>_cdc_heartbeat` is under 2 minutes old.
 

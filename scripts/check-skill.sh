@@ -17,6 +17,8 @@ FAILS=0
 
 fail() { echo "FAIL $1: $2"; FAILS=$((FAILS + 1)); }
 ok()   { echo "ok   $1"; }
+# copy_fault <copy path> <original>: "differs from <original>", or "is missing" when the copy is not there at all.
+copy_fault() { if [ -e "$1" ]; then echo "differs from $2"; else echo "is missing (a copy of $2)"; fi; }
 
 # --- names -----------------------------------------------------------------
 # Employer/platform names never appear in the skill, the README or the page.
@@ -194,7 +196,7 @@ Version catalog||common/gradle/libs.versions.toml'
       on && /^```/ { if (inb) exit; inb = 1; next }
       on && inb { print }' "$f")
     if [ -z "$block" ] || [ "$block" != "$(cat "$S/kit/$rel")" ]; then
-      fail guide "§2 '$heading' block differs from kit/$rel"
+      if [ -f "$S/kit/$rel" ]; then fail guide "§2 '$heading' block differs from kit/$rel"; else fail guide "§2 '$heading': kit/$rel is missing"; fi
     fi
   done <<< "$gradle_pairs"
   hits=$(grep -n 'patientId=PT' "$f")
@@ -381,10 +383,10 @@ check_templates() {
   done <<< "$TEMPLATE_COMMON_ANALYTICS_FILES"
   # The test copy of the roles script is the original, byte for byte (the integration test runs the copy).
   cmp -s "$S/platform/analytics/compose/init-analytics.sql" "$d/common/analytics/test-resources/analytics/init-analytics.sql" \
-    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql differs from platform/analytics/compose/init-analytics.sql"
+    || fail templates "common/analytics/test-resources/analytics/init-analytics.sql $(copy_fault "$d/common/analytics/test-resources/analytics/init-analytics.sql" platform/analytics/compose/init-analytics.sql)"
   # The allowlist copy is the demo allowlist (the golden fixture).
   cmp -s "$S/platform/analytics/tests/golden/allowlist.yaml" "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" \
-    || fail templates "common/analytics allowlist copy differs from platform/analytics/tests/golden/allowlist.yaml"
+    || fail templates "common/analytics allowlist copy $(copy_fault "$d/common/analytics/resources/analytics/allowlists/{{source_service}}.v1.yaml" platform/analytics/tests/golden/allowlist.yaml)"
   while IFS= read -r rel; do
     [ -f "$d/common/tenancy/$rel" ] || fail templates "missing common/tenancy/$rel"
   done <<< "$TEMPLATE_COMMON_TENANCY_FILES"
@@ -1340,7 +1342,7 @@ check_platform_flags_server() {
     copy="$p/src/integrationTest/java/com/elioo/flags/kit/core/flags/$core.java"
     kit_file="$S/kit/common/src/main/java/{{rootPath}}/core/flags/$core.java"
     if ! sed 's/{{root}}/com.elioo.flags.kit/g' "$kit_file" | diff -q - "$copy" >/dev/null 2>&1; then
-      fail platform "flags-server $core copy differs from the kit's (rendered with {{root}} = com.elioo.flags.kit)"
+      fail platform "flags-server $core copy $(copy_fault "$copy" "the kit's (rendered with {{root}} = com.elioo.flags.kit)")"
     fi
   done
   for lib in spring-boot ff4j; do

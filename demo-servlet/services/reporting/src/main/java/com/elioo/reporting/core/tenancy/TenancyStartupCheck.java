@@ -14,6 +14,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.elioo.reporting.core.config.ServiceNames;
+
 /**
  * Refuses to start a service with tenancy whose settings would break it quietly (P51). It runs before any ordinary
  * bean is created, so each refusal names its setting instead of surfacing later as a binding or SQL error:
@@ -27,6 +29,11 @@ import org.springframework.util.StringUtils;
  *       realm, so any other base names no realm's issuer and every realm token would be refused;</li>
  *   <li>{@code elioo.tenancy.internal-issuer-base} set but not ending in {@code /realms/}: a realm's keys are fetched from
  *       the base plus its realm, so any other base names no realm's key set;</li>
+ *   <li>{@code elioo.tenancy.internal-issuer-base} set without {@code elioo.tenancy.issuer-base}: it serves realm
+ *       issuers only, and without the issuer base there are none, so it would be ignored without a word;</li>
+ *   <li>{@code spring.application.name} {@code platform} or {@code tenant} ({@link ServiceNames}): the tenant
+ *       interceptor passes {@code platform.*} topics with no tenant check, and {@code tenant.*} is the tenant flag
+ *       overrides' namespace;</li>
  * </ul>
  * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
  * <ul>
@@ -78,6 +85,13 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         String internalIssuerBase = TenantIssuers.normalisedBase(environment.getProperty("elioo.tenancy.internal-issuer-base"));
         if (internalIssuerBase != null && !internalIssuerBase.endsWith("/realms/")) {
             refused.add("elioo.tenancy.internal-issuer-base must end in /realms/");
+        }
+        if (internalIssuerBase != null && issuerBase == null) {
+            refused.add("elioo.tenancy.internal-issuer-base needs elioo.tenancy.issuer-base"
+                    + " (it serves realm issuers only)");
+        }
+        if (ServiceNames.isReserved(environment.getProperty("spring.application.name"))) {
+            refused.add(ServiceNames.REFUSAL);
         }
         if (TenancyProperties.SCHEMA.equals(environment.getProperty("elioo.tenancy.isolation", TenancyProperties.SCHEMA))) {
             String platform = environment.getProperty("elioo.tenancy.platform-database");

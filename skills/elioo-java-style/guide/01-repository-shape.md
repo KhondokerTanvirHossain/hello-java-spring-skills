@@ -16,9 +16,9 @@ health-platform/
 ├── config/checkstyle/checkstyle.xml
 ├── shared/                       infrastructure only, never business logic (§3)
 │   ├── core-commons/             ApiResponse, ErrorCode, AppException, PiiMasker
-│   ├── web-starter/              IWebFilter, context propagation, GlobalExceptionHandler, security
+│   ├── web-starter/              IWebFilter, request-context propagation, GlobalExceptionHandler, security
 │   ├── observability-starter/    logback-spring.xml, tracing
-│   ├── db-starter/               R2DBC config, BaseRepositoryCustomImpl, criteria
+│   ├── db-starter/               database config (R2DBC or JDBC), BaseRepositoryCustomImpl, criteria
 │   └── llm-client/               a vendor wrapper: thin SDK adapter + properties
 └── services/
     └── health-record/            one deployable: features only, no core/ copy

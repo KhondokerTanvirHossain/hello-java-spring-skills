@@ -22,7 +22,8 @@ import lombok.extern.slf4j.Slf4j;
  * to {@link QuarantineStore} with the failure's class, never its message. The listeners consume raw
  * bytes ({@code ByteArrayDeserializer}), so the key and value reach the store untouched. A record whose
  * tenant was removed whole is not stored by the store; it is counted in {@code audit.removed-tenant.dropped}
- * instead, with a WARN line of ids only.
+ * instead, with a WARN line of ids only, and {@link #store} returns false so the recoverer neither logs nor
+ * counts it as quarantined.
  */
 @Slf4j
 public class RecordQuarantine implements Quarantine {
@@ -32,13 +33,11 @@ public class RecordQuarantine implements Quarantine {
 
     public RecordQuarantine(QuarantineStore store, MeterRegistry registry) {
         this.store = Objects.requireNonNull(store, "store");
-        this.removedTenantDropped = Counter.builder(AuditEventListener.REMOVED_TENANT_DROPPED)
-                .description("Records dropped because their tenant was removed whole")
-                .register(registry);
+        this.removedTenantDropped = RemovedTenantDrops.counter(registry);
     }
 
     @Override
-    public void store(ConsumerRecord<?, ?> record, Exception failure) {
+    public boolean store(ConsumerRecord<?, ?> record, Exception failure) {
         List<QuarantinedRecord.Header> headers = new ArrayList<>();
         for (Header header : record.headers()) {
             headers.add(new QuarantinedRecord.Header(header.key(), header.value()));
@@ -50,6 +49,7 @@ public class RecordQuarantine implements Quarantine {
             log.warn("Record dropped, not quarantined, its tenant was removed: topic={} partition={} offset={}",
                     record.topic(), record.partition(), record.offset());
         }
+        return stored;
     }
 
     /** The record's tenant when its header is a valid one; an invalid header leaves the tenant unset. */

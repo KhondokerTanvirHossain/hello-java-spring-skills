@@ -3,6 +3,7 @@ package com.elioo.analytics.integration.appointmentsperdoctorday;
 import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.DEC_10_9AM;
 import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.DOCTOR_A;
 import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.DOCTOR_B;
+import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.EMPTIED_TABLES;
 import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.REPORT;
 import static com.elioo.analytics.integration.appointmentsperdoctorday.AbstractAnalyticsIntegrationTest.SOURCE_ROWS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -72,11 +73,10 @@ class TenantRemovedIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private String deadLetterTopic;
 
-    /** As {@code AbstractAnalyticsIntegrationTest} empties raw and report; then two tenants' bookings, refreshed. */
+    /** The analytics base's tables (EMPTIED_TABLES), emptied here too; then two tenants' bookings, refreshed. */
     @BeforeEach
     void twoTenantsHaveBookings() {
-        for (String table : List.of(REPORT, SOURCE_ROWS, "report.refresh_state", RawRows.APPOINTMENT,
-                RawRows.HEARTBEAT, "raw.appointment_doctor")) {
+        for (String table : EMPTIED_TABLES) {
             testData.sql("DELETE FROM " + table).update();
         }
         ensureTopic(TenantRemovedListener.TOPIC, true);

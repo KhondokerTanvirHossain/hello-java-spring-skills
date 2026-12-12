@@ -131,8 +131,8 @@ also 415, malformed JSON, an invalid field, an `AppException` and errors raised 
   "success": true,
   "status": 201,
   "message": "Vital sign recorded successfully",
-  "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "BLOOD_PRESSURE", "unit": "mmHg",
-            "measuredAt": "2026-11-18T08:30:00Z", "createdAt": "2026-11-18T10:42:07.151Z" },
+  "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "PULSE", "value": 72, "unit": "bpm",
+            "createdAt": "2026-11-18T10:42:07.151Z" },
   "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
 }
 ```

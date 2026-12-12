@@ -13,7 +13,9 @@ public interface Quarantine {
      * Stores the raw record: key, value, headers, topic, partition, offset, the failure's class and
      * the time. Never the failure's message, which can quote the data.
      *
+     * @return true when the record is stored; false when it is refused on purpose and dropped (a record of a
+     *         tenant removed whole), which the quarantine itself counts and logs
      * @throws RuntimeException the record is not stored; the listener tries it again
      */
-    void store(ConsumerRecord<?, ?> record, Exception failure);
+    boolean store(ConsumerRecord<?, ?> record, Exception failure);
 }

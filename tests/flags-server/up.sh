@@ -49,12 +49,16 @@ toggle() {
   curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$JAR" -c "$JAR" -G "$BASE/ff4j-console/features" \
     --data-urlencode "op=$op" --data-urlencode "uid=$RELEASED" "$@" || true
 }
-# Dies unless a toggle answer ($2) is a 2xx, or a 3xx that does not send the browser to sign in; 000 fails.
+# Dies unless a toggle answer ($2) is a 2xx, or a 3xx with a non-empty Location whose path is not /login; 000 fails.
 toggle_ok() {
-  local code=${2%% *} location=${2#* }
+  local code=${2%% *} location=${2#* } path
   case $code in
     2??) ;;
-    3??) case $location in *"/login"*) die "$1 redirected to sign-in ($location)" ;; esac ;;
+    3??)
+      [ "$code" != "$2" ] && [ -n "$location" ] || die "$1 answered $code with no Location"
+      path=${location#*://}; path=/${path#*/}; path=${path%%[?#]*}
+      [ "$path" != "/login" ] || die "$1 redirected to sign-in ($location)"
+      ;;
     *) die "$1 answered $code" ;;
   esac
 }
@@ -117,8 +121,9 @@ grep -q 'DISABLE' "$BODY" || die "no DISABLE row on /audit"
 grep -q '>admin<' "$BODY" || die "the DISABLE row is not by admin"
 
 step "a cross-origin toggle is refused"
-answer=$(toggle enable -H 'Origin: https://other.example')
-[ "${answer%% *}" = "403" ] || die "the cross-origin toggle answered ${answer%% *}, not 403"
+code=$(curl -s -o "$BODY" -w '%{http_code}' -b "$JAR" -c "$JAR" -G "$BASE/ff4j-console/features" \
+  --data-urlencode "op=enable" --data-urlencode "uid=$RELEASED" -H 'Origin: https://other.example' || true)
+[ "$code" = "403" ] || die "the cross-origin toggle answered $code, not 403: $(head -c 300 "$BODY" | tr '\n' ' ')"
 [ "$(enable_of "$RELEASED")" = false ] || die "the refused cross-origin toggle still turned $RELEASED on"
 
 step "a second registration creates nothing"

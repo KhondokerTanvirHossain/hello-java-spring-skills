@@ -100,6 +100,31 @@ class TenancyStartupCheckTest {
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
+    @Test
+    @DisplayName("an internal issuer base without an issuer base is refused, naming both settings and not the value")
+    void internalIssuerBaseWithoutIssuerBaseRefused() {
+        runner.withPropertyValues("elioo.tenancy.internal-issuer-base=http://keycloak:8080/realms/")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(),
+                            "elioo.tenancy.internal-issuer-base needs elioo.tenancy.issuer-base");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("keycloak:8080");
+                });
+        runner.withPropertyValues("elioo.tenancy.issuer-base=", "elioo.tenancy.internal-issuer-base=")
+                .run(context -> assertThat(context).as("both empty, as tenancy.properties leaves them").hasNotFailed());
+    }
+
+    @Test
+    @DisplayName("a service named platform or tenant is refused: the platform's topics and the tenant flag overrides")
+    void reservedServiceNameRefused() {
+        for (String reserved : new String[] {"platform", "tenant"}) {
+            runner.withPropertyValues("spring.application.name=" + reserved)
+                    .run(context -> assertRefused(context.getStartupFailure(),
+                            "spring.application.name must not be platform or tenant"));
+        }
+        runner.withPropertyValues("spring.application.name=health-record")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
     /** An identity-only service's settings (R20): no platform database, its own outbox and idempotency tables. */
     private final ApplicationContextRunner rls = new ApplicationContextRunner()
             .withUserConfiguration(TenancyStartupCheck.class)

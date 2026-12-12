@@ -48,7 +48,12 @@ import reactor.core.publisher.Sinks;
  * The reactive base layer against real Postgres (GUIDE §9): reads see live rows only, even when
  * the caller's criteria holds an OR; partial updates resolve every key through the mapping and
  * stamp the audit columns; an owned row is reached only with its owner (accepted: P21); a sort
- * names mapped properties only; an unpaged pageable reads every live row. Servlet counterpart: the same names, the same expectations.
+ * names mapped properties only; an unpaged pageable reads every live row.
+ *
+ * <p>Servlet counterpart: the same nested classes and test names, with three differences. Only this
+ * test has {@code SelectAndCount.unpagedReadsEveryLiveRow} (F12 was a reactive bug). Only the servlet
+ * test has {@code PoolExhausted}, which needs a JDBC pool, and its {@code unmappedSortIsRefused} also
+ * sorts {@code selectOwnedByCriteria}.
  *
  * <p>The probe tables are this test's own: created before the first test, dropped after the last,
  * and emptied before each test by {@link AbstractIntegrationTest}'s cleanup like any other table.
@@ -239,57 +244,77 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
-    @Test
-    @DisplayName("an OR in the caller's criteria stays inside the live filter: no soft-deleted row escapes")
-    void orStaysInsideTheLiveFilter() {
-        live(OWNER, "a");
-        deleted(OWNER, "c");
-        Criteria either = Criteria.where("label").is("c").or("label").is("a");
+    @Nested
+    @DisplayName("selectByCriteria and countByCriteria")
+    class SelectAndCount {
 
-        assertThat(labels(probes.selectByCriteria(either))).containsExactly("a");
-        assertThat(labels(probes.selectByCriteria(either, PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("a");
-        assertThat(probes.countByCriteria(either).block()).isEqualTo(1);
-        assertThat(labels(repository.selectOwnedByCriteria(OWNER, either))).containsExactly("a");
-        assertThat(repository.countOwnedByCriteria(OWNER, either).block()).isEqualTo(1);
-    }
+        @Test
+        @DisplayName("skip soft-deleted rows")
+        void skipSoftDeletedRows() {
+            live(OWNER, "a");
+            live(OWNER, "b");
+            deleted(OWNER, "c");
 
-    @Test
-    @DisplayName("a sort property the entity does not map is FIELD_INVALID naming it, a column name included")
-    void unmappedSortIsRefused() {
-        live(OWNER, "a");
+            assertThat(labels(probes.selectByCriteria(Criteria.empty()))).containsExactlyInAnyOrder("a", "b");
+            assertThat(probes.countByCriteria(Criteria.empty()).block()).isEqualTo(2);
+            assertThat(labels(probes.selectByCriteria(Criteria.where("label").is("c")))).isEmpty();
+            assertThat(probes.countByCriteria(Criteria.where("label").is("c")).block()).isZero();
+        }
 
-        assertRefused(PageRequest.of(0, 10, Sort.by("nope")), "nope");
-        assertRefused(PageRequest.of(0, 10, Sort.by("label", "nope")), "nope");
-        assertRefused(PageRequest.of(0, 10, Sort.by("deleted_at")), "deleted_at");
-        assertRefused(PageRequest.of(0, 10, Sort.by("label; DROP TABLE x")), "label; DROP TABLE x");
-    }
+        @Test
+        @DisplayName("an OR in the caller's criteria stays inside the live filter: no soft-deleted row escapes")
+        void orStaysInsideTheLiveFilter() {
+            live(OWNER, "a");
+            deleted(OWNER, "c");
+            Criteria either = Criteria.where("label").is("c").or("label").is("a");
 
-    @Test
-    @DisplayName("page and sort live rows by the pageable")
-    void pageAndSort() {
-        live(OWNER, "c");
-        live(OWNER, "a");
-        live(OWNER, "b");
-        deleted(OWNER, "0");
+            assertThat(labels(probes.selectByCriteria(either))).containsExactly("a");
+            assertThat(labels(probes.selectByCriteria(either, PageRequest.of(0, 10, Sort.by("label")))))
+                    .containsExactly("a");
+            assertThat(probes.countByCriteria(either).block()).isEqualTo(1);
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, either))).containsExactly("a");
+            assertThat(repository.countOwnedByCriteria(OWNER, either).block()).isEqualTo(1);
+        }
 
-        assertThat(labels(probes.selectByCriteria(Criteria.empty(), PageRequest.of(0, 2, Sort.by("label")))))
-                .containsExactly("a", "b");
-        assertThat(labels(probes.selectByCriteria(Criteria.empty(), PageRequest.of(1, 2, Sort.by("label")))))
-                .containsExactly("c");
-        assertThat(labels(probes.selectByCriteria(Criteria.empty(),
-                PageRequest.of(0, 10, Sort.by("label").descending())))).containsExactly("c", "b", "a");
-    }
+        @Test
+        @DisplayName("a sort property the entity does not map is FIELD_INVALID naming it, a column name included")
+        void unmappedSortIsRefused() {
+            live(OWNER, "a");
 
-    @Test
-    @DisplayName("an unpaged pageable reads every live row, sorted if it carries a sort")
-    void unpagedReadsEveryLiveRow() {
-        live(OWNER, "b");
-        live(OWNER, "a");
-        deleted(OWNER, "c");
+            assertRefused(PageRequest.of(0, 10, Sort.by("nope")), "nope");
+            assertRefused(PageRequest.of(0, 10, Sort.by("label", "nope")), "nope");
+            assertRefused(PageRequest.of(0, 10, Sort.by("deleted_at")), "deleted_at");
+            assertRefused(PageRequest.of(0, 10, Sort.by("label; DROP TABLE x")), "label; DROP TABLE x");
+        }
 
-        assertThat(labels(probes.selectByCriteria(Criteria.empty(), Pageable.unpaged()))).containsExactlyInAnyOrder("a", "b");
-        assertThat(labels(probes.selectByCriteria(Criteria.empty(), Pageable.unpaged(Sort.by("label").descending()))))
-                .containsExactly("b", "a");
+        @Test
+        @DisplayName("page and sort live rows by the pageable")
+        void pageAndSort() {
+            live(OWNER, "c");
+            live(OWNER, "a");
+            live(OWNER, "b");
+            deleted(OWNER, "0");
+
+            assertThat(labels(probes.selectByCriteria(Criteria.empty(), PageRequest.of(0, 2, Sort.by("label")))))
+                    .containsExactly("a", "b");
+            assertThat(labels(probes.selectByCriteria(Criteria.empty(), PageRequest.of(1, 2, Sort.by("label")))))
+                    .containsExactly("c");
+            assertThat(labels(probes.selectByCriteria(Criteria.empty(),
+                    PageRequest.of(0, 10, Sort.by("label").descending())))).containsExactly("c", "b", "a");
+        }
+
+        @Test
+        @DisplayName("an unpaged pageable reads every live row, sorted if it carries a sort")
+        void unpagedReadsEveryLiveRow() {
+            live(OWNER, "b");
+            live(OWNER, "a");
+            deleted(OWNER, "c");
+
+            assertThat(labels(probes.selectByCriteria(Criteria.empty(), Pageable.unpaged())))
+                    .containsExactlyInAnyOrder("a", "b");
+            assertThat(labels(probes.selectByCriteria(Criteria.empty(),
+                    Pageable.unpaged(Sort.by("label").descending())))).containsExactly("b", "a");
+        }
     }
 
     @Nested
