@@ -258,7 +258,8 @@ and the key both commit or neither does (accepted: P44):
    `idempotency_key` in that transaction with `INSERT … ON CONFLICT DO NOTHING`, which never
    raises a unique violation, so the transaction stays usable and the constraint mapping above
    never sees the claim. The answer is a `Claim`:
-   - `Claimed`: the key was free; the use case does its work.
+   - `Claimed`: the key was free; the use case does its work. A key the purge deleted after the
+     insert met it and before its read is free too: the kit inserts again (`IdempotencyStoreTest`).
    - `Replay`: the same request already committed; the use case replays it (3.).
    - The same key with another request (another fingerprint) is 422 `IDEMPOTENCY_KEY_REUSED`.
 2. **Complete last.** After the write, `complete(key, resultType, resultId, statusCode)` records
