@@ -25,6 +25,13 @@ system's alone.
 - [ ] **3b. Service role.** Ask the Keycloak team to create the realm role `internal-service` and give
   it to the service-account clients that call other services; their calls then keep the user's
   `userId` baggage (P42). No overlay change.
+- [ ] **3c. The registry's admin account (only for the system that runs the tenant registry).** Set
+  `REGISTRY_CONSOLE_CLIENT_ID` and `REGISTRY_CONSOLE_BASE_URL` in `overlay.env` before step 2 (both or
+  neither); put the console client's secret in the registry's secret store as
+  `REGISTRY_CONSOLE_CLIENT_SECRET`. Ask the Keycloak team to give the realm role `platform-admin` to the
+  platform operators who may create tenants, and to nobody else. The registry itself signs in to Keycloak
+  with its own admin account: a master-realm account that may create realms and manage organizations,
+  kept in the registry's secret store, never in `overlay.env`.
 - [ ] **4. Set the four values on every service, and the provider on the gateway:**
   - `spring.security.oauth2.resourceserver.jwt.issuer-uri`: `https://auth.example/realms/<realm>`;
   - `spring.security.oauth2.resourceserver.jwt.jwk-set-uri`: the internal
@@ -40,13 +47,6 @@ system's alone.
   --remove-test-client` deletes the test client and the test user.
 - [ ] **7. Export the realm** and keep the export in the system's repository as the record. Check
   that no client secret is in it.
-- [ ] **7a. The registry's admin account (only for the system that runs the tenant registry).** Set
-  `REGISTRY_CONSOLE_CLIENT_ID` and `REGISTRY_CONSOLE_BASE_URL` in `overlay.env` before step 2 (both or
-  neither); put the console client's secret in the registry's secret store as
-  `REGISTRY_CONSOLE_CLIENT_SECRET`. Ask the Keycloak team to give the realm role `platform-admin` to the
-  platform operators who may create tenants, and to nobody else. The registry itself signs in to Keycloak
-  with its own admin account: a master-realm account that may create realms and manage organizations,
-  kept in the registry's secret store, never in `overlay.env`.
 - [ ] **8. Ask the Keycloak team to put Keycloak's public host behind the gateway** as the auth host
   (`auth.example`), and to run Keycloak with `hostname-backchannel-dynamic=true`, so it answers
   back-channel calls on its internal address.

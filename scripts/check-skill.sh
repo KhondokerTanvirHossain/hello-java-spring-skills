@@ -1608,6 +1608,21 @@ check_platform_kafka() {
     awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
       || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
   fi
+  # kubeconform looks a schema up as {{.ResourceKind}} in lower case; the converted Strimzi CRDs must be named so (R3-N-46).
+  if [ -f "$k/check-manifests.sh" ]; then
+    grep -qF "f\"{kind.lower()}_{v['name']}.json\"" "$k/check-manifests.sh" \
+      || fail platform "check-manifests.sh: the converted CRD schema file name must use kind.lower() (kubeconform's ResourceKind)"
+  fi
+}
+
+# A script that runs python3 -I probes PyYAML with python3 -I too: -I ignores PYTHONPATH and the user site, so a probe
+# without it can pass where the run then fails (R3-N-48).
+check_platform_python_probe() {
+  local f
+  while IFS= read -r f; do
+    grep -qF 'python3 -I' "$f" || continue
+    grep -qE "python3 -c ['\"]import yaml" "$f" && fail platform "$f: probes PyYAML without -I but runs python3 -I"
+  done < <(git ls-files -- '*.sh' ':!tests/behaviour/**' 2>/dev/null)
 }
 
 # platform/keycloak/ and platform/firebase/: the Keycloak overlay scripts and the Firebase role tool. Later tasks append
@@ -2113,6 +2128,7 @@ check_platform() {
   check_platform_gateway
   check_platform_analytics
   check_platform_tenant_registry
+  check_platform_python_probe
   [ $FAILS -eq $before ] && ok platform
 }
 
