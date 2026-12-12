@@ -25,6 +25,9 @@ import lombok.Getter;
 @Getter
 public final class {{Feature}} implements BaseDomain {
 
+    /** The decimals the value's column keeps: {@code numeric(10, 2)}. */
+    private static final int VALUE_SCALE = 2;
+
     private final UUID id;
     private final UUID {{ownerCamel}}Id;
     private final {{Feature}}Type type;
@@ -65,10 +68,15 @@ public final class {{Feature}} implements BaseDomain {
         return new {{Feature}}(id, {{ownerCamel}}Id, type, value, createdBy, createdAt, updatedBy, updatedAt, deletedAt);
     }
 
-    /** The rule (FILL: the slice's own): positive and at most the type's maximum. The table's CHECK mirrors it. */
+    /**
+     * The rule (FILL: the slice's own): positive, at most the type's maximum, and no more decimals than the
+     * column keeps ({@code numeric(10, 2)}: {@link #VALUE_SCALE}). The table's CHECK mirrors the sign; the
+     * scale is here because the column would round a third decimal away, not refuse it.
+     */
     private static boolean isAllowed({{Feature}}Type type, BigDecimal value) {
         return value != null
                 && value.signum() > 0
+                && value.stripTrailingZeros().scale() <= VALUE_SCALE
                 && value.compareTo(type.maxValue()) <= 0;
     }
 

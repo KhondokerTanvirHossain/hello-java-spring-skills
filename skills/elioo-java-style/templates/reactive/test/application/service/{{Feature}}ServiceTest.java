@@ -40,6 +40,7 @@ import {{root}}.{{feature}}.application.port.out.{{Feature}}PersistencePort;
 import {{root}}.{{feature}}.domain.{{Feature}};
 import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -212,6 +213,41 @@ class {{Feature}}ServiceTest {
                     .verify();
 
             verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
+        }
+    }
+
+    @Nested
+    @DisplayName("listOwn()")
+    class ListOwn {
+
+        @Test
+        @DisplayName("reads the caller's {{owner}}'s records of the type and maps each one, in the port's order")
+        void readsTheCallersRecords() {
+            stub{{Owner}}Resolves();
+            {{Feature}} newer = {{Feature}}.create(OWNER_ID, {{Feature}}Type.EXAMPLE, new BigDecimal("80"));
+            when({{featureCamel}}PersistencePort.findLiveBy{{Owner}}IdAndType(OWNER_ID, {{Feature}}Type.EXAMPLE))
+                    .thenReturn(Flux.just(newer, stored(OWNER_ID)));
+
+            StepVerifier.create(service.listOwn(CALLER, {{Feature}}Type.EXAMPLE))
+                    .assertNext(response -> assertThat(response.id()).isEqualTo(newer.getId()))
+                    .assertNext(response -> {
+                        assertThat(response.id()).isEqualTo(RECORD_ID);
+                        assertThat(response.{{ownerCamel}}Id()).isEqualTo(OWNER_ID);
+                    })
+                    .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("errors {{OWNER}}_NOT_FOUND and never reads the port when the {{owner}} is unknown")
+        void unknown{{Owner}}() {
+            when({{ownerCamel}}UseCase.findByIdentity(CALLER.userId())).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.listOwn(CALLER, {{Feature}}Type.EXAMPLE))
+                    .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.{{OWNER}}_NOT_FOUND))
+                    .verify();
+
+            verify({{featureCamel}}PersistencePort, never()).findLiveBy{{Owner}}IdAndType(any(), any());
         }
     }
 

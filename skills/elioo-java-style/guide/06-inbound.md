@@ -370,7 +370,10 @@ controller:
   or the variable route captures them. Group checks go in `.before(…)`.
 - `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
   injected `jakarta.validation.Validator`, calls the use case, wraps the result in
-  `ApiResponse`. No per-handler `onErrorResume`.
+  `ApiResponse`. No per-handler `onErrorResume`. A bad request gets the codes a controller's
+  binding gets (§8): a missing body, or a missing or unparsable parameter, is `REQUEST_INVALID`; a
+  body that breaks its constraints is `FIELD_INVALID` with `Invalid fields: …` naming every such
+  field, never its value.
 - Errors go through the same `GlobalExceptionHandler` as in a controller repo: the
   `@RestControllerAdvice` handles an error a handler *signals* in its `Mono` (seen on Boot 3.4
   and 4.1). An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
