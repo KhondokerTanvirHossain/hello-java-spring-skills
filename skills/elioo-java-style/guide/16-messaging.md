@@ -145,6 +145,10 @@ and exits: for a new topic version, a lost topic, or a consumer that cannot repl
 after first enabling a publisher on an entity that already has rows: the outbox holds only the
 changes made since, so without it a consumer never sees the rows that changed before.
 
+A slice republishes its live rows only: a deleted row already sent its `DELETED` event and tombstone. The
+tenant registry (`platform/tenant-registry`) is the exception: a removed tenant is never tombstoned, its record
+stays on `platform.tenant.v1` as proof, so its `POST /api/tenants/republish` writes removed tenants again with the rest.
+
 ```
 java -jar app.jar --elioo.messaging.republish=patient.patient.v1
 ```

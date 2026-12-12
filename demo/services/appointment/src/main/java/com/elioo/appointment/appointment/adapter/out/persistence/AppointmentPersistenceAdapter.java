@@ -27,7 +27,8 @@ import reactor.core.publisher.Mono;
  * R2DBC persistence adapter for Appointment (GUIDE §9). Maps through MapStruct (D9). A constraint
  * violation is {@code CONFLICT}, logged by constraint name only (P17); a status change that found no
  * row still in the status it read lost a race, and is {@code APPOINTMENT_STATUS_CONFLICT}; every other
- * failure is {@code DATABASE_ERROR}, logged here once with the cause. Ids only in logs.
+ * failure is {@code DATABASE_ERROR}, logged here once with the cause; an {@code AppException} from the base layer
+ * passes through, on reads as on the write. Ids only in logs.
  */
 @Component
 @RequiredArgsConstructor
@@ -56,15 +57,19 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.selectOwnedByCriteria(patientId, byStatus(status), page(page, size))
                 .map(mapper::toDomain)
                 .doOnComplete(() -> log.debug("Appointments read: patientId={}, page={}", patientId, page))
-                .doOnError(e -> log.error("Appointment read failed: patientId={}", patientId, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list appointments", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read failed: patientId={}", patientId, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list appointments", e));
     }
 
     @Override
     public Mono<Long> countLiveByPatient(UUID patientId, AppointmentStatus status) {
         return repository.countOwnedByCriteria(patientId, byStatus(status))
-                .doOnError(e -> log.error("Appointment count failed: patientId={}", patientId, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count appointments", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment count failed: patientId={}", patientId, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count appointments", e));
     }
 
     @Override
@@ -72,8 +77,10 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.findLiveByIdAndOwner(id, patientId)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Appointment read: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("Appointment read failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
     }
 
     @Override
@@ -81,8 +88,10 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.findOwnedForUpdate(id, patientId)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read for update failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
     }
 
     @Override
@@ -90,15 +99,19 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.selectForDoctor(doctorId, byStatus(status), page(page, size))
                 .map(mapper::toDomain)
                 .doOnComplete(() -> log.debug("Appointments read: doctorId={}, page={}", doctorId, page))
-                .doOnError(e -> log.error("Appointment read failed: doctorId={}", doctorId, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list appointments", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read failed: doctorId={}", doctorId, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list appointments", e));
     }
 
     @Override
     public Mono<Long> countLiveByDoctor(UUID doctorId, AppointmentStatus status) {
         return repository.countForDoctor(doctorId, byStatus(status))
-                .doOnError(e -> log.error("Appointment count failed: doctorId={}", doctorId, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count appointments", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment count failed: doctorId={}", doctorId, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count appointments", e));
     }
 
     @Override
@@ -106,8 +119,10 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.findLiveByIdAndDoctor(id, doctorId)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Appointment read: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("Appointment read failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
     }
 
     @Override
@@ -115,8 +130,10 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.findLiveByIdAndDoctorForUpdate(id, doctorId)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Appointment read for update: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("Appointment read for update failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment read for update failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointment", e));
     }
 
     @Override
@@ -140,8 +157,10 @@ public class AppointmentPersistenceAdapter implements AppointmentPersistencePort
         return repository.selectLivePageAfter(afterId, size)
                 .map(mapper::toDomain)
                 .doOnComplete(() -> log.debug("Appointment page read for republish: afterId={}", afterId))
-                .doOnError(e -> log.error("Appointment page read failed: afterId={}", afterId, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment page read failed: afterId={}", afterId, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read appointments", e));
     }
 
     private static Criteria byStatus(AppointmentStatus status) {
