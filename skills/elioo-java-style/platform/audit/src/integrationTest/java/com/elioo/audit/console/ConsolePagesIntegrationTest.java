@@ -329,6 +329,26 @@ class ConsolePagesIntegrationTest {
     }
 
     @Test
+    @DisplayName("verify of every stream names a stream removed with its tenant as removed by its command, never intact")
+    void verifyPageNamesARemovedStream() throws Exception {
+        UUID command = UUID.randomUUID();
+        String stream = "pages-removed/appointment.audit.v1:0";
+        asSuperuser("INSERT INTO audit.tenant_removal (tenant_id, stream, last_seq, last_hash, removed_at, command_id)"
+                + " VALUES ('pages-removed', '" + stream + "', 4, '" + "d".repeat(64) + "',"
+                + " timestamptz '2026-12-13 10:15:30.123456+00', '" + command + "')");
+        try {
+            String html = page(mvc.perform(asPost(post("/verify"), newSubject())).andReturn());
+
+            Matcher row = Pattern.compile("<td>" + Pattern.quote(stream) + "</td>\\s*<td>0</td>\\s*<td>([^<]*)</td>")
+                    .matcher(html);
+            assertThat(row.find()).as(html).isTrue();
+            assertThat(row.group(1)).isEqualTo("removed by command " + command + " at 2026-12-13T10:15:30.123456Z");
+        } finally {
+            asSuperuser("DELETE FROM audit.tenant_removal WHERE stream = '" + stream + "'");
+        }
+    }
+
+    @Test
     @DisplayName("verify, of every stream or of one entity, is a console row before the result; an entity no row is"
             + " about is no rows found, not intact; half an entity is refused")
     void verifyIsAudited(TestReporter reporter) throws Exception {

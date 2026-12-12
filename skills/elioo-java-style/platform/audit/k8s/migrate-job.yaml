@@ -36,6 +36,10 @@ spec:
             - name: AUDIT_DB_MIGRATION_PASSWORD
               valueFrom:
                 secretKeyRef: {name: audit-db-owner, key: password}
+            # The Deployment's value, always: the migrate grants the runtime user the tenant removal
+            # (audit.remove_tenant_streams) only when this is true, and revokes it otherwise (README, "Tenants").
+            - name: AUDIT_TENANCY_ENABLED
+              value: "false"
           volumeMounts:
             - name: tmp
               mountPath: /tmp   # the root filesystem is read-only

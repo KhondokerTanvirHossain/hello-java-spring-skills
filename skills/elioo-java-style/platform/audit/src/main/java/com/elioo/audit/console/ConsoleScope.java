@@ -49,7 +49,7 @@ public record ConsoleScope(String tenantId, boolean platform) {
             if (claims.get(TENANT_CLAIM) instanceof String claim && SLUG.matcher(claim).matches()) {
                 return new ConsoleScope(claim, false);
             }
-            throw new AccessDeniedException("an unusable tenant claim");
+            throw new OutOfScope("an unusable tenant claim");
         }
         if (authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority)
                 .anyMatch(ConsoleActors.PLATFORM_AUDITOR::equals)) {
@@ -71,7 +71,7 @@ public record ConsoleScope(String tenantId, boolean platform) {
             if (requested == null || requested.equals(tenantId)) {
                 return tenantId;
             }
-            throw new AccessDeniedException("another tenant's rows");
+            throw new OutOfScope("another tenant's rows");
         }
         if (requested == null || !(AuditSearch.NO_TENANT.equals(requested) || SLUG.matcher(requested).matches())) {
             throw new InvalidSearchException(List.of("tenant"));
@@ -95,7 +95,25 @@ public record ConsoleScope(String tenantId, boolean platform) {
      */
     public static void requirePlatform(Authentication authentication, boolean tenancy) {
         if (tenancy && !of(authentication, true).platform()) {
-            throw new AccessDeniedException("a platform page");
+            throw new OutOfScope("a platform page");
+        }
+    }
+
+    /**
+     * A request outside the user's scope. {@link #reason()} is one of three fixed phrases, never a value from the
+     * request, so the console's refusal row can name it.
+     */
+    public static final class OutOfScope extends AccessDeniedException {
+
+        private final String reason;
+
+        OutOfScope(String reason) {
+            super(reason);
+            this.reason = reason;
+        }
+
+        public String reason() {
+            return reason;
         }
     }
 }

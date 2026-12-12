@@ -44,7 +44,8 @@ In this order.
       record of a service that audits; export it to CSV; run verify and see every stream intact; confirm the four
       actions appear as rows with actor type `AUDITOR`; confirm a digest file appears in the bucket the next
       morning.
-- [ ] Multi-tenant systems only (README, "Tenants" and "Tenant export"): `AUDIT_TENANCY_ENABLED=true` with
+- [ ] Multi-tenant systems only (README, "Tenants" and "Tenant export"): `AUDIT_TENANCY_ENABLED=true`, on the
+      Deployment and on the migrate Job alike (the migrate grants the tenant removal only then), with
       `AUDIT_TENANT_ISSUER_BASE_URI` (the base of the tenant realms' issuers, ending in `/`) and
       `AUDIT_TENANT_EXPORT_DESTINATION` (a bucket and prefix for the exports, with `s3:PutObject` only, never delete;
       or `file:/dir` for local runs). The Kafka `audit` user may read `platform.tenant-command.v1` and write

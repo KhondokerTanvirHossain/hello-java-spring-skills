@@ -1325,6 +1325,7 @@ src/main/java/com/elioo/flags/account/AccountService.java
 src/main/java/com/elioo/flags/account/AccountStateFilter.java
 src/main/java/com/elioo/flags/account/AdminUsersController.java
 src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsolePrincipal.java
 src/main/java/com/elioo/flags/account/ConsoleUser.java
 src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
 src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
@@ -1358,7 +1359,9 @@ src/main/java/com/elioo/flags/store/FeatureState.java
 src/main/java/com/elioo/flags/store/PropertyState.java
 src/main/java/com/elioo/flags/store/RegisteredFlags.java
 src/main/resources/application-local.properties
+src/main/resources/db/changelog/add-console-user-credentials-version.sql
 src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/db/changelog/revoke-runtime-flag-registration-delete.sql
 src/main/resources/static/img/db/db-audited.png
 src/main/resources/templates/audit.html
 src/main/resources/templates/layout.html
@@ -1761,12 +1764,21 @@ check_platform_audit() {
     grep -qE '^    type: Recreate$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'type: Recreate'"
     grep -q 'AUDIT_DB_MIGRATION' "$a/k8s/deployment.yaml" && fail platform "audit deployment.yaml: the service never holds the owner's credentials"
   fi
-  # A22: every run mode but migrate needs a digest destination and key: the service and the retention run.
-  for f in deployment.yaml retention-cronjob.yaml; do
+  # A22: the service signs and checks digests, so it needs a digest destination and key; the owner's runs (migrate,
+  # retention) use neither and never hold the key beside the owner's password (R3-N-36).
+  if [ -f "$a/k8s/deployment.yaml" ]; then
+    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/deployment.yaml" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/deployment.yaml" \
+      || fail platform "audit deployment.yaml: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+  fi
+  for f in migrate-job.yaml retention-cronjob.yaml; do
     [ -f "$a/k8s/$f" ] || continue
-    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
-      || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+    grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" && fail platform "audit $f: an owner's run holds no digest key"
   done
+  # The audit event's contract: the ingest's fixture is a byte copy of the kit's example, so producer and consumer never
+  # drift (R3-N-39).
+  cmp -s "$S/kit/common/messaging/src/test/resources/audit/audit-event-v1.json" \
+    "$a/src/test/resources/contract/audit-event-v1.json" \
+    || fail platform "platform/audit contract/audit-event-v1.json is not a copy of kit/common/messaging/src/test/resources/audit/audit-event-v1.json"
   # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
   for f in "$a"/k8s/*.yaml; do
     [ -f "$f" ] || continue
@@ -2204,9 +2216,21 @@ check_demo_kit_copies() {
   done <<< "$out"
 }
 
+# A platform changeset always quotes the role a changelog parameter names ("${runtimeUser}"), so a name with a
+# hyphen or capitals is taken exactly as written. Unquoted, a hyphen is a syntax error and capitals
+# fold to lower case.
+check_platform_quoted_roles() {
+  local before=$FAILS hits h
+  hits=$(find "$S/platform" -path '*/src/main/resources/db/changelog/*.sql' -exec grep -HnE '(TO|FROM)[[:space:]]+\$\{runtimeUser\}' {} + 2>/dev/null \
+    | grep -vE ':[0-9]+:[[:space:]]*--[[:space:]]')
+  [ -z "$hits" ] || while IFS= read -r h; do fail platform "unquoted \${runtimeUser} in a changeset: $h"; done <<< "$hits"
+  [ $FAILS -eq $before ] && ok platform_quoted_roles
+}
+
 check_platform() {
   local before=$FAILS
   check_demo_kit_copies
+  check_platform_quoted_roles
   check_platform_error_codes
   check_platform_demo_tenancy
   check_platform_kafka

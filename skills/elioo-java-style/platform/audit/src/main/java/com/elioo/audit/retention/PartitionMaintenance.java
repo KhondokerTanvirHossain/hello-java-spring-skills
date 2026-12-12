@@ -115,8 +115,10 @@ public class PartitionMaintenance {
      * tables, moving any of those months' rows out of the default partition (audit.ensure_month_partitions).
      * Each table in one transaction whose lock waits end after {@link #LOCK_TIMEOUT}: making a partition locks
      * the parent, and a run that queued behind a long reader would queue every insert behind itself.
+     *
+     * @return the partitions made, schema-qualified; empty when every one existed
      */
-    public void ensureAhead(LocalDate today) {
+    public List<String> ensureAhead(LocalDate today) {
         LocalDate firstMonth = today.withDayOfMonth(1);
         int months = settings.partitionsAhead() + 1;
         List<String> created = new ArrayList<>();
@@ -129,6 +131,27 @@ public class PartitionMaintenance {
             names(parent).stream().filter(name -> !before.contains(name)).forEach(created::add);
         }
         log.info("Partitions ensured for {} months from {}: {} created {}", months, firstMonth, created.size(), created);
+        return List.copyOf(created);
+    }
+
+    /**
+     * What a drop has done so far, filled in as it goes: a run that fails part-way still knows what it dropped, and
+     * says so in its record.
+     */
+    public static final class Drops {
+
+        private final List<String> partitions = new ArrayList<>();
+        private long anchors;
+
+        /** The partitions dropped, schema-qualified, oldest first per table. */
+        public List<String> partitions() {
+            return List.copyOf(partitions);
+        }
+
+        /** The chain anchors written for the dropped audit partitions. */
+        public long anchors() {
+            return anchors;
+        }
     }
 
     /**
@@ -140,27 +163,35 @@ public class PartitionMaintenance {
      * @return the partitions dropped, schema-qualified, oldest first per table
      */
     public List<String> dropExpired(LocalDate today) {
+        Drops drops = new Drops();
+        dropExpired(today, drops);
+        return drops.partitions();
+    }
+
+    /**
+     * {@link #dropExpired(LocalDate)}, recording each drop in {@code drops} as it commits.
+     *
+     * @param drops filled in as the partitions go; on a failure it holds what was dropped before it
+     */
+    public void dropExpired(LocalDate today, Drops drops) {
         Instant auditCutoff = startOf(today.minus(settings.auditRetention()));
         Instant activityCutoff = startOf(today.minusDays(settings.activityRetention().toDays()));
-        List<String> dropped = new ArrayList<>();
-        long anchors = 0;
         try {
             for (String partition : expired(AUDIT_EVENT, auditCutoff)) {
-                anchors += Objects.requireNonNull(transaction.execute(status -> anchorAndDrop(partition)));
-                dropped.add(partition);
+                drops.anchors += Objects.requireNonNull(transaction.execute(status -> anchorAndDrop(partition)));
+                drops.partitions.add(partition);
             }
             for (String partition : expired(ACTIVITY_RECORD, activityCutoff)) {
                 transaction.executeWithoutResult(status -> drop(ACTIVITY_RECORD, partition));
-                dropped.add(partition);
+                drops.partitions.add(partition);
             }
         } catch (RuntimeException e) {
-            log.warn("Partition drop failed after {} dropped {} with {} chain anchors written", dropped.size(), dropped,
-                    anchors);
+            log.warn("Partition drop failed after {} dropped {} with {} chain anchors written", drops.partitions.size(),
+                    drops.partitions, drops.anchors);
             throw e;
         }
         log.info("Expired partitions dropped (audit before {}, activity before {}): {} dropped {}, {} chain anchors"
-                + " written", auditCutoff, activityCutoff, dropped.size(), dropped, anchors);
-        return dropped;
+                + " written", auditCutoff, activityCutoff, drops.partitions.size(), drops.partitions, drops.anchors);
     }
 
     /**

@@ -51,7 +51,9 @@ import com.elioo.audit.adapter.in.messaging.TenantCommandListener;
 import com.elioo.audit.chain.ChainVerifier;
 import com.elioo.audit.chain.VerificationReport;
 import com.elioo.audit.chain.VerificationReport.Problem;
+import com.elioo.audit.chain.VerificationReport.Removal;
 import com.elioo.audit.chain.VerificationReport.StreamResult;
+import com.elioo.audit.console.ConsoleAuditor;
 import com.elioo.audit.core.messaging.ResultSender;
 import com.elioo.audit.digest.DigestJob;
 import com.elioo.audit.store.QuarantineStore;
@@ -198,7 +200,7 @@ class TenantRemovalIntegrationTest {
 
     @Test
     @DisplayName("the removal is recorded: tenant_removal rows with the removed heads, and a console row"
-            + " TENANT_STREAMS_REMOVED holding each head as <seq>:<hash>")
+            + " TENANT_STREAMS_REMOVED holding each head as <seq>:<hash>, the command id and the database login")
     void removalIsRecordedWithTheRemovedHeads() throws Exception {
         String hash = text("SELECT last_hash FROM audit.stream_head WHERE stream = '" + ACME_STREAM + "'");
         UUID command = command("remove-audit", "acme");
@@ -208,25 +210,71 @@ class TenantRemovalIntegrationTest {
                 + " FROM audit.tenant_removal")).isEqualTo("acme|" + ACME_STREAM + "|3|" + hash + "|" + command);
         assertThat(text("SELECT changes->'query'->'after'->>'head:" + ACME_STREAM + "' FROM audit.audit_event"
                 + " WHERE stream = 'console' AND action = 'TENANT_STREAMS_REMOVED'")).isEqualTo("3:" + hash);
-        assertThat(text("SELECT changes->'query'->'after'->>'tenant' || '|' || actor FROM audit.audit_event"
+        assertThat(text("SELECT changes->'query'->'after'->>'tenant' || '|' || (changes->'query'->'after'->>'commandId')"
+                + " || '|' || actor || '|' || actor_type FROM audit.audit_event"
                 + " WHERE stream = 'console' AND action = 'TENANT_STREAMS_REMOVED'"))
-                .isEqualTo("acme|system:tenant-registry");
+                .isEqualTo("acme|" + command + "|db:" + AuditDatabase.RUNTIME + "|SYSTEM");
     }
 
     @Test
-    @DisplayName("a digest signed before the removal names the acme stream, and verification stays intact"
-            + " (the stream is 0 rows)")
+    @DisplayName("a direct call of the function with the runtime user's login, past the service, writes its console row"
+            + " in the same transaction; the row chains between the console's own rows and verifies")
+    void directCallIsRecordedInTheConsoleStream() throws Exception {
+        ConsoleAuditor auditor = context.getBean(ConsoleAuditor.class);
+        auditor.record(ConsoleAuditor.Action.VERIFY, "auditor-before", List.of(), null, Map.of("scope", "all"));
+        UUID command = UUID.randomUUID();
+        try (Connection runtime = AuditDatabase.asRuntime()) {
+            runtime.setAutoCommit(false);
+            try (PreparedStatement statement = runtime.prepareStatement(
+                    "SELECT * FROM audit.remove_tenant_streams('acme', ?)")) {
+                statement.setObject(1, command);
+                statement.executeQuery().close();
+            }
+            // Rolled back, the removal and its row go together: nothing is left of either.
+            runtime.rollback();
+            assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = 'console'"
+                    + " AND action = 'TENANT_STREAMS_REMOVED'")).isZero();
+            assertThat(count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'")).isEqualTo(3);
+            try (PreparedStatement statement = runtime.prepareStatement(
+                    "SELECT * FROM audit.remove_tenant_streams('acme', ?)")) {
+                statement.setObject(1, command);
+                statement.executeQuery().close();
+            }
+            runtime.commit();
+        }
+        auditor.record(ConsoleAuditor.Action.VERIFY, "auditor-after", List.of(), null, Map.of("scope", "all"));
+
+        assertThat(text("SELECT string_agg(action || '|' || actor, ',' ORDER BY seq) FROM audit.audit_event"
+                + " WHERE stream = 'console'"))
+                .isEqualTo("VERIFY|auditor-before,TENANT_STREAMS_REMOVED|db:" + AuditDatabase.RUNTIME
+                        + ",VERIFY|auditor-after");
+        assertThat(text("SELECT changes->'query'->'after'->>'commandId' FROM audit.audit_event"
+                + " WHERE stream = 'console' AND action = 'TENANT_STREAMS_REMOVED'")).isEqualTo(command.toString());
+        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
+        assertThat(report.intact()).as(report.toString()).isTrue();
+        assertThat(report.streams()).contains(new StreamResult("console", 3, null, null));
+    }
+
+    @Test
+    @DisplayName("a digest signed before the removal names the acme stream, and verification finds no problem: the"
+            + " stream is reported removed by the command, 0 rows, never intact")
     void verifyAfterRemovalWithAnOlderDigestIsIntact() throws Exception {
         context.getBean(DigestJob.class).run();
         assertThat(digestNames()).as("a digest signed before the removal").hasSize(1);
-        awaitResult(command("remove-audit", "acme"));
+        UUID command = command("remove-audit", "acme");
+        awaitResult(command);
+        Instant removedAt = Instant.parse(text("SELECT to_char(removed_at AT TIME ZONE 'UTC',"
+                + " 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM audit.tenant_removal"));
+        StreamResult removed = new StreamResult(ACME_STREAM, 0, null, null, new Removal(command, removedAt));
 
         VerificationReport all = context.getBean(ChainVerifier.class).verifyAll();
         VerificationReport acme = context.getBean(ChainVerifier.class).verifyTenant("acme");
 
-        assertThat(all.intact()).as(all.toString()).isTrue();
-        assertThat(all.streams()).contains(new StreamResult(ACME_STREAM, 0, null, null));
-        assertThat(acme.streams()).containsExactly(new StreamResult(ACME_STREAM, 0, null, null));
+        assertThat(all.intact()).as("no problem: " + all).isTrue();
+        assertThat(all.streams()).contains(removed);
+        assertThat(acme.streams()).containsExactly(removed);
+        assertThat(removed.intact()).as("a removed stream is never intact").isFalse();
+        assertThat(removed.verdict()).isEqualTo("removed by command " + command + " at " + removedAt);
     }
 
     @Test

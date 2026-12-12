@@ -21,6 +21,7 @@ import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.elioo.flags.account.AccountStateFilter;
+import com.elioo.flags.account.ConsolePrincipal;
 import com.elioo.flags.account.ConsoleUserMdcFilter;
 import com.elioo.flags.account.ConsoleUsers;
 import com.elioo.flags.account.SignInEvents;
@@ -45,7 +46,8 @@ import com.elioo.flags.core.validation.ErrorCode;
  * {@code nosniff} and a CSP that allows only this server (the console's also allows inline script
  * and style). Right after authentication, {@link ConsoleUserMdcFilter} names the signed-in user on
  * the request's log lines and {@link AccountStateFilter} applies the account's state as it is now
- * (disabled: the session ends; temporary password: the password page). Sign-ins are audited from
+ * (disabled, or the password changed or reset since this session signed in: the session ends;
+ * temporary password: the password page). Sign-ins are audited from
  * Spring Security's events, sign-outs by {@link SignInEvents} as a logout handler.
  */
 @Configuration
@@ -150,6 +152,7 @@ public class SecurityConfig {
         http.authorizeHttpRequests(requests -> requests
                         .requestMatchers(paths.matcher("/actuator/health"), paths.matcher(LOGIN)).permitAll()
                         .anyRequest().authenticated())
+                .sessionManagement(session -> session.addSessionAuthenticationStrategy(ConsolePrincipal.stampSession()))
                 .formLogin(form -> form
                         .loginPage(LOGIN)
                         .defaultSuccessUrl(ConsoleServletConfig.CONSOLE_PATH + "/"))

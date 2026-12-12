@@ -61,8 +61,10 @@ import tools.jackson.databind.json.JsonMapper;
  *       retention dropped without an anchor at that seq (a later anchor exists) is past checking;</li>
  *   <li>a tenant's rows, in a stream {@code <slug>/…}, must name that tenant in {@code tenant_id}, and the rows of
  *       any other stream none ({@link Problem#TENANT_MISMATCH});</li>
- *   <li>a stream removed with its tenant ({@code tenant_removal}) has no rows and no head: it is intact when no
- *       signed head of it is past the removed head ({@link Problem#REMOVED_HEAD_MISMATCH}).</li>
+ *   <li>a stream removed with its tenant ({@code tenant_removal}) has no rows and no head: it is reported as removed,
+ *       by the command and at the time recorded there (never as intact), when no signed head of it is past the removed
+ *       head ({@link Problem#REMOVED_HEAD_MISMATCH}). Every removed stream is listed, by every verification that covers
+ *       its tenant.</li>
  * </ul>
  * <p>An anchor stands for rows only retention may remove, and only the owner can write one. So it is
  * trusted only where retention can explain the rows it stands for: where the newest valid digest from before
@@ -92,10 +94,10 @@ public class ChainVerifier {
     /** A tenant's slug: the prefix of its streams, up to the first slash. */
     private static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
     /**
-     * Every stream with a head, an anchor or an event. Events and anchors are walked as a loose index scan on the
-     * leading column of their primary key: each step is one index probe for the next stream, so the first answer
-     * does not wait for a scan of the whole table, which {@code SELECT DISTINCT stream} would (and the pool's
-     * socket timeout would cut it).
+     * Every stream with a head, an anchor, an event or a removal record. Events and anchors are walked as a loose index
+     * scan on the leading column of their primary key: each step is one index probe for the next stream, so the first
+     * answer does not wait for a scan of the whole table, which {@code SELECT DISTINCT stream} would (and the pool's
+     * socket timeout would cut it). A removed stream is listed so a verification names its removal.
      */
     private static final String STREAMS = """
             WITH RECURSIVE event_streams AS (
@@ -111,7 +113,8 @@ public class ChainVerifier {
             )
             SELECT stream FROM audit.stream_head
             UNION SELECT stream FROM anchor_streams WHERE stream IS NOT NULL
-            UNION SELECT stream FROM event_streams WHERE stream IS NOT NULL""";
+            UNION SELECT stream FROM event_streams WHERE stream IS NOT NULL
+            UNION SELECT stream FROM audit.tenant_removal""";
     private static final String ROWS = """
             SELECT stream, seq, audit_id, service, service_version, entity_type, entity_id, subject_id, action, actor,
                 actor_type, actor_roles, occurred_at, received_at, trace_id, client_request_id,
@@ -154,7 +157,7 @@ public class ChainVerifier {
                 Objects.requireNonNull(verifySocketTimeout, "verifySocketTimeout").toMillis(), Integer.MAX_VALUE);
     }
 
-    /** Every stream: those with a head, an anchor, a row, or a head in a digest; and every digest file. */
+    /** Every stream: those with a head, an anchor, a row, a removal record or a head in a digest; and every digest file. */
     public VerificationReport verifyAll() {
         Digests digests = readDigests();
         SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(STREAMS, String.class)));
@@ -239,7 +242,7 @@ public class ChainVerifier {
     }
 
     private VerificationReport report(List<StreamResult> results) {
-        return new VerificationReport(results.stream().allMatch(StreamResult::intact), clock.instant(), results);
+        return new VerificationReport(results.stream().noneMatch(StreamResult::broken), clock.instant(), results);
     }
 
     private List<StreamResult> verify(SortedSet<String> streams, Digests digests) {
@@ -312,13 +315,16 @@ public class ChainVerifier {
 
     /**
      * A stream removed with its tenant has no rows, no head and no anchor; what it was is in {@code tenant_removal}.
-     * It is intact (0 rows) when every signed head of it is at or below the removed head, with the same hash at it;
-     * a digest naming more is {@link Problem#REMOVED_HEAD_MISMATCH}. Null when the stream was not removed, or has
-     * rows, a head or an anchor again (then it is verified as any stream).
+     * It is removed (0 rows, with the command and time of its removal; never intact) when every signed head of it is at
+     * or below the removed head, with the same hash at it; a digest naming more is {@link Problem#REMOVED_HEAD_MISMATCH}.
+     * Null when the stream was not removed, or has rows, a head or an anchor again (then it is verified as any stream).
      */
     private StreamResult checkRemoved(String stream, Digests digests) {
-        Optional<Point> removed = jdbc.query("SELECT last_seq, last_hash FROM audit.tenant_removal WHERE stream = ?",
-                (rs, rowNum) -> new Point(rs.getLong("last_seq"), rs.getString("last_hash")), stream).stream()
+        Optional<RemovedStream> removed = jdbc.query(
+                "SELECT last_seq, last_hash, command_id, removed_at FROM audit.tenant_removal WHERE stream = ?",
+                (rs, rowNum) -> new RemovedStream(new Point(rs.getLong("last_seq"), rs.getString("last_hash")),
+                        new VerificationReport.Removal(rs.getObject("command_id", UUID.class),
+                                rs.getObject("removed_at", OffsetDateTime.class).toInstant())), stream).stream()
                 .findFirst();
         if (removed.isEmpty()) {
             return null;
@@ -335,7 +341,7 @@ public class ChainVerifier {
         if (invalidAt != null) {
             return new StreamResult(stream, 0, invalidAt, Problem.DIGEST_SIGNATURE_INVALID);
         }
-        Point last = removed.get();
+        Point last = removed.get().last();
         List<HeadDigest.Head> heads = digests.heads().getOrDefault(stream, List.of()).stream()
                 .map(SignedHead::head)
                 .sorted(Comparator.comparingLong(HeadDigest.Head::lastSeq))
@@ -347,7 +353,7 @@ public class ChainVerifier {
                 return new StreamResult(stream, 0, head.lastSeq(), Problem.REMOVED_HEAD_MISMATCH);
             }
         }
-        return new StreamResult(stream, 0, null, null);
+        return new StreamResult(stream, 0, null, null, removed.get().removal());
     }
 
     /** The tenant a stream names: the slug before its first slash; null for a stream of no tenant. */
@@ -589,6 +595,10 @@ public class ChainVerifier {
     }
 
     private record Point(long seq, String hash) {
+    }
+
+    /** A {@code tenant_removal} row: the head the stream ended at, and the removal that took it. */
+    private record RemovedStream(Point last, VerificationReport.Removal removal) {
     }
 
     /** A head from a digest whose signature holds, with when that digest was made. */

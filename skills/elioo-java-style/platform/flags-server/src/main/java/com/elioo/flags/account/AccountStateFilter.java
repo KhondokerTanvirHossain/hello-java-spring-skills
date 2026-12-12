@@ -25,8 +25,10 @@ import com.elioo.flags.console.ConsoleServletConfig;
  * The signed-in account's state, read on every request of chain 3 right after authentication
  * (§6.2). A session outlives a change to its account, so the row decides, not the session:
  * <ul>
- *   <li>an account disabled (or gone) since sign-in: its session ends and the browser goes to
- *       {@value #LOGIN};</li>
+ *   <li>an account disabled (or gone) since sign-in, or whose credentials version has moved on
+ *       from the one the session signed in with (a password change elsewhere, a reset, a disable
+ *       even if enabled again since; see {@link ConsolePrincipal}): its session ends and the browser
+ *       goes to {@value #LOGIN}. A session with no version never went through sign-in and ends too;</li>
  *   <li>a temporary password: every path goes to {@value #PASSWORD_PAGE}, except that page,
  *       {@code /logout} and the console's static assets.</li>
  * </ul>
@@ -59,9 +61,11 @@ public final class AccountStateFilter extends OncePerRequestFilter {
             return;
         }
         Optional<ConsoleUser> user = users.findByUsername(authentication.getName());
-        if (user.isEmpty() || !user.get().enabled()) {
-            LOG.info("Session ended: its console account is disabled");
-            HttpSession session = request.getSession(false);
+        HttpSession session = request.getSession(false);
+        Long signedInWith = session == null ? null : ConsolePrincipal.stampOf(session);
+        if (user.isEmpty() || !user.get().enabled() || signedInWith == null
+                || signedInWith != user.get().credentialsVersion()) {
+            LOG.info("Session ended: its console account is disabled or its password has changed");
             if (session != null) {
                 session.invalidate();
             }

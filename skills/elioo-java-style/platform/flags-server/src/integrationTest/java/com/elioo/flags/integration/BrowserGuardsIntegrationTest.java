@@ -89,6 +89,29 @@ class BrowserGuardsIntegrationTest extends AbstractFlagsServerTest {
     }
 
     @Test
+    @DisplayName("a toggle by a same-site page's link or image, naming no Origin and no Referer, is 403 by"
+            + " Sec-Fetch-Site, and the feature stays on")
+    void sameSiteGetToggleIsRefused() {
+        String target = feature(true);
+        ConsoleSession session = signedIn();
+        long before = auditRows();
+
+        HttpResponse<String> refused = session.get(CONSOLE + "features?op=disable&uid=" + target,
+                Map.of("Sec-Fetch-Site", "same-site"));
+
+        assertThat(refused.statusCode()).isEqualTo(403);
+        assertThat(refused.body()).contains("AUTH_FORBIDDEN");
+        assertThat(rawStore.read(target).isEnable()).isTrue();
+        assertThat(auditRows()).as("audit rows after the refusal").isEqualTo(before);
+
+        HttpResponse<String> typed = session.get(CONSOLE + "features?op=disable&uid=" + target,
+                Map.of("Sec-Fetch-Site", "none"));
+
+        assertThat(typed.statusCode()).as("the same address typed by the user").isLessThan(400);
+        assertThat(rawStore.read(target).isEnable()).isFalse();
+    }
+
+    @Test
     @DisplayName("the same toggle from this server's own origin works and is audited")
     void sameOriginToggleWorks() {
         String target = feature(true);

@@ -369,6 +369,11 @@ services:
     volumes:
       - ./gateway/application-tenancy.yml:/app/config/application-tenancy.yml:ro
 
+  # The migrate grants the runtime user the tenant removal only with the switch on: the same value as the service's.
+  audit-migrate:
+    environment:
+      AUDIT_TENANCY_ENABLED: "true"
+
   audit:
     depends_on:
       tenant-exports-init:

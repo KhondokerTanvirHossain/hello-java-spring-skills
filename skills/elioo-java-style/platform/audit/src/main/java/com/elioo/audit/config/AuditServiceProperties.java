@@ -78,9 +78,12 @@ public record AuditServiceProperties(
      *
      * @param enabled      whether the console is served
      * @param sessionIdle  how long a console session may sit idle
+     * @param sessionMax   how long a console session lasts from its sign-in, however busy: the roles read at sign-in
+     *                     hold no longer than this
      * @param cookieSecure whether the session cookie is sent over HTTPS only
      */
-    public record Console(boolean enabled, @NotNull Duration sessionIdle, boolean cookieSecure) {
+    public record Console(boolean enabled, @NotNull Duration sessionIdle, @NotNull Duration sessionMax,
+            boolean cookieSecure) {
     }
 
     /**
@@ -95,7 +98,7 @@ public record AuditServiceProperties(
 
     /**
      * {@code elioo.audit.tenancy.*} (T§5.7). A record with a {@code tenant-id} header is chained per tenant whatever
-     * this says; what it switches is the registry's commands (removal, and the export that Task 12 adds).
+     * this says; what it switches is the registry's commands (removal, and the tenant export).
      *
      * @param enabled           whether the service answers the registry's {@code remove-audit} and {@code export}
      *                          commands; needs both URIs below

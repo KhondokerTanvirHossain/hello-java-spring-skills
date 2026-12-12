@@ -143,7 +143,9 @@ A service that serves tenants (§18, accepted: P51) records each event in its te
   the period from `removedAt`; until then only `platform-auditor` reads them), which breaks no other chain.
   A record whose `tenant-id` header is invalid is quarantined.
 - **A removal is recorded**: in `audit.tenant_removal`, with each removed stream's last sequence and
-  head hash, and as a `TENANT_STREAMS_REMOVED` row in the `console` stream.
+  head hash, and as a `TENANT_STREAMS_REMOVED` row in the `console` stream that the removal function
+  writes in its own transaction, whoever calls it. Verify names each removed stream as removed by that
+  command, never as intact.
 - **Roles.** The console's `auditor` role is per tenant: it searches within its own tenant.
   `platform-auditor` spans tenants, for operations.
 - **Activity records** carry the tenant, set at the gateway; services still emit none.
@@ -167,15 +169,18 @@ gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.
   ‖ canonical JSON)`. A record that cannot be stored for a reason other than a transient one goes to
   `audit_quarantine`, never to a dead-letter topic, except a record of a removed tenant, which is
   dropped and counted (`audit.removed-tenant.dropped`); a poison activity record is dropped and counted.
-  The runtime database user cannot update or delete an audit row.
+  The runtime database user cannot update or delete an audit row. With tenancy on it can remove one
+  tenant's rows whole, through the removal function only (granted at migrate only with tenancy on), and
+  that removal is recorded as above.
 - **Digests**: a daily HMAC-signed digest of every stream's head goes outside the database (an
   object-locked bucket, or a directory the operator ships), so an edit with owner rights is caught.
 - **Console** for support and regulator, signed in through the realm's `auditor` role: search by
   entity, subject, actor or trace, with before and after side by side; export to CSV; verify the
   chain. Signing in, searching, exporting and verifying are themselves audited, before the result is
-  returned.
+  returned, and so is a refused read (another tenant's rows, a platform page).
 - **Retention**: `elioo.audit.retention` (default 7 years), `elioo.activity.retention` (180 days),
-  done only by the retention run mode with the owner's credentials.
+  done only by the retention run mode with the owner's credentials, which records each run, with the
+  partitions it dropped, as a `RETENTION` row in the `console` stream.
 - **Erasure does not remove audit rows.** The trail is kept for its retention even when the
   subject's data is erased elsewhere; it is a regulator's record. `elioo.audit.retention` is where a
   jurisdiction's rule is applied.

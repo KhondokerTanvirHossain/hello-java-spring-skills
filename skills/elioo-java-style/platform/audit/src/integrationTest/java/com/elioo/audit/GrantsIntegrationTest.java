@@ -4,19 +4,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
 
-/** What the service's own database user may and may not do (GUIDE §17): nothing edits an audit row. */
+/**
+ * What the service's own database user may and may not do (GUIDE §17): nothing edits an audit row. The one way it
+ * removes rows, a tenant's whole, through {@code audit.remove_tenant_streams}, is open to it only where tenancy is on.
+ */
 @DisplayName("The runtime user's grants")
 class GrantsIntegrationTest {
 
@@ -99,6 +106,50 @@ class GrantsIntegrationTest {
         }
         try (Connection owner = AuditDatabase.asOwner(); Statement statement = owner.createStatement()) {
             statement.executeUpdate("DELETE FROM audit.stream_head WHERE stream = 'grants:1'");
+        }
+    }
+
+    @Test
+    @DisplayName("it may call the tenant removal only after a migrate with AUDIT_TENANCY_ENABLED=true: each migrate"
+            + " grants or revokes it again, and anything but true revokes")
+    void tenantRemovalFollowsTheTenancySwitch() throws Exception {
+        String database = "audit_tenancy_grant";
+        try (Connection superuser = AuditDatabase.asSuperuser(); Statement statement = superuser.createStatement()) {
+            statement.executeUpdate("CREATE DATABASE " + database + " OWNER " + AuditDatabase.OWNER);
+        }
+        String url = AuditDatabase.POSTGRES.getJdbcUrl().replace("/audit?", "/" + database + "?")
+                .replaceAll("/audit$", "/" + database);
+
+        migrate(url);
+        assertThat(mayRemove(url)).as("no switch set").isFalse();
+        try (Connection runtime = DriverManager.getConnection(url, AuditDatabase.RUNTIME, AuditDatabase.RUNTIME_PASSWORD)) {
+            assertDenied(runtime, "SELECT * FROM audit.remove_tenant_streams('acme', gen_random_uuid())");
+        }
+        migrate(url, "--AUDIT_TENANCY_ENABLED=true");
+        assertThat(mayRemove(url)).as("tenancy on").isTrue();
+        migrate(url, "--AUDIT_TENANCY_ENABLED=false");
+        assertThat(mayRemove(url)).as("tenancy off again").isFalse();
+        migrate(url, "--AUDIT_TENANCY_ENABLED=yes");
+        assertThat(mayRemove(url)).as("not true").isFalse();
+    }
+
+    /** The migrate run mode, through the real entry point, against {@code url}. */
+    private static void migrate(String url, String... extra) {
+        List<String> args = new ArrayList<>(List.of("--elioo.audit.migrate", "--AUDIT_DB_URL=" + url,
+                "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
+                "--AUDIT_DB_MIGRATION_USER=" + AuditDatabase.OWNER,
+                "--AUDIT_DB_MIGRATION_PASSWORD=" + AuditDatabase.OWNER_PASSWORD));
+        args.addAll(List.of(extra));
+        assertThat(SpringApplication.exit(AuditApplication.start(args.toArray(String[]::new)))).isZero();
+    }
+
+    private static boolean mayRemove(String url) throws SQLException {
+        try (Connection owner = DriverManager.getConnection(url, AuditDatabase.OWNER, AuditDatabase.OWNER_PASSWORD);
+             Statement statement = owner.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT has_function_privilege('" + AuditDatabase.RUNTIME
+                     + "', 'audit.remove_tenant_streams(text, uuid)', 'EXECUTE')")) {
+            rs.next();
+            return rs.getBoolean(1);
         }
     }
 

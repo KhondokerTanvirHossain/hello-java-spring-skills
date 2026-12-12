@@ -27,3 +27,7 @@ databaseChangeLog:
       file: db/changelog/create-remove-tenant-function.sql
   - include:
       file: db/changelog/create-removed-tenant-table.sql
+  - include:
+      file: db/changelog/record-tenant-removal-in-console.sql
+  - include:
+      file: db/changelog/grant-remove-tenant-function-with-tenancy.sql

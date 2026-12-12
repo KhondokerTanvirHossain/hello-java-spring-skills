@@ -14,14 +14,16 @@ import java.util.UUID;
  * @param mustChangePassword true: the password is temporary
  * @param failedAttempts     failed sign-ins since the last success or lock
  * @param lockedUntil        locked until this time; null when not locked
+ * @param credentialsVersion moves on each password change, reset and disable; a session signed in
+ *                           at an older value is ended ({@link AccountStateFilter})
  */
 public record ConsoleUser(UUID id, String username, String passwordHash, boolean enabled,
-        boolean mustChangePassword, int failedAttempts, Instant lockedUntil) {
+        boolean mustChangePassword, int failedAttempts, Instant lockedUntil, long credentialsVersion) {
 
     @Override
     public String toString() {
         return "ConsoleUser[id=" + id + ", username=" + username + ", enabled=" + enabled
                 + ", mustChangePassword=" + mustChangePassword + ", failedAttempts=" + failedAttempts
-                + ", lockedUntil=" + lockedUntil + "]";
+                + ", lockedUntil=" + lockedUntil + ", credentialsVersion=" + credentialsVersion + "]";
     }
 }

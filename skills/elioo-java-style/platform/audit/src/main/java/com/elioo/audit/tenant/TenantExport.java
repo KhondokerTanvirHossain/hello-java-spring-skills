@@ -264,7 +264,10 @@ public class TenantExport {
         }
     }
 
-    /** {@code {"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem"}], "verifiedAt"}}. */
+    /**
+     * {@code {"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem", "removal"}], "verifiedAt"}}; a
+     * stream removed with its tenant has {@code "removal": {"commandId", "removedAt"}}, every other one null.
+     */
     private ObjectNode verification(VerificationReport report) {
         ObjectNode node = mapper.createObjectNode();
         node.put("intact", report.intact());
@@ -282,6 +285,13 @@ public class TenantExport {
                 stream.putNull("problem");
             } else {
                 stream.put("problem", result.problem().name());
+            }
+            if (result.removal() == null) {
+                stream.putNull("removal");
+            } else {
+                ObjectNode removal = stream.putObject("removal");
+                removal.put("commandId", result.removal().commandId().toString());
+                removal.put("removedAt", result.removal().removedAt().toString());
             }
         }
         node.put("verifiedAt", report.checkedAt().toString());

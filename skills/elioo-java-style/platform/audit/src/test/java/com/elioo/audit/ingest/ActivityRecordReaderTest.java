@@ -43,7 +43,7 @@ class ActivityRecordReaderTest {
     }
 
     @Test
-    @DisplayName("a record that carries a tenant is accepted, the tenant not yet stored")
+    @DisplayName("a record that carries a tenant is accepted; its tenant comes from the header")
     void tenantRecordIsAccepted() throws IOException {
         ObjectNode event;
         try (InputStream in = ActivityRecordReaderTest.class.getResourceAsStream("/contract/activity-record-v1-tenant.json")) {

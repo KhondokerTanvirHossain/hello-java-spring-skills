@@ -4,6 +4,7 @@ import java.security.Principal;
 import java.util.List;
 
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
@@ -18,7 +19,8 @@ import com.elioo.flags.console.ConsoleServletConfig;
 /**
  * {@code /account/password}: the signed-in person changes their own password (§6.2). A temporary
  * password sends every other page here ({@link AccountStateFilter}) until it is changed. A refused
- * change shows the page again, with what is wrong, as 400.
+ * change shows the page again, with what is wrong, as 400. A change signs out the account's other
+ * sessions; this one takes the new credentials version and stays signed in.
  */
 @Controller
 @RequestMapping(AccountStateFilter.PASSWORD_PAGE)
@@ -43,13 +45,13 @@ public class PasswordController {
     @PostMapping
     public String change(Principal principal, @RequestParam(defaultValue = "") String current,
             @RequestParam(defaultValue = "") String password, @RequestParam(defaultValue = "") String confirm,
-            Model model, HttpServletResponse response) {
+            Model model, HttpSession session, HttpServletResponse response) {
         List<String> errors;
         if (!password.equals(confirm)) {
             errors = List.of(DIFFERENT_CONFIRMATION);
         } else {
             try {
-                accounts.changeOwnPassword(principal.getName(), current, password);
+                ConsolePrincipal.stamp(session, accounts.changeOwnPassword(principal.getName(), current, password));
                 return "redirect:" + ConsoleServletConfig.CONSOLE_PATH + "/";
             } catch (AccountService.Refused refused) {
                 errors = refused.reasons();

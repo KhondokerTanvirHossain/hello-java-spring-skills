@@ -69,7 +69,7 @@ public class VerifyJob {
             log.info("Audit chains intact: {} streams checked", report.streams().size());
         } else {
             for (StreamResult stream : report.streams()) {
-                if (!stream.intact()) {
+                if (stream.broken()) {
                     log.error("Audit chain broken: stream {} at seq {}: {}", stream.stream(), stream.firstBrokenSeq(),
                             stream.problem());
                 }

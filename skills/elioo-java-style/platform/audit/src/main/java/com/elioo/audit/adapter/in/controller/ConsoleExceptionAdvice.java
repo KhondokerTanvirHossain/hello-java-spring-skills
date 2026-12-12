@@ -1,5 +1,9 @@
 package com.elioo.audit.adapter.in.controller;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -8,11 +12,17 @@ import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.servlet.ModelAndView;
 
+import com.elioo.audit.console.ConsoleActors;
+import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.core.util.exception.ErrorCodes;
 import com.elioo.audit.store.StreamForkedException;
 
@@ -24,6 +34,11 @@ import lombok.extern.slf4j.Slf4j;
  * half-rendered: the self-audit row is written before the result is read, so a failure there means no data
  * was read. Only the console's controllers; ahead of the envelope handler, which answers the same failures as
  * JSON for any other caller.
+ *
+ * <p>A signed-in auditor refused rows or a page their scope does not cover (another tenant, an unusable tenant claim, a
+ * platform page) gets {@code refused-scope.html} and a {@code ACCESS_REFUSED} row in the {@code console} stream, written
+ * before the page: the page says the refusal was recorded, so it is. A row that cannot be written answers 503, as a
+ * search does.
  */
 @ControllerAdvice(basePackages = "com.elioo.audit.adapter.in.controller")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -31,14 +46,37 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class ConsoleExceptionAdvice {
 
+    private final ConsoleAuditor auditor;
+
+    public ConsoleExceptionAdvice(ConsoleAuditor auditor) {
+        this.auditor = Objects.requireNonNull(auditor, "auditor");
+    }
+
     /**
-     * A request for another tenant's rows (R8): 403 and {@code refused.html}, as the security configuration answers a
-     * user without the role. Handled here because the envelope handler would answer it as an unexpected error.
+     * A request outside the user's scope (R8): another tenant's rows, an unusable tenant claim, a platform page. 403 and
+     * {@code refused-scope.html}, after an {@code ACCESS_REFUSED} row naming the path, the {@code tenant} asked for (when
+     * one was) and the reason. Handled here because the envelope handler would answer it as an unexpected error, and
+     * the security chain's handler never sees it.
      */
     @ExceptionHandler(AccessDeniedException.class)
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public String refused() {
-        return "refused";
+    public ModelAndView refused(AccessDeniedException e, HttpServletRequest request) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null) {
+            Map<String, String> query = new LinkedHashMap<>();
+            query.put("path", request.getRequestURI());
+            String tenant = request.getParameter("tenant");
+            if (tenant != null) {
+                query.put("tenant", tenant);
+            }
+            query.put("reason", e instanceof ConsoleScope.OutOfScope outOfScope ? outOfScope.reason() : "access denied");
+            try {
+                auditor.record(ConsoleAuditor.Action.ACCESS_REFUSED, ConsoleActors.actor(authentication),
+                        ConsoleActors.roles(authentication), null, query);
+            } catch (DataAccessException | TransactionException | StreamForkedException unrecorded) {
+                return new ModelAndView(unavailable(unrecorded, request), HttpStatus.SERVICE_UNAVAILABLE);
+            }
+        }
+        return new ModelAndView("refused-scope", HttpStatus.FORBIDDEN);
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, StreamForkedException.class})

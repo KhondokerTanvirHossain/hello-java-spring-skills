@@ -24,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The console audits itself (GUIDE §17): sign-in, refused sign-in, search, export, verify and the digest
  * downloads are written to the {@code console} stream, as rows of the audit trail, before the result goes to
- * the auditor. A write that fails fails the action: the caller gets no data with no row behind it.
+ * the auditor. The run modes record themselves here too; the retention run after its work, with what it removed. A write that fails fails the action: the caller gets no data with no row behind it.
  *
  * <p>Not transactional on purpose. Each try is {@link AuditEventStore#append}'s own transaction, called
  * through its proxy: a forked stream rolls that transaction back, and the next try starts a new one that reads
@@ -37,9 +37,12 @@ import tools.jackson.databind.node.ObjectNode;
 @Slf4j
 public class ConsoleAuditor {
 
-    /** What the console records. */
+    /**
+     * What the console records. {@code TENANT_STREAMS_REMOVED} is written by {@code audit.remove_tenant_streams} itself,
+     * in the removal's transaction, never through this class: the name is here so every console action is in one list.
+     */
     public enum Action { SIGN_IN, SIGN_IN_REFUSED, SEARCH, EXPORT, VERIFY, DIGEST_DOWNLOAD, DIGEST_WRITE,
-        TENANT_STREAMS_REMOVED }
+        TENANT_STREAMS_REMOVED, RETENTION, ACCESS_REFUSED }
 
     static final String STREAM = "console";
     static final String SERVICE = "audit";
