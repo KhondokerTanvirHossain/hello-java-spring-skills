@@ -362,7 +362,9 @@ return route()
   stack (§6).
 - Startup also refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher`: a flag names a
   route by its path pattern, which only the default `path-pattern-parser` gives.
-- The refresher calls through the kit's `RestClient.Builder`, on its sized pool (§9).
+- The refresher calls through the kit's `RestClient.Builder`, on its sized pool and socket timeouts (§9),
+  not a pool of its own: `elioo.flags.server.connect-timeout` plus `response-timeout` is each call's
+  deadline, past which the call's thread is interrupted and the fetch fails `TIMEOUT`.
 
 ### Rules
 
