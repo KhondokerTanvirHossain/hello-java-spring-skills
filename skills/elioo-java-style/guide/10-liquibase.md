@@ -128,10 +128,7 @@ CREATE TABLE health_record.vital_sign (
     id               uuid                   NOT NULL,
     patient_id       uuid                   NOT NULL,
     type             character varying(32)  NOT NULL,
-    value            numeric(8, 2)          NOT NULL,
-    secondary_value  numeric(8, 2),
-    unit             character varying(16)  NOT NULL,
-    measured_at      timestamp with time zone NOT NULL,
+    value            numeric(10, 2)         NOT NULL,
     created_by       character varying(128) NOT NULL,
     created_at       timestamp with time zone NOT NULL,
     updated_by       character varying(128) NOT NULL,
@@ -140,18 +137,17 @@ CREATE TABLE health_record.vital_sign (
     CONSTRAINT vital_sign_pkey PRIMARY KEY (id),
     CONSTRAINT vital_sign_patient_id_fkey FOREIGN KEY (patient_id)
         REFERENCES health_record.patient (id),
-    CONSTRAINT vital_sign_shape_chk CHECK (
-        (type = 'BLOOD_PRESSURE') = (secondary_value IS NOT NULL)
-    )
+    -- The rule VitalSign.create() applies in code, enforced here too.
+    CONSTRAINT vital_sign_value_chk CHECK (value > 0)
 );
 
-CREATE INDEX idx_vital_sign_patient_type_measured
-    ON health_record.vital_sign (patient_id, type, measured_at DESC)
+CREATE INDEX idx_vital_sign_patient_type_created
+    ON health_record.vital_sign (patient_id, type, created_at DESC)
     WHERE deleted_at IS NULL;
 
 COMMENT ON TABLE  health_record.vital_sign                 IS 'Vital-sign readings recorded by a patient.';
 COMMENT ON COLUMN health_record.vital_sign.id              IS 'Primary key - UUIDv7 assigned by the application.';
-COMMENT ON COLUMN health_record.vital_sign.value           IS 'Primary value; systolic for BLOOD_PRESSURE. PHI.';
+COMMENT ON COLUMN health_record.vital_sign.value           IS 'The reading, in the unit of its type. PHI.';
 -- … one COMMENT ON per column …
 
 --rollback DROP TABLE health_record.vital_sign;

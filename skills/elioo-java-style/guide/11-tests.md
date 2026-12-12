@@ -18,7 +18,7 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 ### Shape of every test class
 
 - `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
-  test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
+  test, `@DisplayName("create()")`; `@DisplayName` in plain words on every test.
 - Constants at the top (`IDENTITY`, `PATIENT_ID`, `MEASURED_AT`) and small `stub…()` and
   builder helpers.
 - Values are asserted with AssertJ; every `Mono`/`Flux` (reactive) with `StepVerifier`; a thrown
@@ -64,7 +64,7 @@ Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, and the st
 ### Guards that must fail for the right reason
 
 - **A regression test is replayed against the old code** before it counts. It must fail
-  there, and its failure message must name the bug (`expected: VITAL_VALUE_SHAPE_INVALID
+  there, and its failure message must name the bug (`expected: VITAL_SIGN_VALUE_INVALID
   but was: …`), not a `NullPointerException` in the test's own setup.
 - **For a rule with two directions** (accept X, still reject Y), write both tests before the
   implementation. A one-directional fix passes the safe case and hides the dangerous one.
@@ -110,20 +110,20 @@ class VitalSignServiceTest {
     }
 
     @Nested
-    @DisplayName("recordOwn()")
+    @DisplayName("create()")
     class RecordOwn {
 
-        // Both directions of the shape rule, written before the code:
+        // Both directions of the value rule, written before the code:
         @Test
-        @DisplayName("rejects blood pressure without a diastolic value")
-        void rejectsBloodPressureWithOneValue() {
+        @DisplayName("refuses a value of zero and never touches the port")
+        void refusesInvalidValue() {
             stubKeyIsFree();
             stubPatientResolves();
 
-            // request(type, value, secondaryValue) builds a RecordVitalSignRequestDto
-            StepVerifier.create(service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null), KEY))
+            // request(value) builds a CreateVitalSignRequestDto
+            StepVerifier.create(service.create(CALLER, request("0"), KEY))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
-                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID))
+                            .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID))
                     .verify();
 
             verify(vitalSignPersistencePort, never()).create(any());
@@ -131,12 +131,8 @@ class VitalSignServiceTest {
         }
 
         @Test
-        @DisplayName("persists blood pressure with both values, the patient FK and its unit")
-        void persistsBloodPressure() { … }
-
-        @Test
-        @DisplayName("rejects a pulse that carries a second value")
-        void rejectsPulseWithTwoValues() { … }
+        @DisplayName("persists a valid value for the caller's patient")
+        void persistsValidValue() { … }
 
         @Test
         @DisplayName("errors PATIENT_NOT_FOUND and never touches the port when the patient is unknown")
@@ -163,19 +159,19 @@ void cleanDatabase() {
 
 ```java
 @Test
-@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
-void databaseRefusesWrongShape() {
+@DisplayName("the CHECK constraint refuses a value of zero, even past the service")
+void databaseRefusesNonPositiveValue() {
     UUID patientId = givenPatient("PT123456789");
 
     StepVerifier.create(databaseClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at,
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value,
                                                           created_by, created_at, updated_by, updated_at)
-                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now(), 'test', now(), 'test', now())
+                    VALUES (:id, :p, 'PULSE', 0, 'test', now(), 'test', now())
                     """)
                     .bind("id", UUID.randomUUID())
                     .bind("p", patientId)
                     .then())
-            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_shape_chk"))
+            .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_value_chk"))
             .verify();
 }
 ```
@@ -227,21 +223,21 @@ class VitalSignServiceTest {
     @InjectMocks private VitalSignService service;
 
     @Nested
-    @DisplayName("recordOwn()")
+    @DisplayName("create()")
     class RecordOwn {
 
         @Test
-        @DisplayName("rejects blood pressure without a diastolic value")
-        void rejectsBloodPressureWithOneValue() {
+        @DisplayName("refuses a value of zero and never touches the port")
+        void refusesInvalidValue() {
             when(idempotencyPort.claim(KEY)).thenReturn(new Claim.Claimed());
             when(patientUseCase.findByIdentity(CALLER.userId()))
                     .thenReturn(new PatientRefDto(PATIENT_ID));   // plain: no Mono to unwrap
 
-            // request(type, value, secondaryValue) builds a RecordVitalSignRequestDto
-            assertThatThrownBy(() -> service.recordOwn(CALLER, request(VitalType.BLOOD_PRESSURE, "120", null), KEY))
+            // request(value) builds a CreateVitalSignRequestDto
+            assertThatThrownBy(() -> service.create(CALLER, request("0"), KEY))
                     .isInstanceOf(AppException.class)
                     .satisfies(e -> assertThat(((AppException) e).getErrorCode())
-                            .isEqualTo(ErrorCode.VITAL_VALUE_SHAPE_INVALID));
+                            .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID));
 
             verify(vitalSignPersistencePort, never()).create(any());
             verify(idempotencyPort, never()).complete(any(), anyString(), any(), anyInt());
@@ -275,7 +271,7 @@ class VitalSignControllerTest {
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
-        verify(useCase, never()).recordOwn(any(), any(), any());
+        verify(useCase, never()).create(any(), any(), any());
     }
 }
 ```
@@ -284,19 +280,19 @@ The constraint, past the service:
 
 ```java
 @Test
-@DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
-void databaseRefusesWrongShape() {
+@DisplayName("the CHECK constraint refuses a value of zero, even past the service")
+void databaseRefusesNonPositiveValue() {
     UUID patientId = givenPatient("PT123456789");
 
     assertThatThrownBy(() -> jdbcClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at,
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value,
                                                           created_by, created_at, updated_by, updated_at)
-                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now(), 'test', now(), 'test', now())
+                    VALUES (:id, :p, 'PULSE', 0, 'test', now(), 'test', now())
                     """)
                     .param("id", UUID.randomUUID())
                     .param("p", patientId)
                     .update())
-            .hasMessageContaining("vital_sign_shape_chk");
+            .hasMessageContaining("vital_sign_value_chk");
 }
 ```
 
@@ -319,5 +315,6 @@ one on `JdbcClient`). Templates: `templates/servlet/test/…`, including
 - **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
+- **Convention** A port that must stay down in a test is a socket bound to `127.0.0.1` that never listens, held open for the whole test; a port picked free and then closed can be taken by another process.
 - **Convention** Tests that call paid or real cloud APIs are gated with `@EnabledIfEnvironmentVariable`.
 - **Convention** A regression test is replayed against the old code and its failure names the bug.
