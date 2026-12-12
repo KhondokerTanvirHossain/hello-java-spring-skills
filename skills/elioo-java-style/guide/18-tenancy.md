@@ -403,8 +403,9 @@ With tenancy, events carry the tenant (§16):
   a key, with no `app.tenant` to fill the key's tenant, and the request fails.
 - **Flags** (§15, R11): the ff4j property `tenant.<slug>.<feature>` overrides one feature's on/off for
   that tenant's callers, and only for a feature the snapshot holds: `false` is off; `true` evaluates it
-  as an enabled feature, so its permissions and strategy still narrow it. The flags server writes the
-  properties.
+  as an enabled feature, so its permissions and strategy still narrow it, and an expression strategy
+  reads every other feature at its global state, not at the tenant's override of it. The flags server
+  writes the properties.
 - **Audit** (§17): the event carries `tenantId`, the record the `tenant-id` header and the key
   `<slug>:<entityType>:<id>`; the audit service chains each tenant's events apart.
 
