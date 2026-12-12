@@ -34,7 +34,8 @@ handler asserts the detail never contains the input identity.
 ### Catalogue
 
 One enum, `core/validation/ErrorCode`: UPPER_SNAKE_CASE, domain-prefixed, each constant
-with its HTTP status and a default message free of personal data.
+with its HTTP status and a default message free of personal data. The kit's codes, with the
+example slice's block (every code the `vitalsign` samples throw):
 
 ```java
 @Getter
@@ -42,20 +43,34 @@ public enum ErrorCode {
 
     FIELD_REQUIRED(400, "Field is required"),
     FIELD_INVALID(400, "Field has invalid value"),
-    PATIENT_NOT_FOUND(404, "Patient not found"),
-    VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
+    REQUEST_INVALID(400, "Request could not be read"),
+    AUTH_REQUIRED(401, "Authentication required"),
     AUTH_FORBIDDEN(403, "Access denied"),
+    TENANT_SUSPENDED(403, "Tenant is suspended"),
+    TENANT_MODE_MISMATCH(403, "This tenant does not use this access mode"),
+    NOT_FOUND(404, "Resource not found"),
+    CONFLICT(409, "Conflicts with existing data"),
     IDEMPOTENCY_IN_PROGRESS(409, "A request with this Idempotency-Key is still running; retry later"),
     IDEMPOTENCY_KEY_REUSED(422, "This Idempotency-Key was used for a different request"),
-    DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+
+    // vitalsign
+    PATIENT_NOT_FOUND(404, "Patient not found"),
+    VITAL_SIGN_NOT_FOUND(404, "Vital sign not found"),
+    VITAL_SIGN_VALUE_INVALID(400, "Value must be positive and at most the type's maximum"),
+
     FEATURE_DISABLED(503, "Temporarily unavailable"),
+    DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
+    TENANT_NOT_READY(503, "Tenant is not ready yet; retry shortly", 5),
     DATABASE_ERROR(500, "Database operation failed"),
     INTERNAL_ERROR(500, "Unexpected error");
 
     private final int httpStatus;
     private final String message;
+    /** Seconds a client should wait before it retries, sent as {@code Retry-After}; 0 means none. */
+    private final int retryAfterSeconds;
 
-    ErrorCode(int httpStatus, String message) { … }
+    ErrorCode(int httpStatus, String message) { this(httpStatus, message, 0); }
+    ErrorCode(int httpStatus, String message, int retryAfterSeconds) { … }
 }
 ```
 
@@ -170,17 +185,25 @@ servlet stack), and a last-resort `Exception` → `INTERNAL_ERROR`.
 ```java
 @ExceptionHandler(AppException.class)
 public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException ex, ServerHttpRequest request) {
-    ErrorCode errorCode = ex.getErrorCode();
-    int httpStatus = errorCode.getHttpStatus();
+    return respond(ex.getErrorCode(), ex.getDetails(), request);
+}
 
-    if (httpStatus >= 500) {
-        log.error("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+/** Every answer for an ErrorCode: one log line by status, the problem, and Retry-After when the code has one. */
+private Mono<ResponseEntity<ApiResponse<Void>>> respond(ErrorCode errorCode, String detail,
+                                                       ServerHttpRequest request) {
+    String path = request.getPath().value();
+    int status = errorCode.getHttpStatus();
+    if (status >= 500) {
+        log.error("Application error at {}: {} {}", path, status, errorCode.name());
     } else {
-        log.warn("Application error at {}: {} {}", request.getPath().value(), httpStatus, errorCode.name());
+        log.warn("Application error at {}: {} {}", path, status, errorCode.name());
     }
-
-    ProblemDetail problem = buildProblemDetail(errorCode, ex.getDetails(), request);
-    return Mono.just(ResponseEntity.status(httpStatus).body(ApiResponse.error(problem)));
+    ProblemDetail problem = ProblemDetail.of(errorCode, detail, path, problemBaseUri, Instant.now(clock));
+    ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+    if (errorCode.getRetryAfterSeconds() > 0) {
+        response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
+    }
+    return Mono.just(response.body(ApiResponse.error(problem)));
 }
 ```
 

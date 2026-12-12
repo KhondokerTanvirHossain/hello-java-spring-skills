@@ -18,7 +18,7 @@ Mocks for logic, real Postgres for anything with a constraint. Tests are written
 ### Shape of every test class
 
 - `@DisplayName("VitalSignService")` on the class; one `@Nested` class per method under
-  test, `@DisplayName("create()")`; `@DisplayName` in plain words on every test.
+  test, `@DisplayName("recordOwn()")`; `@DisplayName` in plain words on every test.
 - Constants at the top (`IDENTITY`, `PATIENT_ID`) and small `stub…()` and
   builder helpers.
 - Values are asserted with AssertJ; every `Mono`/`Flux` (reactive) with `StepVerifier`; a thrown
@@ -48,15 +48,38 @@ The service test per stack is under `### Reactive` and `### Servlet` below. Temp
     separate management port needs `management.server.address: 127.0.0.1` as well.
 - One `PostgreSQLContainer` started once in a static block and shared by every subclass
   (singleton), wired in with `@DynamicPropertySource`.
-- `@BeforeEach` cleanup reads the base tables of the schema from `information_schema`,
-  asserts the list is not empty, and truncates them all with `CASCADE`. A table added by a
-  later changeset is cleaned without anyone remembering it, and an empty list fails instead
-  of passing vacuously.
+- `@BeforeEach` cleanup asserts the schema exists, reads its base tables from
+  `information_schema` and truncates them all with `CASCADE`, through a JDBC connection of its own
+  as the container's superuser (with tenancy, once per tenant schema), never the app's pool. A
+  table added by a later changeset is cleaned without anyone remembering it, and a misspelt schema
+  fails instead of sweeping nothing. An existing schema with no tables (a new project before its
+  first slice) has nothing to clean.
+
+```java
+@BeforeEach
+void cleanDatabase() throws SQLException {
+    try (Connection superuser = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+            POSTGRES.getPassword())) {
+        List<String> tables = new ArrayList<>();
+        for (String schema : TestTenancy.schemasToClean(SCHEMA)) {
+            assertThat(count(superuser, "SELECT count(*) FROM information_schema.schemata WHERE schema_name = ?", schema))
+                    .as("schema " + schema + " exists").isEqualTo(1L);
+            // … add each base table of the schema (information_schema.tables, not databasechangelog*) as schema.table
+        }
+        if (tables.isEmpty()) {
+            return;
+        }
+        try (Statement truncate = superuser.createStatement()) {
+            truncate.execute("TRUNCATE " + String.join(", ", tables) + " CASCADE");
+        }
+    }
+}
+```
 
 An integration test checks the status, the envelope, the row in the table, and every
 database constraint on its own (insert past the service and assert the constraint's name in
-the error). The cleanup and the constraint test per stack are under `### Reactive` and
-`### Servlet` below.
+the error). The cleanup is the same on both stacks; the constraint test per stack is under
+`### Reactive` and `### Servlet` below.
 
 Template: `templates/<stack>/integrationTest/{{Feature}}ApiIntegrationTest.java`.
 Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, and the stack's
@@ -72,7 +95,7 @@ Kit: `kit/common/src/integrationTest/java/{{rootPath}}/integration/`, and the st
 - **A path with a database constraint is tested on real Postgres**, never only with a mock:
   a mock cannot fail the way the database fails.
 - **A check derived from the system** (tables from `information_schema`) guards itself
-  against an empty result.
+  against a vacuous result: the cleanup asserts each schema it reads exists.
 - **Match the field, not the document**: assert on `$.error.code`, not on a substring of the
   whole body.
 
@@ -111,8 +134,8 @@ class VitalSignServiceTest {
     }
 
     @Nested
-    @DisplayName("create()")
-    class Create {
+    @DisplayName("recordOwn()")
+    class RecordOwn {
 
         // Both directions of the value rule, written before the code:
         @Test
@@ -121,8 +144,8 @@ class VitalSignServiceTest {
             stubKeyIsFree();
             stubPatientResolves();
 
-            // request(value) builds a CreateVitalSignRequestDto
-            StepVerifier.create(service.create(CALLER, request("0"), KEY))
+            // request(value) builds a RecordVitalSignRequestDto
+            StepVerifier.create(service.recordOwn(CALLER, request("0"), KEY))
                     .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID))
                     .verify();
@@ -139,22 +162,6 @@ class VitalSignServiceTest {
         @DisplayName("errors PATIENT_NOT_FOUND and never touches the port when the patient is unknown")
         void unknownPatient() { … }
     }
-}
-```
-
-```java
-@BeforeEach
-void cleanDatabase() {
-    List<String> tables = databaseClient.sql("""
-            SELECT table_name FROM information_schema.tables
-            WHERE table_schema = 'health_record' AND table_type = 'BASE TABLE'
-              AND table_name NOT LIKE 'databasechangelog%'
-            """)
-            .map(row -> row.get("table_name", String.class))
-            .all().collectList().block();
-    assertThat(tables).as("tables to clean").isNotEmpty();
-    databaseClient.sql("TRUNCATE " + String.join(", ",
-            tables.stream().map(t -> "health_record." + t).toList()) + " CASCADE").then().block();
 }
 ```
 
@@ -224,8 +231,8 @@ class VitalSignServiceTest {
     @InjectMocks private VitalSignService service;
 
     @Nested
-    @DisplayName("create()")
-    class Create {
+    @DisplayName("recordOwn()")
+    class RecordOwn {
 
         @Test
         @DisplayName("refuses a value of zero and never touches the port")
@@ -234,8 +241,8 @@ class VitalSignServiceTest {
             when(patientUseCase.findByIdentity(CALLER.userId()))
                     .thenReturn(new PatientRefDto(PATIENT_ID));   // plain: no Mono to unwrap
 
-            // request(value) builds a CreateVitalSignRequestDto
-            assertThatThrownBy(() -> service.create(CALLER, request("0"), KEY))
+            // request(value) builds a RecordVitalSignRequestDto
+            assertThatThrownBy(() -> service.recordOwn(CALLER, request("0"), KEY))
                     .isInstanceOf(AppException.class)
                     .satisfies(e -> assertThat(((AppException) e).getErrorCode())
                             .isEqualTo(ErrorCode.VITAL_SIGN_VALUE_INVALID));
@@ -272,7 +279,7 @@ class VitalSignControllerTest {
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
-        verify(useCase, never()).create(any(), any(), any());
+        verify(useCase, never()).recordOwn(any(), any(), any());
     }
 }
 ```
@@ -297,8 +304,8 @@ void databaseRefusesNonPositiveValue() {
 }
 ```
 
-Kit: `kit/servlet/src/integrationTest/java/{{rootPath}}/integration/` (its cleanup is the reactive
-one on `JdbcClient`). Templates: `templates/servlet/test/…`, including
+Kit: `kit/servlet/src/integrationTest/java/{{rootPath}}/integration/` (its cleanup is the
+reactive one, line for line). Templates: `templates/servlet/test/…`, including
 `test/adapter/out/api/{{Remote}}ClientAdapterTest.java`, and `templates/servlet/integrationTest/…`.
 
 ### Rules
@@ -312,8 +319,9 @@ one on `JdbcClient`). Templates: `templates/servlet/test/…`, including
 - **Convention** Integration tests extend `AbstractIntegrationTest`: one singleton Postgres container for the whole run, wired in with `@DynamicPropertySource`. (accepted: P3)
 - **Convention** [reactive] `AbstractIntegrationTest` gives each test `WebTestClient` and `DatabaseClient`. (accepted: P3)
 - **Convention** [servlet] `AbstractIntegrationTest` gives each test `RestTestClient` and `JdbcClient`. (accepted: P3)
+- **Convention** [reactive] Controller tests are `@WebFluxTest` with `mockJwt()`, and `@Import` the kit's security chain (`SecurityConfig`, `SecurityErrorWriter`, `CallerWebConfig`, `GlobalExceptionHandler`, `ClockConfig`, `LoggingConfig`): without it they run Boot's default chain.
 - **Convention** [servlet] Controller tests are `@WebMvcTest` with `MockMvcTester` and the `jwt()` post-processor, and `@Import` the kit's security chain (`SecurityConfig`, `SecurityErrorWriter`, `CallerWebConfig`, `GlobalExceptionHandler`, `ClockConfig`, `LoggingConfig`): without it they run Boot's default chain.
-- **Convention** Cleanup truncates the tables found in `information_schema` and fails if it finds none. (accepted: P7)
+- **Convention** Cleanup truncates the tables found in `information_schema`, and fails if a schema it cleans does not exist; a schema with no tables yet has nothing to clean. (accepted: P7)
 - **Convention** Every database constraint is exercised against real Postgres in an integration test.
 - **Convention** Outbound HTTP is stubbed with WireMock, including timeout and open-circuit paths. (accepted: P6)
 - **Convention** A port that must stay down in a test is a socket bound to `127.0.0.1` that never listens, held open for the whole test; a port picked free and then closed can be taken by another process.

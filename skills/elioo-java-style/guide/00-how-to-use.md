@@ -100,8 +100,9 @@ slice, `vitalsign` (a patient records a blood pressure or a pulse). `templates/`
 same files with placeholders (`{{root}}`, `{{Feature}}`, `{{feature}}`, …; see
 `templates/README.md`). `kit/` holds the files a new project copies on day one. Both are
 proven: `scripts/build-sample.sh --stack reactive|servlet` in the skill's repo renders them into
-a sample service of that stack and runs the full build, a compose smoke test, and one deliberate
-violation per Enforced rule.
+a sample service of that stack and runs the full build; `--up` adds a compose smoke test with a
+token from the mock issuer; `--violation <rule>` proves that one rule fails the build. `tests/sample/README.md`
+lists which Enforced rules have a violation fixture: not every one has.
 
 Rules decided by the team on 2026-11-21 say `(decided: D<n>)`; see `decisions.md`, "Team
 review 2026-11-21".

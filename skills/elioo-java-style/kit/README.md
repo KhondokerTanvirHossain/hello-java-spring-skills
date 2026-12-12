@@ -120,6 +120,5 @@ dots escaped as `\.`) and `ArchitectureTest.java`.
   also serves a service without tenancy, §10; `ExportRefusal` refuses `--elioo.export` there), and the
   integration tests' `TestTenancy` seam. `UserIdBaggage` drops inbound `tenantId` baggage as it drops
   `userId`, with tenancy or without. Tenancy also scopes cache entries by tenant, and the flag
-  engine reads a per-tenant override (`tenant.<slug>.<feature>`). The branch that brings P51,
-  `feat/tenancy-analytics`, merges to `main` only after plans 2 and 3 (registry, gateway) have
-  landed on it: §17 and §18 describe their behaviour.
+  engine reads a per-tenant override (`tenant.<slug>.<feature>`). The tenant registry and the
+  gateway are in `platform/`; GUIDE §18 describes their behaviour.

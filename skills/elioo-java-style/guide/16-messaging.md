@@ -447,6 +447,7 @@ outside Hikari. A `Republisher` returns `long`.
 - **Convention** No payload, personal or health data in keys, headers, logs or topic names: log topic, partition, offset, key and event id.
 - **Convention** No request/reply over Kafka; a copy never decides what needs the owner's latest state.
 - **Enforced** [reactive] `.block()` only in `adapter/in/messaging/*Listener.java`, on the container's thread, and `.block(Duration)` only in `adapter/in/schedule/*Job.java` (§19) (Checkstyle `blockCall` and `blockUnbounded` suppressions, the second for listeners only; violation fixtures `checkstyle_block_outside_listener`, `checkstyle_block_in_job`).
-- **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules (`view_entities_are_copies`).
+- **Enforced** A `*ViewEntity` lives in `adapter.out.persistence.entity` and is never a `BaseEntity`: a copy has the owner's id and no audit columns (`ArchitectureTest.view_entities_are_copies`). (accepted: P50)
+- **Convention** `outbox_event` and `*_view` tables are the stated exceptions to §10's table rules.
 - **Enforced (kit)** Transient failures retry forever with the listener paused; others go to `<consumer>.dlt.<source>` after 3 attempts, without the exception-message or stack-trace headers.
 - **Enforced (kit)** With tenancy a record without a `tenant-id` slug goes to the dead-letter topic at its first attempt, and every other record is applied in its header's tenant (`TenantMessagingIntegrationTest`: `kafkaMessageWithoutTenantGoesToDlt`, `consumerWritesIntoHeaderTenant`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)

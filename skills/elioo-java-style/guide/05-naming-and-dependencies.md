@@ -20,7 +20,7 @@ The suffix of a class decides its package; the package says what it is.
 | `*Config` / `*Util` | `core/config`, or `<slice>/config/` for a `*SwitchConfig` only (§15) / `core/util` | Spring configuration / static helpers |
 
 Method names on a use case say who acts on what: `recordOwn`, `listOwn`, `findForDoctor`.
-Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_VALUE_SHAPE_INVALID`).
+Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_SIGN_VALUE_INVALID`).
 
 ### Never
 
@@ -156,10 +156,13 @@ means (decided: D2):
 @RequiredArgsConstructor
 public class VitalSignService implements VitalSignUseCase {
 
+    private final PatientUseCase patientUseCase;
     private final VitalSignPersistencePort vitalSignPersistencePort;
     private final Clock clock;
 
-    // … .createdAt(Instant.now(clock)) …
+    // … Instant.now(clock) for a moment the business decides: the deleted_at of a soft delete
+    // (§9), a rule's cut-off. Never for the audit columns: Spring Data fills created_at and
+    // updated_at, and an entity whose createdAt is set is not new, so its save is an UPDATE (§9).
 }
 
 // The test

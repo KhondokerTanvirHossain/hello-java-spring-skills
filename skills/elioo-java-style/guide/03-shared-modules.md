@@ -66,7 +66,7 @@ public class WebStarterAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public IWebFilter iWebFilter(Clock clock, RequestLogProperties properties) {
-        return new IWebFilter(clock, properties);
+        return new IWebFilter(clock, properties);   // servlet kit: new IWebFilter(clock, properties, tracer), an ObjectProvider<Tracer>
     }
 
     @Bean
@@ -77,8 +77,8 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public GlobalExceptionHandler globalExceptionHandler(WebStarterProperties properties) {
-        return new GlobalExceptionHandler(properties);
+    public GlobalExceptionHandler globalExceptionHandler(Clock clock, WebStarterProperties properties) {
+        return new GlobalExceptionHandler(clock, properties.problemBaseUri());
     }
 }
 ```
@@ -165,6 +165,11 @@ public interface ErrorCode {
     int getHttpStatus();
 
     String getMessage();
+
+    /** Seconds a client waits before it retries, sent as {@code Retry-After}; 0, the default, sends none. */
+    default int getRetryAfterSeconds() {
+        return 0;
+    }
 }
 
 // services/health-record: each service keeps its own enum
@@ -174,7 +179,8 @@ package com.elioo.healthrecord.core.validation;
 public enum HealthRecordErrorCode implements ErrorCode {
 
     PATIENT_NOT_FOUND(404, "Patient not found"),
-    VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
+    VITAL_SIGN_NOT_FOUND(404, "Vital sign not found"),
+    VITAL_SIGN_VALUE_INVALID(400, "Value must be positive and at most the type's maximum"),
     DATABASE_ERROR(500, "Database operation failed");
 
     private final int httpStatus;

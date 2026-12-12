@@ -139,6 +139,10 @@ Change: truncate every base table in the schema found by query, and fail if the 
 none.
 Cost: `TRUNCATE … CASCADE` needs the test user to own the tables (it does in Testcontainers).
 Lean: accept.
+Note: 2026-12-13, the cleanup fails when a schema it cleans does not exist, no longer when the
+query finds no table: a new project's schema has none before its first slice. A misspelt schema
+still fails instead of sweeping nothing. With tenancy (P51) it cleans every tenant schema, as the
+container's superuser (§11).
 Guide section: 11
 
 ## P8 Keep a masking annotation (@Sensitive) as a second safety net
@@ -210,6 +214,8 @@ Lean: accept. Agreed in chat.
 Note: 2026-12-12, the handler's base-package property is dropped. The one handler covers every
 controller, with no package restriction, so routing errors with no handler (404, 405) reach it too
 (§8). Only the problem URL is a property: `elioo.web.problem-base-uri`.
+Note: 2026-12-13, the interface also has `default int getRetryAfterSeconds()` (0): the one handler
+sends `Retry-After` for a code that carries one, such as `TENANT_NOT_READY` (P51; §3, §8).
 Guide section: 3, 8
 
 ## P13 Liquibase files use formatted SQL headers
@@ -222,10 +228,12 @@ Liquibase then derives the changeset id and author from the file path, and nothi
 rollback.
 Today: no author, no explicit id, no rollback in the file.
 Change: every changeset file starts with `--liquibase formatted sql`, then
-`--changeset elioo:<yyyymmdd>-<slug>`, and ends each change with a `--rollback` line.
+`--changeset elioo:<yyyy-mm-dd>-<slug>`, and ends each change with a `--rollback` line.
 Cost: three header lines per file; existing files stay as they are (never edit an applied
 file).
 Lean: accept. The id and rollback live next to the SQL they describe.
+Note: 2026-12-13, the id's date is written yyyy-mm-dd, as every changeset and the `{{date}}`
+placeholder have it; this entry first wrote the date without hyphens.
 Guide section: 10
 
 ## P14 ArchitectureTest bans findById/findAll outside core.base
@@ -577,6 +585,51 @@ Defects fixed at once under D20, each with the test that failed on it first.
   (no `clean`) in a new project failed. It now filters by the request's trace id too; the reactive
   twin already asserted "not empty". Test: the same test on a second run without `clean`, red
   ("Expected size: 1 but was: 2").
+
+Review 1's fixes (2026-12-12, commit 11416c6a; `F-<n>` is the review's finding):
+
+- F16 2026-12-12 (F-41): `TenantRecordInterceptor` refused every `platform.*` record (no tenant, or a
+  removed one), so analytics' `TenantRemovedListener` never ran and a removed tenant's rows stayed.
+  Platform topics now pass unbound. Tests: `TenantRecordInterceptorTest`, `TenantRemovedIntegrationTest`
+  (real Kafka, both stacks), `tests/analytics/up.sh --tenancy`.
+- F17 2026-12-12 (F-40): `FlagDocument.forService` dropped every `tenant.<slug>.<feature>` override on
+  refresh, and `localFlags` read a local override as a feature, so per-tenant overrides did nothing.
+  Tests: `FlagDocumentTest`, `FlagsPropertiesTest`, `FeatureGateIntegrationTest.routeFlagOffForOneTenantOnly`
+  (both stacks, through the refresher's path).
+- F18 2026-12-12 (F-42): the tenancy SQL named `app_<service>` and `migrator_<service>` unquoted, so a
+  service named `health-record` could not be provisioned. Test:
+  `DatabaseRolesIntegrationTest.hyphenatedServiceProvisions` (both stacks).
+- F19 2026-12-12 (F-30): a tenant realm's keys came from the public issuer only, ignoring an internal
+  key source; now `elioo.tenancy.internal-issuer-base`, `iss` still checked against the public issuer.
+  Tests: `TenantIssuerResolverTest.realmKeysComeFromTheInternalBase`, `internalKeysStillCheckThePublicIssuer`.
+- F20 2026-12-12 (F-43): four settings records printed secrets in `toString()` (`CdcSettings`, the
+  gateway's `ActivityProperties`, `KeycloakProperties`, `TenancyProperties`). Tests: `CdcSettingsTest`,
+  `ActivityPropertiesTest`, `KeycloakPropertiesTest`, `TenancyPropertiesToStringTest`.
+- F21 2026-12-12 (F-47): the audit service quarantined a removed tenant's unreadable record after the
+  removal. Test: `TenantRemovalIntegrationTest.removedTenantsMalformedRecordIsDroppedNotQuarantined`,
+  `quarantineRefusesARemovedTenant`.
+- F22 2026-12-12 (F-45): the registry's republish skipped removed tenants, so a rebuilt
+  `platform.tenant.v1` forgot them. Test: `TenantApiIntegrationTest.republishIncludesRemovedTenants`.
+- F23 2026-12-12 (F-48): the flags server still wrote log files (against P43). Test:
+  `AccountsIntegrationTest` reads the stdout `Json` appender.
+- F24 2026-12-12 (F-37): `ReportRefreshJob` and `RawLagGauge` lacked `@NotMigrating`, so a migrate run
+  started them. Test: `AnalyticsMigrateDeployIntegrationTest` (no such bean in a migrate deploy).
+- F25 2026-12-12 (F-73): `AnalyticsRowLevelSecurityIntegrationTest.viewerOfTenantAGetsNoRowOfTenantB`
+  searched the whole body for tenant B's day, so it failed on that date (`meta.timestamp`); it reads
+  `$.data` now. Test: itself, red on 2026-12-11.
+- F26 2026-12-12 (F-74): the Connect metrics rule for Debezium streaming required a `task=` key Postgres
+  never registers, so no streaming metric was exported. Proof: Debezium 3.7.1's metric names; no test.
+- F27 2026-12-12: test listeners on the wildcard address could take a port another process held on
+  127.0.0.1, so requests reached that process (bare 401 or 404) and servlet `--analytics-service
+  --tenancy` failed at random. Every test listener binds 127.0.0.1 (§11). Test: the failing mode, red
+  with the server pinned to a held port, green twice after.
+- F28 2026-12-12: `CachedLookupTest.noTenantContextScopesByTheCallersTenant` (servlet) put three keys in
+  a cache of two, and `LogContextIntegrationTest` expected the service version another test context had
+  re-configured in Logback: both failed by order. Tests: themselves, red in the `--tenancy` and
+  `--tenancy-rls` matrix runs.
+- F29 2026-12-12 (F-55, F-60, F-62 to F-65): harness checks passed on input they never checked (two
+  empty hashes, a 000 or login redirect, "UP" anywhere in the body, skipped tests, empty `docker
+  stats`, a manifest kubectl rejected). Each now fails on it; proven by mutation, no committed test.
 
 ## Amendments
 
