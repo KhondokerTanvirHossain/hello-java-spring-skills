@@ -30,6 +30,29 @@ final class OverlayEnv {
     }
 
     /**
+     * The value of the key in the system's overlay env file, read as overlay-lib.sh's {@code load_overlay_env} reads it:
+     * blanks around the key and the value are dropped, and one pair of matching quotes around the value too.
+     *
+     * @return the value, or null when the file has no such key or its value is empty
+     */
+    static String value(List<String> lines, String key) {
+        for (String raw : lines) {
+            String line = raw.strip();
+            int eq = line.indexOf('=');
+            if (line.isEmpty() || line.startsWith("#") || eq <= 0 || !key.equals(line.substring(0, eq).strip())) {
+                continue;
+            }
+            String value = line.substring(eq + 1).strip();
+            if (value.length() >= 2 && (value.charAt(0) == '"' || value.charAt(0) == '\'')
+                    && value.charAt(value.length() - 1) == value.charAt(0)) {
+                value = value.substring(1, value.length() - 1);
+            }
+            return value.isEmpty() ? null : value;
+        }
+        return null;
+    }
+
+    /**
      * @param baseLines the lines of the system's overlay env file
      * @return the file's text, one {@code KEY=value} per line
      * @throws IllegalArgumentException a value holds a line break (the message never names the value)

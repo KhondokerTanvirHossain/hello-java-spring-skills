@@ -43,14 +43,13 @@ public class OverlayRunner {
     }
 
     /**
-     * A value of the system's overlay env file (for example the gateway's client id), or null when it has none.
+     * A value of the system's overlay env file (for example the gateway's client id), read as the overlay reads it, or
+     * null when it has none or an empty one.
      *
      * @throws StepFailedException the file cannot be read
      */
     public String systemValue(String key) {
-        String prefix = key + "=";
-        return systemLines().stream().map(String::strip).filter(line -> line.startsWith(prefix)).map(line -> line.substring(prefix.length()).strip())
-                .findFirst().orElse(null);
+        return OverlayEnv.value(systemLines(), key);
     }
 
     private List<String> systemLines() {

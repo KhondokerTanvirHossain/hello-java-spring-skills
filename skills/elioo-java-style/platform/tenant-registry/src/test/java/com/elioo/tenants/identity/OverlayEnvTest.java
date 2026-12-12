@@ -2,10 +2,15 @@ package com.elioo.tenants.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.elioo.tenants.config.RegistryProperties.Keycloak;
 
@@ -78,5 +83,22 @@ class OverlayEnvTest {
         assertThat(env.lines().filter(line -> line.startsWith("TENANT_ID="))).isEmpty();
         assertThat(env.lines().filter(line -> line.startsWith("API_CLIENT_"))).isEmpty();
         assertThat(env.lines()).contains("GATEWAY_BASE_URL=https://app.example");
+    }
+
+    @Test
+    @DisplayName("a system value is read as the overlay reads it: blanks around the key and value, and quotes, dropped")
+    void systemValueReadAsTheOverlayReadsIt(@TempDir Path dir) throws IOException {
+        Path file = Files.write(dir.resolve("overlay.env"), List.of("# GATEWAY_CLIENT_ID=commented",
+                "  GATEWAY_CLIENT_ID = \"health-gateway\"  ", "AUDIT_CONSOLE_CLIENT_ID='health-audit-console'", "MOBILE_CLIENT_ID=",
+                "ROLES=patient,doctor"));
+        Keycloak settings = new Keycloak("http://keycloak:8080", "master", "admin", "pw-kc-admin", "shared", "t-", "tenants.internal",
+                file.toString(), "/opt/overlay", "/opt/keycloak/bin/kcadm.sh", null, null, "admin", List.of("doctor"), "https://{host}");
+        OverlayRunner overlay = new OverlayRunner(settings, Duration.ofSeconds(5));
+        assertThat(overlay.systemValue("GATEWAY_CLIENT_ID")).isEqualTo("health-gateway");
+        assertThat(overlay.systemValue("AUDIT_CONSOLE_CLIENT_ID")).isEqualTo("health-audit-console");
+        assertThat(overlay.systemValue("ROLES")).isEqualTo("patient,doctor");
+        assertThat(overlay.systemValue("MOBILE_CLIENT_ID")).isNull();
+        assertThat(overlay.systemValue("SYSTEM_AUDIENCE")).isNull();
+        assertThat(OverlayEnv.value(List.of("GATEWAY_CLIENT_ID=\""), "GATEWAY_CLIENT_ID")).isEqualTo("\"");
     }
 }

@@ -95,6 +95,7 @@
                     <option value="false" th:selected="${values['exportRequired'] == 'false'}">no</option>
                 </select>
             </p>
+            <ul class="errors" data-for="offboarding.exportRequired" th:if="${errors['offboarding.exportRequired']}"><li th:each="rule : ${errors['offboarding.exportRequired']}" th:text="${rule}">rule</li></ul>
             <p>
                 <label for="graceDays">Grace days</label>
                 <input id="graceDays" name="graceDays" type="text" th:value="${values['graceDays']}">

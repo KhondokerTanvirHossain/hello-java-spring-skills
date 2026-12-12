@@ -36,7 +36,8 @@ import tools.jackson.databind.node.ObjectNode;
  * secrets and deletes. Every {@code ensure} and {@code delete} is idempotent, so a step that crashed halfway runs again
  * and finishes: an existing alias answers its id, a user that is a member already is done, a 404 on a delete is done.
  * The admin signs in with a password grant on {@code adminRealm/admin-cli}; the token is reused until 30 seconds before
- * it expires. A failure's message names the call and the status, never a body or a credential.
+ * it expires, or until a call answers 401, which signs in again once. A failure's message names the call and the status,
+ * never a body or a credential.
  */
 public class KeycloakAdmin {
 
@@ -493,9 +494,29 @@ public class KeycloakAdmin {
         return new StepFailedException("keycloak " + what + " could not be reached: " + cause.getClass().getSimpleName());
     }
 
+    /**
+     * One admin call. A 401 drops the token and signs in again, once: the admin session can end before the token's expiry
+     * (a revoked session, a restarted Keycloak with new keys), and the cached token would fail every call until then.
+     */
     private Reply call(HttpMethod method, String path, JsonNode body) {
+        String used = token();
+        Reply reply = send(method, path, body, used);
+        if (reply.status() == 401) {
+            forget(used);
+            reply = send(method, path, body, token());
+        }
+        return reply;
+    }
+
+    private synchronized void forget(String used) {
+        if (used.equals(token)) {
+            token = null;
+        }
+    }
+
+    private Reply send(HttpMethod method, String path, JsonNode body, String bearer) {
         RestClient.RequestBodySpec spec = client.method(method).uri(URI.create(settings.url() + "/admin/realms" + path))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token());
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer);
         if (body != null) {
             spec.contentType(MediaType.APPLICATION_JSON).body(mapper.writeValueAsString(body));
         }

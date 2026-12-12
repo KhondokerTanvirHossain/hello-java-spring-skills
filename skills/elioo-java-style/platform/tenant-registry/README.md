@@ -257,14 +257,14 @@ The file's settings:
 
 | Property | Meaning |
 |---|---|
-| `base-domain` | The domain whose subdomains are the tenants' hosts. |
+| `base-domain` | The domain whose subdomains are the tenants' hosts. The registry does not start unless `<slug>.<base-domain>` is a host name (at most 221 characters, lower-cased). |
 | `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. Its pool (2 connections) bounds every wait: a 60 s socket timeout, TCP keepalive, and a 30 s `lock_timeout` on the server, so a database that stops answering fails the step (retry it) instead of holding the engine. |
 | `contexts.<context>.default-database`, `.services` | The database a tenant's schema goes to by default, and the services that report on it. A context name is at most 25 characters. |
-| `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. |
+| `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider (a trailing `/` is dropped) and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. A call answered 401 signs in again once. |
 | `keycloak.shared-realm`, `.realm-prefix`, `.organization-domain-suffix` | The shared realm; `t-`; `tenants.internal`. |
 | `keycloak.overlay-env`, `.overlay-dir`, `.kcadm` | The system's overlay values file; the folder of `apply-overlay.sh` (the image: `/opt/overlay`); `kcadm.sh`. |
 | `keycloak.gateway-client-secret`, `.audit-console-client-secret` | The shared secrets above. |
-| `keycloak.first-admin-role`, `.api-client-roles`, `.gateway-origin` | The first admin's role; the API client's roles; a host's origin, `https://{host}`. |
+| `keycloak.first-admin-role`, `.api-client-roles`, `.gateway-origin` | The first admin's role; the API client's roles; a host's origin, `https://{host}`: a scheme, `{host}` and maybe a port, no path (the registry does not start otherwise). |
 | `flags.url`, `.token`, `.defaults` | The flags server (blank turns seeding off) and each feature's starting value. |
 | `audit.enabled` | Whether the audit service holds tenant streams. |
 | `default-requests-per-second` (50), `migration-timeout` (15m), `export-timeout` (6h), `step-poll` (5s) | The engine's timings. |

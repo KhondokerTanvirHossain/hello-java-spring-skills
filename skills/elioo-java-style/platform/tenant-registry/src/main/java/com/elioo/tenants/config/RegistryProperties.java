@@ -17,6 +17,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
+import com.elioo.tenants.tenant.Hosts;
 import com.elioo.tenants.tenant.Slug;
 
 /**
@@ -65,6 +66,14 @@ public record RegistryProperties(
     static final String RESERVED_SERVICE_NAME_REFUSAL = "spring.application.name must not be platform or tenant"
             + " (the platform's topics and the tenant flag overrides)";
 
+    /**
+     * A host's origin with {@code {host}} in it: a scheme, the host (the placeholder, maybe inside a longer name) and maybe
+     * a port; no path, since the redirect URI, the post-logout URI and the web origin are all built from it.
+     */
+    private static final Pattern GATEWAY_ORIGIN = Pattern.compile("^https?://[a-z0-9.-]*\\{host}[a-z0-9.-]*(:[0-9]{1,5})?$");
+    /** The longest slug, so {@code <slug>.<baseDomain>} is a host name of at most 253 characters. */
+    private static final int LONGEST_SLUG = 31;
+
     /** True when the text is a context name, as {@code DatabaseProvisioner} needs one to build a role name. */
     public static boolean validContextName(String name) {
         return name != null && CONTEXT_NAME.matcher(name).matches();
@@ -82,9 +91,22 @@ public record RegistryProperties(
      * Refuses a start whose contexts cannot be provisioned or whose names cannot be told apart: a name Postgres would
      * truncate, a database alias the event schema refuses, an unknown database, no service, a service named
      * {@code platform} or {@code tenant}, two contexts in one default database (R11: one database holds at most one
-     * context of a tenant), or a shared or admin realm that a tenant's realm could be named.
+     * context of a tenant), a shared or admin realm that a tenant's realm could be named, a base domain that does not make
+     * a host name, or a gateway origin that is not {@code http(s)://...{host}...[:port]}.
      */
     public RegistryProperties {
+        if (baseDomain != null && !baseDomain.isBlank()) {
+            String domain = Hosts.normalize(baseDomain);
+            if (!Hosts.valid(domain) || domain.length() > Hosts.MAX_LENGTH - LONGEST_SLUG - 1) {
+                throw new IllegalArgumentException("Base domain '" + baseDomain + "' is not a host name of at most "
+                        + (Hosts.MAX_LENGTH - LONGEST_SLUG - 1) + " characters: <slug>.<base-domain> must be a host");
+            }
+            baseDomain = domain;
+        }
+        if (keycloak != null && keycloak.gatewayOrigin() != null && !GATEWAY_ORIGIN.matcher(keycloak.gatewayOrigin()).matches()) {
+            throw new IllegalArgumentException("keycloak.gateway-origin '" + keycloak.gatewayOrigin() + "' is not an origin with"
+                    + " {host} in it (" + GATEWAY_ORIGIN.pattern() + "), such as https://{host}");
+        }
         if (databases != null) {
             databases.keySet().forEach(alias -> {
                 if (alias == null || !DATABASE_ALIAS.matcher(alias).matches()) {
@@ -201,6 +223,13 @@ public record RegistryProperties(
             @NotBlank String firstAdminRole,
             @NotEmpty List<String> apiClientRoles,
             @NotBlank String gatewayOrigin) {
+
+        /** A trailing slash of the URL is dropped: every path the registry and the overlay add starts with one. */
+        public Keycloak {
+            if (url != null) {
+                url = url.replaceAll("/+$", "");
+            }
+        }
 
         @Override
         public String toString() {

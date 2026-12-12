@@ -165,6 +165,15 @@ class ConsoleIntegrationTest extends ApiTestBase {
                 .contains("must be a slug").contains("value=\"a--b\"");
         assertThat(store.find("a--b")).isEmpty();
 
+        // A yes/no that is neither is refused, never read as "no export".
+        String unsure = slug();
+        String refused = mvc.perform(post("/tenants").with(alice()).with(csrf()).param("id", unsure).param("name", "Clinic " + unsure)
+                .param("modes", "realm").param("firstAdminUsername", "admin").param("firstAdminEmail", "admin@" + unsure + ".example.org")
+                .param("exportRequired", "yes"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(refused).contains("data-for=\"offboarding.exportRequired\"").contains("must be true or false");
+        assertThat(store.find(unsure)).isEmpty();
+
         String id = slug();
         mvc.perform(post("/tenants").with(alice()).with(csrf()).param("id", id).param("name", "Clinic " + id)
                 .param("modes", "realm").param("firstAdminUsername", "admin").param("firstAdminEmail", "admin@" + id + ".example.org"))
