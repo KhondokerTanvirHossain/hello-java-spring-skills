@@ -72,7 +72,8 @@ public class ConsoleExceptionAdvice {
             try {
                 auditor.record(ConsoleAuditor.Action.ACCESS_REFUSED, ConsoleActors.actor(authentication),
                         ConsoleActors.roles(authentication), null, query);
-            } catch (DataAccessException | TransactionException | StreamForkedException unrecorded) {
+            } catch (DataAccessException | TransactionException unrecorded) {
+                // StreamForkedException (the console's unavailable case too) is a DataAccessException.
                 return new ModelAndView(unavailable(unrecorded, request), HttpStatus.SERVICE_UNAVAILABLE);
             }
         }
