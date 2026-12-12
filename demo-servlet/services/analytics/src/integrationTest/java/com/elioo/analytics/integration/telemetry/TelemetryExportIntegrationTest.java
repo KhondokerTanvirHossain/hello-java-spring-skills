@@ -60,7 +60,8 @@ class TelemetryExportIntegrationTest extends AbstractIntegrationTest {
     private static final String ENVIRONMENT = "kit-test";
 
     /** The stand-in Collector. Never stopped: the cached context keeps exporting to it until the run ends. */
-    static final WireMockServer COLLECTOR = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    static final WireMockServer COLLECTOR =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     static {
         COLLECTOR.start();

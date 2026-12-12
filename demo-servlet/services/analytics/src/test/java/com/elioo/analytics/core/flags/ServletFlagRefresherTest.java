@@ -59,7 +59,8 @@ class ServletFlagRefresherTest {
     /** Stands for whatever an error or malformed body may carry; it must never reach a log line. */
     private static final String BODY_MARKER = "body-marker-patient-diagnosis";
 
-    private static final WireMockServer FF4J = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer FF4J =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private final ApplicationContextRunner http = new ApplicationContextRunner()
             .withUserConfiguration(HttpClientConfig.class)

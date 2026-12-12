@@ -15,6 +15,7 @@ import static org.springframework.web.reactive.function.server.RouterFunctions.r
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -87,7 +88,8 @@ class ReactiveFlagRegistrationTest {
                     new FlagRegistration.Route("route.POST./api/v1/meds/patient/b/{id}", false)),
             List.of(new FlagRegistration.Switch("meds.appointment.cancellation", List.of("plain", "refund"), "refund")));
 
-    private static final WireMockServer SERVER = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer SERVER =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private static final SecurityErrorWriter WRITER =
             new SecurityErrorWriter(Clock.systemUTC(), JsonMapper.builder().build(), "https://example.org/errors/");
@@ -330,7 +332,7 @@ class ReactiveFlagRegistrationTest {
     @DisplayName("the context starts while the flags server is down; the registration fails with one WARN, after startup")
     void contextStartsWhileTheServerIsDown() throws Exception {
         String down;
-        try (ServerSocket socket = new ServerSocket(0)) {
+        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
             down = "http://localhost:" + socket.getLocalPort();
         }
         String base = down;

@@ -152,7 +152,8 @@ class RealmIssuerIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("with keys fetched inside the cluster")
     class InternalKeys {
 
-        static final WireMockServer KEYS = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        static final WireMockServer KEYS =
+                new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
         static {
             KEYS.start();

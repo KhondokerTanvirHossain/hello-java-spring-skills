@@ -53,7 +53,8 @@ class HttpClientConfigTest {
     /** Stands for the personal or health data a downstream's error body may carry (P30, P33). */
     private static final String BODY_MARKER = "body-marker-patient-diagnosis";
 
-    private static final WireMockServer DOWNSTREAM = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer DOWNSTREAM =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(HttpClientConfig.class);

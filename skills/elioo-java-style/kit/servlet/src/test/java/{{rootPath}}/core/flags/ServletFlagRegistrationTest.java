@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -83,7 +84,8 @@ class ServletFlagRegistrationTest {
                     new FlagRegistration.Route("route.POST./api/v1/meds/patient/b/{id}", false)),
             List.of(new FlagRegistration.Switch("meds.appointment.cancellation", List.of("plain", "refund"), "refund")));
 
-    private static final WireMockServer SERVER = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    private static final WireMockServer SERVER =
+            new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
     private final ApplicationContextRunner http = new ApplicationContextRunner()
             .withUserConfiguration(HttpClientConfig.class)
@@ -316,7 +318,7 @@ class ServletFlagRegistrationTest {
     @DisplayName("the context starts while the flags server is down; the registration fails with one WARN, after startup")
     void contextStartsWhileTheServerIsDown() throws Exception {
         String down;
-        try (ServerSocket socket = new ServerSocket(0)) {
+        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
             down = "http://localhost:" + socket.getLocalPort();
         }
         http.withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)

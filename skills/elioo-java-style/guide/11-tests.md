@@ -36,7 +36,12 @@ The service test per stack is under `### Reactive` and `### Servlet` below. Temp
 
 `AbstractIntegrationTest` (kit) is the base of every integration test:
 
-- `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the stack's HTTP test client
+- `@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "server.address=127.0.0.1")`: the
+  server listens on loopback only, where the client reaches it. On the wildcard address, port 0 can
+  be a port another process already holds on 127.0.0.1, and the test's requests then reach that
+  process. Every other listener a test opens binds there too: WireMock with
+  `bindAddress("127.0.0.1")`, a port picked to be free with `InetAddress.getLoopbackAddress()`.
+  Then the stack's HTTP test client
   (`@AutoConfigureWebTestClient` or `@AutoConfigureRestTestClient`),
   `@ActiveProfiles({"test", "integration"})`, `@Import` of test configs that replace outside
   services (identity provider, notification sender).
