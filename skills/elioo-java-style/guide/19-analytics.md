@@ -39,11 +39,12 @@ tables:
 ```
 
 - **Default is nothing.** A table or column not listed never leaves the service. Each listed table and
-  column exists in the service's changelogs, and the primary key is listed (R1). The outbox, idempotency,
+  column exists in the service's changelogs, and the table has a primary key, which is listed (R1). The outbox, idempotency,
   `ref`, `platform` and the kit's other infrastructure tables are refused (R9).
 - **Identifying columns.** `kit/common/analytics/identifying-columns.txt` lists names that identify a
-  person (`full_name`, `name`, `username`, `email`, `phone`, `mobile`, `address`, `notes`,
-  `date_of_birth`, ids of people such as `created_by` and `patient_id`, and more; `*` globs). Such a column leaves only **hashed**, or in clear with a
+  person (`full_name`, `given_name`, `family_name`, `surname`, `name`, `username`, `email`, `phone`, `mobile`,
+  `address`, `notes`, `date_of_birth`, ids of people such as `created_by`, any `*_by` and `patient_id`, and more;
+  `*` globs). Such a column leaves only **hashed**, or in clear with a
   written entry under `reason-identifying`. A blank reason is refused. A new name on the list is a
   change to the kit, not to a service.
 - **Hashing.** Each column under `hash` is replaced in the source connector, before Kafka, by
@@ -270,7 +271,7 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 
 ### Rules
 
-- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, the primary key is listed, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
+- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, each table has a primary key and lists it, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
 - **Enforced (kit)** An identifying column leaves only hashed or with a written `reason-identifying` (`identifyingColumnsNeedAReason`).
 - **Enforced (kit)** Renaming, dropping or un-hashing an allowlisted column raises the allowlist version in the same change (`renamedOrDroppedColumnNeedsVersionBump`, `unhashingAColumnNeedsAVersionBump`).
 - **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).

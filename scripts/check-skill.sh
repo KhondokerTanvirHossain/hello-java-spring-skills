@@ -2009,7 +2009,7 @@ check_platform_analytics() {
   # The identifying-column list names the columns the guide promises (P52).
   al=$S/kit/common/analytics/identifying-columns.txt
   if [ -f "$al" ]; then
-    for c in full_name email phone mobile address notes date_of_birth; do
+    for c in full_name given_name family_name surname email phone mobile address notes date_of_birth; do
       grep -v '^#' "$al" | tr -s ' \t' '\n\n' | grep -qxF "$c" || fail platform_analytics "identifying-columns.txt lacks $c"
     done
   fi

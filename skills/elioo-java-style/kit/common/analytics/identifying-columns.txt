@@ -2,9 +2,10 @@
 # separated by spaces; # starts a comment. * matches [a-z0-9_]*. Matching ignores case.
 # A column listed here may be published in clear only with a reason under reason-identifying, or hashed.
 full_name first_name last_name middle_name maiden_name name_prefix name username
+given_name family_name surname display_name preferred_name nickname
 email email_address *_email phone phone_number *_phone mobile mobile_number
 address street street_address postcode postal_code zip
 notes note comment comments free_text reason description
 date_of_birth dob birth_date
 national_id ssn passport_number insurance_number medical_record_number mrn ip_address
-user_id created_by updated_by patient_id
+user_id created_by updated_by *_by patient_id
