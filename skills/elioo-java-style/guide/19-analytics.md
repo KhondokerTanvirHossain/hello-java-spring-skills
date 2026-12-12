@@ -160,6 +160,14 @@ A service with tenancy (§18) publishes the same way:
 A service kind, written per system from `templates/{common,<stack>}/analytics/`: reports are business
 specific. It is a normal hexagonal service (§4–§6), with a report as its use case.
 
+- **`analytics.properties`** (the template's) goes **last** on the one `spring.config.import` line of
+  `application.properties`: `spring.config.import=classpath:messaging.properties,classpath:tenancy.properties,classpath:analytics.properties`
+  with tenancy, `classpath:analytics.properties` alone without. A later import outranks an earlier one,
+  and this file overrides two of theirs: it switches the outbox relay off (`elioo.messaging.relay.enabled`;
+  the service publishes nothing and its login has no grant on the outbox table) and splits the routes
+  (`elioo.tenancy.tenant-routes` the viewer's, `elioo.tenancy.platform-routes` the admin's). Put it
+  before `tenancy.properties` and `/analytics-admin/**` becomes a tenant route under `/api/**`; before
+  `messaging.properties`, and the relay starts and fails every round.
 - **`analytics/sources.yaml`** names each source's `context` (the raw prefix), the allowlist versions it
   `accepts`, its `copy` and, when the build can reach it, the source's `published` file. `reports`
   list the columns each reads and whether it is `sensitive`. `SourcesTest` fails the build when a copy
@@ -279,3 +287,4 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
+- **Convention** The analytics service's `analytics.properties` is last on the one `spring.config.import` line, after `messaging.properties` and `tenancy.properties`, so its relay switch and route split win. (accepted: P52)
