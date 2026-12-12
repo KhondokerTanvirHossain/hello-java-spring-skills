@@ -3,8 +3,10 @@ package {{root}}.integration.base;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -14,12 +16,20 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.transaction.ReactiveTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -36,20 +46,43 @@ import reactor.core.publisher.Sinks;
 
 /**
  * The reactive base layer against real Postgres (GUIDE §9): reads see live rows only, even when
- * the caller's criteria holds an OR; a sort names mapped properties only; an unpaged pageable
- * reads every live row. Servlet counterpart: the same names, the same expectations.
+ * the caller's criteria holds an OR; partial updates resolve every key through the mapping and
+ * stamp the audit columns; an owned row is reached only with its owner (accepted: P21); a sort
+ * names mapped properties only; an unpaged pageable reads every live row. Servlet counterpart: the same names, the same expectations.
  *
  * <p>The probe tables are this test's own: created before the first test, dropped after the last,
  * and emptied before each test by {@link AbstractIntegrationTest}'s cleanup like any other table.
  */
 @DisplayName("Reactive base repository layer against real Postgres")
+@Import(BaseRepositoryIntegrationTest.FixedClock.class)
 class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     private static final String TABLE = SCHEMA + ".base_probe";
     private static final String PUBLISHED_TABLE = SCHEMA + ".published_probe";
+    private static final Instant NOW = Instant.parse("2026-11-21T08:00:00Z");
     private static final Instant EARLIER = Instant.parse("2026-11-20T08:00:00Z");
+    private static final Instant RECORDED = Instant.parse("2026-11-19T10:00:00Z");
+    private static final Instant RECORDED_LATER = Instant.parse("2026-11-19T11:30:00Z");
+    private static final String CALLER = "user-a";
+    private static final String SEEDER = "seeder";
     private static final UUID OWNER = UUID.fromString("00000000-0000-7000-8000-00000000000a");
     private static final UUID OTHER_OWNER = UUID.fromString("00000000-0000-7000-8000-00000000000b");
+
+    /** The test's fixed Clock: every stamp the base layer writes is this instant. */
+    @TestConfiguration
+    static class FixedClock {
+
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+    }
+
+    /** One stored row, read straight from the table. */
+    record Stored(String label, Instant recordedAt, String createdBy, Instant createdAt,
+                  String updatedBy, Instant updatedAt, Instant deletedAt, String kind, UUID refId) {
+    }
 
     @Autowired
     private ProbeRepository repository;
@@ -66,6 +99,9 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
                     id          uuid        PRIMARY KEY,
                     owner_id    uuid        NOT NULL,
                     label       text        NOT NULL,
+                    recorded_at timestamptz,
+                    kind        text        NOT NULL,
+                    ref_id      uuid,
                     created_by  text        NOT NULL,
                     created_at  timestamptz NOT NULL,
                     updated_by  text        NOT NULL,
@@ -98,12 +134,15 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
     private UUID insert(UUID owner, String label, Instant deletedAt) {
         UUID id = Ids.newId();
         DatabaseClient.GenericExecuteSpec spec = databaseClient.sql("""
-                INSERT INTO %s (id, owner_id, label, created_by, created_at, updated_by, updated_at, deleted_at)
-                VALUES (:id, :owner, :label, 'seeder', :earlier, 'seeder', :earlier, :deletedAt)
+                INSERT INTO %s (id, owner_id, label, recorded_at, kind, created_by, created_at, updated_by, updated_at,
+                                deleted_at)
+                VALUES (:id, :owner, :label, :recordedAt, 'A', :seeder, :earlier, :seeder, :earlier, :deletedAt)
                 """.formatted(TABLE))
                 .bind("id", id)
                 .bind("owner", owner)
                 .bind("label", label)
+                .bind("recordedAt", RECORDED)
+                .bind("seeder", SEEDER)
                 .bind("earlier", EARLIER);
         (deletedAt == null ? spec.bindNull("deletedAt", Instant.class) : spec.bind("deletedAt", deletedAt))
                 .then().block();
@@ -118,8 +157,86 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
         return insert(owner, label, EARLIER);
     }
 
+    private Stored stored(UUID id) {
+        return databaseClient.sql("""
+                SELECT label, recorded_at, created_by, created_at, updated_by, updated_at, deleted_at, kind, ref_id
+                FROM %s WHERE id = :id
+                """.formatted(TABLE))
+                .bind("id", id)
+                .map(row -> new Stored(row.get("label", String.class), row.get("recorded_at", Instant.class),
+                        row.get("created_by", String.class), row.get("created_at", Instant.class),
+                        row.get("updated_by", String.class), row.get("updated_at", Instant.class),
+                        row.get("deleted_at", Instant.class), row.get("kind", String.class),
+                        row.get("ref_id", UUID.class)))
+                .one()
+                .block();
+    }
+
+    /** The call run as {@link #CALLER}, the way a request's security context reaches the auditor. */
+    private static <T> Mono<T> asCaller(Mono<T> call) {
+        return call.contextWrite(ReactiveSecurityContextHolder.withAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(CALLER, null, List.of())));
+    }
+
+    private static void assertRefused(Mono<?> call, ErrorCode code, String details) {
+        assertThatThrownBy(call::block)
+                .isInstanceOfSatisfying(AppException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(code);
+                    assertThat(e.getDetails()).isEqualTo(details);
+                });
+    }
+
     private static List<String> labels(Flux<ProbeEntity> rows) {
         return rows.map(ProbeEntity::getLabel).collectList().block();
+    }
+
+    @Nested
+    @DisplayName("save")
+    class Save {
+
+        @Test
+        @DisplayName("fills the four audit columns from the caller and the Clock (decided: D11)")
+        void fillsAuditColumnsFromCallerAndClock() {
+            UUID id = Ids.newId();
+
+            asCaller(repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, ProbeEntity.Kind.A, null,
+                    null, null, null, null, null))).block();
+
+            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED, CALLER, NOW, CALLER, NOW, null, "A", null));
+        }
+
+        @Test
+        @DisplayName("with no caller, the auditor is system")
+        void noCallerIsSystem() {
+            UUID id = Ids.newId();
+
+            repository.save(new ProbeEntity(id, OWNER, "a", RECORDED, ProbeEntity.Kind.A, null,
+                    null, null, null, null, null)).block();
+
+            assertThat(stored(id).createdBy()).isEqualTo("system");
+            assertThat(stored(id).updatedBy()).isEqualTo("system");
+        }
+    }
+
+    @Nested
+    @DisplayName("findLiveById")
+    class FindLiveById {
+
+        @Test
+        @DisplayName("finds a live row")
+        void findsLiveRow() {
+            UUID id = live(OWNER, "a");
+
+            assertThat(probes.findLiveById(id).block()).extracting(ProbeEntity::getLabel).isEqualTo("a");
+        }
+
+        @Test
+        @DisplayName("a soft-deleted row is empty")
+        void softDeletedRowIsEmpty() {
+            UUID id = deleted(OWNER, "a");
+
+            assertThat(probes.findLiveById(id).block()).isNull();
+        }
     }
 
     @Test
@@ -223,6 +340,194 @@ class BaseRepositoryIntegrationTest extends AbstractIntegrationTest {
             assertThat(labels(probes.selectAcrossOwnersByCriteria(either, PageRequest.of(0, 10, Sort.by("label")))))
                     .containsExactly("a");
             assertThat(probes.countAcrossOwnersByCriteria(either).block()).isEqualTo(1);
+        }
+    }
+
+    @Nested
+    @DisplayName("update")
+    class Update {
+
+        @Test
+        @DisplayName("on recordedAt writes recorded_at and stamps updated_at and updated_by from the Clock and the caller")
+        void writesTheColumnAndStampsTheAudit() {
+            UUID id = live(OWNER, "a");
+
+            ProbeEntity updated = asCaller(probes.update(id, Map.of("recordedAt", RECORDED_LATER))).block();
+
+            assertThat(updated.getRecordedAt()).isEqualTo(RECORDED_LATER);
+            assertThat(stored(id)).isEqualTo(new Stored("a", RECORDED_LATER, SEEDER, EARLIER, CALLER, NOW, null, "A", null));
+        }
+
+        @Test
+        @DisplayName("an enum and a UUID are stored as save stores them: the enum's name, the uuid itself")
+        void enumAndUuidAreStoredAsSaveStoresThem() {
+            UUID ref = Ids.newId();
+            UUID saved = Ids.newId();
+            asCaller(repository.save(new ProbeEntity(saved, OWNER, "a", RECORDED, ProbeEntity.Kind.B, ref,
+                    null, null, null, null, null))).block();
+            UUID updated = live(OWNER, "a");
+
+            ProbeEntity read = asCaller(probes.update(updated, Map.of("kind", ProbeEntity.Kind.B, "refId", ref))).block();
+
+            assertThat(stored(updated).kind()).isEqualTo("B").isEqualTo(stored(saved).kind());
+            assertThat(stored(updated).refId()).isEqualTo(ref).isEqualTo(stored(saved).refId());
+            assertThat(read.getKind()).isEqualTo(ProbeEntity.Kind.B);
+            assertThat(read.getRefId()).isEqualTo(ref);
+        }
+
+        @Test
+        @DisplayName("a hostile string value is bound, stored literally, and runs nothing")
+        void hostileValueIsStoredLiterally() {
+            UUID id = live(OWNER, "a");
+            String hostile = "x'; DROP TABLE " + TABLE + "; --";
+
+            asCaller(probes.update(id, Map.of("label", hostile))).block();
+
+            assertThat(stored(id).label()).isEqualTo(hostile);
+            assertThat(probes.countByCriteria(Criteria.empty()).block()).as("the table is still there").isEqualTo(1);
+        }
+
+        @ParameterizedTest(name = "key {0}")
+        @ValueSource(strings = {"id", "createdBy", "createdAt", "updatedBy", "updatedAt", "nope", "recorded_at"})
+        @DisplayName("on the id, an audit column or a key the entity does not map is FIELD_INVALID, and the row is unchanged")
+        void refusesKeysOutsideTheMapping(String key) {
+            UUID id = live(OWNER, "a");
+            Stored before = stored(id);
+
+            assertRefused(asCaller(probes.update(id, Map.of(key, "x"))), ErrorCode.FIELD_INVALID, key);
+
+            assertThat(stored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("a refused key refuses the whole update: the valid keys beside it are not written")
+        void refusedKeyRefusesTheWholeUpdate() {
+            UUID id = live(OWNER, "a");
+            Stored before = stored(id);
+
+            assertThatThrownBy(() -> asCaller(probes.update(id, Map.of("label", "b", "createdBy", "x"))).block())
+                    .isInstanceOf(AppException.class);
+
+            assertThat(stored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("on a soft-deleted row is NOT_FOUND, and the row is unchanged")
+        void softDeletedRowIsNotFound() {
+            UUID id = deleted(OWNER, "a");
+            Stored before = stored(id);
+
+            assertRefused(asCaller(probes.update(id, Map.of("label", "b"))), ErrorCode.NOT_FOUND, "id=" + id);
+
+            assertThat(stored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("on an id with no row is NOT_FOUND")
+        void missingRowIsNotFound() {
+            UUID id = Ids.newId();
+
+            assertRefused(asCaller(probes.update(id, Map.of("label", "b"))), ErrorCode.NOT_FOUND, "id=" + id);
+        }
+
+        @Test
+        @DisplayName("that soft-deletes the row returns it, read back past the live filter")
+        void softDeleteReturnsTheRow() {
+            UUID id = live(OWNER, "a");
+
+            ProbeEntity updated = asCaller(probes.update(id, Map.of("deletedAt", NOW))).block();
+
+            assertThat(updated.getId()).isEqualTo(id);
+            assertThat(updated.getDeletedAt()).isEqualTo(NOW);
+            assertThat(updated.getUpdatedBy()).isEqualTo(CALLER);
+            assertThat(probes.findLiveById(id).block()).isNull();
+        }
+
+        @Test
+        @DisplayName("with no keys reads the live row, and a soft-deleted one is NOT_FOUND")
+        void emptyUpdateReadsTheLiveRow() {
+            UUID id = live(OWNER, "a");
+            UUID gone = deleted(OWNER, "b");
+
+            assertThat(asCaller(probes.update(id, Map.of())).block().getLabel()).isEqualTo("a");
+            assertThat(stored(id).updatedAt()).as("nothing written").isEqualTo(EARLIER);
+            assertRefused(asCaller(probes.update(gone, Map.of())), ErrorCode.NOT_FOUND, "id=" + gone);
+        }
+    }
+
+    @Nested
+    @DisplayName("owned rows (accepted: P21)")
+    class Owned {
+
+        @Test
+        @DisplayName("findLiveByIdAndOwner finds the owner's live row; another owner's id reads as empty")
+        void findNeedsTheOwner() {
+            UUID id = live(OWNER, "a");
+            UUID gone = deleted(OWNER, "b");
+
+            assertThat(repository.findLiveByIdAndOwner(id, OWNER).block()).isNotNull();
+            assertThat(repository.findLiveByIdAndOwner(id, OTHER_OWNER).block()).isNull();
+            assertThat(repository.findLiveByIdAndOwner(gone, OWNER).block()).isNull();
+        }
+
+        @Test
+        @DisplayName("updateOwned writes the owner's row and stamps it")
+        void updateOwnedWritesTheOwnersRow() {
+            UUID id = live(OWNER, "a");
+
+            ProbeEntity updated = asCaller(repository.updateOwned(id, OWNER, Map.of("label", "b"))).block();
+
+            assertThat(updated.getLabel()).isEqualTo("b");
+            assertThat(stored(id)).isEqualTo(new Stored("b", RECORDED, SEEDER, EARLIER, CALLER, NOW, null, "A", null));
+        }
+
+        @Test
+        @DisplayName("updateOwned with another owner's id is NOT_FOUND, and the row is unchanged")
+        void updateByAnotherOwnerIsNotFound() {
+            UUID id = live(OWNER, "a");
+            Stored before = stored(id);
+
+            assertRefused(asCaller(repository.updateOwned(id, OTHER_OWNER, Map.of("label", "b"))),
+                    ErrorCode.NOT_FOUND, "id=" + id);
+            assertRefused(asCaller(repository.updateOwned(id, OTHER_OWNER, Map.of())), ErrorCode.NOT_FOUND, "id=" + id);
+
+            assertThat(stored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("updateOwned refuses the owner as a key: a row cannot move to another owner")
+        void updateCannotMoveTheRow() {
+            UUID id = live(OWNER, "a");
+            Stored before = stored(id);
+
+            assertRefused(asCaller(repository.updateOwned(id, OWNER, Map.of("ownerId", OTHER_OWNER))),
+                    ErrorCode.FIELD_INVALID, "ownerId");
+
+            assertThat(stored(id)).isEqualTo(before);
+        }
+
+        @Test
+        @DisplayName("selectOwnedByCriteria and countOwnedByCriteria never return another owner's row")
+        void selectNeverReturnsAnotherOwnersRow() {
+            live(OWNER, "shared");
+            live(OWNER, "mine");
+            deleted(OWNER, "gone");
+            live(OTHER_OWNER, "shared");
+            live(OTHER_OWNER, "theirs");
+
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, Criteria.empty())))
+                    .containsExactlyInAnyOrder("shared", "mine");
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, Criteria.where("label").is("shared"))))
+                    .containsExactly("shared");
+            assertThat(repository.selectOwnedByCriteria(OWNER, Criteria.where("label").is("shared")).collectList().block())
+                    .allSatisfy(row -> assertThat(row.getOwnerId()).isEqualTo(OWNER));
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, Criteria.where("label").is("theirs")))).isEmpty();
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, Criteria.where("ownerId").is(OTHER_OWNER))))
+                    .as("a criteria naming the other owner still reads this owner's rows only").isEmpty();
+            assertThat(labels(repository.selectOwnedByCriteria(OWNER, Criteria.empty(),
+                    PageRequest.of(0, 10, Sort.by("label"))))).containsExactly("mine", "shared");
+            assertThat(repository.countOwnedByCriteria(OWNER, Criteria.empty()).block()).isEqualTo(2);
+            assertThat(repository.countOwnedByCriteria(OWNER, Criteria.where("label").is("theirs")).block()).isZero();
         }
     }
 
