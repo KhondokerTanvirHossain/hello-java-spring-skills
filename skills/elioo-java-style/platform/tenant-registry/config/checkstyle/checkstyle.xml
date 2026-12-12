@@ -5,7 +5,7 @@
 <!--
   A deliberately small ruleset (GUIDE §12): only checks that caught a real problem, or that
   guard a convention. Anything Spotless fixes (imports, whitespace, newlines) is not here.
-  Limits are ceilings that only go down. Replace com.elioo.audit with the package root.
+  Limits are ceilings that only go down. Replace com.elioo.tenants with the package root.
 -->
 <module name="Checker">
     <property name="severity" value="error"/>
@@ -70,7 +70,7 @@
 
         <!-- Import a project type instead of writing it fully qualified inline. -->
         <module name="Regexp">
-            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom.elioo.audit\.[a-z0-9_.]+\.[A-Z]"/>
+            <property name="format" value="^(?!\s*(\*|//|import )).*\bcom\.elioo\.tenants\.[a-z0-9_.]+\.[A-Z]"/>
             <property name="illegalPattern" value="true"/>
             <property name="message"
                       value="Inline fully-qualified project type; add an import instead."/>

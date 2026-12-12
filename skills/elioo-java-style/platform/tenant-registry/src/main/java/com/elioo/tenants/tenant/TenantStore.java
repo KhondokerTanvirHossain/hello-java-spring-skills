@@ -119,13 +119,14 @@ public class TenantStore {
     }
 
     /**
-     * Every tenant that is not removed, by id, each read under a share lock held to the end of the caller's
+     * Every tenant a republish writes, by id: the live ones, a provisioning one only once its database step is done,
+     * and the removed ones, whose record stays on the topic as proof and is sent again with the rest. Each is read under a share lock held to the end of the caller's
      * transaction: a change that is written but not yet committed is waited for, so an event written from this list
      * is never older than one already on the outbox (the Republisher rule).
      */
-    public List<Tenant> listLive() {
-        return tx.execute(status -> jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant WHERE status <> 'removed'"
-                + " AND (status <> 'provisioning' OR EXISTS (SELECT 1 FROM registry.tenant_step s WHERE s.tenant_id = tenant.id"
+    public List<Tenant> listPublished() {
+        return tx.execute(status -> jdbc.sql("SELECT " + COLUMNS + " FROM registry.tenant"
+                + " WHERE (status <> 'provisioning' OR EXISTS (SELECT 1 FROM registry.tenant_step s WHERE s.tenant_id = tenant.id"
                 + " AND s.process = 'provision' AND s.step = 'database' AND s.state = 'done'))"
                 + " ORDER BY id FOR SHARE OF tenant").query(this::row).list());
     }

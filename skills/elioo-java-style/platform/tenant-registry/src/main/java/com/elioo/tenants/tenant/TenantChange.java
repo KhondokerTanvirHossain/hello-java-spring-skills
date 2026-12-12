@@ -314,16 +314,17 @@ public class TenantChange {
     }
 
     /**
-     * Writes every tenant that is not removed to the outbox again, in one transaction, so a consumer that lost its copy
-     * rebuilds it.
+     * Writes every published tenant to the outbox again, in one transaction, so a consumer that lost its copy
+     * rebuilds it. A removed tenant is written too, with its removed state, as proof: it is never tombstoned, and a
+     * consumer that reads it drops the tenant again.
      *
      * @return how many were written
      */
     public int republish() {
         return tx.execute(status -> {
-            List<Tenant> live = new ArrayList<>(store.listLive());
-            live.forEach(events::published);
-            return live.size();
+            List<Tenant> published = new ArrayList<>(store.listPublished());
+            published.forEach(events::published);
+            return published.size();
         });
     }
 }

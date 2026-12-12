@@ -785,6 +785,10 @@ class OffboardingFlowIntegrationTest {
         kafka.send(CommandResult.TOPIC, id + ":audit", "{\"commandId\":\"" + command + "\",\"tenantId\":\"" + id
                 + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\",\"status\":\"failed\",\"location\":null,"
                 + "\"sha256\":null,\"bytes\":null,\"error\":\"exists\",\"at\":\"" + Instant.now().plusSeconds(5) + "\"}");
+        // The barrier: same key, so the same partition and after the failed record; counted as invalid once read.
+        double invalid = meters.counter("registry.results.invalid").count();
+        kafka.send(CommandResult.TOPIC, id + ":audit", "{\"tenantId\":\"" + id + "\",\"barrier\":true}");
+        await().atMost(WAIT).untilAsserted(() -> assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(invalid + 1));
         answer(command, id, "export", APPOINTMENT, CLINIC, "succeeded", null);
 
         assertThat(results.ofCommand(command)).filteredOn(row -> row.service().equals(AUDIT)).singleElement()
