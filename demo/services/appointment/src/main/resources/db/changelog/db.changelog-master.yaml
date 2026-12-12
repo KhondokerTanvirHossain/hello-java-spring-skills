@@ -22,3 +22,5 @@ databaseChangeLog:
       file: db/changelog/platform/create-platform-schema.sql
   - include:
       file: db/changelog/platform/create-cdc-heartbeat-table.sql
+  - include:
+      file: db/changelog/comment-schema.sql

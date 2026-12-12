@@ -37,6 +37,8 @@ ALLOWLIST below names every demo file that differs from the kit on purpose, each
   absent    the demo has no copy of this kit file, on purpose; a missing file not listed here is drift (write mode
             creates it).
 An entry that matches nothing is stale and fails the check, so the list cannot outlive the differences it explains.
+
+Both modes also report a kit "FILL:" placeholder left anywhere in a service's sources (R3-N-57); a person fills it.
 """
 import argparse
 import fnmatch
@@ -405,6 +407,24 @@ class Sync:
                 else:
                     self.missing(dest, kit_path, rendered)
 
+    def placeholders(self, demo, svc):
+        """A kit "FILL:" placeholder left in a service's sources (R3-N-57). The one stated exception: the kit's
+        create-schema.sql, an applied changeset that is never edited, when a later comment-schema.sql (included in the
+        master changelog) replaces its placeholder comment. Write mode cannot fill these: a person writes the text."""
+        base = f"{demo}/services/{svc}/src"
+        master = f"{base}/main/resources/db/changelog/db.changelog-master.yaml"
+        replaced = os.path.exists(os.path.join(REPO, master)) and "db/changelog/comment-schema.sql" in read(master).decode()
+        for path in git_files(base):
+            if replaced and path.endswith("/db/changelog/create-schema.sql"):
+                continue
+            try:
+                text = read(path).decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                if "FILL:" in line:
+                    self.problems.append(f"FILL {path}:{number}: the kit's placeholder is still there; write the real text")
+
     def run(self):
         for demo, stack in DEMOS.items():
             present = sorted(d for d in os.listdir(os.path.join(REPO, demo, "services"))
@@ -416,6 +436,8 @@ class Sync:
             for svc in known:
                 self.service(demo, stack, svc)
             self.root_files(demo, stack, known)
+            for svc in known:
+                self.placeholders(demo, svc)
         for index, (pattern, mode, _reason) in enumerate(ALLOWLIST):
             if index not in self.used:
                 self.problems.append(f"STALE allowlist entry ({mode}) {pattern}: it matches no demo copy of a kit file")

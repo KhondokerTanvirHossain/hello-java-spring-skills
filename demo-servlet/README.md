@@ -41,7 +41,7 @@ console their client secrets through the volume `demo-secrets`, never through co
 | the flags console | `admin` | `Temporary-Pass-1`, changed at the first sign-in |
 | Keycloak's master admin (`kcadm.sh` only) | `admin` | `admin` |
 
-`DEMO_USER_PASSWORD` sets another password for the four demo users before the first `up` (12 characters or more, not the
+`DEMO_USER_PASSWORD` sets another password for the six demo users before the first `up` (12 characters or more, not the
 user name: the realm's password policy).
 
 | Address | What |

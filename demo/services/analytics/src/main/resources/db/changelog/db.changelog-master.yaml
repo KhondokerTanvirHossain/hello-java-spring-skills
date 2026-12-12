@@ -21,3 +21,5 @@ databaseChangeLog:
       file: db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
   - include:
       file: db/changelog/analytics/enable-row-level-security.sql
+  - include:
+      file: db/changelog/comment-schema.sql
