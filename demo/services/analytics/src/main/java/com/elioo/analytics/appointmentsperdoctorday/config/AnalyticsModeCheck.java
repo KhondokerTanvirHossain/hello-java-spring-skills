@@ -4,8 +4,8 @@ import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.EnvironmentAware;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
-import org.springframework.util.ClassUtils;
 
 import com.elioo.analytics.core.migrate.NotMigrating;
 
@@ -49,8 +49,8 @@ public class AnalyticsModeCheck implements BeanFactoryPostProcessor, Environment
 
     private static final String TENANCY_SWITCH = "ELIOO_TENANCY_ENABLED (elioo.tenancy.enabled)";
 
-    /** A class only the tenancy layer has: present when the service carries {@code core/tenancy}. */
-    static final String TENANCY_LAYER = "com.elioo.analytics.core.tenancy.TenantDirectory";
+    /** The tenancy layer's settings ({@code core/tenancy}): on the classpath exactly when the service carries it. */
+    static final String TENANCY_LAYER = "tenancy.properties";
 
     private final boolean tenancyLayer;
 
@@ -58,10 +58,14 @@ public class AnalyticsModeCheck implements BeanFactoryPostProcessor, Environment
 
     /** The check as the service runs it: whether the tenancy layer is there is read from the classpath. */
     public AnalyticsModeCheck() {
-        this(ClassUtils.isPresent(TENANCY_LAYER, AnalyticsModeCheck.class.getClassLoader()));
+        this(new ClassPathResource(TENANCY_LAYER, AnalyticsModeCheck.class.getClassLoader()).exists());
     }
 
-    /** @param tenancyLayer whether the service carries the tenancy layer (a test states it) */
+    /**
+     * The check with the tenancy layer stated, as a test states it.
+     *
+     * @param tenancyLayer whether the service carries the tenancy layer
+     */
     AnalyticsModeCheck(boolean tenancyLayer) {
         this.tenancyLayer = tenancyLayer;
     }

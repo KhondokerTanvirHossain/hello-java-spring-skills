@@ -9,15 +9,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.ResourcePropertySource;
-import org.springframework.util.ClassUtils;
 
 /**
  * The service refuses to start when {@code ANALYTICS_MODE} and {@code ELIOO_TENANCY_ENABLED} disagree, in either
  * direction, and starts when they agree (P52, GUIDE §19). The mode reaches the check through the service's own
  * {@code analytics.properties}, as it does at start-up. The context has no database at all, so the check needs none;
- * and a migrate run, which has no tenancy layer, is not checked. Whether the service carries the tenancy layer is stated
- * per test; the service's own check reads it from the classpath.
+ * and a migrate run, which has no tenancy layer, is not checked. Whether the service carries the tenancy layer is
+ * stated per test; the service's own check reads it from the classpath.
  */
 @DisplayName("AnalyticsModeCheck")
 class AnalyticsModeCheckTest {
@@ -110,7 +110,7 @@ class AnalyticsModeCheckTest {
     @Test
     @DisplayName("the service's own check reads the tenancy layer from the classpath")
     void defaultCheckReadsTheLayerFromTheClasspath() {
-        boolean present = ClassUtils.isPresent(AnalyticsModeCheck.TENANCY_LAYER, getClass().getClassLoader());
+        boolean present = new ClassPathResource(AnalyticsModeCheck.TENANCY_LAYER, getClass().getClassLoader()).exists();
         base.withUserConfiguration(AnalyticsModeCheck.class)
                 .withPropertyValues("ANALYTICS_MODE=single", "elioo.tenancy.enabled=true")
                 .run(context -> {
