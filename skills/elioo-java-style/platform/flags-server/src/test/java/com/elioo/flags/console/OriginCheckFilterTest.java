@@ -60,9 +60,43 @@ class OriginCheckFilterTest {
     }
 
     @Test
-    @DisplayName("a change that names no Origin and no Referer passes")
+    @DisplayName("a change with no Sec-Fetch-Site that names no Origin and no Referer passes: an old browser or a"
+            + " non-browser")
     void namingNothingPasses() throws Exception {
         assertThat(run(request("GET", CONSOLE_FEATURES, "disable")).getStatus()).isEqualTo(200);
+    }
+
+    @ParameterizedTest(name = "Sec-Fetch-Site: {0} is refused")
+    @CsvSource({"same-site", "cross-site", "Cross-Site", "something-new"})
+    @DisplayName("a GET change from another page that names no Origin and no Referer is refused by Sec-Fetch-Site")
+    void secFetchSiteOtherThanSameOriginIsRefused(String site) throws Exception {
+        MockHttpServletRequest request = request("GET", CONSOLE_FEATURES, "disable");
+        request.addHeader("Sec-Fetch-Site", site);
+
+        MockHttpServletResponse response = run(request);
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(response.getContentAsString()).contains("AUTH_FORBIDDEN");
+    }
+
+    @ParameterizedTest(name = "Sec-Fetch-Site: {0} passes")
+    @CsvSource({"same-origin", "none"})
+    @DisplayName("a change from this server's own page, or one the user typed, passes by Sec-Fetch-Site")
+    void secFetchSiteSameOriginOrNonePasses(String site) throws Exception {
+        MockHttpServletRequest request = request("GET", CONSOLE_FEATURES, "disable");
+        request.addHeader("Sec-Fetch-Site", site);
+
+        assertThat(run(request).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("Sec-Fetch-Site: same-origin does not excuse a foreign Origin")
+    void sameOriginFetchWithAForeignOriginIsRefused() throws Exception {
+        MockHttpServletRequest request = request("POST", CONSOLE_FEATURES, null);
+        request.addHeader("Sec-Fetch-Site", "same-origin");
+        request.addHeader("Origin", OTHER);
+
+        assertThat(run(request).getStatus()).isEqualTo(403);
     }
 
     @Test

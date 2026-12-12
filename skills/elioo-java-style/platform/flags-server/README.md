@@ -24,7 +24,7 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 | `GET /ff4j/propertyStore/properties` | a service | read token; the switches in `PropertyApiBean` shape |
 | `POST /flags/registrations` | a service | `Authorization: Bearer <register token>`; body at most 256 KB; answers 200 `{"created":n,"released":n,"unchanged":n}` |
 | `GET`, `PUT /flags/tenants/{slug}/overrides`, `DELETE /flags/tenants/{slug}` | the tenant registry | `Authorization: Bearer <tenant token>`; a tenant's route overrides (see Per-tenant switches) |
-| `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only |
+| `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only: a change (an `op` parameter, or any method but GET) is refused unless `Sec-Fetch-Site` is `same-origin` or `none` (when the browser sends it) and the `Origin`, else `Referer`, it names is this server |
 | `/login`, `/account/password` | a person | form sign-in; change your own password |
 | `/admin/users` | a person | accounts: create, disable, enable, reset a password |
 | `/flags/stale` | a person | flags no service has registered for `FLAGS_STALE_AFTER` |
