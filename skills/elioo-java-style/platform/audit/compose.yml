@@ -13,7 +13,7 @@ services:
     volumes:
       - ./compose/init-users.sql:/docker-entrypoint-initdb.d/init-users.sql:ro
     ports:
-      - "${AUDIT_POSTGRES_PORT:-5434}:5432"
+      - "127.0.0.1:${AUDIT_POSTGRES_PORT:-5434}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d audit"]
       interval: 2s
@@ -51,4 +51,4 @@ services:
       AUDIT_DIGEST_DESTINATION: file:/tmp/audit-digests
       AUDIT_DIGEST_KEY: local-only-digest-key-0123456789abcdef   # local only
     ports:
-      - "${AUDIT_PORT:-8085}:8080"
+      - "127.0.0.1:${AUDIT_PORT:-8085}:8080"

@@ -1471,7 +1471,40 @@ check_hygiene() {
   done < <(find "${dirs[@]}" -name '*.java') > "$imports"
   while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < "$imports"
   rm -f "$imports"
+  check_compose_ports
   [ $FAILS -eq $before ] && ok hygiene
+}
+
+# Every port a compose file publishes binds 127.0.0.1, never every interface: the files hold local passwords and the
+# kit's mock issuer mints a token with any role for any caller (GUIDE §12, R3-N-35). Read: every tracked file named
+# *compose*.yml/.yaml, and the ```yaml blocks of every tracked Markdown file (the guide's compose sample). A short
+# mapping must start "127.0.0.1:"; a long-syntax or flow-style ports list is refused too.
+check_compose_ports() {
+  local files=() f hits
+  while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files -- ':!tests/behaviour/**' 2>/dev/null \
+    | grep -E '(^|/)[^/]*compose[^/]*\.ya?ml$|\.md$')
+  [ ${#files[@]} -gt 0 ] || { fail hygiene "no compose file or Markdown found for the port check (not a git checkout?)"; return; }
+  hits=$(awk '
+    FNR == 1 { md = (FILENAME ~ /\.md$/); fence = 0; inports = 0 }
+    md && /^```/ { fence = !fence && /^```ya?ml/; inports = 0; next }
+    md && !fence { next }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      match($0, /^ */); ind = RLENGTH
+      if (inports) {
+        if (ind > pind && $0 ~ /^ *- /) {
+          e = $0; sub(/^ *- */, "", e); sub(/[[:space:]]+#.*$/, "", e); gsub(/["\047]/, "", e)
+          if (e !~ /^127\.0\.0\.1:/) print FILENAME ":" FNR ": " e
+          next
+        }
+        if (ind > pind) next
+        inports = 0
+      }
+      if ($0 ~ /^ *ports:[[:space:]]*$/) { inports = 1; pind = ind }
+      else if ($0 ~ /^ *ports:[[:space:]]*\[/) print FILENAME ":" FNR ": flow-style ports list"
+    }
+  ' "${files[@]}")
+  [ -z "$hits" ] || while IFS= read -r f; do fail hygiene "compose port not bound to 127.0.0.1: $f"; done <<< "$hits"
 }
 
 # --- platform ----------------------------------------------------------------
