@@ -171,4 +171,4 @@ project of its own (`tests/gateway/up.sh`), on other ports, and removes it after
 `application-local.properties` points a service at this Keycloak (the issuer `http://auth.localhost:8080/realms/demo`,
 the keys on `localhost:18080`). Stop the container first (`docker compose stop appointment`) and run it with
 `SPRING_PROFILES_ACTIVE=local` and `DB_JDBC_URL`, `DB_USERNAME`, `DB_PASSWORD` for its database; it listens on 8082
-(reporting 8083), beside the gateway, which then cannot reach it.
+(reporting 8084, analytics 8087: Kafka Connect holds 8083), beside the gateway, which then cannot reach it.
