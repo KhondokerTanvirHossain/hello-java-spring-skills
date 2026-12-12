@@ -49,6 +49,7 @@ unbinds it as the request ends. The first refusal that applies wins:
 | The caller | Answer |
 |---|---|
 | a service token, or no tenant | 401 `AUTH_REQUIRED` |
+| any tenant, before the directory has been read to the end once | 503 `TENANT_NOT_READY`, `Retry-After: 5` |
 | a tenant the directory does not hold | 503 `TENANT_NOT_READY`, `Retry-After: 5` (R3) |
 | `removed` | 401 `AUTH_REQUIRED` |
 | `suspended` or `offboarding` | 403 `TENANT_SUSPENDED` |
@@ -59,7 +60,9 @@ unbinds it as the request ends. The first refusal that applies wins:
 | no placement for this service's context (`isolation=schema`) | 503 `TENANT_NOT_READY` |
 
 A service cannot tell an unknown tenant from one it has not read yet; the gateway has already refused
-the unknown one with 401, so here it is 503 and the client retries.
+the unknown one with 401, so here it is 503 and the client retries. Before the directory has caught up
+(Readiness, below) a record it holds may be one whose `suspended` or `removed` record is still to come,
+so every tenant is 503 until then (`TenantDirectoryCatchUpIntegrationTest`).
 
 ### Access modes, the service's side
 
@@ -71,7 +74,8 @@ token and checks it as above, whatever the mode:
   `identity.realm`. The service then verifies each token against the keys of its own issuer: the
   shared one (`spring.security.oauth2.resourceserver.jwt.issuer-uri`) or a realm the directory holds
   (`TenantIssuers`, the stack's `TenantIssuerResolver`). A realm no record names yet is 503
-  `TENANT_NOT_READY`, without any key fetch; any other issuer is 401. On that path the kit builds
+  `TENANT_NOT_READY`, without any key fetch, and so is every realm under `issuer-base` until the
+  directory has caught up; any other issuer is 401. On that path the kit builds
   every issuer's decoder itself, and picks where its keys come from. The shared issuer's come from
   Boot's `jwk-set-uri` when it is set. A realm's come from `elioo.tenancy.internal-issuer-base` when
   it is set: the address where the realms are reached inside the cluster, ending in `/realms/` like
@@ -173,6 +177,9 @@ through `TenantNames` from a checked slug and context, so nothing else reaches t
   `tenant_use_cases_are_transactional`). That holds even for a method with no persistence port, a pure
   computation: the rule cannot tell which use case reaches the database, and one that later does must
   not run in `no_tenant`. The plain templates keep today's text; a tenancy slice adds the annotations.
+  The one exception is a `Republisher`'s `topic()` and `republishAll()` (§16): the second opens a
+  transaction per page itself, in the tenant the runner binds, and the first reads nothing; neither
+  carries `@Transactional`, and the republisher stays in `application/service` on both stacks.
 - **Read-only twice.** An insert in a read-only tenant transaction is refused by the driver's read-only
   transaction first (SQLSTATE 25006), on both stacks; the `_ro` role is the second layer (42501).
 - **One tenant per transaction.** A transactional entry, a join or a new transaction, that sees a
@@ -300,7 +307,8 @@ object shared between schemas (one publication, one sequence, one `platform` tab
 with an advisory lock or the object's own lock. A step that throws fails its schema (or, in
 `afterDatabase`, the run). A step runs on every deploy, so it is safe to run again.
 
-**Parallelism.** Measured on 300 schemas (`./gradlew migrateScale`, servlet): 1 → 25.4 s, 4 → 12.8 s,
+**Parallelism.** Measured on 300 schemas (`./gradlew migrateScale`, servlet; both stacks carry the test and migrate
+with the same JDBC code): 1 → 25.4 s, 4 → 12.8 s,
 8 → 9.6 s, 16 → 7.4 s. 16 is the fastest measured (1, 4, 8, 16); higher values were not measured. The migrator opens one connection
 per running schema; the database must allow that many beside the services.
 
@@ -373,7 +381,13 @@ With tenancy, events carry the tenant (§16):
   would stall the partition for every tenant; and so does one whose key is `<slug>:<uuid>` with another
   slug than its header (`TenantKeyMismatchException`, `headerAndKeyTenantMismatchGoesToDlt`; a key of
   another form, such as the audit trail's, is not compared). A record for a tenant the directory does not hold yet is
-  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it. A record of
+  `TENANT_NOT_READY`, a transient failure: the partition pauses and retries until the directory has it, with
+  `isolation=rls` as with `schema` (`unknownTenantHeaderRetriesUntilTheDirectoryHasIt`,
+  `RlsIsolationIntegrationTest.unknownTenantRecordWaitsUntilTheDirectoryHoldsIt`). So is every record of a service
+  topic until the directory has caught up: the listeners start with the service, before the directory is read to
+  the end, and a tenant held as `active` by then may be one whose `removed` record is still to come; once caught up,
+  a removed one goes to the dead-letter topic (`recordsWaitUntilTheDirectoryHasCaughtUp`). The listener never runs
+  for a record the interceptor refuses. A record of
   a platform topic (`platform.*`, `TenantRecordInterceptor.PLATFORM_TOPIC_PREFIX`) passes unchanged with no tenant
   bound: it is about a tenant, not data in one, so analytics' `TenantRemovedListener` gets a removed tenant's record.
 - **The interceptor is on the factories only.** A container built by hand, and a batch listener, get
@@ -416,7 +430,12 @@ group-less consumer on its own thread; for one tenant the record with the newest
 a null or unreadable value is ignored with one WARN. The readiness indicator `tenantRegistry` keeps the
 instance `OUT_OF_SERVICE` until the topic has been read to the end once
 (`management.endpoint.health.group.readiness.include=readinessState,tenantRegistry`), with the number
-of tenants as its detail. Tests and local runs read the same records from JSON instead:
+of tenants as its detail. Readiness only keeps traffic away; the directory guards itself too. Until it
+has caught up, admission answers every tenant 503 `TENANT_NOT_READY`, no realm under `issuer-base` is
+trusted, the Kafka interceptor retries every record of a service topic in place, and the routing
+`ConnectionFactory`/`DataSource` refuses a tenant's connection with `TENANT_NOT_READY` (for work that binds a
+tenant itself, such as a job); migrate, export and republish runs wait for it
+(`TenantDirectoryCatchUpIntegrationTest`). Tests and local runs read the same records from JSON instead:
 `elioo.tenancy.directory.source=file` and `elioo.tenancy.directory.file`.
 
 ### Telemetry
@@ -575,13 +594,14 @@ A job on the `platform` tables names its database with `TenantDatabases.callOn(a
 
 - **Enforced** Under tenancy a tenant entity names no schema: an `@Table` that names one names `ref` (`TenancyArchitectureTest.tenant_entities_name_no_schema`). (accepted: P51)
 - **Enforced** A `ref` entity is never a `BaseEntity` and has no `GenericRepository`: the service never writes `ref` (`TenancyArchitectureTest.ref_entities_are_read_only`). (accepted: P51)
-- **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
+- **Enforced** Under tenancy every public method of an application service is `@Transactional`, `readOnly = true` for a read, even one with no persistence port; a `Republisher`'s `topic()` and `republishAll()` are the exception, the second opening a transaction per page itself (`TenancyArchitectureTest.tenant_use_cases_are_transactional`). (accepted: P51)
 - **Enforced (kit)** Every `/api` route is exactly one of a tenant route or a platform route, no `public` route is a tenant route, and every platform pattern matches a route, or the service does not start (`RouteRoleCheck`, `RouteTenancyCheckIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** `TenancyStartupCheck` refuses the start, naming each setting: `trust-gateway` mode, `spring.liquibase.enabled=true`, a missing or unknown `elioo.tenancy.platform-database`, an outbox other than `platform.outbox_event`; `elioo.tenancy.internal-issuer-base` without `issuer-base`; `spring.application.name` `platform` or `tenant`, which the platform's own topics (`platform.*`, passed with no tenant check) and the tenant flag overrides (`tenant.<slug>.<feature>`) use (`core/config/ServiceNames`, which `FeatureFlagsConfig` checks too, so a service without tenancy refuses them as well); with `rls`, a platform database or a `platform.` outbox or idempotency table (`TenancyStartupCheckTest`, `ServiceNamesTest`). (accepted: P51)
-- **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
+- **Enforced (kit)** Admission on a tenant route: no tenant or a service token is 401 `AUTH_REQUIRED`, any tenant before the directory has caught up, an unknown or provisioning tenant or one with no placement here is 503 `TENANT_NOT_READY` with `Retry-After: 5`, suspended or offboarding is 403 `TENANT_SUSPENDED`, a mode the tenant does not use is 403 `TENANT_MODE_MISMATCH`, removed is 401 (`TenantAdmissionTest`, `TenantAdmissionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** Every transaction with a tenant starts with the three `SET LOCAL` statements, `_ro` when read-only; without one it stays in `no_tenant` and fails; a tenant change inside a transaction is refused (`TenantTransactionIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** The app login holds tenant roles `WITH INHERIT FALSE, SET TRUE` only: another tenant's schema is 42501, `ref` is read-only to it, and the `platform` tables show a tenant its own rows (`DatabaseRolesIntegrationTest`, `PlatformRlsIntegrationTest`). (accepted: P51)
 - **Enforced (kit)** A record without a `tenant-id` slug, or for a removed tenant, goes to the dead-letter topic at its first attempt; a record is applied in its header's tenant (`TenantMessagingIntegrationTest`); a record of a `platform.*` topic passes unchanged with no tenant bound (`TenantRecordInterceptorTest`). (accepted: P51)
+- **Enforced (kit)** Nothing is applied for a tenant before the directory has caught up: a record of a service topic waits in place (`TENANT_NOT_READY`), its listener never run, and so does one for a tenant the directory does not hold, with `isolation=rls` as with `schema`; admission, realm issuers and the tenant routing answer `TENANT_NOT_READY` until then (`TenantDirectoryCatchUpIntegrationTest`, `RlsIsolationIntegrationTest`, `TenantRecordInterceptorTest`). (accepted: P51)
 - **Enforced (kit)** A migrate deploy logs one line per database and per tenant schema and a summary, names a failure by its class, and exits 0, 1 or 2; watch reports every schema on `platform.tenant-migration.v1` (`MigrateTenantsIntegrationTest`, `MigrateWatchIntegrationTest`). (accepted: P51)
 - **Convention** The tenant comes from the verified token only; never from a header, path, query, body or baggage. (accepted: P51)
 - **Convention** Service tokens call platform routes only; a call to another service's tenant route relays the user's token. (accepted: P51)

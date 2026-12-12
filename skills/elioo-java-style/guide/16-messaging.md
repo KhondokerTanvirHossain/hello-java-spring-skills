@@ -86,7 +86,10 @@ forgot the switch is not silent.
 - **One leader per service.** The leader holds a session-level `pg_try_advisory_lock` on one
   dedicated connection outside the pool; the lock id is derived from the service name
   (`<service>-outbox-relay-lock` names its session). Another instance tries again each round. A
-  connection the server ended is noticed at the next round, and that instance stops relaying. The
+  connection the server ended is noticed at the next round, and that instance stops relaying. Every
+  step on that connection has a time limit, the open (connect, TLS, login) included: 2 s on both
+  stacks, so a database that takes the connection and never answers leaves the instance not leading
+  and never holds up the relay's stop (`RelayLockTest`). The
   lock session sets TCP keepalives (30 s idle, 3 probes 5 s apart) and `tcp_user_timeout` 45 s, so
   the database ends the session of a leader whose host or network vanished within about 45 s, and
   the lock with it; to end it at once, `pg_terminate_backend` the session whose `application_name`
@@ -168,7 +171,11 @@ live rows (`deleted_at IS NULL`) by id, each page in its own transaction, and:
   page above the driver's read-ahead (256 rows) never ends.
 
 The kit's `RepublishRunner` takes the `Republisher` beans only when a run republishes, so a
-republisher that reaches its repository needs no `@Lazy`.
+republisher that reaches its repository needs no `@Lazy`. Its two methods carry no `@Transactional`,
+with tenancy too: a transaction around `republishAll()` would take in every page's and grow with the
+table, and the reactive `topic()` has no reactive type to run one on. Under tenancy they are the one
+exception to `tenant_use_cases_are_transactional` (§18): each page's transaction is the tenant's, as
+the runner binds each tenant around the run.
 
 ```java
 // Servlet: application/service/PatientRepublishService.java
@@ -376,7 +383,10 @@ event carries its tenant:
   (`MissingTenantException`): it could only be applied in the wrong tenant or none; so does one for a
   tenant the directory holds as `removed`, and one whose `<slug>:<id>` key names another tenant than
   its header. A tenant the directory does not hold yet is a transient
-  failure: the partition pauses and retries until it does. A record of a platform topic (`platform.*`)
+  failure (`TENANT_NOT_READY`, with `isolation=rls` too): the partition pauses and retries until it does.
+  So is every record until the directory has been read to the end once: the listeners start before
+  it is, and a tenant held as live by then may be one whose `removed` record is still to come. The
+  listener never runs for a refused record. A record of a platform topic (`platform.*`)
   passes unchanged with no tenant bound: it is about a tenant, not data in one (§18).
   A container built by hand or a batch listener has no interceptor: do not use one under tenancy.
 - **The outbox** is `platform.outbox_event`, one per database, its `tenant_id` filled by the tenant's

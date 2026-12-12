@@ -476,11 +476,13 @@ src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
 src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/java/{{rootPath}}/core/migrate/RunMode.java
 src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
+src/test/java/{{rootPath}}/core/migrate/RunModeTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/config/ServiceNamesTest.java
@@ -767,6 +769,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -793,6 +796,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -869,6 +873,7 @@ src/integrationTest/resources/db/changelog/tenant-test/db.changelog-tenant-test.
 src/integrationTest/resources/db/changelog/tenant-test/create-migrate-probe-table.sql
 src/integrationTest/resources/tenancy/test-tenants.json
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/main/resources/db/tenancy/bootstrap.sql
 src/test/resources/tenancy/provision-tenant.sql
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
@@ -914,6 +919,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantDirectoryCatchUpIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -940,12 +946,12 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
-src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantDirectoryCatchUpIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java

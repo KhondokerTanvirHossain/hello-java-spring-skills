@@ -2,11 +2,11 @@ package {{root}}.core.tenancy;
 
 import java.util.List;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -54,7 +54,7 @@ class TenantAdmissionConfig {
      * {@code @Primary} bean.
      */
     @Bean
-    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    @Conditional(TenantIssuers.IssuerBaseSet.class)
     JwtDecoderFactory<String> tenantIssuerDecoders(TenancyProperties properties, Environment environment) {
         List<String> audiences = Binder.get(environment)
                 .bind("spring.security.oauth2.resourceserver.jwt.audiences", Bindable.listOf(String.class))
@@ -99,7 +99,7 @@ class TenantAdmissionConfig {
     }
 
     @Bean
-    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    @Conditional(TenantIssuers.IssuerBaseSet.class)
     TenantIssuerResolver tenantIssuerResolver(TenantIssuers issuers, JwtDecoderFactory<String> decoders,
             SecurityProperties security) {
         return new TenantIssuerResolver(issuers, decoders, new KitJwtConverter(security, true));
