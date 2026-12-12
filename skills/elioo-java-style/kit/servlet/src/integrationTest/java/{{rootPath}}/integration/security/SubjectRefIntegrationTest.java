@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.AuditorAware;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,16 +43,28 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
 
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String LOGGING_PATH = "/api/v1/test/kit-a/subject-ref-log";
+    private static final String AUDITOR_PATH = "/api/v1/test/kit-a/subject-ref-auditor";
     private static final Logger log = LoggerFactory.getLogger(SubjectRefIntegrationTest.class);
 
-    /** A handler that logs one line, so the lines after authentication can be read. */
+    /** A handler that logs one line, so the lines after authentication can be read; one that answers the auditor. */
     @RestController
     static class Routes {
+
+        private final AuditorAware<String> auditor;
+
+        Routes(AuditorAware<String> auditor) {
+            this.auditor = auditor;
+        }
 
         @GetMapping(LOGGING_PATH)
         String logged() {
             log.info("subject-ref handler");
             return "ok";
+        }
+
+        @GetMapping(AUDITOR_PATH)
+        String auditor() {
+            return auditor.getCurrentAuditor().orElseThrow();
         }
     }
 
@@ -70,6 +83,19 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.roles[0]").isEqualTo("KIT-A")
                 .jsonPath("$.roles.length()").isEqualTo(1)
                 .jsonPath("$.tenantId").isEqualTo("alpha");
+    }
+
+    @Test
+    @DisplayName("the subject ref is the auditor of the request's writes, as in the audit trail")
+    void subjectRefIsTheAuditor() {
+        restTestClient.get().uri(AUDITOR_PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, "doc-17");
+                })
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("ref:doc-17");
     }
 
     @Test

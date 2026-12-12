@@ -18,6 +18,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.ReactiveAuditorAware;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
@@ -49,19 +50,22 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String LOGGING_PATH = "/api/v1/test/kit-a/subject-ref-log";
     private static final String CONTEXT_PATH = "/api/v1/test/kit-a/subject-ref-context";
+    private static final String AUDITOR_PATH = "/api/v1/test/kit-a/subject-ref-auditor";
     private static final Logger log = LoggerFactory.getLogger(SubjectRefIntegrationTest.class);
 
-    /** A handler that logs one line, so the lines after authentication can be read. */
+    /** A handler that logs one line, so the lines after authentication can be read; one that answers the auditor. */
     @TestConfiguration
     static class Routes {
 
         @Bean
-        RouterFunction<ServerResponse> subjectRefLogRoute() {
+        RouterFunction<ServerResponse> subjectRefLogRoute(ReactiveAuditorAware<String> auditor) {
             return route().GET(LOGGING_PATH, request -> {
                 log.info("subject-ref handler");
                 return ServerResponse.ok().bodyValue("ok");
             }).GET(CONTEXT_PATH, request -> Mono.deferContextual(context -> ServerResponse.ok()
-                    .bodyValue(context.<Caller>get(CallerContextFilter.CALLER_ATTRIBUTE).userId()))).build();
+                    .bodyValue(context.<Caller>get(CallerContextFilter.CALLER_ATTRIBUTE).userId())))
+                    .GET(AUDITOR_PATH, request -> auditor.getCurrentAuditor()
+                            .flatMap(name -> ServerResponse.ok().bodyValue(name))).build();
         }
     }
 
@@ -80,6 +84,19 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.roles[0]").isEqualTo("KIT-A")
                 .jsonPath("$.roles.length()").isEqualTo(1)
                 .jsonPath("$.tenantId").isEqualTo("alpha");
+    }
+
+    @Test
+    @DisplayName("the subject ref is the auditor of the request's writes, as in the audit trail")
+    void subjectRefIsTheAuditor() {
+        webTestClient.get().uri(AUDITOR_PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, "doc-17");
+                })
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("ref:doc-17");
     }
 
     @Test

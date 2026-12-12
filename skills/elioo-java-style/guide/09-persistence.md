@@ -69,8 +69,10 @@ used: `/patients/1001`, `/patients/1002` invites the record-level attack of §6.
 - `@Column("snake_case")` on every field.
 - Audit columns filled by Spring Data auditing (decided: D11): `@CreatedBy` `created_by`,
   `@CreatedDate` `created_at`, `@LastModifiedBy` `updated_by`, `@LastModifiedDate`
-  `updated_at`; and `deleted_at` (NULL = live). `core/config/AuditingConfig` takes the caller
-  from the security context (`system` when there is none) and the time from the `Clock`.
+  `updated_at`; and `deleted_at` (NULL = live). `core/config/AuditingConfig` takes the
+  request's recorded caller (`ref:<value>` under `X-Subject-Ref`, §6, as the log lines and the
+  audit trail), else the token's subject (`system` when there is none), and the time from the
+  `Clock`. Tested by `SubjectRefIntegrationTest`.
 - `@Data @NoArgsConstructor @AllArgsConstructor`; no logic beyond `isNew()`.
 
 ```java
