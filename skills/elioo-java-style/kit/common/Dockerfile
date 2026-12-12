@@ -10,15 +10,17 @@ FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /workspace
 
 # Build files first: dependency resolution is cached until one of them changes.
+# The Gradle cache is sharing=locked: images built side by side (compose) take turns on it
+# instead of timing out on Gradle's lock.
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle ./gradle
 COPY config ./config
 COPY services/{{service}}/build.gradle services/{{service}}/build.gradle
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew :services:{{service}}:dependencies --no-daemon -q > /dev/null
 
 COPY services/{{service}}/src services/{{service}}/src
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew :services:{{service}}:bootJar -x test --no-daemon -q
 
 # Spring Boot's own layering: dependencies change rarely, the application often.
