@@ -135,7 +135,8 @@ elioo.tenancy.databases.shared-1.max-pool-size=${DB_POOL_MAX_SIZE:20}
 **Bootstrap.** A DBA runs `kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql` once per
 database, as a superuser, before the first deploy (it is idempotent), and then the tenant registry's
 `platform/tenant-registry/docker/context-db-bootstrap.sql`, which adds `tenant_provisioner`, the role
-that provisions tenant schemas. The kit's script creates the logins `app_<service>` (the service) and
+that provisions tenant schemas. It holds no password either: the DBA passes the registry's Secret as
+`-v PROVISIONER_PASSWORD=…`, and a run without it stops. The kit's script creates the logins `app_<service>` (the service) and
 `migrator_<service>` (the migrator), the roles `tenant_owner` (owns every tenant schema; granted to the
 migrator), `ref_writer`, `ref_reader` and `tenant_platform`, the schemas `no_tenant`, `ref` and
 `platform`, and sets `app_<service>`'s `search_path` to `no_tenant` in that database. Passwords are
@@ -493,8 +494,10 @@ To measure again, on the system's own Keycloak version and machine:
 
 A runbook, for a tenant that outgrows the shared database:
 
-1. **Prepare the database.** Run `bootstrap.sql` (and the registry's `context-db-bootstrap.sql`) in
-   the new database. Add its alias (`elioo.tenancy.databases.<alias>.*`, with its own
+1. **Prepare the database.** Run `bootstrap.sql` (and the registry's `context-db-bootstrap.sql`, with
+   `-v PROVISIONER_PASSWORD=` the value of the new alias's Secret) in the new database. On a server that
+   already holds a context database the role exists and keeps its password: the new alias's Secret holds
+   the same value. Add its alias (`elioo.tenancy.databases.<alias>.*`, with its own
    `max-pool-size`) to every service of the context and to its migrator, and roll them out. Nothing
    moves yet: no tenant is placed there.
 2. **Suspend** the tenant in the registry. Its requests are refused 403 `TENANT_SUSPENDED`.

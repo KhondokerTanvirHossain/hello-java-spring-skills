@@ -164,8 +164,13 @@ creation and never on a user that existed), and:
 Plan 1's `bootstrap.sql` (`kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql`) is run once per context database by
 a DBA. It makes `app_<service>`, `migrator_<service>`, `tenant_owner`, `ref_reader`, `tenant_platform` and the schemas `ref`,
 `platform` and `no_tenant`. This service ships `docker/context-db-bootstrap.sql`, run after it in every context database, which
-makes `tenant_provisioner`: `LOGIN CREATEROLE`, `CREATE` on the database, `tenant_owner` with `INHERIT TRUE, SET TRUE`, and
-`ref_reader` and `tenant_platform` `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`. The registry's `database` step runs as
+makes `tenant_provisioner`: `LOGIN CREATEROLE`, `CONNECT` and `CREATE` on the database, `tenant_owner` with `INHERIT TRUE, SET
+TRUE`, and `ref_reader` and `tenant_platform` `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`. It is the same script in production
+and locally, and it holds no password: the operator passes the value of the Secret `registry-tenant-provisioner-<alias>` as
+`-v PROVISIONER_PASSWORD=…` (with `-v DBNAME=<database>`), and a run without it stops before it changes anything. A role
+belongs to the whole server, so in a second context database of the same server the script finds `tenant_provisioner`, leaves
+its password as it is and adds only the grants on that database: every alias on one server holds the same password. The
+registry's `database` step runs as
 `tenant_provisioner`, with the statements of plan 1's `provision-tenant.sql`, and creates a schema `t_<slug>` owned by
 `tenant_owner`, a read-write and a read-only role, and the grants to `app_<service>`.
 

@@ -18,7 +18,8 @@ import org.testcontainers.utility.MountableFile;
 /**
  * One context's Postgres 17 with the database {@code clinic}, set up as a DBA sets one up: plan 1's
  * {@code bootstrap.sql} once per service (appointment, then billing), then the registry's
- * {@code docker/context-db-bootstrap.sql}, both through {@code psql} inside the container. The logins get the
+ * {@code docker/context-db-bootstrap.sql} with {@code tenant_provisioner}'s password as the variable
+ * {@code PROVISIONER_PASSWORD}, both through {@code psql} inside the container. The service logins get the
  * password equal to their name, so a test can sign in as {@code app_appointment} or {@code migrator_appointment}.
  */
 public final class ContextDatabase implements AutoCloseable {
@@ -48,10 +49,12 @@ public final class ContextDatabase implements AutoCloseable {
                 } finally {
                     Files.deleteIfExists(rendered);
                 }
-                psql("-f", "/work/bootstrap-" + service + ".sql");
+                psql(DATABASE, "-f", "/work/bootstrap-" + service + ".sql");
             }
-            // How a DBA runs it: psql as the superuser, the database name as the variable DBNAME.
-            psql("-v", "DBNAME=" + DATABASE, "-f", "/work/context-db-bootstrap.sql");
+            // How a DBA runs it: psql as the superuser, the database name and the password from the secret store as
+            // the variables DBNAME and PROVISIONER_PASSWORD.
+            psql(DATABASE, "-v", "DBNAME=" + DATABASE, "-v", "PROVISIONER_PASSWORD=" + PROVISIONER_PASSWORD,
+                    "-f", "/work/context-db-bootstrap.sql");
         } catch (IOException e) {
             throw new IllegalStateException("could not render bootstrap.sql", e);
         }
@@ -71,22 +74,50 @@ public final class ContextDatabase implements AutoCloseable {
         }
     }
 
-    private void psql(String... args) {
+    private void psql(String database, String... args) {
+        ExecResult result = execPsql(database, args);
+        if (result.getExitCode() != 0) {
+            throw new IllegalStateException("psql failed: " + result.getStderr());
+        }
+    }
+
+    private ExecResult execPsql(String database, String... args) {
         String[] command = new String[args.length + 8];
-        String[] head = {"psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", SUPERUSER, "-d", DATABASE};
+        String[] head = {"psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", SUPERUSER, "-d", database};
         System.arraycopy(head, 0, command, 0, head.length);
         System.arraycopy(args, 0, command, head.length, args.length);
         try {
-            ExecResult result = postgres.execInContainer(command);
-            if (result.getExitCode() != 0) {
-                throw new IllegalStateException("psql failed: " + result.getStderr());
-            }
+            return postgres.execInContainer(command);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Creates a second database on this server and runs plan 1's {@code bootstrap.sql} of the first service in it, as
+     * a DBA prepares one more context database on a server that has one already.
+     */
+    public void createDatabase(String database) {
+        asSuperuser("CREATE DATABASE \"" + database + "\"");
+        psql(database, "-f", "/work/bootstrap-" + SERVICES.getFirst() + ".sql");
+    }
+
+    /**
+     * Runs {@code docker/context-db-bootstrap.sql} through {@code psql} in this database with these variables
+     * ({@code NAME=value}, each passed as {@code -v}), and returns what psql did, a failure included.
+     */
+    public ExecResult runProvisionerBootstrap(String database, String... variables) {
+        String[] args = new String[variables.length * 2 + 2];
+        for (int i = 0; i < variables.length; i++) {
+            args[i * 2] = "-v";
+            args[i * 2 + 1] = variables[i];
+        }
+        args[args.length - 2] = "-f";
+        args[args.length - 1] = "/work/context-db-bootstrap.sql";
+        return execPsql(database, args);
     }
 
     /** The JDBC URL of the database. */
@@ -97,6 +128,13 @@ public final class ContextDatabase implements AutoCloseable {
     /** A connection as this login (the password of a bootstrapped login is its name). */
     public Connection connect(String user, String password) throws SQLException {
         return DriverManager.getConnection(postgres.getJdbcUrl(), user, password);
+    }
+
+    /** A connection as this login to another database of this server. */
+    public Connection connect(String database, String user, String password) throws SQLException {
+        String url = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT)
+                + "/" + database;
+        return DriverManager.getConnection(url, user, password);
     }
 
     /** A connection as the login of a bootstrapped role, whose password is its name. */

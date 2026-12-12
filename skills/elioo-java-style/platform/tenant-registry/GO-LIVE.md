@@ -7,8 +7,11 @@ In this order. The registry is internal: nothing here is reachable from the publ
       passwords are in the secret store as `registry-db-owner` and `registry-db-runtime`; the connection uses TLS
       (`sslmode=verify-full` in `REGISTRY_DB_URL`).
 - [ ] **`tenant_provisioner` in every context database.** Per database that holds a bounded context: plan 1's `bootstrap.sql`
-      has run (a DBA, as a superuser, once), then `docker/context-db-bootstrap.sql` with `-v DBNAME=<database>`. Its password is
-      in the secret store, one Secret per database (`registry-tenant-provisioner-<alias>`), named in `k8s/configmap.yaml` as
+      has run (a DBA, as a superuser, once), then `docker/context-db-bootstrap.sql` with `-v DBNAME=<database>` and
+      `-v PROVISIONER_PASSWORD=<the Secret's value>`. The password is generated into the secret store first, one Secret per
+      database (`registry-tenant-provisioner-<alias>`), and the DBA passes that value: the script holds none and stops
+      without it. Databases on one server share the role, so their Secrets hold the same value (the script leaves an existing
+      role's password as it is). The Secrets are named in `k8s/configmap.yaml` as
       `REGISTRY_<ALIAS>_DB_PASSWORD` and in `k8s/deployment.yaml`. Only the registry holds this login; no service does. Each
       database of the config file has its `url`, `username` and `password`; each context names its default database and its
       services.
