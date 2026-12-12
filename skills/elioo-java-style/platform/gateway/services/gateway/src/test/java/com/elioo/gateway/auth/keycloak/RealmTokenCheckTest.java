@@ -1,5 +1,8 @@
 package com.elioo.gateway.auth.keycloak;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,12 +19,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.elioo.gateway.auth.AuthProperties;
+import com.elioo.gateway.auth.GuardedTokenCheck;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.support.FakeKeycloak;
 import com.elioo.gateway.tenant.TenantDirectory;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 class RealmTokenCheckTest {
@@ -158,6 +163,38 @@ class RealmTokenCheckTest {
         acme.stubIntrospection(token, Map.of("active", true, "sub", "u1"));
 
         assertThat(verdict(token)).isEqualTo(new TokenVerdict.Inactive("issuer"));
+    }
+
+    /**
+     * One realm refusing the gateway (its client missing or disabled: 401 at introspection; or the realm deleted:
+     * 404 for its key set) must not open the one {@code auth-server} breaker for every other realm. The check is
+     * built as TokenCheckConfig builds it under tenancy: the realm check behind the guarded check.
+     */
+    @Test
+    void oneRealmRefusingTheGatewayDoesNotOpenTheBreakerForTheOthers() {
+        CircuitBreaker breaker = CircuitBreaker.of(GuardedTokenCheck.BREAKER_NAME,
+                GuardedTokenCheck.breakerConfig(Duration.ofSeconds(10)));
+        GuardedTokenCheck guarded = new GuardedTokenCheck(check, breaker, new SimpleMeterRegistry());
+        String acmeToken = acme.signAccessToken("u1");
+        server.stubFor(post(urlEqualTo(acme.introspectPath())).willReturn(aResponse().withStatus(401)));
+        for (int i = 0; i < 20; i++) {
+            assertThat(guarded.check(acmeToken).block(Duration.ofSeconds(5)))
+                    .isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
+        }
+        FakeKeycloak gone = new FakeKeycloak(server, PUBLIC + "t-gone", "t-gone");
+        apply("gone", "active", "t-gone");
+        server.stubFor(get(urlEqualTo(gone.certsPath())).willReturn(aResponse().withStatus(404)));
+        String goneToken = gone.signAccessToken("u9");
+        for (int i = 0; i < 20; i++) {
+            assertThat(guarded.check(goneToken).block(Duration.ofSeconds(5)))
+                    .isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
+        }
+        String demoToken = demo.signAccessToken("u2");
+        demo.stubIntrospection(demoToken, Map.of("active", true, "sub", "u2", "iss", PUBLIC + "demo"));
+
+        assertThat(guarded.check(demoToken).block(Duration.ofSeconds(5))).isInstanceOf(TokenVerdict.Active.class);
+        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        apply("gone", "removed", "t-gone");
     }
 
     @Test

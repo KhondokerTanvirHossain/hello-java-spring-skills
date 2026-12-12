@@ -143,7 +143,10 @@ up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise c
   **unavailable** is 503 `DOWNSTREAM_UNAVAILABLE` with `Retry-After: 10`, never 401.
 - Introspection budget: connect 300 ms, response 1 s, pool `elioo-auth-server` of 200 connections with 500 ms to get one,
   and a breaker `auth-server`. Any answer other than a 200 with `active` is unavailable and logged at ERROR (a wrong
-  client secret included).
+  client secret included). The breaker counts the auth server being down or slow (connection errors, timeouts, 5xx,
+  an unreadable answer), not a 4xx to the gateway's own call (its introspection or a realm's key set): a 4xx means the
+  auth server is up and refuses this client or realm. It is still 503, but under tenancy one tenant realm that is
+  missing or set up wrongly cannot open the one breaker for every realm.
 - **Web sign-in (Keycloak systems):** `/oauth2/authorization/keycloak`, `/login/oauth2/code/keycloak` and
   `POST /logout`. Cookie `SESSION` (`HttpOnly`, `Secure`, `SameSite=Lax`, path `/`) with the session in Redis.
   CSRF: the readable cookie `XSRF-TOKEN` is echoed in `X-XSRF-TOKEN` on every unsafe method; a request with

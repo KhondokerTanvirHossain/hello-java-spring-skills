@@ -19,6 +19,8 @@ import reactor.core.publisher.Mono;
  * No cache: every check is one call. A 200 with {@code active: true} and a {@code sub} is active, a 200
  * with {@code active: false} is inactive, and every other answer (4xx, 5xx, timeout, connection error,
  * a 200 that is not the expected JSON) is unavailable and logged at ERROR, without the body or the token.
+ * A 4xx is {@code Unavailable("refused")}: Keycloak is up but refuses the gateway (its client or the realm is
+ * missing, disabled or has the wrong secret), which the {@code auth-server} breaker does not count.
  */
 @Slf4j
 public final class Rfc7662TokenCheck implements TokenCheck {
@@ -64,7 +66,9 @@ public final class Rfc7662TokenCheck implements TokenCheck {
                 .exchangeToMono(response -> {
                     if (response.statusCode().value() != 200) {
                         String statusClass = response.statusCode().value() / 100 + "xx";
-                        return response.releaseBody().then(Mono.just(unavailable("status " + statusClass)));
+                        TokenVerdict verdict = response.statusCode().is4xxClientError()
+                                ? refused("status " + statusClass) : unavailable("status " + statusClass);
+                        return response.releaseBody().then(Mono.just(verdict));
                     }
                     return response.bodyToMono(MAP).map(this::verdictOf)
                             .switchIfEmpty(Mono.fromSupplier(() -> unavailable("empty body")));
@@ -88,5 +92,10 @@ public final class Rfc7662TokenCheck implements TokenCheck {
     private static TokenVerdict unavailable(String reason) {
         log.error(UNAVAILABLE_LOG, reason);
         return new TokenVerdict.Unavailable("introspection");
+    }
+
+    private static TokenVerdict refused(String reason) {
+        log.error(UNAVAILABLE_LOG, reason + ", the gateway's client or the realm is refused");
+        return new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED);
     }
 }

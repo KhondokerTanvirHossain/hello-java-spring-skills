@@ -130,25 +130,26 @@ class Rfc7662TokenCheckTest {
         assertThat(verdict()).isInstanceOf(TokenVerdict.Inactive.class);
     }
 
+    /** A 4xx is the auth server refusing the gateway itself: unavailable, and marked so the breaker skips it. */
     @Test
     void unavailableOn401() {
         introspects(401, "{\"error\":\"unauthorized_client\"}");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
     }
 
     @Test
     void unavailableOn403() {
         introspects(403, "{}");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
     }
 
     @Test
     void unavailableOn500() {
         introspects(500, "boom");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable("introspection"));
     }
 
     @Test
