@@ -289,8 +289,13 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main'
     permissions: { contents: read, packages: write }
-    # docker login ghcr.io, build, push ghcr.io/<repo>:<sha>
+    # docker login ghcr.io, build, push ghcr.io/<repo, lower-cased>:<sha>
 ```
+
+The image name is the repository's, lower-cased: a registry refuses upper case, and
+`github.repository` keeps the owner's (`IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"`).
+A repository of several services runs the image job once per service (a matrix), each with
+`--build-arg SERVICE=<name>` and its own image, `ghcr.io/<repo>/<name>:<sha>`; the demos do.
 
 Kit: `kit/common/.github/workflows/ci-cd.yml`, `kit/common/Dockerfile`.
 

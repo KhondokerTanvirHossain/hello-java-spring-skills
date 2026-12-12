@@ -38,6 +38,11 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     }
 
     @Override
+    public Optional<T> findOwnedForUpdate(UUID id, UUID ownerId) {
+        return lockThenRead(Criteria.where(ID).is(id).and(ownerProperty).is(ownerId), "findOwnedForUpdate");
+    }
+
+    @Override
     public List<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable) {
         return selectByCriteria(owned(ownerId, criteria), pageable);
     }
@@ -50,6 +55,16 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     @Override
     public long countOwnedByCriteria(UUID ownerId, Criteria criteria) {
         return countByCriteria(owned(ownerId, criteria));
+    }
+
+    @Override
+    public List<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable) {
+        return selectByCriteria(criteria, pageable);
+    }
+
+    @Override
+    public long countAcrossOwnersByCriteria(Criteria criteria) {
+        return countByCriteria(criteria);
     }
 
     @Override

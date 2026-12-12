@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.ff4j.core.Feature;
@@ -16,15 +15,18 @@ import org.ff4j.strategy.WhiteListStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springdoc.core.annotations.RouterOperation;
 import org.springdoc.core.annotations.RouterOperations;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
@@ -46,6 +48,7 @@ import com.elioo.appointment.core.flags.FlagEngine;
 import com.elioo.appointment.core.flags.Unreleased;
 import com.elioo.appointment.integration.AbstractIntegrationTest;
 import com.elioo.appointment.integration.LogLines;
+import com.elioo.appointment.integration.TestTraceparents;
 import com.elioo.appointment.integration.security.TestJwts;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,9 +66,9 @@ import tools.jackson.databind.json.JsonMapper;
  * servlet stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Route gate")
+@ExtendWith(OutputCaptureExtension.class)
 @Import({FeatureGateIntegrationTest.Routes.class, FeatureGateIntegrationTest.FunctionalRoutes.class,
     FeatureGateIntegrationTest.CorsPolicy.class})
-@ExtendWith(OutputCaptureExtension.class)
 class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     private static final String BASE = "/api/v1/test/kit-a/flags";
@@ -75,6 +78,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String MIXED = BASE + "/mixed";
     private static final String ANY_METHOD = BASE + "/any";
     private static final String RELEASED_BODY = BASE + "/released-body";
+    private static final String RELEASED_PAGED = BASE + "/released-paged";
     private static final String DOCTOR_ROUTE = "/api/v1/test/kit-b/flags/doctor";
     private static final String MISSING = BASE + "/missing";
     private static final String FN_RELEASED = BASE + "/fn/released";
@@ -95,6 +99,9 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private FlagEngine flagEngine;
 
+    @Value("${spring.application.name}")
+    private String service;
+
     /** A body only the unreleased POST takes: its schema must not reach the API docs. */
     record UnreleasedBody(String codeName) {
     }
@@ -114,6 +121,11 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         @GetMapping(RELEASED)
         String released() {
             return "released";
+        }
+
+        @GetMapping(RELEASED_PAGED)
+        int releasedPaged(Pageable pageable) {
+            return pageable.getPageSize();
         }
 
         @Unreleased
@@ -222,7 +234,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                         headers.setBearerAuth(token);
                     }
                     if (traceId != null) {
-                        headers.set(HeaderNames.CLIENT_REQUEST_ID, traceId);
+                        headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                     }
                 })
                 .exchange()
@@ -306,6 +318,44 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(error.path("title").asString()).isEqualTo("Service Unavailable");
         assertThat(error.path("detail").asString()).isEqualTo("Temporarily unavailable");
         assertThat(result.getResponseBody()).doesNotContain("route.");
+    }
+
+    @Test
+    @EnabledIf(value = "com.elioo.appointment.integration.TestTenancy#servesTenants",
+            disabledReason = "A tenant flag override needs a caller with a tenant: a service without tenancy has none")
+    @DisplayName("a route's flag switched off for one tenant only (tenant.beta.<flag>=false): alpha answers, beta is 503 FEATURE_DISABLED")
+    void routeFlagOffForOneTenantOnly() {
+        // What the flags server serves (the service's group, the shared property store), read the way the
+        // refresher reads it: FlagDocument.forService, never a hand-built snapshot.
+        String group = """
+                [{"uid":"%s","enable":true,"description":null,"group":"%s","permissions":[],
+                  "flippingStrategy":null,"customProperties":{}}]
+                """.formatted(flagOf(RELEASED), service);
+        String properties = """
+                [{"name":"tenant.beta.%s","type":"org.ff4j.property.PropertyString","value":"false",
+                  "fixedValues":["false","true"]}]
+                """.formatted(flagOf(RELEASED));
+        flagEngine.replace(FlagDocument.forService(service, group, properties));
+
+        EntityExchangeResult<String> alpha = get(RELEASED, TestJwts.tenantToken("u1", "alpha", "organization", "KIT-A"));
+        EntityExchangeResult<String> beta = get(RELEASED, TestJwts.tenantToken("u1", "beta", "organization", "KIT-A"));
+
+        assertThat(alpha.getStatus().value()).isEqualTo(200);
+        assertThat(alpha.getResponseBody()).isEqualTo("released");
+        assertThat(beta.getStatus().value()).isEqualTo(503);
+        assertThat(error(beta).path("code").asString()).isEqualTo("FEATURE_DISABLED");
+    }
+
+    @Test
+    @DisplayName("a switched-off route that takes a page is 503 FEATURE_DISABLED even with a size above the cap: the gate runs first")
+    void flagOffWinsOverPageSizeCap() {
+        assertThat(get(RELEASED_PAGED + "?size=500", patient("u1")).getStatus().value()).as("switched on").isEqualTo(400);
+
+        flags(new Feature(flagOf(RELEASED_PAGED), false));
+        EntityExchangeResult<String> result = get(RELEASED_PAGED + "?size=500", patient("u1"));
+
+        assertThat(result.getStatus().value()).isEqualTo(503);
+        assertThat(error(result).path("code").asString()).isEqualTo("FEATURE_DISABLED");
     }
 
     @Test
@@ -474,11 +524,10 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     @DisplayName("a switched-off route logs one WARN (flag, pattern, trace id, no request value); an unreleased one logs what a missing route logs")
-    void disabledLogsOneWarnUnreleasedLogsLikeMissing(CapturedOutput output) throws Exception {
-        String run = UUID.randomUUID().toString().substring(0, 8);
-        String unreleasedTrace = "t-gate-404-" + run;
-        String missingTrace = "t-gate-missing-" + run;
-        String disabledTrace = "t-gate-503-" + run;
+    void disabledLogsOneWarnUnreleasedLogsLikeMissing(CapturedOutput output) {
+        String unreleasedTrace = TestTraceparents.newTraceId();
+        String missingTrace = TestTraceparents.newTraceId();
+        String disabledTrace = TestTraceparents.newTraceId();
         flags(new Feature(flagOf(RELEASED), false));
 
         assertThat(send(HttpMethod.GET, BASE + "/items/01712345678?mobile=01799999999", patient("u1"), unreleasedTrace)
@@ -492,11 +541,11 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         assertThat(warnings(lines, unreleasedTrace, BASE + "/items/01712345678")).as("an unreleased route's warnings")
                 .isNotEmpty()
                 .isEqualTo(warnings(lines, missingTrace, MISSING + "/01712345678"));
-        assertThat(lines.stream().filter(line -> unreleasedTrace.equals(line.path("client-request-id").asString())))
+        assertThat(lines.stream().filter(line -> unreleasedTrace.equals(line.path("Trace-Id").asString())))
                 .noneMatch(line -> line.path("message").asString().startsWith("Route refused"));
 
         List<JsonNode> disabled = lines.stream()
-                .filter(line -> disabledTrace.equals(line.path("client-request-id").asString()))
+                .filter(line -> disabledTrace.equals(line.path("Trace-Id").asString()))
                 .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
                 .toList();
         assertThat(disabled).as("a switched-off route's warnings and errors").singleElement().satisfies(line -> {
@@ -506,7 +555,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                     .contains("decision=DISABLED")
                     .contains("flag=" + flagOf(RELEASED))
                     .contains("pattern=" + RELEASED)
-                    .contains("traceId=" + line.path("Trace-Id").asString())
+                    .contains("traceId=" + disabledTrace)
                     .doesNotContain("01799999999");
         });
     }
@@ -554,7 +603,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     /** A request's WARN and ERROR lines as level, logger and message, its own path written as {@code <path>}. */
     private static List<String> warnings(List<JsonNode> lines, String traceId, String path) {
         return lines.stream()
-                .filter(line -> traceId.equals(line.path("client-request-id").asString()))
+                .filter(line -> traceId.equals(line.path("Trace-Id").asString()))
                 .filter(line -> !"INFO".equals(line.path("level").asString()) && !"DEBUG".equals(line.path("level").asString()))
                 .map(line -> line.path("level").asString() + " " + line.path("logger_name").asString() + " "
                         + line.path("message").asString().replace(path, "<path>"))

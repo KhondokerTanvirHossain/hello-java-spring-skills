@@ -41,7 +41,7 @@ console their client secrets through the volume `demo-secrets`, never through co
 | the flags console | `admin` | `Temporary-Pass-1`, changed at the first sign-in |
 | Keycloak's master admin (`kcadm.sh` only) | `admin` | `admin` |
 
-`DEMO_USER_PASSWORD` sets another password for the four demo users before the first `up` (12 characters or more, not the
+`DEMO_USER_PASSWORD` sets another password for the six demo users before the first `up` (12 characters or more, not the
 user name: the realm's password policy).
 
 | Address | What |
@@ -142,10 +142,12 @@ user as `userId` (`docker compose logs appointment`).
 Appointment's `appointment-migrate` keeps its analytics publication (GUIDE §19, P52); Kafka Connect, registered by
 `connect-register` from `analytics/connectors/`, streams the columns `appointment`'s `allowlist.yaml` lists (the patient's id
 hashed) into the analytics database; the `analytics` service refreshes a report from them every minute. Book an appointment
-(step 2), wait up to two and a half minutes, then, signed in as `viewer1` (the gateway's session, or a token as in step 2):
+(step 2), wait up to two and a half minutes, then read the day step 2 booked (`$DAY`; a range spans at most 366 days) as
+`viewer1` (a token as in step 2, or the gateway's session):
 
-```
-GET http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per-doctor-day?from=2026-01-01&to=2027-12-31
+```sh
+curl -s "http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per-doctor-day?from=$DAY&to=$DAY" \
+  -H "Authorization: Bearer $(token viewer1)"
 ```
 
 `analyst1` (role `analytics-admin`) reads the same report under `/api/v1/analytics/analytics-admin/...`. The connectors are
@@ -171,4 +173,4 @@ project of its own (`tests/gateway/up.sh`), on other ports, and removes it after
 `application-local.properties` points a service at this Keycloak (the issuer `http://auth.localhost:8080/realms/demo`,
 the keys on `localhost:18080`). Stop the container first (`docker compose stop appointment`) and run it with
 `SPRING_PROFILES_ACTIVE=local` and `DB_JDBC_URL`, `DB_USERNAME`, `DB_PASSWORD` for its database; it listens on 8082
-(reporting 8083), beside the gateway, which then cannot reach it.
+(reporting 8084, analytics 8087: Kafka Connect holds 8083), beside the gateway, which then cannot reach it.

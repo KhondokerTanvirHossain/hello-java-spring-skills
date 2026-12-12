@@ -58,8 +58,10 @@ public class AppointmentViewPersistenceAdapter implements AppointmentViewPort {
     public Flux<DailyCount> dailyCounts(Instant from, Instant toExclusive) {
         return repository.dailyCounts(from, toExclusive)
                 .doOnComplete(() -> log.debug("Appointment copies counted: from={}, toExclusive={}", from, toExclusive))
-                .doOnError(e -> log.error("Appointment copies count failed: from={}, toExclusive={}", from, toExclusive, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count the appointment copies", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("Appointment copies count failed: from={}, toExclusive={}", from, toExclusive, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count the appointment copies", e));
     }
 
     /** One write, its answer logged and its failure mapped as the class comment says. */

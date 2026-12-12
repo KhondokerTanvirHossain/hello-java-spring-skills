@@ -185,6 +185,17 @@ class ArchitectureTest {
                     .because("use cases take and return DTOs; HTTP stays in the inbound adapter (decided: D7)");
 
     /**
+     * Feature flags are an adapter concern (P41): the route gate and the switch beans live in
+     * {@code core} and the slice's config, so no use case or domain object knows a flag exists.
+     */
+    @ArchTest
+    static final ArchRule domain_and_application_are_free_of_flags =
+            noClasses().that().resideInAnyPackage("..domain..", "..application..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "dev.openfeature..", "org.ff4j..", "com.elioo.reporting.core.flags..")
+                    .because("flags are decided at the edge; domain and application stay free of them (P41)");
+
+    /**
      * A slice reaches another slice through its use case and DTOs, never its domain (decided:
      * D16): a change inside one slice's domain cannot ripple into another.
      */
@@ -281,6 +292,17 @@ class ArchitectureTest {
                             "org.springframework.kafka..", "org.apache.kafka..")
                     .because("Kafka stays in the kit and the inbound messaging adapters (P50), and the tenancy layer's"
                             + " directory and migration reports (P51)");
+
+    /**
+     * The audit trail is written by the outbound messaging adapters only (P46): a use case holds its
+     * port and never an {@code AuditOutbox}. The class is named, not imported, so the rule compiles in
+     * a service without messaging; with no such class the rule passes.
+     */
+    @ArchTest
+    static final ArchRule audit_outbox_only_in_messaging_adapters =
+            noClasses().that().resideOutsideOfPackages("..adapter.out.messaging..", ROOT + ".core.audit..")
+                    .should().dependOnClassesThat().haveFullyQualifiedName(ROOT + ".core.audit.AuditOutbox")
+                    .because("an audit event is recorded by the outbound messaging adapters, in the write's transaction (P46)");
 
     /**
      * The annotation is named, not imported, so the rule compiles in a service without Kafka on its

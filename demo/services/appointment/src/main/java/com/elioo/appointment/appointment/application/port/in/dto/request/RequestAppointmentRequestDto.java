@@ -19,7 +19,7 @@ public record RequestAppointmentRequestDto(
         UUID doctorId,
 
         @Schema(description = "When the appointment starts, ISO-8601 instant; any day, any time in the future.",
-                example = "2026-12-03T09:30:00Z")
+                example = "2030-12-03T09:30:00Z")
         @NotNull(message = "Start time is required")
         Instant startsAt,
 
