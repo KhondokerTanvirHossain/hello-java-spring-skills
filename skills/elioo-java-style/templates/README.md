@@ -37,6 +37,7 @@ Where a repo's own code differs (package root, routing style, migration tool), t
 | `{{source_table}}` / `{{source-kebab}}` | Messaging only: the copied entity's name for the view table (`{{source_table}}_view`) and the changeset's file name | `appointment` / `appointment` |
 | `{{sourceTopic}}` | Messaging only: the topic the slice copies, `<service>.<entity>.v<n>` | `appointment.appointment.v1` |
 | `{{source_service}}` / `{{source_context}}` | Analytics service only: the service whose allowlist is copied, and the context its raw tables are prefixed with (`raw.<context>_<table>`) | `appointment` / `appointment` |
+| `{{Application}}` | Analytics service only: the service's `@SpringBootApplication` class, as in `kit/README.md` (the migrate deploy test starts it) | `AnalyticsApplication` |
 | `{{Ref}}` / `{{refCamel}}` | Tenancy only: the reference data the slice reads (class, variable) | `DeviceModel` / `deviceModel` |
 | `{{ref_table}}` / `{{ref-kebab}}` | Tenancy only: its table in the `ref` schema, and the changeset's file name | `device_model` / `device-model` |
 
@@ -79,8 +80,11 @@ adapter mapping, changeset and tests. Lines marked `// FILL:` need the slice's o
   of the kit file; a line in `application.properties` would lose to it), and `elioo.messaging.enabled=true`
   in force.
 
-- Functional repos only: the repo's `RouteNames` holds the slice's path constant. There is no
-  handler unit-test template yet; the integration test covers a functional slice.
+- Functional repos only: the repo's `RouteNames` holds the slice's path constant. The handler answers
+  a bad request with the controller's codes (`REQUEST_INVALID` for a missing body or a missing or
+  unparsable parameter, `FIELD_INVALID` with `Invalid fields: …` naming every invalid field), so the
+  one `{{Feature}}ApiIntegrationTest` holds both styles. There is no handler unit-test template yet; the
+  integration test covers a functional slice.
 - The remote adapter (`{{Remote}}ClientAdapter`) needs what the slice's outbound side provides:
   a `{{Remote}}Client` in `adapter/out/api/client/` (the `WebClient` calls returning `Flux`, or on the
   servlet stack the `RestClient` calls, built from the kit's `RestClient.Builder`, returning a
@@ -120,9 +124,9 @@ Per stack, what the same file holds:
 | | `reactive/` | `servlet/` |
 |---|---|---|
 | Use case, port, service | `Mono`/`Flux`; `create(caller, request, key)` is idempotent, one chain from `claim` to `complete` | plain values: `{{Feature}}ResponseDto`, `Optional<…>`, `Page<…>`; `create(caller, request, key)` is idempotent, `claim` first and `complete` last |
-| The list | `listOwn(caller, type)`: the type's records, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property, or a `size` above 100, is 400 `FIELD_INVALID` |
+| The list | `listOwn(caller, type)`: the type's live records, newest first, `PaginationMeta.single(n)` | `listOwn(caller, type, pageable)`: one page, `@PageableDefault` newest first, `PaginationMeta.of(…)`; an unmapped sort property, or a `size` above 100, is 400 `FIELD_INVALID` |
 | Repository | `{{Feature}}R2dbcRepository`, a hand-written `@Query` for the list | `{{Feature}}JdbcRepository`; the list through `selectOwnedByCriteria` with the `Pageable` |
-| Persistence adapter | maps every error | maps every error but an `AppException`, which passes through; a constraint is the cause of Spring Data JDBC's `DbActionExecutionException` |
+| Persistence adapter | maps every error but an `AppException`, which passes through, on reads as on the write; a constraint is a `DataIntegrityViolationException` | maps every error but an `AppException`, which passes through; a constraint is the cause of Spring Data JDBC's `DbActionExecutionException` |
 | Client adapter | `.timeout(…)` and `CircuitBreakerOperator` | the call on its own virtual thread for at most the timeout, inside `CircuitBreaker.executeSupplier` |
 | Controller test | `@WebFluxTest`, `WebTestClient`, `mockJwt()` | `@WebMvcTest`, `MockMvcTester`, `jwt()`; both `@Import` the kit's security chain |
 | Integration tests | `WebTestClient`, `DatabaseClient`, `StepVerifier` | `RestTestClient`, `JdbcClient`, AssertJ |
