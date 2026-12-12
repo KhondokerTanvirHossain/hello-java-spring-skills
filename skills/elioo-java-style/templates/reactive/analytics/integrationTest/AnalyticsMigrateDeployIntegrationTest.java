@@ -2,6 +2,9 @@ package {{root}}.integration.{{feature}};
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -169,8 +172,11 @@ class AnalyticsMigrateDeployIntegrationTest {
 
     // --- the application -------------------------------------------------------------------------
 
-    /** The service's own settings for a run against {@link #database}, as command-line arguments. */
-    private List<String> arguments(String liquibaseContext) {
+    /**
+     * The service's own settings for a run against {@link #database}, as command-line arguments; {@code brokerPort} is a
+     * port that stays down for the whole run.
+     */
+    private List<String> arguments(String liquibaseContext, int brokerPort) {
         List<String> args = new ArrayList<>(List.of(
                 "--spring.r2dbc.url=r2dbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database,
                 "--spring.r2dbc.username=" + APP,
@@ -189,7 +195,7 @@ class AnalyticsMigrateDeployIntegrationTest {
             args.addAll(List.of(
                     "--elioo.tenancy.directory.source=file",
                     "--elioo.tenancy.directory.file=classpath:tenancy/test-tenants.json",
-                    "--spring.kafka.bootstrap-servers=127.0.0.1:1"));
+                    "--spring.kafka.bootstrap-servers=127.0.0.1:" + brokerPort));
         }
         return args;
     }
@@ -229,15 +235,19 @@ class AnalyticsMigrateDeployIntegrationTest {
     }
 
     /** The service, run as {@code java -jar service.jar --elioo.migrate=deploy}, closed when its runner exits. */
-    private void deploy(String liquibaseContext) {
+    private void deploy(String liquibaseContext) throws IOException {
         SpringApplication application = new SpringApplication(RecordedExit.class, TestSecurityConfig.class,
                 TestPublicRoute.class, {{root}}.{{Application}}.class);
         application.addInitializers(context -> context.getBeanFactory().registerSingleton("integrationTestsOut",
                 new IntegrationTestsOut()));
-        List<String> args = arguments(liquibaseContext);
-        args.add("--elioo.migrate=deploy");
-        try (ConfigurableApplicationContext context = application.run(args.toArray(String[]::new))) {
-            assertThat(context).isNotNull();
+        // The broker: bound to 127.0.0.1 and never listening, held for the whole run, so no listener can take the port.
+        try (Socket brokerDown = new Socket()) {
+            brokerDown.bind(new InetSocketAddress("127.0.0.1", 0));
+            List<String> args = arguments(liquibaseContext, brokerDown.getLocalPort());
+            args.add("--elioo.migrate=deploy");
+            try (ConfigurableApplicationContext context = application.run(args.toArray(String[]::new))) {
+                assertThat(context).isNotNull();
+            }
         }
     }
 }
