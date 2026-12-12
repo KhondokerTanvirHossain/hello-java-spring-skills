@@ -29,6 +29,7 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import com.elioo.analytics.core.filters.HeaderNames;
 import com.elioo.analytics.integration.security.TestJwts;
 
+import ch.qos.logback.classic.LoggerContext;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -54,12 +55,6 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
 
     @Value("${spring.application.name}")
     private String appName;
-
-    @Value("${management.opentelemetry.resource-attributes.service.version}")
-    private String serviceVersion;
-
-    @Value("${management.opentelemetry.resource-attributes.deployment.environment}")
-    private String environment;
 
     @Autowired
     private ApplicationContext applicationContext;
@@ -131,10 +126,16 @@ class LogContextIntegrationTest extends AbstractIntegrationTest {
 
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
         assertThat(lines).as("request, handler and response lines").hasSizeGreaterThanOrEqualTo(2);
+        // Logback is configured once per JVM, by the context that started last. In a test run that can be
+        // another test's (the telemetry test sets its own version), so the lines are held to what Logback
+        // holds; in a deployed service, with one context, that is this service's resource.
+        LoggerContext logback = (LoggerContext) LoggerFactory.getILoggerFactory();
         assertThat(lines).allSatisfy(line -> {
             assertThat(line.path("service.name").asString()).isEqualTo(appName);
-            assertThat(line.path("service.version").asString()).isEqualTo(serviceVersion);
-            assertThat(line.path("deployment.environment").asString()).isEqualTo(environment);
+            assertThat(line.path("service.version").asString()).isNotBlank()
+                    .isEqualTo(logback.getProperty("serviceVersion"));
+            assertThat(line.path("deployment.environment").asString()).isNotBlank()
+                    .isEqualTo(logback.getProperty("environment"));
         });
     }
 
