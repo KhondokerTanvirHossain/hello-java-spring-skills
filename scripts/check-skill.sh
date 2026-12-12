@@ -769,6 +769,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -795,6 +796,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java

@@ -86,7 +86,10 @@ forgot the switch is not silent.
 - **One leader per service.** The leader holds a session-level `pg_try_advisory_lock` on one
   dedicated connection outside the pool; the lock id is derived from the service name
   (`<service>-outbox-relay-lock` names its session). Another instance tries again each round. A
-  connection the server ended is noticed at the next round, and that instance stops relaying. The
+  connection the server ended is noticed at the next round, and that instance stops relaying. Every
+  step on that connection has a time limit, the open (connect, TLS, login) included: 2 s on both
+  stacks, so a database that takes the connection and never answers leaves the instance not leading
+  and never holds up the relay's stop (`RelayLockTest`). The
   lock session sets TCP keepalives (30 s idle, 3 probes 5 s apart) and `tcp_user_timeout` 45 s, so
   the database ends the session of a leader whose host or network vanished within about 45 s, and
   the lock with it; to end it at once, `pg_terminate_backend` the session whose `application_name`
