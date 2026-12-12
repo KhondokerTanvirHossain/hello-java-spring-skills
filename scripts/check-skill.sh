@@ -871,6 +871,7 @@ src/integrationTest/resources/db/changelog/tenant-test/db.changelog-tenant-test.
 src/integrationTest/resources/db/changelog/tenant-test/create-migrate-probe-table.sql
 src/integrationTest/resources/tenancy/test-tenants.json
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/main/resources/db/tenancy/bootstrap.sql
 src/test/resources/tenancy/provision-tenant.sql
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
@@ -943,7 +944,6 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
-src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java

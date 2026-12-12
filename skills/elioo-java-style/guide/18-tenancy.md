@@ -304,7 +304,8 @@ object shared between schemas (one publication, one sequence, one `platform` tab
 with an advisory lock or the object's own lock. A step that throws fails its schema (or, in
 `afterDatabase`, the run). A step runs on every deploy, so it is safe to run again.
 
-**Parallelism.** Measured on 300 schemas (`./gradlew migrateScale`, servlet): 1 → 25.4 s, 4 → 12.8 s,
+**Parallelism.** Measured on 300 schemas (`./gradlew migrateScale`, servlet; both stacks carry the test and migrate
+with the same JDBC code): 1 → 25.4 s, 4 → 12.8 s,
 8 → 9.6 s, 16 → 7.4 s. 16 is the fastest measured (1, 4, 8, 16); higher values were not measured. The migrator opens one connection
 per running schema; the database must allow that many beside the services.
 
