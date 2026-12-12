@@ -139,6 +139,10 @@ Change: truncate every base table in the schema found by query, and fail if the 
 none.
 Cost: `TRUNCATE … CASCADE` needs the test user to own the tables (it does in Testcontainers).
 Lean: accept.
+Note: 2026-12-13, the cleanup fails when a schema it cleans does not exist, no longer when the
+query finds no table: a new project's schema has none before its first slice. A misspelt schema
+still fails instead of sweeping nothing. With tenancy (P51) it cleans every tenant schema, as the
+container's superuser (§11).
 Guide section: 11
 
 ## P8 Keep a masking annotation (@Sensitive) as a second safety net
@@ -210,6 +214,8 @@ Lean: accept. Agreed in chat.
 Note: 2026-12-12, the handler's base-package property is dropped. The one handler covers every
 controller, with no package restriction, so routing errors with no handler (404, 405) reach it too
 (§8). Only the problem URL is a property: `elioo.web.problem-base-uri`.
+Note: 2026-12-13, the interface also has `default int getRetryAfterSeconds()` (0): the one handler
+sends `Retry-After` for a code that carries one, such as `TENANT_NOT_READY` (P51; §3, §8).
 Guide section: 3, 8
 
 ## P13 Liquibase files use formatted SQL headers
@@ -222,10 +228,12 @@ Liquibase then derives the changeset id and author from the file path, and nothi
 rollback.
 Today: no author, no explicit id, no rollback in the file.
 Change: every changeset file starts with `--liquibase formatted sql`, then
-`--changeset elioo:<yyyymmdd>-<slug>`, and ends each change with a `--rollback` line.
+`--changeset elioo:<yyyy-mm-dd>-<slug>`, and ends each change with a `--rollback` line.
 Cost: three header lines per file; existing files stay as they are (never edit an applied
 file).
 Lean: accept. The id and rollback live next to the SQL they describe.
+Note: 2026-12-13, the id's date is written yyyy-mm-dd, as every changeset and the `{{date}}`
+placeholder have it; this entry first wrote the date without hyphens.
 Guide section: 10
 
 ## P14 ArchitectureTest bans findById/findAll outside core.base

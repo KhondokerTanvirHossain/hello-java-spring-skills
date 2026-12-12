@@ -517,7 +517,8 @@ public Mono<VitalSignResponseDto> recordOwn(Caller caller, RecordVitalSignReques
     // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     return resolvePatient(caller)
             .flatMap(patient -> persistencePort.create(VitalSign.create(patient.id(), …)))
-            .flatMap(saved -> auditPort.record(saved.getId()).thenReturn(saved))
+            .flatMap(saved -> auditPort.changed(null, auditViewMapper.toView(saved), AuditAction.CREATED)   // §17
+                    .thenReturn(saved))
             .map(responseMapper::toDto);
 }
 ```
@@ -774,7 +775,7 @@ public VitalSign create(VitalSign vitalSign) {
 }
 
 @Override
-public Page<VitalSign> findLiveByPatientIdAndType(UUID patientId, VitalType type, Pageable pageable) {
+public Page<VitalSign> findLiveByPatientIdAndType(UUID patientId, VitalSignType type, Pageable pageable) {
     Criteria ofType = Criteria.where("type").is(type.name());
     try {
         List<VitalSign> rows = repository.selectOwnedByCriteria(patientId, ofType, pageable).stream()
@@ -820,7 +821,7 @@ public VitalSignResponseDto recordOwn(Caller caller, RecordVitalSignRequestDto r
     // The key's claim (first) and complete (last) are left out here: Idempotency, below.
     PatientRefDto patient = resolvePatient(caller);
     VitalSign saved = persistencePort.create(VitalSign.create(patient.id(), …));
-    auditPort.record(saved.getId());
+    auditPort.changed(null, auditViewMapper.toView(saved), AuditAction.CREATED);   // §17
     return responseMapper.toDto(saved);
 }
 ```

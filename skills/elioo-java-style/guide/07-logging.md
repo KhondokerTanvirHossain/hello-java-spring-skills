@@ -102,10 +102,10 @@ DEBUG; at INFO each request is two to four lines.
 · DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
-400 wrong shape
-  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_VALUE_SHAPE_INVALID
-· DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
-  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
+400 value not allowed
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_SIGN_VALUE_INVALID
+· DEBUG …                            (passing lines, error=VITAL_SIGN_VALUE_INVALID)
+  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_SIGN_VALUE_INVALID
 
 500 database down
   ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…

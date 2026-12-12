@@ -39,7 +39,7 @@ services/health-record/                  (or the repo root, single module)
 │   └── vitalsign/                       the example slice
 │       ├── domain/
 │       │   ├── VitalSign.java
-│       │   └── VitalType.java
+│       │   └── VitalSignType.java
 │       ├── application/
 │       │   ├── port/in/VitalSignUseCase.java
 │       │   ├── port/in/dto/request/RecordVitalSignRequestDto.java

@@ -49,8 +49,8 @@ public class VitalSignController {
 
     @Operation(
         summary = "Record a vital sign",
-        description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
-            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID.",
+        description = "Records a reading for the authenticated patient. A value its type does not allow "
+            + "returns 400 with code VITAL_SIGN_VALUE_INVALID.",
         parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
             description = "A UUID per user action; resend the same one on a retry")
     )
@@ -75,7 +75,7 @@ public class VitalSignController {
     @GetMapping
     public Mono<ResponseEntity<ApiResponse<List<VitalSignResponseDto>>>> listOwn(
             @Parameter(hidden = true) Caller caller,
-            @RequestParam("type") VitalType type) {
+            @RequestParam("type") VitalSignType type) {
 
         log.debug("GET /patient/vitals");
 
@@ -390,7 +390,7 @@ returns `Mono<Boolean>`.
 
 | Activity | How | Needs a server? |
 |---|---|---|
-| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`). `@WebFluxTest` does not load the kit's security chain either: the test imports it, `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (§11) | no |
 
 A controller taking `Pageable` gets the kit's `CappedPageableArgumentResolver` (registered by
 `PageableConfig`): a `size` above 100 is 400 `FIELD_INVALID`, and the resolver's own cap of 100 stays
@@ -484,7 +484,7 @@ public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
 @GetMapping
 public ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> listOwn(
         @Parameter(hidden = true) Caller caller,
-        @RequestParam("type") VitalType type,
+        @RequestParam("type") VitalSignType type,
         @PageableDefault(size = 20, sort = "measuredAt", direction = Sort.Direction.DESC) Pageable pageable) {
 
     log.debug("GET /patient/vitals");
