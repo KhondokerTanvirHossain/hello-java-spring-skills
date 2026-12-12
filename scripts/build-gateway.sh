@@ -94,6 +94,7 @@ shopt -u nullglob
 #   CAN catch: invalid YAML/JSON, a document with no "kind", an empty file
 #   CANNOT catch: a missing apiVersion or metadata.name, a wrong field type, an unknown kind (each needs API
 #                 discovery, i.e. a server; kubectl then only reports it cannot reach one)
+# The YAML parse after it (run for every manifest) therefore also requires apiVersion, kind and metadata.name in each document.
 # The build fails only when kubectl's output names a problem in the file itself, one of (kubectl 1.3x):
 #   "unable to decode"                       e.g. unable to decode "x.yaml": Object 'Kind' is missing in '{...}'
 #   "Object 'Kind' is missing"
@@ -130,12 +131,42 @@ for f in "${manifests[@]}"; do
       fail "kubectl rejects ${f#$REPO/}: $(echo "$kubectl_out" | grep -m1 -iE '^error' || echo "$kubectl_out" | tail -1)"
     fi
   fi
-  # kubectl found no manifest error (or is missing): every document must still parse.
+  # kubectl found no manifest error (or is missing): every document must still parse, and carry the three fields
+  # kubectl cannot check offline: apiVersion, kind and metadata.name. An empty document (a stray "---") is skipped.
   if python3 -c 'import yaml' 2>/dev/null; then
-    python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f" >>"$LOG" 2>&1 \
-      || fail "${f#$REPO/} does not parse"
+    python3 -c '
+import sys, yaml
+bad = []
+for i, d in enumerate(yaml.safe_load_all(open(sys.argv[1])), 1):
+    if d is None:
+        continue
+    if not isinstance(d, dict):
+        bad.append("document %d is not a mapping" % i)
+        continue
+    meta = d.get("metadata")
+    for field, ok in (("apiVersion", d.get("apiVersion")), ("kind", d.get("kind")),
+                      ("metadata.name", meta.get("name") if isinstance(meta, dict) else None)):
+        if not ok:
+            bad.append("document %d has no %s" % (i, field))
+if bad:
+    sys.exit("; ".join(bad))
+' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse or lacks apiVersion, kind or metadata.name: $(tail -1 "$LOG")"
   elif command -v ruby >/dev/null 2>&1; then
-    ruby -ryaml -e 'YAML.load_stream(File.read(ARGV[0]))' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse"
+    ruby -ryaml -e '
+bad = []
+YAML.load_stream(File.read(ARGV[0])).each_with_index do |d, i|
+  next if d.nil?
+  unless d.is_a?(Hash)
+    bad << "document #{i + 1} is not a mapping"
+    next
+  end
+  meta = d["metadata"]
+  [["apiVersion", d["apiVersion"]], ["kind", d["kind"]], ["metadata.name", meta.is_a?(Hash) ? meta["name"] : nil]].each do |field, v|
+    bad << "document #{i + 1} has no #{field}" if v.nil? || v.to_s.empty?
+  end
+end
+abort(bad.join("; ")) unless bad.empty?
+' "$f" >>"$LOG" 2>&1 || fail "${f#$REPO/} does not parse or lacks apiVersion, kind or metadata.name: $(tail -1 "$LOG")"
   else
     fail "no kubectl, PyYAML or ruby to check ${f#$REPO/}"
   fi
