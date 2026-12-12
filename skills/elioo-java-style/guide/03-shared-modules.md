@@ -58,7 +58,7 @@ package com.elioo.shared.web;
  * and the whole starter switched off with {@code elioo.web.enabled=false}.
  */
 @AutoConfiguration
-@EnableConfigurationProperties(WebStarterProperties.class)
+@EnableConfigurationProperties({WebStarterProperties.class, RequestLogProperties.class})
 @ConditionalOnProperty(prefix = "elioo.web", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class WebStarterAutoConfiguration {
 

@@ -1180,10 +1180,13 @@ check_skill() {
   lines=$(wc -l < "$f" | tr -d ' ')
   [ "$lines" -le 200 ] || fail skill "$lines lines (max 200)"
   for phrase in 'RULES.md' 'guide/' 'decisions.md' 'propose' 'CLAUDE.md' 'Stack guard' 'servlet' 'D20' \
-                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '15-feature-flags.md' '16-messaging.md' '17-audit-and-activity.md' '18-tenancy.md' '19-analytics.md' \
+                'elioo stack:' 'docs/evidence/' 'one stack per repository' '[servlet]' '00-how-to-use.md' \
                 'platform/flags-server'; do
     grep -qF -- "$phrase" "$f" || fail skill "missing phrase '$phrase'"
   done
+  # The guide's file range ends at its last section, so a new section moves the range end.
+  phrase=$(basename "$(ls "$S"/guide/[0-9][0-9]-*.md | tail -n 1)")
+  grep -qF -- "to \`$phrase\`" "$f" || fail skill "the guide's file range does not end at its last section, $phrase"
   [ $FAILS -eq $before ] && ok skill
 }
 

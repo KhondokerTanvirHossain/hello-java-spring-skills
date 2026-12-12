@@ -42,7 +42,8 @@ include 'services:health-record'
 ```
 
 - `shared/` is split by concern, one module per concern. A shared module never depends on a
-  service; Gradle refuses the cycle.
+  service. Gradle refuses only a cycle (the service also depending on that module), not the
+  dependency itself, so review catches it.
 - `services/` holds deployables only. A service in a multi-module repo has no `core/` copy:
   its infrastructure comes from `shared/`.
 - Moving from single to multi-module: the service's `core/` package moves into `shared/`
@@ -58,6 +59,6 @@ directory does not exist. Uncomment a line when its module is created.
 
 - **Convention** A repo with one service and nothing to share is a single module with a `core/` package; it becomes multi-module only when a second service needs the same code.
 - **Convention** Multi-module layout is `shared/<module>/` for infrastructure and `services/<service>/` for deployables, with one root `settings.gradle`, `build.gradle`, `gradle/libs.versions.toml` and `config/checkstyle/`.
-- **Enforced** `shared/` never depends on `services/` (Gradle refuses the project cycle).
+- **Convention** `shared/` never depends on `services/`; Gradle refuses only a project cycle, not the dependency itself.
 - **Convention** Nothing in `shared/` holds business logic; a retry policy for one partner's API is service code.
 - **Convention** A service in a multi-module repo has no copy of `core/`.

@@ -20,11 +20,11 @@ services/health-record/                  (or the repo root, single module)
 │   │   │                                OwnedEntity, OwnedRepository, OwnedRepositoryCustom,
 │   │   │                                OwnedRepositoryCustomImpl, DynamicCriteriaBuilder
 │   │   ├── config/                      ClockConfig, BaggageConfig, AuditingConfig, LoggingConfig,
-│   │   │                                WebClientConfig, R2dbcConfig, TransactionalConfig, JacksonConfig,
-│   │   │                                OpenApiConfig
+│   │   │                                HttpClientConfig, PoolSettingsCheck, DatabaseAliases,
+│   │   │                                PageableConfig (reactive) or PageSizeConfig (servlet)
 │   │   ├── filters/                     IWebFilter, TraceIds, UserIdBaggage, RequestLogProperties,
 │   │   │                                MDCKeys, HeaderNames
-│   │   ├── logging/                     ContextPropagationConfig, BaggagePropagationConfig
+│   │   ├── logging/                     ContextPropagationConfig, BaggagePropagationConfig (reactive only)
 │   │   ├── security/                    SecurityConfig, Caller, CallerArgumentResolver, … (§6)
 │   │   ├── response/                    ApiResponse, ApiMeta, ProblemDetail, PaginationMeta
 │   │   ├── validation/                  ErrorCode, constraint/, rules/, validator/
@@ -54,8 +54,8 @@ services/health-record/                  (or the repo root, single module)
 │       │   ├── out/messaging/VitalSignAuditAdapter.java   only when it audits (§17)
 │       │   ├── out/persistence/VitalSignPersistenceAdapter.java
 │       │   ├── out/persistence/entity/VitalSignEntity.java
-│       │   ├── out/persistence/repository/VitalSignR2dbcRepository.java
-│       │   └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java
+│       │   ├── out/persistence/repository/VitalSignR2dbcRepository.java   VitalSignJdbcRepository on servlet
+│       │   └── out/persistence/repository/VitalSignR2dbcRepositoryImpl.java   VitalSignJdbcRepositoryImpl on servlet
 │       └── config/VitalSignSwitchConfig.java   only with a feature switch (§15)
 ├── src/main/resources/
 │   ├── application.properties           + application-{local,dev,staging,prod}.properties
@@ -83,13 +83,13 @@ No `@ComponentScan` of other roots; shared modules auto-configure themselves (§
 
 Code every slice uses, and no feature logic. In a multi-module repo it lives in `shared/`
 instead (§3). Until the shared starters exist, a new project copies it from
-`kit/common/src/main/java/{{rootPath}}/core/` and `kit/reactive/src/main/java/{{rootPath}}/core/`.
+`kit/common/src/main/java/{{rootPath}}/core/` and `kit/<stack>/src/main/java/{{rootPath}}/core/`.
 
 | Folder / file | What goes there | Never there |
 |---|---|---|
 | `core/adapter/in/web/GlobalExceptionHandler.java` | The one `@RestControllerAdvice` for the root package: maps `AppException` and validation errors to `ProblemDetail` inside `ApiResponse` (§8) | A second advice class |
 | `core/base/` | `BaseDomain`, `BaseEntity`, `OwnedEntity` markers; `GenericRepository`, `GenericRepositoryCustom`, `BaseRepositoryCustomImpl` (live-row reads, criteria, paging, update by id); `OwnedRepository`, `OwnedRepositoryCustom`, `OwnedRepositoryCustomImpl` (the same, always with the owner); `DynamicCriteriaBuilder` with an allow-list (§9) | `BaseService`, `BaseUseCase`, `BaseController`, a base adapter or port, `updateByFilter` |
-| `core/config/` | Spring wiring: `ClockConfig` (the one `Clock`, §5), `AuditingConfig` (§9), `LoggingConfig` (§7), `WebClientConfig`, `R2dbcConfig`, `TransactionalConfig`, `JacksonConfig`, `OpenApiConfig` | `@Transactional`; feature beans |
+| `core/config/` | Spring wiring: `ClockConfig` (the one `Clock`, §5), `AuditingConfig` (§9), `LoggingConfig` (§7), `BaggageConfig`, `HttpClientConfig` (the sized outbound HTTP pool, §9), `PoolSettingsCheck`, `DatabaseAliases`, `PageableConfig` (reactive) or `PageSizeConfig` (servlet) | `@Transactional`; feature beans |
 | `core/filters/` | `IWebFilter` (timing headers, MDC, one request line and one response line, §7), `MDCKeys`, `HeaderNames` (string constants, so annotations can use them) | Header values in logs |
 | `core/response/` | `ApiResponse` (the one envelope), `ApiMeta`, `ProblemDetail` (RFC 9457), `PaginationMeta` (§8) | A second envelope |
 | `core/validation/` | `ErrorCode` (the one catalogue), `constraint/` (custom Bean Validation annotations such as a mobile-number or national-ID check), `rules/`, `validator/` | Re-implemented constraints in a slice |
@@ -109,7 +109,7 @@ One package per feature, hexagonal inside. Each file's template is under
 
 | Path in the slice | Holds | Rules |
 |---|---|---|
-| `domain/{{Feature}}.java` | The framework-free model, always valid: `create(…)` applies the rule, `restore(…)` rebuilds a stored row, getters only, `toString()` prints the id (§5). No suffix. | `@Getter` only from Lombok; no setter, no public constructor; no Spring, Jakarta, R2DBC or adapter type |
+| `domain/{{Feature}}.java` | The framework-free model, always valid: `create(…)` applies the rule, `restore(…)` rebuilds a stored row, getters only, `toString()` prints the id (§5). No suffix. | `@Getter` only from Lombok; no setter, no public constructor; no Spring, Jakarta, database-driver (R2DBC, JDBC) or adapter type |
 | `domain/{{Feature}}Type.java` | The slice's value enums, carrying their data (a unit per type) | No switch statements spread around the slice; a technical enum used everywhere (`ErrorCode`, `SecurityMode`) lives in `core/` instead |
 | `application/port/in/{{Feature}}UseCase.java` | The slice's public surface; Javadoc on every method says who calls it and what it guarantees; takes and returns DTOs | The only type another slice may call; never returns a domain object (decided: D16) |
 | `application/port/in/dto/request/*RequestDto.java` | Request bodies as records, Bean Validation and `@Schema` on every component: shape only | Rules, including any needing two fields together, go in the domain |
@@ -120,10 +120,10 @@ One package per feature, hexagonal inside. Each file's template is under
 | `adapter/in/controller/{{Feature}}Controller.java` | HTTP binding (§6) | No business rule |
 | `adapter/out/persistence/{{Feature}}PersistenceAdapter.java` | Implements the port; maps domain → entity by getters and entity → domain through `restore(…)`; wraps database errors (§9) | Every read takes the owner: `repository.findLiveByIdAndOwner(id, patientId)` |
 | `adapter/out/persistence/entity/{{Feature}}Entity.java` | `@Table(schema, name)`, `BaseEntity` (`Persistable<UUID>`), audited columns, `deleted_at` (§9) | `isNew()` without side effects |
-| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` | `OwnedRepository` (an owned entity) or `GenericRepository` (no owner) plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` and the owner |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepository.java` (reactive), `{{Feature}}JdbcRepository.java` (servlet) | `OwnedRepository` (an owned entity) or `GenericRepository` (no owner) plus queries the criteria cannot express | No logging; every hand-written query filters `deleted_at IS NULL` and the owner |
 | `adapter/out/persistence/mapper/{{Feature}}EntityMapper.java`, `application/mapper/{{Feature}}ResponseMapper.java` | MapStruct mappers (§9) | → domain only through `restore(…)`/`create(…)` |
-| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
-| `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
+| `adapter/out/persistence/repository/{{Feature}}R2dbcRepositoryImpl.java` (reactive), `{{Feature}}JdbcRepositoryImpl.java` (servlet) | The custom fragment, `extends OwnedRepositoryCustomImpl` naming the owner property (or `BaseRepositoryCustomImpl`); the exact `{Name}Impl` name is required or the context does not start | |
+| `adapter/out/api/{{Remote}}ClientAdapter.java` | Outbound HTTP: implements a `*ClientPort`; `adapter/out/api/client/` holds the `WebClient` (reactive) or `RestClient` (servlet) calls, `adapter/out/api/dto/` the wire shapes with `toDomain()` (§9) | |
 | `adapter/out/messaging/{{Feature}}ChangeAdapter.java`, `{{Feature}}ChangedV1.java` | Only when the slice publishes (§16): the adapter implements `{{Feature}}ChangePort` and writes the event to the outbox in the caller's transaction; the record is the topic's public view (`data`) | A Kafka type; the table's shape in the record |
 | `application/port/out/dto/{{Feature}}AuditView.java`, `application/port/out/{{Feature}}AuditPort.java` | Only when the slice audits (§17): the record the trail shows (one `@AuditSubject` `UUID`, `@AuditSecret` on every secret) and the port the use case calls after its write | An entity or a domain object in the view; a secret without `@AuditSecret` |
 | `adapter/out/messaging/{{Feature}}AuditAdapter.java` | Only when the slice audits (§17): implements `{{Feature}}AuditPort` and writes the event through `AuditOutbox` in the caller's transaction; the only place that touches `AuditOutbox` | `AuditOutbox` anywhere else; a value in a log line |
@@ -147,7 +147,7 @@ domain. `ArchitectureTest.slices_share_dtos_not_domain` stops *other* slices fro
 |---|---|
 | `application.properties` | Shared defaults; every secret and URL comes from an environment variable (§12) |
 | `application-{local,dev,staging,prod}.properties` | Profile overrides |
-| `logback-spring.xml` | Console, JSON file and error file appenders (§7) |
+| `logback-spring.xml` | JSON on stdout, one object per line; coloured text under the `local` profile; no file appender (§7) |
 | `db/changelog/db.changelog-master.yaml` | The ordered list of changesets (§10) |
 | `db/changelog/<verb>-<thing>-table.sql` | One file per change (§10) |
 
