@@ -142,10 +142,12 @@ user as `userId` (`docker compose logs appointment`).
 Appointment's `appointment-migrate` keeps its analytics publication (GUIDE §19, P52); Kafka Connect, registered by
 `connect-register` from `analytics/connectors/`, streams the columns `appointment`'s `allowlist.yaml` lists (the patient's id
 hashed) into the analytics database; the `analytics` service refreshes a report from them every minute. Book an appointment
-(step 2), wait up to two and a half minutes, then, signed in as `viewer1` (the gateway's session, or a token as in step 2):
+(step 2), wait up to two and a half minutes, then read the day step 2 booked (`$DAY`; a range spans at most 366 days) as
+`viewer1` (a token as in step 2, or the gateway's session):
 
-```
-GET http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per-doctor-day?from=2026-01-01&to=2027-12-31
+```sh
+curl -s "http://app.localhost:8080/api/v1/analytics/analytics-viewer/appointments-per-doctor-day?from=$DAY&to=$DAY" \
+  -H "Authorization: Bearer $(token viewer1)"
 ```
 
 `analyst1` (role `analytics-admin`) reads the same report under `/api/v1/analytics/analytics-admin/...`. The connectors are
