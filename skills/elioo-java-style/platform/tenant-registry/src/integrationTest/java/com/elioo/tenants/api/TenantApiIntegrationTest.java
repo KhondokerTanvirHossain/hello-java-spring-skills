@@ -487,4 +487,20 @@ class TenantApiIntegrationTest extends ApiTestBase {
         send(patch("/api/tenants/" + id), admin("bob"), "{\"name\":\"Other name\"}").andExpect(status().isOk());
         verify(overlay, never()).run(any());
     }
+
+    @Test
+    @DisplayName("republish sends a removed tenant's record as it was: its updatedAt is the stored one, not moved")
+    void republishedRemovedTenantKeepsItsUpdatedAt() throws Exception {
+        String removed = activeTenant();
+        // Removed a day ago: a republish that stamped the record with its own time would show.
+        jdbc.sql("UPDATE registry.tenant SET status = 'removed', updated_at = now() - interval '1 day' WHERE id = :id")
+                .param("id", removed).update();
+        String updatedAt = store.get(removed).updatedAt().toString();
+
+        send(post("/api/tenants/republish"), admin("bob"), null).andExpect(status().isOk());
+
+        assertThat(outboxTypes(removed)).containsExactly("platform.tenant.removed");
+        assertThat(lastPayloadField(removed, "updatedAt")).isEqualTo(updatedAt);
+        assertThat(store.get(removed).updatedAt()).hasToString(updatedAt);
+    }
 }

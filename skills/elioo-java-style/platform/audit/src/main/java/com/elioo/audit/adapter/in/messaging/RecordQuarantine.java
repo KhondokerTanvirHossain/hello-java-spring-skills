@@ -33,9 +33,7 @@ public class RecordQuarantine implements Quarantine {
 
     public RecordQuarantine(QuarantineStore store, MeterRegistry registry) {
         this.store = Objects.requireNonNull(store, "store");
-        this.removedTenantDropped = Counter.builder(AuditEventListener.REMOVED_TENANT_DROPPED)
-                .description("Records dropped because their tenant was removed whole")
-                .register(registry);
+        this.removedTenantDropped = RemovedTenantDrops.counter(registry);
     }
 
     @Override

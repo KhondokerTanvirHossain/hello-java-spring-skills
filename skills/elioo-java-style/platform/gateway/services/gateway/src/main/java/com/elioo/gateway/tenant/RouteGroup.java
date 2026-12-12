@@ -57,4 +57,14 @@ public record RouteGroup(@NotBlank String name, TenantMode mode, boolean platfor
     static PathPattern parse(String pattern) {
         return PARSED.computeIfAbsent(pattern, PARSER::parse);
     }
+
+    /**
+     * Names each field it shows, so a field added later (a secret, say) is not printed until it is added here; it
+     * reaches logs through {@link TenancyProperties#toString()} (D17, P32).
+     */
+    @Override
+    public String toString() {
+        return "RouteGroup[name=" + name + ", mode=" + mode + ", platform=" + platform + ", tenantHosts=" + tenantHosts
+                + ", hosts=" + hosts + ", paths=" + paths + "]";
+    }
 }

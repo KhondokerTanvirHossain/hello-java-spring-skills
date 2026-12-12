@@ -44,7 +44,6 @@ public class AuditEventListener {
 
     static final String STORED = "audit.ingest.stored";
     static final String DUPLICATES = "audit.ingest.duplicates";
-    static final String REMOVED_TENANT_DROPPED = "audit.removed-tenant.dropped";
     /** A service's audit topic is {@code <service>.audit.v1} (the kit's {@code elioo.audit.topic}). */
     private static final String TOPIC_SUFFIX = ".audit.v1";
 
@@ -81,9 +80,7 @@ public class AuditEventListener {
         this.duplicates = Counter.builder(DUPLICATES)
                 .description("Audit events received again after they were stored, and not stored twice")
                 .register(registry);
-        this.removedTenantDropped = Counter.builder(REMOVED_TENANT_DROPPED)
-                .description("Records dropped because their tenant was removed whole")
-                .register(registry);
+        this.removedTenantDropped = RemovedTenantDrops.counter(registry);
     }
 
     /** The topics this listener consumes, for its {@code @KafkaListener} expression. */

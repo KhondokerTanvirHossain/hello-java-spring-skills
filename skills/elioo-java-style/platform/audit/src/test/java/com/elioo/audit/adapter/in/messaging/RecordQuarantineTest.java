@@ -40,7 +40,7 @@ class RecordQuarantineTest {
     }
 
     private double dropped() {
-        return registry.get(AuditEventListener.REMOVED_TENANT_DROPPED).counter().count();
+        return registry.get(RemovedTenantDrops.NAME).counter().count();
     }
 
     @Test
