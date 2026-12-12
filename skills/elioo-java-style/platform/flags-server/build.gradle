@@ -30,7 +30,7 @@ configurations {
     }
 }
 
-// The Boot BOM manages Testcontainers at 1.x; the catalog's version must win.
+// The catalog pins Testcontainers 2.x; its version must win over the Boot BOM's.
 ext['testcontainers.version'] = libs.versions.testcontainers.get()
 
 dependencyManagement {
@@ -82,7 +82,7 @@ checkstyle {
     maxWarnings = 0
     ignoreFailures = false
 }
-// Checkstyle 10.x pulls in both guava and the legacy google-collections; prefer guava.
+// Checkstyle 14.x pulls in both guava and the legacy google-collections; prefer guava.
 configurations.checkstyle {
     resolutionStrategy.capabilitiesResolution.withCapability('com.google.collections:google-collections') {
         select('com.google.guava:guava:0')
@@ -97,8 +97,6 @@ apply from: rootProject.file('gradle/spotless.gradle')
 
 tasks.named('test') {
     useJUnitPlatform()
-    // logback-spring.xml writes to LOG_DIR; the production path is not writable in CI.
-    systemProperty 'LOG_DIR', "${layout.buildDirectory.get().asFile}/test-logs"
     finalizedBy jacocoTestReport
 }
 

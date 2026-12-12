@@ -26,11 +26,9 @@ RUN java -Djarmode=tools -jar build/libs/flags-server.jar extract --layers --des
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-# A non-root user. The log directory belongs to it, so a volume mounted there is writable.
+# A non-root user. Logs go to stdout (P43): the image writes no file.
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home app \
-    && mkdir -p /var/log/elioo \
-    && chown 10001:10001 /var/log/elioo
+    && useradd --system --uid 10001 --gid app --no-create-home app
 
 COPY --from=builder /workspace/extracted/dependencies/ ./
 COPY --from=builder /workspace/extracted/spring-boot-loader/ ./
