@@ -73,9 +73,12 @@ import reactor.core.publisher.Mono;
 @AutoConfigureTracing
 @TestPropertySource(properties = {
     "management.tracing.export.otlp.enabled=false",
-    "management.otlp.metrics.export.enabled=false",
-    // The service audits (messaging.properties), and audit refuses to start without messaging: every context
-    // runs with it on. The relay is off, so no test needs a broker unless it extends the messaging base.
+    "management.otlp.metrics.export.enabled=false"
+})
+// The service audits (messaging.properties), and audit refuses to start without messaging: every context runs with it
+// on. The relay is off, so no test needs a broker unless it extends the messaging base. A second @TestPropertySource
+// (the annotation repeats), so the kit's own block above stays as the kit has it.
+@TestPropertySource(properties = {
     "elioo.messaging.enabled=true",
     "elioo.messaging.relay.enabled=false"
 })

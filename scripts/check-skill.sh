@@ -2033,8 +2033,24 @@ check_platform_analytics() {
   [ $FAILS -eq $before ] && ok platform_analytics
 }
 
+# The demos' copies of kit files (R3-N-51): every kit file a demo service carries equals the kit, rendered for that
+# service, except the differences scripts/sync-demo-copies.py lists with a reason (its ALLOWLIST), and a kit file a
+# service lacks is listed there as absent. The script says what drifted; without --check it re-renders the copies.
+check_demo_kit_copies() {
+  local out line
+  command -v python3 >/dev/null 2>&1 || { fail platform "python3 not found: the demos' kit copies are not checked"; return; }
+  if out=$(python3 scripts/sync-demo-copies.py --check 2>&1); then
+    ok demo_kit_copies
+    return
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] && fail platform "demo kit copy: $line (fix: python3 scripts/sync-demo-copies.py)"
+  done <<< "$out"
+}
+
 check_platform() {
   local before=$FAILS
+  check_demo_kit_copies
   check_platform_error_codes
   check_platform_demo_tenancy
   check_platform_kafka

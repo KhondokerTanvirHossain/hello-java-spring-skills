@@ -14,19 +14,25 @@ dependencies {
     // implementation project(':shared:db-starter')
 
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'org.springframework.boot:spring-boot-starter-webclient'    // outbound HTTP adapters (§9)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'   // JWT verified locally (§6)
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs over JDBC beside R2DBC
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43)
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
     testAnnotationProcessor libs.mapstruct.processor
     implementation libs.springdoc.webflux
+    implementation libs.resilience4j.reactor
+    implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     // Messaging (GUIDE §16, accepted: P50): reporting consumes appointment.appointment.v1. The Boot starter,
     // not bare spring-kafka: Boot 4 keeps the Kafka auto-configuration (KafkaTemplate, the listener container
     // factory, spring.kafka.*) in the starter.
@@ -34,11 +40,13 @@ dependencies {
     runtimeOnly 'org.postgresql:r2dbc-postgresql'
     runtimeOnly 'org.postgresql:postgresql'          // Liquibase runs over JDBC
 
+    testImplementation 'io.projectreactor:reactor-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'   // mockJwt() in @WebFluxTest
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
+    testImplementation libs.wiremock   // the flag refresher's tests: ff4j's REST API as it answers (P41)
 }
 
 // MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
@@ -90,7 +98,8 @@ def jacocoExcludes = [
     '**/*Application.class',
     '**/exception/**',
     '**/core/base/**',
-    '**/core/util/**',
+    '**/core/util/**'
+] + [
     // Kit code reporting carries but never runs (GUIDE §16): it only consumes, so the publishing side stays
     // off (relay disabled, no outbox_event table), and no route of its takes an Idempotency-Key (the store
     // ships in every service). The kit's tests and appointment's prove them.
@@ -98,6 +107,9 @@ def jacocoExcludes = [
     '**/core/messaging/RelayLock*',
     '**/core/messaging/Republish*',
     '**/core/messaging/TraceContextCodec*',
+    // It audits nothing either (elioo.audit.enabled=false): the audit trail's writing side never runs here.
+    '**/core/audit/AuditOutbox*',
+    '**/core/audit/AuditJob*',
     '**/core/idempotency/**'
 ]
 

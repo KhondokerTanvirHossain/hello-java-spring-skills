@@ -37,6 +37,8 @@ public enum ErrorCode {
     // appointment: none; a copy that breaks its rule is FIELD_INVALID
 
     // Infrastructure
+    // A released route switched off by its feature flag (P41); an unreleased one answers HTTP_404
+    FEATURE_DISABLED(503, "Temporarily unavailable"),
     DOWNSTREAM_UNAVAILABLE(503, "A dependent service is unavailable"),
     // The tenant is not read, provisioned or placed here yet (P51); the answer carries Retry-After
     TENANT_NOT_READY(503, "Tenant is not ready yet; retry shortly", 5),

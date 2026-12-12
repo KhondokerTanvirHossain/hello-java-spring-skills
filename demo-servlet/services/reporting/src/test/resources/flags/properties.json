@@ -1,0 +1,12 @@
+[ {
+  "name" : "meds.appointment.cancellation",
+  "description" : "Cancellation variant",
+  "type" : "org.ff4j.property.PropertyString",
+  "value" : "refund",
+  "fixedValues" : [ "plain", "refund" ]
+}, {
+  "name" : "meds.page-size",
+  "type" : "org.ff4j.property.PropertyInt",
+  "value" : "20",
+  "fixedValues" : [ ]
+} ]
