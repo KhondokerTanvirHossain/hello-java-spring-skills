@@ -31,7 +31,7 @@ description = 'Request/response logging, MDC propagation, one exception handler'
 
 dependencies {
     api project(':shared:core-commons')
-    api 'org.springframework.boot:spring-boot-starter-webflux'
+    api 'org.springframework.boot:spring-boot-starter-webflux'     // servlet stack: spring-boot-starter-webmvc
     api 'io.micrometer:micrometer-tracing-bridge-otel'
 
     implementation 'org.springframework.boot:spring-boot-autoconfigure'
@@ -71,7 +71,7 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ContextPropagationConfig contextPropagationConfig() {
+    public ContextPropagationConfig contextPropagationConfig() {   // reactive kit; the servlet kit has BaggageConfig
         return new ContextPropagationConfig();
     }
 
@@ -86,8 +86,8 @@ public class WebStarterAutoConfiguration {
 ### How a service uses one
 
 1. **Automatic.** Add the dependency and write nothing. Spring Boot reads
-   `AutoConfiguration.imports` and registers the filter, the context propagation and the
-   exception handler. To replace one, declare your own bean of that type; to drop the starter, set
+   `AutoConfiguration.imports` and registers the filter, the request-context propagation (reactive:
+   `ContextPropagationConfig`; servlet: `BaggageConfig`) and the exception handler. To replace one, declare your own bean of that type; to drop the starter, set
    `elioo.web.enabled=false`.
 2. **Direct calls.** Plain imports from `core-commons`: `throw new AppException(…)`,
    `Ids.newId()`, `ApiResponse.created(…)`. Ordinary Java classes, no Spring.
@@ -196,9 +196,9 @@ elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 | Module | Holds |
 |---|---|
 | `core-commons` | `ApiResponse`, `ProblemDetail`, `interface ErrorCode`, `AppException`, `ErrorCodes`, `PiiMasker` (plain Java, no auto-configuration) |
-| `web-starter` | `IWebFilter`, `ContextPropagationConfig`, `GlobalExceptionHandler`, `core/security` |
+| `web-starter` | `IWebFilter`, `ContextPropagationConfig` (reactive; servlet: `BaggageConfig`), `GlobalExceptionHandler`, `core/security` |
 | `observability-starter` | `logback-spring.xml`, tracing |
-| `db-starter` | R2DBC configuration, `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
+| `db-starter` | R2DBC configuration (reactive; servlet: Spring Data JDBC), `GenericRepository`, `BaseRepositoryCustomImpl`, `DynamicCriteriaBuilder` |
 
 Start with `web-starter`. Until the starters exist, a new project gets the same code as a
 `core/` package from `kit/` (§4); when a second service appears, that package moves into

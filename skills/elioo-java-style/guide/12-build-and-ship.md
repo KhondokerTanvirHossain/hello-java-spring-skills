@@ -351,7 +351,7 @@ Authorization: Bearer {{token.response.body.access_token}}
 Idempotency-Key: {{$uuid}}
 client-request-id: local-{{$uuid}}
 
-{ "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }
+{ "type": "PULSE", "value": 72 }
 ```
 
 ### Rules
