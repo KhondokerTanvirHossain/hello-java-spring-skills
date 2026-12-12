@@ -1,9 +1,12 @@
-# Kafka UI: internal only (ClusterIP, no Ingress, never routed by the gateway), read-only.
+# Kafka UI: internal only (ClusterIP, no Ingress, never routed by the gateway), read-only, behind a login.
+# No pod reaches it (kafka-ui-networkpolicy.yaml); operators open it through `kubectl port-forward` and sign in with
+# the account in the Secret `kafka-ui-login` (keys `username`, `password`), created per environment, never in git.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: kafka-ui
 data:
+  AUTH_TYPE: LOGIN_FORM
   KAFKA_CLUSTERS_0_NAME: elioo-kafka
   KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: elioo-kafka-kafka-bootstrap:9093
   KAFKA_CLUSTERS_0_READONLY: "true"
@@ -41,6 +44,16 @@ spec:
                 secretKeyRef:
                   name: kafka-ui
                   key: sasl.jaas.config
+            - name: SPRING_SECURITY_USER_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: kafka-ui-login
+                  key: username
+            - name: SPRING_SECURITY_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kafka-ui-login
+                  key: password
           volumeMounts:
             - name: cluster-ca
               mountPath: /etc/kafka-ca

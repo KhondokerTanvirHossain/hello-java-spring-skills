@@ -13,7 +13,7 @@ Kafka UI `ghcr.io/kafbat/kafka-ui:v1.5.1`, `mikefarah/yq:4.54.3` (the Docker Hub
 
 | Where | What | Files |
 |---|---|---|
-| Kubernetes, production | 3 combined controller+broker nodes, TLS listener 9093 with SCRAM-SHA-512, `simple` ACLs, topic and user operators, JMX metrics, Kafka Exporter (consumer lag), read-only Kafka UI (ClusterIP, no Ingress) | `strimzi/` |
+| Kubernetes, production | 3 combined controller+broker nodes, TLS listener 9093 with SCRAM-SHA-512, `simple` ACLs, topic and user operators, JMX metrics, Kafka Exporter (consumer lag), read-only Kafka UI (ClusterIP, no Ingress, a login, a NetworkPolicy that admits no pod: port-forward only) | `strimzi/` |
 | Kubernetes, one node | the same, 1 node, every topic on 1 replica with `min.insync.replicas` 1 | `strimzi/one-node/` |
 | Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI, Kafka Connect | `compose.yml`, `compose/`, `connect/` |
 | Kubernetes, Connect | the `KafkaConnect` `elioo-connect` (2 replicas, 1 on one node), its login and ACLs, its storage topics, the RBAC for its secrets | `strimzi/connect/`, `strimzi/users/kafka-connect.yaml`, `strimzi/topics/connect.*` |

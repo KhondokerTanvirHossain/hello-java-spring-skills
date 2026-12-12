@@ -1482,7 +1482,7 @@ check_platform_kafka() {
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kafka-ui-networkpolicy.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
              strimzi/connect/kafka-connect.yaml strimzi/connect/rbac.yaml strimzi/connect/connect-metrics.yaml strimzi/users/kafka-connect.yaml \
              strimzi/topics/connect.configs.yaml strimzi/topics/connect.offsets.yaml strimzi/topics/connect.status.yaml \
              connect/Dockerfile connect/connect-distributed.properties connect/register-connectors.sh \
@@ -1607,6 +1607,26 @@ check_platform_kafka() {
   if [ -f "$k/dlt-replay.sh" ]; then
     awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
       || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
+  fi
+  # The Kafka UI reads every topic (R3-N-45): it asks for a login whose account comes from a Secret, and a NetworkPolicy
+  # that admits no pod selects it, listed in both kustomizations.
+  if [ -f "$k/strimzi/kafka-ui.yaml" ]; then
+    grep -qE '^  AUTH_TYPE: (LOGIN_FORM|OAUTH2|LDAP)$' "$k/strimzi/kafka-ui.yaml" \
+      || fail platform "strimzi/kafka-ui.yaml: no AUTH_TYPE (kafbat's default is DISABLED: every request is let in)"
+    for t in SPRING_SECURITY_USER_NAME SPRING_SECURITY_USER_PASSWORD; do
+      awk -v n="$t" '$0 ~ "- name: " n "$" {f=NR} f && NR==f+1 {ok = /valueFrom:/} END {exit !ok}' "$k/strimzi/kafka-ui.yaml" \
+        || fail platform "strimzi/kafka-ui.yaml: $t must come from a Secret (valueFrom.secretKeyRef)"
+    done
+  fi
+  if [ -f "$k/strimzi/kafka-ui-networkpolicy.yaml" ]; then
+    f=$k/strimzi/kafka-ui-networkpolicy.yaml
+    grep -q '^kind: NetworkPolicy$' "$f" && grep -qE '^      app: kafka-ui$' "$f" && grep -qE '^  policyTypes: \[Ingress\]$' "$f" \
+      && grep -qE '^  ingress: \[\]$' "$f" \
+      || fail platform "strimzi/kafka-ui-networkpolicy.yaml: must be a NetworkPolicy selecting app: kafka-ui with policyTypes [Ingress] and ingress: []"
+    grep -qxF '  - kafka-ui-networkpolicy.yaml' "$k/strimzi/kustomization.yaml" \
+      || fail platform "strimzi/kustomization.yaml does not list kafka-ui-networkpolicy.yaml"
+    grep -qxF '  - ../kafka-ui-networkpolicy.yaml' "$k/strimzi/one-node/kustomization.yaml" \
+      || fail platform "strimzi/one-node/kustomization.yaml does not list kafka-ui-networkpolicy.yaml"
   fi
   # kubeconform looks a schema up as {{.ResourceKind}} in lower case; the converted Strimzi CRDs must be named so (R3-N-46).
   if [ -f "$k/check-manifests.sh" ]; then
