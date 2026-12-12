@@ -1,6 +1,7 @@
 package {{root}}.core.flags;
 
 import java.time.Clock;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -96,7 +97,9 @@ public final class FlagEngine {
      * <p>A caller with a tenant first reads the property {@code tenant.<slug>.<feature>} (P51, R11,
      * {@link TenantFlagProperty}): it replaces only the feature's on/off state. {@code false} is off;
      * {@code true} is the feature evaluated as enabled, so its permissions and strategy still narrow it.
-     * No tenant, no property or a value that is not a boolean leaves the global state.
+     * Every other feature keeps its global state there: an expression naming one reads that state, not
+     * the tenant's override of it. No tenant, no property or a value that is not a boolean leaves the
+     * global state.
      */
     public Optional<Boolean> isOn(String feature, Caller caller) {
         Snapshot snapshot = current.get();
@@ -150,23 +153,30 @@ public final class FlagEngine {
     }
 
     /**
-     * The whole local state of one refresh: the ff4j holding the document, and, for the features the document switches
-     * off, a second one holding the same features switched on. A tenant whose property turns such a feature on asks the
-     * twin, so the feature's permissions and strategy still decide and no shared store is ever written.
+     * The whole local state of one refresh: the ff4j holding the document, and, for each feature the document switches
+     * off, a twin holding every feature at its real state with that one switched on. A tenant whose property turns such
+     * a feature on asks its twin, so the feature's permissions and strategy still decide, an expression reads every
+     * other feature as it is, and no shared store is ever written. Twins are built on the refreshing thread, one per
+     * switched-off feature; a check only reads them.
      */
-    private record Snapshot(FF4j ff4j, FF4j enabled) {
+    private record Snapshot(FF4j ff4j, Map<String, FF4j> enabledTwins) {
 
         FF4j enabledTwin(FF4j own, String feature) {
-            return enabled != null && enabled.getFeatureStore().exist(feature) ? enabled : own;
+            return enabledTwins.getOrDefault(feature, own);
         }
     }
 
     private Snapshot snapshot(Map<String, Feature> features, Map<String, String> propertyValues) {
-        Map<String, Feature> switchedOn = new LinkedHashMap<>();
-        features.values().stream().filter(feature -> !feature.isEnable()).forEach(feature -> switchedOn.put(
-                feature.getUid(), new Feature(feature.getUid(), true, feature.getDescription(), feature.getGroup(),
-                        feature.getPermissions(), feature.getFlippingStrategy())));
-        return new Snapshot(build(features, propertyValues), switchedOn.isEmpty() ? null : build(switchedOn, Map.of()));
+        Map<String, FF4j> enabledTwins = new HashMap<>();
+        for (Feature feature : features.values()) {
+            if (!feature.isEnable()) {
+                Map<String, Feature> twin = new LinkedHashMap<>(features);
+                twin.put(feature.getUid(), new Feature(feature.getUid(), true, feature.getDescription(),
+                        feature.getGroup(), feature.getPermissions(), feature.getFlippingStrategy()));
+                enabledTwins.put(feature.getUid(), build(twin, Map.of()));
+            }
+        }
+        return new Snapshot(build(features, propertyValues), Map.copyOf(enabledTwins));
     }
 
     private FF4j build(Map<String, Feature> features, Map<String, String> propertyValues) {
