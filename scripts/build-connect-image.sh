@@ -67,6 +67,14 @@ cp "$WRAPPER_CACHE/gradle/wrapper/gradle-wrapper.jar" "$WRAPPER_CACHE/gradle/wra
   grep -nE 'FAILED|error:|What went wrong' "$LOG" | head -15
   fail "the SMT tests or the jar failed"
 }
+# Tests that ran, from the JUnit reports: some must have, none may be skipped.
+tests=$(cat "$OUT"/build/test-results/test/*.xml 2>/dev/null \
+  | sed -nE 's/^<testsuite [^>]*tests="([0-9]+)" skipped="([0-9]+)".*/\1 \2/p' \
+  | awk '{ t += $1; s += $2 } END { print t + 0, s + 0 }')
+total=${tests% *}
+skipped=${tests#* }
+[ "$total" -gt 0 ] || fail "no SMT test ran"
+[ "$skipped" -eq 0 ] || fail "$skipped SMT test(s) skipped"
 JAR=$OUT/build/libs/elioo-analytics-smt.jar
 [ -f "$JAR" ] || fail "no $JAR"
 if [ "$TEST_ONLY" = 1 ]; then

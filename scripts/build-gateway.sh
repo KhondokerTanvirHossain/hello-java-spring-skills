@@ -88,12 +88,29 @@ shopt -s nullglob
 manifests=("$SRC"/k8s/*.yaml)
 shopt -u nullglob
 [ ${#manifests[@]} -gt 0 ] || fail "no k8s manifests"
+# kubectl's verdict on one manifest, told apart by its exit status and output:
+#   exit 0                      the manifest is accepted: next file
+#   non-zero, output has one of the strings below
+#                               kubectl could not reach an API server (no cluster, no credentials): fall back to the parse
+#   non-zero, any other output  kubectl reached its decoder or a server and REJECTED the manifest ("unable to decode",
+#                               "error parsing", "no matches for kind", a validation error): the build fails
+# Strings of the unreachable case, as kubectl 1.3x prints them: "couldn't get current server API group list" (API
+# discovery failed), "Unable to connect to the server", "the server has asked for the client to provide credentials",
+# "connection refused", "no such host", "i/o timeout". A missing "kind" is NOT among them: it fails in the decoder
+# ("unable to decode ... Object 'Kind' is missing") before any server is asked.
+KUBECTL_UNREACHABLE="couldn't get current server API group list|Unable to connect to the server|provide credentials|connection refused|no such host|i/o timeout|unable to recognize .*(Get|Post) \""
 for f in "${manifests[@]}"; do
-  if command -v kubectl >/dev/null 2>&1 \
-     && kubectl apply --dry-run=client --validate=false -f "$f" >>"$LOG" 2>&1; then
-    continue
+  if command -v kubectl >/dev/null 2>&1; then
+    if kubectl_out=$(kubectl apply --dry-run=client --validate=false -f "$f" 2>&1); then
+      echo "$kubectl_out" >>"$LOG"
+      continue
+    fi
+    echo "$kubectl_out" >>"$LOG"
+    if ! echo "$kubectl_out" | grep -qE "$KUBECTL_UNREACHABLE"; then
+      fail "kubectl rejects ${f#$REPO/}: $(echo "$kubectl_out" | grep -m1 -E '^error' || echo "$kubectl_out" | head -1)"
+    fi
   fi
-  # No kubectl, or no cluster for it to ask: every document must still parse.
+  # No kubectl, or kubectl could not reach a cluster: every document must still parse.
   if python3 -c 'import yaml' 2>/dev/null; then
     python3 -c 'import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1])))' "$f" >>"$LOG" 2>&1 \
       || fail "${f#$REPO/} does not parse"

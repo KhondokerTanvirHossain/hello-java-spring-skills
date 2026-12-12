@@ -75,11 +75,17 @@ token() {
 # $1 the JSON answer, $2 a field under its data ("id"): prints that field.
 data_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"][sys.argv[2]])' "$1" "$2"; }
 
+# Succeeds only when the TOP-LEVEL "status" of a /actuator/health body (stdin) is UP: a nested component's
+# "status":"UP" in a DOWN answer does not count.
+health_up() {
+  python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null
+}
+
 wait_up() {  # $1 the host port, $2 the service
   local health="" i
   for i in $(seq 1 90); do
     health=$(curl -s "localhost:$1/actuator/health" || true)
-    case $health in *'"UP"'*) echo "$2 health=UP"; return ;; esac
+    if echo "$health" | health_up; then echo "$2 health=UP"; return; fi
     sleep 2
   done
   fail "$2 health never UP: ${health:-none}"

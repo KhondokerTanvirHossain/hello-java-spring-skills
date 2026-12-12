@@ -622,7 +622,7 @@ elif [ "$MODE" != kit-only ]; then
     TPL_NO_REPLACE=0
   fi
 
-  # Tenancy templates (templates/README.md "Tenancy", GUIDE §10, P51): the same destinations without tenancy/, the ref
+  # Tenancy templates (templates/README.md "Tenancy", GUIDE §18, P51): the same destinations without tenancy/, the ref
   # read example. A tenancy template never replaces a plain, messaging or audit one.
   if [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; then
     TPL_NO_REPLACE=1

@@ -344,6 +344,9 @@ run_steps() {
   warm_realms "$n" || return 1
   C_MEM=$(container_mib)
   C_HEAP=$(heap_mib)
+  # An empty reading is not 0: awk would pass it under every limit.
+  case $C_MEM in ''|0|*[!0-9]*) REASON="cannot read container memory (docker stats gave '$C_MEM')"; return 1 ;; esac
+  case $C_HEAP in ''|0|*[!0-9]*) REASON="cannot read heap (metrics gave '$C_HEAP')"; return 1 ;; esac
   check_oom || return 1
 }
 
