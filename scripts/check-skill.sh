@@ -2,10 +2,13 @@
 # Content check for the elioo-java-style skill. Acts as the test suite for a
 # repository that holds text, not a program.
 #
-# Usage: bash scripts/check-skill.sh <part> [<part> ...]
+# Usage: bash scripts/check-skill.sh [--strict] <part> [<part> ...]
 #   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
+# A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
+# "skipped <part>" instead of "ok". A skip does not fail the run unless --strict (or CHECK_SKILL_STRICT=1) is given; run
+# strict wherever "green" must mean every check ran.
 #
 # BSD/macOS compatible (grep, awk, find); no GNU-only flags.
 
@@ -14,9 +17,24 @@ cd "$(dirname "$0")/.." || exit 2
 
 S=skills/elioo-java-style
 FAILS=0
+SKIPS=0
+SKIPPED=()
+STRICT=${CHECK_SKILL_STRICT:-0}
 
 fail() { echo "FAIL $1: $2"; FAILS=$((FAILS + 1)); }
-ok()   { echo "ok   $1"; }
+# skip <part> <what>: a check that could not run. Strict mode counts it as a failure.
+skip() {
+  SKIPS=$((SKIPS + 1)); SKIPPED+=("$1")
+  if [ "$STRICT" = 1 ]; then fail "$1" "skipped (strict): $2"; else echo "skip $1: $2"; fi
+}
+# ok <part>: "ok", or "skipped" when a check of the part (or of a sub-part "<part>_...") did not run.
+ok() {
+  local p
+  for p in ${SKIPPED[@]+"${SKIPPED[@]}"}; do
+    case $p in "$1"|"$1"_*) echo "skipped $1 (some checks did not run; see the skip lines)"; return ;; esac
+  done
+  echo "ok   $1"
+}
 # copy_fault <copy path> <original>: "differs from <original>", or "is missing" when the copy is not there at all.
 copy_fault() { if [ -e "$1" ]; then echo "differs from $2"; else echo "is missing (a copy of $2)"; fi; }
 
@@ -1413,7 +1431,7 @@ check_platform_flags_server() {
 # one-line log calls, so a call split over lines cannot slip past. The only
 # allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
-  local before=$FAILS dirs=() hits
+  local before=$FAILS dirs=() hits imports
   for t in "$S/templates" "$S/kit" "$S/platform"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
   # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
@@ -1431,6 +1449,7 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
   # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
   # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
+  imports=$(mktemp)
   while IFS= read -r j; do
     # The analytics templates render with feature=appointmentsperdoctorday (it sorts before core); the others read as vitalsign.
     feat=vitalsign; case $j in */templates/*/analytics/*) feat=appointmentsperdoctorday ;; esac
@@ -1449,9 +1468,9 @@ check_hygiene() {
       /^$/ { blank = 1; next }
       /^(public |final |abstract |class |interface |enum |@)/ { exit }
     ' "$j"
-  done < <(find "${dirs[@]}" -name '*.java') > /tmp/.check-imports.$$
-  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < /tmp/.check-imports.$$
-  rm -f /tmp/.check-imports.$$
+  done < <(find "${dirs[@]}" -name '*.java') > "$imports"
+  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < "$imports"
+  rm -f "$imports"
   [ $FAILS -eq $before ] && ok hygiene
 }
 
@@ -1629,7 +1648,7 @@ check_platform_auth() {
       if [ $lint -eq 1 ]; then shellcheck -x "$f" >/dev/null 2>&1 || fail platform "$f: shellcheck -x fails"; fi
     done
   fi
-  [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  [ $lint -eq 1 ] || skip platform "shellcheck not on PATH; the platform scripts are not linted"
   local g=$S/guide/06-inbound.md t
   grep -qxF '### Auth providers: Keycloak or Firebase' "$g" || fail platform "guide/06-inbound.md: no '### Auth providers: Keycloak or Firebase'"
   for t in 'C13' 'platform/keycloak/README.md' 'platform/firebase/README.md' 'if a system cannot accept these, it uses Keycloak'; do
@@ -1663,11 +1682,11 @@ check_platform_audit() {
     grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
       || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
   done
-  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
   for f in "$a"/k8s/*.yaml; do
     [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
   done
 }
 
@@ -1750,11 +1769,11 @@ check_platform_gateway() {
   if [ -f "$g/k8s/deployment.yaml" ]; then
     grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
   fi
-  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
   for f in "$g"/k8s/*.yaml; do
     [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
   done
   [ $FAILS -eq $before ] && ok platform_gateway
 }
@@ -1906,6 +1925,8 @@ check_platform_demo_tenancy() {
         [ -f "$f" ] && { jq -e 'type == "object" and (.id | type == "string") and (.name | type == "string")' "$f" >/dev/null 2>&1 \
           || fail platform "$f is not a tenant create body (JSON with id and name)"; }
       done
+    else
+      skip platform "jq not installed; $d/tenancy/tenants/*.json not checked"
     fi
   done
   [ -f demo/docker-compose.tenancy.yml ] && [ -f demo-servlet/docker-compose.tenancy.yml ] || return
@@ -1991,7 +2012,7 @@ check_demo_analytics_drift() {
 }
 
 check_platform_analytics() {
-  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp
+  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp rules
   for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
              compose/init-analytics.sql compose/secrets/system.properties compose/secrets/sink.properties \
              k8s/analytics-cluster.yaml k8s/source-database-settings.yaml k8s/prometheus-rules.yaml \
@@ -2013,10 +2034,10 @@ check_platform_analytics() {
     bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"
   done < <(find "$a" "$S/platform/kafka/connect" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' | sort)
   # The renderer against its golden files (needs Python 3 with PyYAML).
-  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' >/dev/null 2>&1; then
     [ ! -f "$a/tests/render-test.sh" ] || bash "$a/tests/render-test.sh" >/dev/null 2>&1 || fail platform_analytics "tests/render-test.sh fails"
   else
-    echo "skipped: render-test.sh needs python3 with PyYAML"
+    skip platform_analytics "render-test.sh needs python3 with PyYAML"
   fi
   # The demos' committed connector files equal a fresh render of their allowlist: the plain pair, the tenancy pair and the source of
   # the tenant's own database (tests/analytics/tenancy.env names its alias; its host is the demo's second Postgres).
@@ -2033,7 +2054,7 @@ check_platform_analytics() {
     cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
       "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql" \
       || fail platform_analytics "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql is not a copy of services/appointment/.../db/analytics/bootstrap-analytics.sql"
-    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+    if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' >/dev/null 2>&1; then
       tmp=$(mktemp -d)
       mkdir -p "$tmp/plain" "$tmp/tenancy"
       # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
@@ -2049,7 +2070,7 @@ check_platform_analytics() {
         || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
       rm -rf "$tmp"
     else
-      echo "skipped: the demos' connector re-render needs python3 with PyYAML"
+      skip platform_analytics "the re-render of $d's connector files needs python3 with PyYAML"
     fi
   done
   check_demo_analytics_drift
@@ -2071,11 +2092,12 @@ check_platform_analytics() {
     || fail platform_analytics "AnalyticsSlotWalRetained: no cnpg_pg_replication_slots_pg_wal_lsn_diff"
   if command -v promtool >/dev/null 2>&1; then
     # the file is a PrometheusRule resource; promtool wants the bare rule groups
-    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
-    promtool check rules "${TMPDIR:-/tmp}/analytics-rules.$$.yaml" >/dev/null || fail platform_analytics "promtool check rules failed"
-    rm -f "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+    rules=$(mktemp)
+    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "$rules"
+    promtool check rules "$rules" >/dev/null || fail platform_analytics "promtool check rules failed"
+    rm -f "$rules"
   else
-    echo "skipped: promtool not installed"
+    skip platform_analytics "promtool not installed; prometheus-rules.yaml not validated"
   fi
   [ $FAILS -eq $before ] && ok platform_analytics
 }
@@ -2095,7 +2117,8 @@ check_platform() {
 }
 
 # --- dispatch ----------------------------------------------------------------
-[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
+[ "${1:-}" = --strict ] && { STRICT=1; shift; }
+[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
     names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
@@ -2103,4 +2126,5 @@ for part in "$@"; do
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done
+[ $SKIPS -eq 0 ] || [ "$STRICT" = 1 ] || echo "note: $SKIPS check(s) skipped; --strict (or CHECK_SKILL_STRICT=1) makes a skip fail"
 [ $FAILS -eq 0 ]
