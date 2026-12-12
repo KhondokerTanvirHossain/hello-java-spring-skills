@@ -184,6 +184,12 @@ public Mono<ResponseEntity<ApiResponse<Void>>> handleAppException(AppException e
 }
 ```
 
+Every answer sets `Content-Type: application/json` itself (`ResponseEntity.status(…).contentType(MediaType.APPLICATION_JSON)`),
+as on the servlet stack, so it is JSON whatever the request's `Accept` says. Left to content negotiation, a client
+asking for HTML would get 406 instead of the real status, without its `Retry-After` or `Allow`.
+`ErrorResponseIntegrationTest` pins 404, 405 and 503 asked for as HTML. A status error raised in a filter keeps
+its status even when `HttpStatus` does not name it (499 is `HTTP_499`).
+
 A functional repo uses the same `GlobalExceptionHandler`, as long as its handlers signal errors in the `Mono` (§6). An error raised in a filter, outside every handler, reaches the kit's `LastResortErrorHandler` (a `WebExceptionHandler` ahead of Boot's): the envelope, and a log line with the path only, never the query.
 Kit: `kit/reactive/src/main/java/{{rootPath}}/core/adapter/in/web/GlobalExceptionHandler.java`.
 
