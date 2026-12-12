@@ -13,7 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 /**
- * R2DBC read adapter for the {{Ref}} reference data (GUIDE §9, §10, P51).
+ * R2DBC read adapter for the {{Ref}} reference data (GUIDE §9, §18, P51).
  *
  * <p>Runs in the caller's tenant transaction: the tenant's role reads {@code ref} through {@code ref_reader}.
  * Any failure becomes {@code AppException(DATABASE_ERROR)} with the cause attached, logged here, once, with the stack

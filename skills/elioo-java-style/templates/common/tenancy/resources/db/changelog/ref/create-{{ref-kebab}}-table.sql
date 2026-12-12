@@ -1,7 +1,7 @@
 --liquibase formatted sql
 
 --changeset elioo:{{date}}-create-{{ref-kebab}}-table
---comment: Reference data shared by every tenant (GUIDE §10, P51), applied once per database as the migrator. FILL: what it is read for.
+--comment: Reference data shared by every tenant (GUIDE §18, P51), applied once per database as the migrator. FILL: what it is read for.
 -- A stated exception to the table rules (GUIDE §10): no audit columns, no soft delete and no tenant column; an import
 -- job (ref_writer role) writes it, every tenant role reads it. The table names its schema: the one schema
 -- an entity may name, as the tenant tables name none.

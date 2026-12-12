@@ -25,7 +25,7 @@ import {{root}}.{{feature}}.application.port.out.{{Ref}}ReadPort;
 import {{root}}.{{feature}}.application.port.out.dto.{{Ref}}View;
 
 /**
- * Reference data under tenancy (GUIDE §10, P51): {@code ref.{{ref_table}}} is one table for every tenant, read through
+ * Reference data under tenancy (GUIDE §18, P51): {@code ref.{{ref_table}}} is one table for every tenant, read through
  * the tenant's own transaction (its role reads {@code ref} through {@code ref_reader}) and written only by an import
  * job ({@code ref_writer}), never by the service. The row is seeded as {@code ref_writer}, through the tests' own
  * superuser connection.
