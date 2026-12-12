@@ -41,8 +41,9 @@ The service test per stack is under `### Reactive` and `### Servlet` below. Temp
   `@ActiveProfiles({"test", "integration"})`, and `@Import` of test configs that replace outside
   services (identity provider, notification sender).
   - Every listener a test opens binds to loopback: the server through `server.address`, WireMock
-    with `bindAddress("127.0.0.1")`, and a port picked to be free with
-    `InetAddress.getLoopbackAddress()`. On the wildcard address, port 0 can be a port another
+    with `bindAddress("127.0.0.1")`, and a socket a test opens itself on
+    `InetAddress.getLoopbackAddress()` (a port that must stay down is held this way and never
+    listens; see the Rules below). On the wildcard address, port 0 can be a port another
     process already holds on 127.0.0.1, and the test's requests then reach that process. A
     separate management port needs `management.server.address: 127.0.0.1` as well.
 - One `PostgreSQLContainer` started once in a static block and shared by every subclass
