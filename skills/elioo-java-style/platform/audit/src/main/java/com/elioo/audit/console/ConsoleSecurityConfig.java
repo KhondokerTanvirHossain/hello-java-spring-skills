@@ -1,8 +1,12 @@
 package com.elioo.audit.console;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -17,6 +21,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.Customizer;
@@ -33,12 +38,15 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.View;
 import org.springframework.web.util.WebUtils;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
+
+import com.elioo.audit.config.AuditServiceProperties;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -64,6 +72,8 @@ public class ConsoleSecurityConfig {
 
     static final String LOGIN_PATH = "/oauth2/authorization/" + KeycloakRegistrations.REGISTRATION_ID;
     static final String HEALTH = "/actuator/health";
+    /** Set on a session to when its user signed in: the session ends {@code session-max} later ({@link SessionMaxFilter}). */
+    static final String SIGNED_IN_AT = ConsoleSecurityConfig.class.getName() + ".SIGNED_IN_AT";
     /** Set on a session to the subject whose refusal is recorded, so a refused user's every click is not a row. */
     static final String REFUSAL_RECORDED = ConsoleSecurityConfig.class.getName() + ".REFUSAL_RECORDED";
     /** Nothing inline, nothing from elsewhere; the page cannot be framed, and a form posts only home. */
@@ -86,7 +96,8 @@ public class ConsoleSecurityConfig {
         @Bean
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
         SecurityFilterChain consoleChain(HttpSecurity http, ClientRegistrationRepository registrations,
-                ConsoleAuditor auditor, ThymeleafViewResolver views, Environment environment) throws Exception {
+                ConsoleAuditor auditor, ThymeleafViewResolver views, Environment environment, AuditServiceProperties audit,
+                Clock clock) throws Exception {
             boolean tenancy = tenancy(environment);
             OidcClientInitiatedLogoutSuccessHandler logout = new OidcClientInitiatedLogoutSuccessHandler(registrations);
             logout.setPostLogoutRedirectUri("{baseUrl}/");
@@ -102,6 +113,9 @@ public class ConsoleSecurityConfig {
                     .logout(out -> out.logoutSuccessHandler(logout))
                     .csrf(Customizer.withDefaults())
                     .exceptionHandling(handling -> handling.accessDeniedHandler(new RefusedHandler(auditor, views, tenancy)))
+                    // The roles are read once, at sign-in: a session lasts session-max from then, however busy.
+                    .sessionManagement(session -> session.addSessionAuthenticationStrategy(signedInAt(clock)))
+                    .addFilterBefore(new SessionMaxFilter(audit.console().sessionMax(), clock), AuthorizationFilter.class)
                     .headers(headers -> headers
                             .frameOptions(frame -> frame.deny())
                             .contentTypeOptions(Customizer.withDefaults())
@@ -114,6 +128,11 @@ public class ConsoleSecurityConfig {
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
         SignInAuditListener signInAuditListener(ConsoleAuditor auditor, Environment environment) {
             return new SignInAuditListener(auditor, tenancy(environment));
+        }
+
+        /** Stamps the session with the sign-in's time, after the session id has changed. */
+        private static SessionAuthenticationStrategy signedInAt(Clock clock) {
+            return (authentication, request, response) -> request.getSession().setAttribute(SIGNED_IN_AT, clock.instant());
         }
 
         private static boolean tenancy(Environment environment) {
@@ -142,6 +161,43 @@ public class ConsoleSecurityConfig {
             response.setStatus(HttpStatus.UNAUTHORIZED.value());
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().write("Sign-in failed.");
+        }
+    }
+
+    /**
+     * Ends a signed-in session {@code session-max} after its sign-in, whatever its idle time: the session is invalidated
+     * and the browser sent to sign in again, where the identity provider's present roles are read. A session with no
+     * sign-in time (one signed in before this check existed) is stamped at its first request here.
+     */
+    @Slf4j
+    static final class SessionMaxFilter extends OncePerRequestFilter {
+
+        private final Duration max;
+        private final Clock clock;
+
+        SessionMaxFilter(Duration max, Clock clock) {
+            this.max = Objects.requireNonNull(max, "max");
+            this.clock = Objects.requireNonNull(clock, "clock");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            HttpSession session = request.getSession(false);
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (session != null && authentication != null && !(authentication instanceof AnonymousAuthenticationToken)) {
+                Instant now = clock.instant();
+                if (!(session.getAttribute(SIGNED_IN_AT) instanceof Instant signedIn)) {
+                    session.setAttribute(SIGNED_IN_AT, now);
+                } else if (now.isAfter(signedIn.plus(max))) {
+                    log.info("Console session ended {} after its sign-in", max);
+                    session.invalidate();
+                    SecurityContextHolder.clearContext();
+                    response.sendRedirect(request.getContextPath() + LOGIN_PATH);
+                    return;
+                }
+            }
+            chain.doFilter(request, response);
         }
     }
 

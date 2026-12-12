@@ -47,6 +47,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_OIDC_ISSUER_URI` | empty | the realm's issuer; every ID token's `iss` is checked against it |
 | `AUDIT_CONSOLE_CLIENT_ID`, `AUDIT_CONSOLE_CLIENT_SECRET` | `audit`, empty | the confidential client `<system>-audit` |
 | `AUDIT_SESSION_IDLE` | `30m` | an idle console session ends |
+| `AUDIT_SESSION_MAX` | `8h` | a console session ends this long after its sign-in, however busy; the roles are read at sign-in, so a role taken away in the identity provider takes effect at the next sign-in, at most this much later |
 | `AUDIT_COOKIE_SECURE` | `true` | `false` only for a local run over plain HTTP |
 | `AUDIT_EXPORT_TIMEOUT` | `10m` | the longest a CSV export may stream |
 | `AUDIT_TENANCY_ENABLED` | `false` | `true` for a multi-tenant system: the console is per tenant, and the service answers the registry's `remove-audit` and `export` commands (needs the next two). The migrate run reads it too, and grants the runtime user the tenant removal only when `true`: give the migrate Job the Deployment's value |

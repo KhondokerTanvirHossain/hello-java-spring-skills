@@ -81,7 +81,12 @@ class ConsoleSecurityIntegrationTest {
     }
 
     private static ConfigurableApplicationContext start(boolean consoleEnabled, String cookieSecure) {
-        return AuditApplication.start(AuditDatabase.runArgs(
+        return start(consoleEnabled, cookieSecure, null);
+    }
+
+    /** @param sessionMax {@code AUDIT_SESSION_MAX}; null leaves the default */
+    private static ConfigurableApplicationContext start(boolean consoleEnabled, String cookieSecure, String sessionMax) {
+        List<String> args = new ArrayList<>(List.of(
                 "--server.port=0",
                 "--server.address=127.0.0.1",
                 "--AUDIT_COOKIE_SECURE=" + cookieSecure,
@@ -92,6 +97,10 @@ class ConsoleSecurityIntegrationTest {
                 "--spring.security.oauth2.client.provider.keycloak.authorization-uri=http://idp.invalid/auth",
                 "--spring.security.oauth2.client.provider.keycloak.token-uri=http://idp.invalid/token",
                 "--spring.security.oauth2.client.provider.keycloak.jwk-set-uri=http://idp.invalid/certs"));
+        if (sessionMax != null) {
+            args.add("--AUDIT_SESSION_MAX=" + sessionMax);
+        }
+        return AuditApplication.start(AuditDatabase.runArgs(args.toArray(String[]::new)));
     }
 
     private static String newSubject() {
@@ -242,6 +251,32 @@ class ConsoleSecurityIntegrationTest {
     @DisplayName("the idle timeout is the setting")
     void sessionIdleTimeout() {
         assertThat(context.getEnvironment().getProperty("server.servlet.session.timeout")).isEqualTo("30m");
+    }
+
+    @Test
+    @DisplayName("a session ends session-max after its sign-in however busy it is: the next request is sent to sign in"
+            + " again, and the session is gone")
+    void sessionEndsAtItsMaximum() throws Exception {
+        try (ConfigurableApplicationContext brief = start(true, "true", "3s")) {
+            MockMvc console = MockMvcBuilders.webAppContextSetup((WebApplicationContext) brief)
+                    .apply(springSecurity()).build();
+            MockHttpSession session = new MockHttpSession();
+            String subject = newSubject();
+
+            console.perform(get(PROBE).session(session).with(oidcLogin().idToken(token -> token.subject(subject))
+                    .authorities(AUDITOR))).andExpect(status().isOk());
+            Thread.sleep(1500);
+            console.perform(get(PROBE).session(session).with(oidcLogin().idToken(token -> token.subject(subject))
+                    .authorities(AUDITOR))).andExpect(status().isOk());
+            Thread.sleep(2000);
+            console.perform(get(PROBE).session(session).with(oidcLogin().idToken(token -> token.subject(subject))
+                            .authorities(AUDITOR)))
+                    .andExpect(status().isFound())
+                    .andExpect(redirectedUrl("/oauth2/authorization/keycloak"));
+
+            assertThat(session.isInvalid()).isTrue();
+        }
+        assertThat(context.getEnvironment().getProperty("elioo.audit.console.session-max")).isEqualTo("8h");
     }
 
     @Test
