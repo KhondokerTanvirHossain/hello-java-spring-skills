@@ -3,7 +3,7 @@
 # Usage: render-connector.sh <allowlist> <service> <context> [--tenancy] [--database <alias>]
 #                            [--format json|strimzi] [--out <dir>]
 set -euo pipefail
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import yaml' >/dev/null 2>&1; then
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -I -c 'import yaml' >/dev/null 2>&1; then
   echo "needs python3 with PyYAML" >&2
   exit 2
 fi

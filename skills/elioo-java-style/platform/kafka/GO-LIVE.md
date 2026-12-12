@@ -47,8 +47,13 @@
     (`slot.failover=true`), and check the platform supports failover slots (Postgres 17 or later).
   - Render the connectors with `render-connector.sh --format strimzi` and apply them; check each
     `KafkaConnector` reports `Ready`.
-- [ ] Check the UI (`kubectl port-forward svc/kafka-ui 8080`; read-only, never routed by the
-      gateway) lists the topics and groups.
+- [ ] Kafka UI. It reads every topic, the audit trail included, so it is closed to the cluster: its
+      `NetworkPolicy` admits no pod, and it asks for a login. Before applying, create the Secret
+      `kafka-ui-login` (keys `username`, `password`: a long random password) in the Kafka namespace, from the
+      secret store, never from a file in git. Give `pods/portforward` in the Kafka namespace, and the login, only
+      to the named operators who may read every topic. Check: `kubectl port-forward svc/kafka-ui 8080` shows the
+      login page, and after signing in lists the topics and groups; from any other pod,
+      `curl -m5 http://kafka-ui.<kafka namespace>:8080/api/clusters` times out.
 - [ ] Check the metrics: broker JMX metrics and Kafka Exporter's consumer lag are scraped; alert on
       lag, on `elioo.outbox.oldest.age` and on `elioo.messaging.dead.letters`.
 - [ ] Check no messaging service logs `Messaging is off (elioo.messaging.enabled=false)` at start-up.

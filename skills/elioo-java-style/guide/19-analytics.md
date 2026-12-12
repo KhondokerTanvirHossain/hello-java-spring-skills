@@ -152,7 +152,10 @@ A service with tenancy (§18) publishes the same way:
 - `platform.cdc_heartbeat` has row-level security, plus a policy for `cdc_<service>`.
 - **A tenant with a database of its own** (§18, moving a tenant) gets its own source connector
   `analytics-source-<service>-<alias>` and slot `analytics_<service>_<alias>`, because slot names are
-  cluster-wide (R8); the publication keeps its name, and its heartbeat row is the alias.
+  cluster-wide (R8); the publication keeps its name, and its heartbeat row is the alias. It keeps the
+  service's `topic.prefix`, so a signal on `cdc.signal.<service>` reaches every source of the service; it
+  gets `custom.metric.tags=database=<alias>` (its own JMX beans and metric series) and its own signal group
+  `cdc-signal-<service>-<alias>`.
 - Adding a tenant needs no connector change. Removing one needs the connector for that tenant's data
   stopped or drained before the registry emits `removed` (below).
 

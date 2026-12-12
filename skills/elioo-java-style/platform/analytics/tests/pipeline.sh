@@ -33,7 +33,7 @@ die() { echo "FAIL pipeline: $*" >&2; exit 1; }
 # --- preflight ---------------------------------------------------------------------------------------------------------
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || die "needs curl and jq"
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import yaml' >/dev/null 2>&1; then
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -I -c 'import yaml' >/dev/null 2>&1; then
   die "needs python3 with PyYAML (render-connector.sh); try: python3 -m venv <dir> && <dir>/bin/pip install pyyaml, then put <dir>/bin on PATH"
 fi
 [ -f "$COMPOSE_FILE" ] || die "$COMPOSE_FILE is missing: there is no stack to start"

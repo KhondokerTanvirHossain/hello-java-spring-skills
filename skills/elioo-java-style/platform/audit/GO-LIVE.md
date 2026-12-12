@@ -19,8 +19,8 @@ In this order.
 - [ ] Topics and users applied: `platform/kafka/strimzi` (`appointment.audit.v1`, `gateway.activity.v1`, the `audit`
       user and each audited service's user). Copy the `audit` user's Secret and the cluster CA into the audit
       namespace (`platform/kafka/GO-LIVE.md`). `AUDIT_TOPICS` lists every audit topic.
-      The console's activity tab stays empty until the gateway plan supplies the gateway's `KafkaUser` (write on
-      `gateway.activity.v1`) and its activity emitter; nothing here produces activity records.
+      The console's activity tab fills once the gateway runs with messaging on (its `KafkaUser` `gateway`, with
+      write on `gateway.activity.v1`, is in `platform/kafka/strimzi`).
 - [ ] The Keycloak overlay has run with `AUDIT_CONSOLE_CLIENT_ID` and `AUDIT_CONSOLE_BASE_URL`
       (`platform/keycloak/README.md`, step 6). Its client secret is in the secret store as `audit-console-client`;
       `AUDIT_OIDC_ISSUER_URI` is the realm's issuer. The realm role `auditor` is assigned to named people only (support

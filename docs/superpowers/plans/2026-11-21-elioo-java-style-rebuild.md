@@ -23,7 +23,7 @@ Docs-only changes (SKILL.md, decisions.md, READMEs, page) come last.
 ## Global Constraints
 
 - **Where:** work only in `~/Documents/projects/github/hello-java-spring-skills`, on branch `feat/elioo-java-style`. Never touch elioo-health, the office repos or `~/.claude/skills`.
-- **Names:** never write `niramoy`, `keycloak`, `role_permission`, `gitlab`, `com.pfh`, `usermanagement` or `user-management` in `skills/`, `README.md` or `docs/page/`. Use "the reference service" and "the team's package registry (GitHub Packages for elioo)".
+- **Names:** never write the employer's platform, package or permission-table names, its code host's name, `keycloak` or the reference service's name (in either spelling) in `skills/`, `README.md` or `docs/page/`. Use "the reference service" and "the team's package registry (GitHub Packages for elioo)".
 - **Git:**
   - Stage explicit paths only; never `git add -A` or `git add .`.
   - Commits are conventional (`feat(elioo-java-style): …`, `fix(…)`, `test(…)`, `docs(…)`) and end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -618,7 +618,7 @@ The Dockerfile:
 - Consumes: everything above. Produces no code.
 
 - [ ] **Step 1: Make the checks expect the new state.** In `check-skill.sh`:
-  - the names regex adds `user-management`;
+  - the names regex adds the reference service's hyphenated name;
   - decisions:
     - expect P13, P14, P16, P17 and P18 `accepted`, and P15 `rejected`;
     - loop to 18;

@@ -56,8 +56,9 @@ incremental snapshot of that table.
       `elioo_analytics_raw_lag_seconds` and `elioo_analytics_report_refresh_failures_total`; an alert on a metric that does not
       exist never fires. The Connect exporter (`platform/kafka/strimzi/connect/connect-metrics.yaml`) also exports Debezium's
       streaming metrics `debezium_postgres_streaming_MilliSecondsBehindSource`, `debezium_postgres_streaming_Connected` and
-      `debezium_postgres_streaming_TotalNumberOfEventsSeen` (label `server`, the topic prefix): check they are scraped, as the
-      way to see how far behind the source a connector streams.
+      `debezium_postgres_streaming_TotalNumberOfEventsSeen` (labels `server`, the topic prefix, which is the service, and
+      `database`: `main`, or the alias of a tenant's own-database source): check they are scraped, one series per
+      source connector, as the way to see how far behind the source a connector streams.
 - [ ] **A first check:** insert a row in a source table, and see it in `raw.<context>_<table>` within a minute;
       `SELECT beat_at FROM raw.<context>_cdc_heartbeat` is under 2 minutes old.
 
@@ -83,7 +84,9 @@ the alert `AnalyticsSlotWalRetained`: if the slot is invalidated at `max_slot_wa
 ### Re-snapshot a table
 
 Use it when a table's copy in `raw` is wrong or incomplete, or after adding a table. Send an incremental snapshot signal on
-`cdc.signal.<service>`; the message key is the connector's `topic.prefix`, which is the service name:
+`cdc.signal.<service>`; the message key is the connector's `topic.prefix`, which is the service name. Every source
+connector of the service acts on it, a tenant's own-database source (`--database <alias>`) included, because they share
+the prefix; a signal cannot target one of them, and a connector skips a table its database does not have:
 
 ```bash
 echo '<service>#{"type":"execute-snapshot","data":{"data-collections":["<schema>.<table>"],"type":"INCREMENTAL"}}' \
@@ -145,8 +148,8 @@ deleted at the source during the gap stays in `raw` and in the reports. Check af
 whenever `AnalyticsConnectorNotRunning` or `AnalyticsSlotWalRetained` fired for a source (no alert reports a snapshot by
 itself, because Postgres keeps no slot creation time to compare):
 
-- Debezium's snapshot metrics: `debezium.postgres:type=connector-metrics,context=snapshot,server=<topic.prefix>`
-  (JMX, `SnapshotCompleted`, `SnapshotRunning`, `SnapshotDurationInSeconds`); a completed snapshot nobody planned is the sign.
+- Debezium's snapshot metrics: `debezium.postgres:type=connector-metrics,context=snapshot,server=<topic.prefix>`, with
+  `,database=<alias>` for a tenant's own-database source (JMX, `SnapshotCompleted`, `SnapshotRunning`, `SnapshotDurationInSeconds`); a completed snapshot nobody planned is the sign.
 - The connector's log: `Snapshot step 1 - Preparing`.
 - The slot: `SELECT slot_name, active, wal_status, restart_lsn FROM pg_replication_slots;` A `restart_lsn` that jumped far
   ahead of the one you last saw, or a `wal_status` of `lost`, means the slot was replaced.

@@ -21,6 +21,7 @@ resources:
   - users/tenant-registry.yaml
   - users/kafka-ui.yaml
   - kafka-ui.yaml
+  - kafka-ui-networkpolicy.yaml
   - connect/kafka-connect.yaml
   - connect/rbac.yaml
   - connect/connect-metrics.yaml

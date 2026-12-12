@@ -110,6 +110,9 @@ exporter errors, and its requests still answer.
   It depends on the Collector with `required: false`, so `--profile app` alone still starts; its
   exports then find no one, which never slows or fails a request (§7).
 - Both images are pinned to an exact version; `scripts/check-skill.sh` refuses `:latest` or no tag.
+- Every published port binds `127.0.0.1` (`"127.0.0.1:${APP_PORT:-8080}:8080"`), never every
+  interface: the compose files hold local passwords, and the mock issuer gives any caller a token
+  with any role. `scripts/check-skill.sh` refuses a mapping without the address.
 
 ```yaml
 # GUIDE §6, §12. Local only.
@@ -135,7 +138,7 @@ services:
       POSTGRES_USER: elioo
       POSTGRES_PASSWORD: elioo            # local only
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U elioo -d health_record"]
       interval: 2s
@@ -144,7 +147,7 @@ services:
   mock-auth:
     image: ghcr.io/navikt/mock-oauth2-server:7.0.1
     ports:
-      - "${AUTH_PORT:-8090}:8080"
+      - "127.0.0.1:${AUTH_PORT:-8090}:8080"
     environment:
       # A token request with role=DOCTOR (or any role) gets "roles": ["DOCTOR"]; the service checks
       # it against the route's role segment (GUIDE §6, accepted: P20). $$ keeps compose's hands off.
@@ -180,7 +183,7 @@ services:
       MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY: 1s
       MANAGEMENT_OTLP_METRICS_EXPORT_STEP: 10s
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
 
   # GUIDE §7, §12 (accepted: P43). Local only: the Collector per environment belongs to the
   # observability skill. OTLP in on 4317 (gRPC) and 4318 (HTTP); out to the backend.
@@ -191,8 +194,8 @@ services:
     volumes:
       - ./config/otel/collector.yaml:/etc/otelcol/config.yaml:ro
     ports:
-      - "${OTLP_GRPC_PORT:-4317}:4317"
-      - "${OTLP_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
     depends_on: [lgtm]
 
   # The development backend: Grafana with Tempo (traces), Prometheus (metrics) and Loki in one
@@ -201,9 +204,9 @@ services:
     profiles: ["telemetry"]
     image: grafana/otel-lgtm:0.41.0
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
-      - "${TEMPO_PORT:-3200}:3200"
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${TEMPO_PORT:-3200}:3200"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
 ```
 
 ```yaml
