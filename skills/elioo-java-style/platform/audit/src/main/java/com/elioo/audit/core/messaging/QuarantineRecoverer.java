@@ -15,7 +15,8 @@ import lombok.extern.slf4j.Slf4j;
  * record that failed on an unavailable dependency is retried in place, never put aside. A quarantine
  * that cannot store the record throws, and the error handler tries the record again; nothing is
  * dropped. Counts {@code elioo.audit.quarantined} by source topic; the log line names topic,
- * partition, offset, key and event id, never the value.
+ * partition, offset, key and event id, never the value. A record the quarantine refused on purpose (its
+ * tenant was removed whole) is neither logged as quarantined nor counted: the quarantine reports it.
  */
 @Slf4j
 final class QuarantineRecoverer implements ConsumerRecordRecoverer {
@@ -37,7 +38,9 @@ final class QuarantineRecoverer implements ConsumerRecordRecoverer {
             throw new IllegalStateException("A dependency was unavailable at the record's last attempt: it is"
                     + " retried in place, not quarantined", failure);
         }
-        quarantine.store(record, failure);
+        if (!quarantine.store(record, failure)) {
+            return;
+        }
         log.error("Record quarantined: topic={} partition={} offset={} key={} eventId={} error={}",
                 record.topic(), record.partition(), record.offset(), ListenerErrors.keyOf(record),
                 ListenerErrors.eventIdOf(record), ListenerErrors.errorOf(failure),

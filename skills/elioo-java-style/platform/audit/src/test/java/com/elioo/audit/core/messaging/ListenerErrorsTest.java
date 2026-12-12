@@ -55,6 +55,7 @@ class ListenerErrorsTest {
 
     @BeforeEach
     void setUp() {
+        when(quarantine.store(any(), any())).thenReturn(true);
         handler = ListenerErrors.errorHandler(quarantine,
                 new ListenerContainerPauseService(null, mock(TaskScheduler.class)), registry);
     }
