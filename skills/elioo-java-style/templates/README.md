@@ -192,6 +192,25 @@ holds a `{{Ref}}` file. `resources/db/changelog/ref/ref-include.yaml` goes at th
 | `<stack>` | `main/adapter/out/persistence/repository/{{Ref}}{R2dbc\|Jdbc}Repository.java` | A plain Spring Data `Repository`, never a `GenericRepository`: the service does not write `ref` |
 | `<stack>` | `integrationTest/{{Ref}}ReadIntegrationTest.java` | A row seeded as `ref_writer` is read in alpha's transaction and is the same row for beta; a write through the application's pool is refused (42501) |
 
+With `elioo.tenancy.isolation=schema` (the default), every slice also edits its own files (GUIDE §18, "A slice under
+tenancy"; `tests/sample/tenancy/apply.sh` makes exactly these edits in the sample, after messaging's and audit's). With
+`isolation=rls` the slice keeps its schema and none of them applies.
+
+- the entity names no schema, `@Table(name = "{{table}}")` (ArchUnit `tenant_entities_name_no_schema`), and no
+  hand-written SQL names one either: the reactive repository's list query reads `FROM {{table}}`, and so does a
+  messaging view's repository; a tenant table is found through the tenant transaction's `search_path`;
+- every public method of an application service is `@Transactional`, `readOnly = true` for a read (`listOwn`,
+  `getOwn`; `create` already is), so it runs in a tenant transaction (ArchUnit `tenant_use_cases_are_transactional`):
+  the slice's service, its `Apply{{Source}}ChangeService`, and any other service in `application/service`;
+- the changesets move to `db/changelog/tenant/` without the `{{schema}}.` prefix and are included in
+  `db/changelog/tenant/db.changelog-tenant.yaml` in dependency order (the owner's table before the slice's), with
+  the path `db/changelog/tenant/…`: the layer removes the master changelog (its `REMOVES`) that
+  `master-include.yaml` appends to;
+- the integration tests seed and read through `testData`, the tests' own connection in alpha's schema, naming no
+  schema (the kit's `idempotency_key` and `outbox_event` are `platform.`'s); a test that calls the port or the
+  repository directly wraps it with `inDefaultTenant(bean, Type.class)`, so each call runs in alpha's tenant
+  transaction.
+
 ## Audit
 
 A slice that audits adds the files under `templates/{common,<stack>}/audit/` (GUIDE §17, accepted:
