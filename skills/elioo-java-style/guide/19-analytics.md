@@ -193,7 +193,9 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   gets `ELIOO_TENANCY_ENABLED=true` exactly when `ANALYTICS_MODE=tenancy`: `AnalyticsModeCheck` refuses to
   start when they disagree (tenancy off over forced row-level security would serve every report empty, with
   a 200), from the settings alone, so a start-up with the database down is unchanged; a migrate run, which has
-  no tenancy layer, takes `ANALYTICS_MODE` only.
+  no tenancy layer, takes `ANALYTICS_MODE` only. `tenancy` also needs the tenancy layer (`core/tenancy`), the
+  code that sets the tenant before a query; in a service built without it, `single` starts with the switch on,
+  which then only names the caller's tenant.
 - **The refresh** (R12) runs every `elioo.analytics.refresh-interval` (`PT1M`) at READ COMMITTED: it
   re-reads the rows ingested since the watermark minus two minutes, so a late row is counted; a
   `<report>_src` table remembers where each source row was counted, so a reschedule moves the count;
@@ -297,6 +299,6 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
 - **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column, each with a type that holds the source's (`SourcesTest`, `rawCoversEveryCopiedColumn`, `rawTypesHoldTheSourceTypes`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
-- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` or both `single`/`false` (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
+- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` (with the tenancy layer) or both `single`/`false`; without the tenancy layer, `single` with the switch on starts and `tenancy` never does (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
 - **Convention** The analytics service's `analytics.properties` is last on the one `spring.config.import` line, after `messaging.properties` and `tenancy.properties`, so its relay switch and route split win. (accepted: P52)

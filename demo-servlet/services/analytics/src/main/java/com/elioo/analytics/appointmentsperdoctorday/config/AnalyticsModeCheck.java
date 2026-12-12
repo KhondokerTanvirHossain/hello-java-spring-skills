@@ -5,6 +5,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.EnvironmentAware;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ClassUtils;
 
 import com.elioo.analytics.core.migrate.NotMigrating;
 
@@ -22,6 +23,11 @@ import com.elioo.analytics.core.migrate.NotMigrating;
  * </ul>
  * A mode other than {@code single} or {@code tenancy} is refused too: a blank one runs every context's changesets, and
  * any other runs none of the analytics ones.
+ *
+ * <p>Both mismatches are about the tenancy layer ({@code core/tenancy}), the code that sets {@code app.tenant} before a
+ * query. A service built without it never sets a tenant: {@code tenancy} is refused there whatever the switch says, and
+ * {@code single} starts with the switch on, which then only names the caller's tenant (its baggage, its logs) and
+ * touches no query.
  *
  * <p>It runs before any ordinary bean is created and reads the settings alone, never the database: a service whose
  * database is down starts as it did before, and its readiness probe reports the database. A migrate run
@@ -43,7 +49,22 @@ public class AnalyticsModeCheck implements BeanFactoryPostProcessor, Environment
 
     private static final String TENANCY_SWITCH = "ELIOO_TENANCY_ENABLED (elioo.tenancy.enabled)";
 
+    /** A class only the tenancy layer has: present when the service carries {@code core/tenancy}. */
+    static final String TENANCY_LAYER = "com.elioo.analytics.core.tenancy.TenantDirectory";
+
+    private final boolean tenancyLayer;
+
     private Environment environment;
+
+    /** The check as the service runs it: whether the tenancy layer is there is read from the classpath. */
+    public AnalyticsModeCheck() {
+        this(ClassUtils.isPresent(TENANCY_LAYER, AnalyticsModeCheck.class.getClassLoader()));
+    }
+
+    /** @param tenancyLayer whether the service carries the tenancy layer (a test states it) */
+    AnalyticsModeCheck(boolean tenancyLayer) {
+        this.tenancyLayer = tenancyLayer;
+    }
 
     @Override
     public void setEnvironment(Environment environment) {
@@ -57,11 +78,16 @@ public class AnalyticsModeCheck implements BeanFactoryPostProcessor, Environment
         if (!SINGLE.equals(mode) && !TENANCY.equals(mode)) {
             throw refused(MODE + " must be " + SINGLE + " or " + TENANCY);
         }
+        if (TENANCY.equals(mode) && !tenancyLayer) {
+            throw refused(MODE + " is " + TENANCY + " but the service has no tenancy layer (core/tenancy): the tables"
+                    + " have forced row-level security and no query would set a tenant, so every report would come back"
+                    + " empty");
+        }
         if (TENANCY.equals(mode) && !tenancy) {
             throw refused(MODE + " is " + TENANCY + " but " + TENANCY_SWITCH + " is false: the tables have forced"
                     + " row-level security and no query would set a tenant, so every report would come back empty");
         }
-        if (SINGLE.equals(mode) && tenancy) {
+        if (SINGLE.equals(mode) && tenancy && tenancyLayer) {
             throw refused(MODE + " is " + SINGLE + " but " + TENANCY_SWITCH + " is true: the tables have no tenant"
                     + " column, so every read and every refresh would fail");
         }

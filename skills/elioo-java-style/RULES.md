@@ -340,6 +340,6 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
 - **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column, each with a type that holds the source's (`SourcesTest`, `rawCoversEveryCopiedColumn`, `rawTypesHoldTheSourceTypes`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
-- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` or both `single`/`false` (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
+- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` (with the tenancy layer) or both `single`/`false`; without the tenancy layer, `single` with the switch on starts and `tenancy` never does (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
 - **Convention** The analytics service's `analytics.properties` is last on the one `spring.config.import` line, after `messaging.properties` and `tenancy.properties`, so its relay switch and route split win. (accepted: P52)
