@@ -7,8 +7,9 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * The ff4j property that switches one feature for one tenant (P51, R11): {@code tenant.<slug>.<feature>} holding
  * {@code true} or {@code false}. The flags server writes it; {@link FlagDocument#forService} keeps it for a feature
- * of the service, {@link FlagsProperties#localFlags} reads it as a property, and {@link FlagEngine} reads it from the
- * snapshot's properties. This class is the one place that knows the name's shape.
+ * of the service, {@code FlagsProperties.localFlags} reads it as a property, and {@code FlagEngine} reads it from the
+ * snapshot's properties. This class is the one place that knows the name's shape. (Plain names, not links: the flags
+ * server's contract test holds a copy of this class without those two.)
  */
 @Slf4j
 public final class TenantFlagProperty {

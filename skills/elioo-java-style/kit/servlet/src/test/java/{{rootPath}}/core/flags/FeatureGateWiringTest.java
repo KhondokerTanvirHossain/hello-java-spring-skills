@@ -265,6 +265,16 @@ class FeatureGateWiringTest {
     }
 
     @Test
+    @DisplayName("a service named platform or tenant refuses startup, naming the setting: those names are reserved")
+    void reservedServiceNameRefusesStartup() {
+        for (String reserved : new String[] {"platform", "tenant"}) {
+            runner.withPropertyValues("spring.application.name=" + reserved)
+                    .run(context -> assertThat(context).hasFailed().getFailure()
+                            .hasStackTraceContaining("spring.application.name must not be platform or tenant"));
+        }
+    }
+
+    @Test
     @DisplayName("another RequestMappingHandlerMapping bean refuses startup: its routes would skip the gate")
     void anotherRequestMappingHandlerMappingRefusesStartup() {
         runner.withBean("plainMapping", RequestMappingHandlerMapping.class, RequestMappingHandlerMapping::new)
