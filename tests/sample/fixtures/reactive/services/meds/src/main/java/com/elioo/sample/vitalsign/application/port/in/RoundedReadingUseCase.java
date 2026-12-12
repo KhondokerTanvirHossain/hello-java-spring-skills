@@ -8,7 +8,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Rounds a reading for display (sample fixture, GUIDE §15). Called by the unreleased
- * {@code GET /api/v1/meds/patient/rounded-readings}.
+ * {@code POST /api/v1/meds/patient/rounded-readings}.
  */
 public interface RoundedReadingUseCase {
 

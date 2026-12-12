@@ -6,7 +6,7 @@ import com.elioo.sample.vitalsign.application.port.in.dto.response.RoundedReadin
 
 /**
  * Rounds a reading for display (sample fixture, GUIDE §15). Called by the unreleased
- * {@code GET /api/v1/meds/patient/rounded-readings}. Plain return types: each request runs on its
+ * {@code POST /api/v1/meds/patient/rounded-readings}. Plain return types: each request runs on its
  * own virtual thread.
  */
 public interface RoundedReadingUseCase {

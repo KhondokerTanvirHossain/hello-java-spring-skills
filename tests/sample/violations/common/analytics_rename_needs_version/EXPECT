@@ -1,2 +1,2 @@
-renamedOrDroppedColumnNeedsVersionBump
+a column dropped, renamed or un-hashed at the same version asks for a version bump
 vital_sign.type
