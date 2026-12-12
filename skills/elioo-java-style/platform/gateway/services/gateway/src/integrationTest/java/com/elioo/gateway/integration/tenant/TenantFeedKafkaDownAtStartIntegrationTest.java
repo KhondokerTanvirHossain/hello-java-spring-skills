@@ -10,20 +10,30 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.Socket;
 import java.time.Duration;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 
+import com.elioo.gateway.support.HeldPort;
+
 /** Kafka is not there when the gateway starts (Review Focus 5): it stays not ready and serves no tenant from an empty copy. */
-@TestPropertySource(properties = {
-    "elioo.gateway.tenancy.feed-enabled=true",
-    "elioo.gateway.tenancy.bootstrap-servers=localhost:1"
-})
+@TestPropertySource(properties = "elioo.gateway.tenancy.feed-enabled=true")
 class TenantFeedKafkaDownAtStartIntegrationTest extends AbstractTenancyIntegrationTest {
+
+    /** Kafka's address: held for the JVM's life, never listening, so every connection is refused (guide §11). */
+    private static final Socket KAFKA_DOWN = HeldPort.hold();
+
+    @DynamicPropertySource
+    static void kafkaDown(DynamicPropertyRegistry r) {
+        r.add("elioo.gateway.tenancy.bootstrap-servers", () -> HeldPort.address(KAFKA_DOWN));
+    }
 
     @Test
     void kafkaDownAtStartStaysNotReady() throws InterruptedException {

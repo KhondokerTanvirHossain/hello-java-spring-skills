@@ -6,6 +6,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import java.net.Socket;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -17,25 +18,35 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 
 import com.elioo.gateway.integration.AbstractGatewayIntegrationTest;
+import com.elioo.gateway.support.HeldPort;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Kafka is not there (the bootstrap is {@code localhost:1}) and the queue holds 50: requests still answer
+ * Kafka is not there (the bootstrap is a held loopback port that never listens) and the queue holds 50: requests still answer
  * at once, and what cannot be sent or queued is dropped and counted.
  */
 @TestPropertySource(properties = {
     "elioo.gateway.activity.enabled=true",
-    "elioo.gateway.activity.bootstrap-servers=localhost:1",
     "elioo.gateway.activity.queue-capacity=50",
     "elioo.gateway.rate-limits.ip.replenish-rate=100000",
     "elioo.gateway.rate-limits.ip.burst-capacity=100000"
 })
 class ActivityKafkaDownIntegrationTest extends AbstractGatewayIntegrationTest {
+
+    /** Kafka's address: held for the JVM's life, never listening, so every connection is refused (guide §11). */
+    private static final Socket KAFKA_DOWN = HeldPort.hold();
+
+    @DynamicPropertySource
+    static void kafkaDown(DynamicPropertyRegistry r) {
+        r.add("elioo.gateway.activity.bootstrap-servers", () -> HeldPort.address(KAFKA_DOWN));
+    }
 
     private static final String PUBLIC_PATH = "/api/v2/appointment/public/x";
 
