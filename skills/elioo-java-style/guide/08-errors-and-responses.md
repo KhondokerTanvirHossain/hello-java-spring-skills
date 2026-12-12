@@ -203,11 +203,16 @@ private Mono<ResponseEntity<ApiResponse<Void>>> respond(ErrorCode errorCode, Str
     if (errorCode.getRetryAfterSeconds() > 0) {
         response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
     }
-    return Mono.just(response.body(ApiResponse.error(problem)));
+    return json(response, problem);
+}
+
+/** The envelope is JSON whatever the request's Accept says, as on the servlet stack. */
+private static Mono<ResponseEntity<ApiResponse<Void>>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+    return Mono.just(response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem)));
 }
 ```
 
-Every answer sets `Content-Type: application/json` itself (`ResponseEntity.status(…).contentType(MediaType.APPLICATION_JSON)`),
+Every answer sets `Content-Type: application/json` itself (`json(…)`: `contentType(MediaType.APPLICATION_JSON)`),
 as on the servlet stack, so it is JSON whatever the request's `Accept` says. Left to content negotiation, a client
 asking for HTML would get 406 instead of the real status, without its `Retry-After` or `Allow`.
 `ErrorResponseIntegrationTest` pins 404, 405 and 503 asked for as HTML. A status error raised in a filter keeps
