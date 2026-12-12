@@ -61,6 +61,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -434,6 +435,7 @@ class TenantRemovalIntegrationTest {
         MeterRegistry meters = context.getBean(MeterRegistry.class);
         awaitResult(command("remove-audit", "beta"));
         double before = meters.counter("audit.removed-tenant.dropped").count();
+        double quarantinedBefore = quarantinedCount(meters);
 
         send(APPOINTMENT, "beta", "{not json".getBytes(StandardCharsets.UTF_8));
         // Records on a partition are handled in order: once the later acme record is stored, the beta one was handled.
@@ -442,6 +444,9 @@ class TenantRemovalIntegrationTest {
 
         assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isZero();
         assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isEqualTo(1);
+        // Only the recoverer counts this: a record read before its tenant was looked at would fail 3 times, reach the
+        // recoverer and be refused by the store there, which the two lines above cannot tell from a drop.
+        assertThat(quarantinedCount(meters) - quarantinedBefore).as("records that reached the recoverer").isZero();
     }
 
     @Test
@@ -529,6 +534,12 @@ class TenantRemovalIntegrationTest {
                  "actorRoles": ["patient"], "occurredAt": "%s", "traceId": null, "clientRequestId": null,
                  "purpose": null, "changes": {"status": {"before": "NEW", "after": "PAID"}}}""")
                 .formatted(UUID.randomUUID(), UUID.randomUUID(), Instant.now()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** {@code elioo.audit.quarantined} for the appointment topic: counted by the listeners' recoverer only. */
+    private static double quarantinedCount(MeterRegistry meters) {
+        Counter counter = meters.find("elioo.audit.quarantined").tag("topic", APPOINTMENT).counter();
+        return counter == null ? 0 : counter.count();
     }
 
     private static QuarantinedRecord quarantined(long offset) {

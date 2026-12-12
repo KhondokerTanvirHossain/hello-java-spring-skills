@@ -13,7 +13,8 @@ shared with nothing.
 - **Activity records.** One record per request that passed the gateway (`gateway.activity.v1`): caller,
   method, route (no query string, ids masked), status, time. Kept shorter than audit rows.
 - **Quarantine.** A record the service cannot store (unparseable, claims to be the console, repeats a
-  JSON key) is kept as raw bytes in `audit_quarantine`, never dropped, never dead-lettered.
+  JSON key) is kept as raw bytes in `audit_quarantine`, never dead-lettered. The one exception is a record
+  of a tenant removed whole: it is dropped and counted (`audit.removed-tenant.dropped`), never quarantined.
 - **Readers.** Auditors (support for disputes, the regulator's liaison) through the console, signed in
   with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify and digest download
   is itself an audit row, written before the result is returned. Nobody else reads it; no service calls it.
@@ -123,9 +124,10 @@ service and its console are exactly what they were.
 - **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
   head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). Every removal also writes the tenant
   to `audit.removed_tenant`, whether it had streams or only activity records or nothing, and a later record of that
-  tenant is dropped and counted (`audit.removed-tenant.dropped`). The removal and a tenanted record's append take the same
-  per-tenant lock (`pg_advisory_xact_lock(hashtext('audit-tenant:<slug>'))`), so a record is either stored before the
-  removal and removed with the rest, or dropped; none slips in between. A record of no tenant takes no lock.
+  tenant is dropped and counted (`audit.removed-tenant.dropped`). The removal, a tenanted record's append and a tenanted
+  record's quarantine take the same per-tenant lock (`pg_advisory_xact_lock(hashtext('audit-tenant:<slug>'))`), so a
+  record is either stored or quarantined before the removal and removed with the rest, or dropped; none slips in
+  between. A record of no tenant takes no lock.
 
 ## Tenant export
 
