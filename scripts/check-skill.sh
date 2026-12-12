@@ -325,7 +325,9 @@ resources/db/changelog/analytics/enable-row-level-security.sql
 main/domain/AppointmentsPerDoctorDay.java
 main/domain/ReportRange.java
 main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
+main/config/AnalyticsModeCheck.java
 test/analytics/SourcesTest.java
+test/config/AnalyticsModeCheckTest.java
 test/domain/ReportRangeTest.java
 test-resources/analytics/init-analytics.sql
 integrationTest/AnalyticsSchemaIntegrationTest.java'
