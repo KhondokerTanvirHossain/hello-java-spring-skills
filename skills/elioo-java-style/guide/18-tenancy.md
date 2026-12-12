@@ -476,7 +476,9 @@ every call and console page needs the realm role `platform-admin`, and it has a 
   `max(graceDays, dataRetentionDays)` days from the start; then the schemas and roles are dropped and
   the identity and the tenant's flag overrides deleted. With audit retention `with-data` the audit
   streams go next, before the tenant is marked `removed`; with a retention period (§17) they go after
-  it, once the period, counted from `removedAt`, has run. An export that keeps failing can be skipped
+  it, once the period, counted from `removedAt`, has run. The audit service removes them through its
+  removal function, which writes a `TENANT_STREAMS_REMOVED` row in its `console` stream, and verify then
+  names each stream as removed by that command (§17). An export that keeps failing can be skipped
   by a `platform-admin` with a reason, which the history keeps; the tenant then leaves without that
   copy.
 - **The database boundary.** `tenant_provisioner` runs the statements of `provision-tenant.sql`; no

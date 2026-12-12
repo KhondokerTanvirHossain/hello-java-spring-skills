@@ -69,6 +69,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Domain classes carry no suffix; no class carries a version suffix, except an event's payload record, one per topic version (`{{Feature}}ChangedV1`, §16).
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
+- **Convention** A use case method keeps the templates' `create`, `listOwn`, `getOwn` unless the slice's story names its own verb for the act; then the method, its `*RequestDto` and the controller or handler method take that verb (`recordOwn`, `RecordVitalSignRequestDto`), one name per act.
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
 - **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
 - **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
@@ -201,6 +202,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)
+- **Convention** A role a changeset names through a changelog parameter is always quoted, `GRANT … TO "${runtimeUser}"`, never `TO ${runtimeUser}`: a login name may hold a `-` (`flags-app`, `app_health-record`, §18), which Postgres refuses unquoted. `check-skill.sh platform` refuses an unquoted one in the platform services' changesets; the flags server's `RuntimeUserNameIntegrationTest` applies its changelog for `flags-app`.
 - **Convention** Migrations run at startup until a service runs several replicas on Kubernetes; then a job runs them before the deploy: `--elioo.migrate=deploy` as the migrator, with `LIQUIBASE_AT_STARTUP=false` on the app. (decided: D12, accepted: P51)
 - **Enforced (kit)** Under tenancy Liquibase never runs at start-up: `spring.liquibase.enabled=true` refuses the start, and the migrator applies `tenant/` to every tenant schema and `ref/` and `platform/` once per database (`TenancyStartupCheck`, `MigrateTenantsIntegrationTest`). (accepted: P51)
 - **Convention** Under tenancy a changeset only adds (expand, then contract); a removal ships in a later release, once no running code reads it. (accepted: P51)
@@ -241,6 +243,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** The Dockerfile is the fixed one above: wrapper build, cached dependency layer, Boot layers, `USER 10001`, `MaxRAMPercentage=75`, no secrets, no `HEALTHCHECK`. (decided: D14)
 - **Convention** `docker-compose.yml` runs Postgres and mock-oauth2-server locally; the service's image under the `app` profile, without the `local` profile, logging JSON on stdout, with no log volume; and the OpenTelemetry Collector (`otel-collector`, configured by `config/otel/collector.yaml`) and the development backend (`grafana/otel-lgtm`) under the `telemetry` profile, both images pinned to an exact version, the app sending to `OTEL_EXPORTER_OTLP_ENDPOINT` and depending on the Collector with `required: false`. (decided: D4, accepted: P43)
 - **Convention** GitHub Actions runs `./gradlew clean check` on every push; on `main`, Sonar, then the image to GHCR tagged with the SHA; one deploy at a time.
+- **Convention** Every port a compose file publishes binds `127.0.0.1` (`"127.0.0.1:${APP_PORT:-8080}:8080"`), never every interface: the compose files hold local passwords, and the mock issuer gives any caller a token with any role. `check-skill.sh hygiene` refuses a mapping without the address in the skill's own compose files and Markdown samples.
 - **Convention** Secrets and URLs come from environment variables; profiles are `local`, `dev`, `staging`, `prod`.
 - **Convention** Every endpoint has a request in `rest.http`.
 
@@ -300,6 +303,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 - **Convention** Every audit view names its data subject with one `@AuditSubject` (a `UUID`), or none when no person is the subject. (accepted: P46)
 - **Convention** Each audited use case copies `auditsChangeInSameTransaction`, `auditsSensitiveRead` or `doesNotAuditFailedRead`. (accepted: P46)
 - **Convention** Audit values are never logged; logs carry the audit id and entity id only. (accepted: P46)
+- **Enforced** In the audit service only two paths remove audit rows, and each leaves a row in the `console` stream: the retention run mode, as the database owner, drops expired partitions and writes a `RETENTION` row; with tenancy on, the removal function removes one tenant's streams whole and writes a `TENANT_STREAMS_REMOVED` row in the caller's transaction, whoever calls it. The runtime user cannot update or delete a row and holds the function only with tenancy on; verify names a removed stream as removed by its command, never intact (`GrantsIntegrationTest`, `TenantRemovalIntegrationTest`, `RetentionIntegrationTest`). (accepted: P46, P51)
 - **Convention** With tenancy an audit event carries its tenant (`tenantId`, the `tenant-id` header, the key `<slug>:<entityType>:<entityId>`), and the audit service chains it per (tenant, service) in the stream `<slug>/<topic>:<partition>`. (accepted: P51)
 
 ## §18 Tenancy (`guide/18-tenancy.md`)

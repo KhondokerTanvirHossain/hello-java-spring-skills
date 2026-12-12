@@ -20,6 +20,15 @@ The suffix of a class decides its package; the package says what it is.
 | `*Config` / `*Util` | `core/config`, or `<slice>/config/` for a `*SwitchConfig` only (§15) / `core/util` | Spring configuration / static helpers |
 
 Method names on a use case say who acts on what: `recordOwn`, `listOwn`, `findForDoctor`.
+A slice made from the templates (§13) starts with `create(caller, request, key)`, `listOwn` and `getOwn`,
+and the request record `Create{{Feature}}RequestDto`. Keep `create` when the slice's story has no verb of
+its own for the act. When it has one (a reading is recorded, an appointment booked, a prescription
+issued), the use case method takes that verb, with `Own` when callers act on their own records, and the
+request record, the controller or handler method and the tests' names follow it in the same change: the
+worked VitalSign slice in this guide records a reading, so it has `recordOwn` and
+`RecordVitalSignRequestDto`. One name per act in a slice, never both. The domain's `create(…)` factory
+(below) keeps its name either way. The layer edits in `templates/README.md` (messaging, audit, tenancy)
+name the template's `create`; they apply to the renamed method unchanged.
 Constants are `UPPER_SNAKE_CASE`; error codes are domain-prefixed (`VITAL_SIGN_VALUE_INVALID`).
 
 ### Never
@@ -220,6 +229,7 @@ wired on Reactor Netty (§9). On this stack `application_is_free_of_web_types` a
 - **Convention** Domain classes carry no suffix; no class carries a version suffix, except an event's payload record, one per topic version (`{{Feature}}ChangedV1`, §16).
 - **Convention** Mappers are MapStruct interfaces: `*EntityMapper` in `adapter/out/persistence/mapper`, `*ResponseMapper` in `application/mapper`. (decided: D9)
 - **Convention** Another slice is called only through its `*UseCase`.
+- **Convention** A use case method keeps the templates' `create`, `listOwn`, `getOwn` unless the slice's story names its own verb for the act; then the method, its `*RequestDto` and the controller or handler method take that verb (`recordOwn`, `RecordVitalSignRequestDto`), one name per act.
 - **Convention** Controllers and use cases return DTOs, never domain objects. (decided: D16)
 - **Convention** Lombok by layer: `@Getter` on domain classes, none on records, `@Data @NoArgsConstructor @AllArgsConstructor` on entities, `@RequiredArgsConstructor` + `private final` on beans, `@Slf4j` on classes with logic; never field injection. (decided: D5)
 - **Convention** Time types by job: `Instant`/`timestamptz` for moments, `LocalDate` for dates, `LocalTime` for times of day, `LocalDateTime` only with a stored `ZoneId`. (decided: D2)
