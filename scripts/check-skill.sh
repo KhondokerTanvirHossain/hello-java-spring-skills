@@ -1620,6 +1620,11 @@ check_platform_audit() {
     [ -f "$a/k8s/$f" ] || continue
     grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" && fail platform "audit $f: an owner's run holds no digest key"
   done
+  # The audit event's contract: the ingest's fixture is a byte copy of the kit's example, so producer and consumer never
+  # drift (R3-N-39).
+  cmp -s "$S/kit/common/messaging/src/test/resources/audit/audit-event-v1.json" \
+    "$a/src/test/resources/contract/audit-event-v1.json" \
+    || fail platform "platform/audit contract/audit-event-v1.json is not a copy of kit/common/messaging/src/test/resources/audit/audit-event-v1.json"
   # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
   for f in "$a"/k8s/*.yaml; do
     [ -f "$f" ] || continue

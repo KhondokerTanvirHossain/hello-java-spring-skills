@@ -95,7 +95,7 @@ public record AuditServiceProperties(
 
     /**
      * {@code elioo.audit.tenancy.*} (T§5.7). A record with a {@code tenant-id} header is chained per tenant whatever
-     * this says; what it switches is the registry's commands (removal, and the export that Task 12 adds).
+     * this says; what it switches is the registry's commands (removal, and the tenant export).
      *
      * @param enabled           whether the service answers the registry's {@code remove-audit} and {@code export}
      *                          commands; needs both URIs below

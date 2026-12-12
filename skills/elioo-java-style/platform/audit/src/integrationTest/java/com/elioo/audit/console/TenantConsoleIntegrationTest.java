@@ -334,7 +334,8 @@ class TenantConsoleIntegrationTest {
     }
 
     @Test
-    @DisplayName("a tenant auditor's verify names only its own streams, and an entity of another tenant is not found")
+    @DisplayName("a tenant auditor's verify names only its own streams, and an entity of another tenant is not found;"
+            + " the VERIFY row names the tenant verified")
     void tenantAuditorVerifiesOnlyItsOwnStreams() throws Exception {
         UUID betaEntity = UUID.randomUUID();
         tenancy.getBean(AuditEventStore.class).append(BETA + "/appointment.audit.v1:0", BETA,
@@ -342,9 +343,10 @@ class TenantConsoleIntegrationTest {
                         UUID.randomUUID(), "UPDATED", "user-1", "USER", List.of("patient"), Instant.now(), null, null,
                         JSON.readTree("{}"), null));
 
-        String all = body(tenancyMvc.perform(as(post("/verify").with(csrf()), "v-" + UUID.randomUUID(), AUDITOR, ACME))
-                .andReturn());
-        String untenanted = body(tenancyMvc.perform(as(post("/verify").with(csrf()), "v-" + UUID.randomUUID(), AUDITOR,
+        String acmeAuditor = "v-" + UUID.randomUUID();
+        String untenantedAuditor = "v-" + UUID.randomUUID();
+        String all = body(tenancyMvc.perform(as(post("/verify").with(csrf()), acmeAuditor, AUDITOR, ACME)).andReturn());
+        String untenanted = body(tenancyMvc.perform(as(post("/verify").with(csrf()), untenantedAuditor, AUDITOR,
                 null)).andReturn());
         MvcResult otherEntity = tenancyMvc.perform(as(post("/verify").with(csrf())
                 .param("entityType", "BetaVerified").param("entityId", betaEntity.toString()),
@@ -358,6 +360,11 @@ class TenantConsoleIntegrationTest {
         assertThat(untenanted).contains("tcon-plain.audit.v1:0").doesNotContain(ACME + "/").doesNotContain(BETA + "/");
         assertThat(body(otherEntity)).contains("NO ROWS FOUND").doesNotContain(BETA + "/");
         assertThat(body(ownEntity)).contains(BETA + "/appointment.audit.v1:0");
+        // The row says what was verified: the tenant's streams, or the untenanted ones, never "all".
+        assertThat(consoleQueries(acmeAuditor, "VERIFY")).singleElement().asString()
+                .contains("\"scope\": \"tenant\"").contains("\"tenant\": \"" + ACME + "\"");
+        assertThat(consoleQueries(untenantedAuditor, "VERIFY")).singleElement().asString()
+                .contains("\"scope\": \"untenanted\"").contains("\"tenant\": \"-\"");
     }
 
     @Test

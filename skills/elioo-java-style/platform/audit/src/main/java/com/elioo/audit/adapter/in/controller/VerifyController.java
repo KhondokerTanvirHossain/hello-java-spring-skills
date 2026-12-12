@@ -125,7 +125,13 @@ public class VerifyController {
         }
         try {
             Map<String, String> query = new LinkedHashMap<>();
-            query.put("scope", all ? "all" : "entity");
+            // A tenant's or an untenanted auditor's verify covers their own streams only, and the row says which.
+            String scopeName = !all ? "entity" : own == null ? "all"
+                    : ChainVerifier.NO_TENANT.equals(own) ? "untenanted" : "tenant";
+            query.put("scope", scopeName);
+            if (own != null) {
+                query.put("tenant", own);
+            }
             if (!all) {
                 query.put("entityType", entityType.strip());
                 query.put("entityId", id.toString());
