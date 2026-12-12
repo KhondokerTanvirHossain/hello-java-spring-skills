@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.server.RequestPredicates;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
@@ -49,6 +50,22 @@ class RouteRoleCheckTest {
                 .build();
         assertThat(RouteRoleCheck.patternsOf(routes))
                 .containsExactly("/api/v1/meds/patient/readings", "/api/v1/meds/nurse/readings");
+    }
+
+    @Test
+    @DisplayName("every branch of an or-nested or or-routed path is read, at every level")
+    void everyOrBranchIsRead() {
+        RouterFunction<ServerResponse> routes = route()
+                .nest(RequestPredicates.path("/api/v1/meds/patient").or(RequestPredicates.path("/api/v1/meds/nurse")),
+                        builder -> builder.GET(RequestPredicates.path("/readings").or(RequestPredicates.path("/notes")),
+                                request -> ServerResponse.ok().build()))
+                .build();
+        List<String> patterns = RouteRoleCheck.patternsOf(routes);
+        assertThat(patterns).containsExactlyInAnyOrder("/api/v1/meds/patient/readings", "/api/v1/meds/patient/notes",
+                "/api/v1/meds/nurse/readings", "/api/v1/meds/nurse/notes");
+        assertThat(RouteRoleCheck.offending(patterns, ROLES))
+                .as("the second branch is checked too")
+                .containsExactlyInAnyOrder("/api/v1/meds/nurse/readings", "/api/v1/meds/nurse/notes");
     }
 
     @Test

@@ -36,8 +36,10 @@ import reactor.core.publisher.Mono;
  *       until that transaction ends. A second request with the same key waits on that lock, at most
  *       {@value #LOCK_TIMEOUT}: when the first commits, it replays the first's result; when the first
  *       rolls back, its own insert wins and it runs. Past the wait it is
- *       {@code IDEMPOTENCY_IN_PROGRESS}. A client that disconnects cancels the chain, and the
- *       cancelled transaction rolls back: the key is free again.</li>
+ *       {@code IDEMPOTENCY_IN_PROGRESS}. A key the purge deletes between the insert and its read is
+ *       free: the insert is tried again, at most {@value #CLAIM_ATTEMPTS} times. A client that
+ *       disconnects cancels the chain, and the cancelled transaction rolls back: the key is free
+ *       again.</li>
  *   <li>A claimed key must be completed before its transaction commits: the commit is refused
  *       otherwise, so a key is never stored without its result. {@link #complete} takes only a key
  *       this transaction claimed, so a stored result is never overwritten, and a key is claimed once
@@ -53,6 +55,8 @@ public class IdempotencyStore implements IdempotencyPort {
 
     static final String LOCK_TIMEOUT = "5s";
     static final int PURGE_BATCH = 1000;
+    /** How many times a claim inserts a key the purge deleted between its insert and its read. */
+    static final int CLAIM_ATTEMPTS = 3;
     /** PostgreSQL's lock_not_available: the lock timeout ran out. */
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final Object CLAIMED_KEYS = new Object();
@@ -109,8 +113,23 @@ public class IdempotencyStore implements IdempotencyPort {
                 .onErrorMap(NoTransactionException.class, e -> noTransaction())
                 .filter(TransactionSynchronizationManager::isActualTransactionActive)
                 .switchIfEmpty(Mono.error(IdempotencyStore::noTransaction))
-                .flatMap(transaction -> insert(key)
-                        .flatMap(inserted -> inserted ? claimed(transaction, key) : stored(key)));
+                .flatMap(transaction -> claimOrReplay(transaction, key, 1));
+    }
+
+    /**
+     * The insert that met a row takes no lock on it: the purge may delete an expired one before the
+     * select reads it. The key is then free, and the insert is tried again.
+     */
+    private Mono<Claim> claimOrReplay(TransactionSynchronizationManager transaction, IdempotencyKey key, int attempt) {
+        return insert(key).flatMap(inserted -> inserted ? claimed(transaction, key) : stored(key)
+                .switchIfEmpty(Mono.defer(() -> {
+                    if (attempt == CLAIM_ATTEMPTS) {
+                        return Mono.<Claim>error(new IllegalStateException(
+                                "IdempotencyPort.claim met a key deleted before it could be read, " + CLAIM_ATTEMPTS + " times"));
+                    }
+                    log.debug("Idempotency-Key purged between its insert and its read: claiming it again");
+                    return claimOrReplay(transaction, key, attempt + 1);
+                })));
     }
 
     @Override
@@ -198,9 +217,10 @@ public class IdempotencyStore implements IdempotencyPort {
     }
 
     /**
-     * The row for a key whose insert met an existing one: its replay, or another request's key. A row
-     * without a result is this transaction's own claim, not yet completed (another transaction's
-     * claim is waited for, and commits only with its result): claiming it again is refused.
+     * The row for a key whose insert met an existing one: its replay, or another request's key; empty
+     * when the purge deleted it in between. A row without a result is this transaction's own claim,
+     * not yet completed (another transaction's claim is waited for, and commits only with its
+     * result): claiming it again is refused.
      */
     private Mono<Claim> stored(IdempotencyKey key) {
         return databaseClient.sql(select)
@@ -209,7 +229,6 @@ public class IdempotencyStore implements IdempotencyPort {
                 .map(row -> new StoredKey(row.get("fingerprint", String.class), row.get("result_type", String.class),
                         row.get("result_id", UUID.class), row.get("status_code", Integer.class)))
                 .one()
-                .single()
                 .map(stored -> {
                     if (stored.resultType() == null || stored.statusCode() == null) {
                         throw new IllegalStateException("IdempotencyPort.claim met this transaction's own key, not yet"

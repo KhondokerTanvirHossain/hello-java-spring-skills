@@ -52,7 +52,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @DisplayName("OutboxRelay through a Kafka outage, on the reactive stack")
 @DisabledIf(value = "com.elioo.analytics.integration.TestTenancy#servesTenants",
-        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9);"
+                + " TenantMessagingIntegrationTest.eachDatabasesRelayRidesOutAKafkaOutage covers the tenant path")
 class KafkaOutageIntegrationTest extends AbstractMessagingIntegrationTest {
 
     /** The same image as every other Kafka here (P50 Versions), a broker of its own. */

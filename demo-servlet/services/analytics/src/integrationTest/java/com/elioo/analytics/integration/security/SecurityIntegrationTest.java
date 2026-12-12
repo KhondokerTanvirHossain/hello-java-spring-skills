@@ -143,10 +143,10 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
 
     /**
      * Servlet only: Spring Security's firewall refuses a path that is not normalised before any
-     * chain runs. Its default handler sends an error the servlet container forwards to /error, which
-     * the chain denies: 401 instead of the reactive stack's 400.
+     * chain runs; the kit's {@code RequestRejectedHandler} answers 400 {@code HTTP_400} in the
+     * envelope itself (no forward to /error) and logs the method, never the path.
      */
-    private void firewallRejects(CapturedOutput output, URI uri, String marker) {
+    private void firewallRejects(CapturedOutput output, URI uri) {
         String traceId = TestTraceparents.newTraceId();
         restTestClient.get().uri(uri)
                 .header(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true))
@@ -165,15 +165,15 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("a path the firewall rejects (a ';' parameter) is 400 HTTP_400 in the envelope, as on the reactive stack, and its line logs no path")
+    @DisplayName("a path the firewall rejects (a ';' parameter) is 400 HTTP_400 in the envelope, and its line logs no path")
     void semicolonPathIs400(CapturedOutput output) {
-        firewallRejects(output, URI.create(WhoAmIRoute.PUBLIC_PATH + ";x=1"), "semicolon");
+        firewallRejects(output, URI.create(WhoAmIRoute.PUBLIC_PATH + ";x=1"));
     }
 
     @Test
     @DisplayName("a path the firewall rejects (a double slash) is 400 HTTP_400 in the envelope")
     void doubleSlashPathIs400(CapturedOutput output) {
         // Absolute: a URI template would merge the two slashes before the request leaves.
-        firewallRejects(output, URI.create("http://localhost:" + port + "/api/v1/test//public/ping"), "double-slash");
+        firewallRejects(output, URI.create("http://localhost:" + port + "/api/v1/test//public/ping"));
     }
 }

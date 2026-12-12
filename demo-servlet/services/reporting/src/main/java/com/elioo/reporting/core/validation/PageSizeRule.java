@@ -19,26 +19,25 @@ public final class PageSizeRule {
     }
 
     /**
-     * Null, blank, or not all digits: no-op (Spring's resolver applies its default). All digits and
-     * above 100, at any length: {@code AppException(FIELD_INVALID, "Invalid fields: size")}. The
-     * value is compared as a number of any size, so no input reaches an {@code int} parse.
+     * Null, empty, or not a number Spring's resolver could read: no-op (it applies its default). A
+     * number above 100, at any length: {@code AppException(FIELD_INVALID, "Invalid fields: size")}.
+     * "A number" is what the resolver's {@code Integer.parseInt} reads: an optional {@code +} or
+     * {@code -}, then decimal digits of any script ({@link Character#digit}), so {@code +500}, or 500 in
+     * fullwidth digits, is refused too, never clamped to 100 in silence. {@link BigInteger}
+     * reads the same syntax at any length, so no input reaches an {@code int} parse here.
      */
     public static void check(String rawSize) {
-        if (rawSize == null || rawSize.isEmpty() || !allAsciiDigits(rawSize)) {
+        if (rawSize == null || rawSize.isEmpty()) {
             return;
         }
-        if (new BigInteger(rawSize).compareTo(CAP) > 0) {
+        BigInteger size;
+        try {
+            size = new BigInteger(rawSize);
+        } catch (NumberFormatException notANumber) {
+            return;
+        }
+        if (size.compareTo(CAP) > 0) {
             throw new AppException(ErrorCode.FIELD_INVALID, "Invalid fields: " + SIZE_PARAMETER);
         }
-    }
-
-    private static boolean allAsciiDigits(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
     }
 }

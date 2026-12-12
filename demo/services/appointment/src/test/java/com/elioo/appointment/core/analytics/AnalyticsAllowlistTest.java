@@ -108,6 +108,17 @@ class AnalyticsAllowlistTest {
     }
 
     @Test
+    @DisplayName("a table with no primary key is refused (R1: Postgres refuses its updates and deletes once published)")
+    void tableWithoutAPrimaryKeyIsRefused() {
+        Subject s = subject(tree(allowlist(1, "id, type", "", ""), null,
+                "CREATE TABLE app.appointment (id uuid NOT NULL, type text NOT NULL);"));
+
+        assertThat(primaryKey(s)).containsExactly("appointment has no primary key: give it one in its changelog, or "
+                + "remove it from the allowlist (the replica identity is the key; with none, Postgres refuses the "
+                + "table's updates and deletes once the publication lists it)");
+    }
+
+    @Test
     @DisplayName("a hashed column must also be listed")
     void hashedColumnsAreAllowlisted() {
         assertServiceHolds(AnalyticsAllowlistTest::hashInColumns);
@@ -127,6 +138,18 @@ class AnalyticsAllowlistTest {
         assertThat(identifying(without)).hasSize(1).first().asString().startsWith("appointment.created_by")
                 .contains("add it under reason-identifying with a reason");
         assertThat(identifying(with)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a person's name in any common spelling, and any *_by column, is identifying")
+    void personNameSpellingsAreIdentifying() {
+        for (String column : List.of("given_name", "family_name", "surname", "display_name", "preferred_name",
+                "nickname", "deleted_by", "approved_by")) {
+            Subject s = subject(tree(allowlist(1, PLAIN + ", " + column, "", ""), null, APPOINTMENT));
+
+            assertThat(identifying(s)).as(column).containsExactly("appointment." + column + " looks identifying and "
+                    + "would leave in clear: add it under reason-identifying with a reason, or put it under hash");
+        }
     }
 
     @Test
@@ -342,6 +365,11 @@ class AnalyticsAllowlistTest {
     private static List<String> primaryKey(Subject s) {
         List<String> found = new ArrayList<>();
         s.allowlist().tables().forEach((name, table) -> s.schema().table(name).ifPresent(shape -> {
+            if (shape.primaryKey().isEmpty()) {
+                found.add(name + " has no primary key: give it one in its changelog, or remove it from the allowlist "
+                        + "(the replica identity is the key; with none, Postgres refuses the table's updates and "
+                        + "deletes once the publication lists it)");
+            }
             for (String key : shape.primaryKey()) {
                 if (!table.columns().contains(key)) {
                     found.add(name + "." + key + " is the primary key and must be listed: add it to columns "

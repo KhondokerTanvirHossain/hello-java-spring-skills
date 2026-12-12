@@ -18,6 +18,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.ReactiveAuditorAware;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
@@ -49,19 +50,22 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
     private static final String LOGGING_PATH = "/api/v1/test/kit-a/subject-ref-log";
     private static final String CONTEXT_PATH = "/api/v1/test/kit-a/subject-ref-context";
+    private static final String AUDITOR_PATH = "/api/v1/test/kit-a/subject-ref-auditor";
     private static final Logger log = LoggerFactory.getLogger(SubjectRefIntegrationTest.class);
 
-    /** A handler that logs one line, so the lines after authentication can be read. */
+    /** A handler that logs one line, so the lines after authentication can be read; one that answers the auditor. */
     @TestConfiguration
     static class Routes {
 
         @Bean
-        RouterFunction<ServerResponse> subjectRefLogRoute() {
+        RouterFunction<ServerResponse> subjectRefLogRoute(ReactiveAuditorAware<String> auditor) {
             return route().GET(LOGGING_PATH, request -> {
                 log.info("subject-ref handler");
                 return ServerResponse.ok().bodyValue("ok");
             }).GET(CONTEXT_PATH, request -> Mono.deferContextual(context -> ServerResponse.ok()
-                    .bodyValue(context.<Caller>get(CallerContextFilter.CALLER_ATTRIBUTE).userId()))).build();
+                    .bodyValue(context.<Caller>get(CallerContextFilter.CALLER_ATTRIBUTE).userId())))
+                    .GET(AUDITOR_PATH, request -> auditor.getCurrentAuditor()
+                            .flatMap(name -> ServerResponse.ok().bodyValue(name))).build();
         }
     }
 
@@ -80,6 +84,19 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.roles[0]").isEqualTo("KIT-A")
                 .jsonPath("$.roles.length()").isEqualTo(1)
                 .jsonPath("$.tenantId").isEqualTo("alpha");
+    }
+
+    @Test
+    @DisplayName("the subject ref is the auditor of the request's writes, as in the audit trail")
+    void subjectRefIsTheAuditor() {
+        webTestClient.get().uri(AUDITOR_PATH)
+                .headers(headers -> {
+                    headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.SUBJECT_REF, "doc-17");
+                })
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("ref:doc-17");
     }
 
     @Test
@@ -129,19 +146,24 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
 
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
         assertThat(lines.stream().filter(line -> SubjectRef.WARNING.equals(line.path("message").asString())))
-                .as("the one warning").hasSize(1);
+                .as("the one warning, with the caller's userId and tenantId").singleElement().satisfies(line -> {
+                    assertThat(line.path(MDCKeys.USER_ID).asString()).isEqualTo("user-a");
+                    assertThat(line.path(MDCKeys.TENANT_ID).asString()).isEqualTo("alpha");
+                });
         assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).asString("user-a")).isEqualTo("user-a"));
         assertThat(output.getOut().lines().filter(line -> line.contains(value))).as("lines holding the value").isEmpty();
     }
 
     @Test
-    @DisplayName("a malformed X-Subject-Ref with an api-client token is 400 FIELD_INVALID, and the value is on no line")
+    @DisplayName("a malformed X-Subject-Ref with an api-client token is 400 FIELD_INVALID, logged with the client's userId and tenantId, and the value is on no line")
     void malformedSubjectRefIs400(CapturedOutput output) {
         String value = "bad value " + RUN;
+        String traceId = TestTraceparents.newTraceId();
 
         webTestClient.get().uri(WhoAmIRoute.PATH)
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                     headers.set(HeaderNames.SUBJECT_REF, value);
                 })
                 .exchange()
@@ -151,6 +173,12 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.detail").isEqualTo("Invalid header: X-Subject-Ref");
 
         assertThat(output.getOut().lines().filter(line -> line.contains(value))).as("lines holding the value").isEmpty();
+        assertThat(LogLines.withTraceId(output, traceId).stream()
+                .filter(line -> line.path("message").asString().startsWith("Request refused at")))
+                .as("the refusal's line").isNotEmpty().allSatisfy(line -> {
+                    assertThat(line.path(MDCKeys.USER_ID).asString()).isEqualTo("client-a");
+                    assertThat(line.path(MDCKeys.TENANT_ID).asString()).isEqualTo("alpha");
+                });
     }
 
     @Test

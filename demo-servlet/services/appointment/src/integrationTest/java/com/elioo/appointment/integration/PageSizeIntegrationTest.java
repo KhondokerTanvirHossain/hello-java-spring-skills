@@ -77,6 +77,22 @@ class PageSizeIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("a size in digits of another script above the cap is 400, never clamped to 100 in silence")
+    void nonAsciiDigitsAboveTheCapAre400() {
+        // 500 in fullwidth digits: Spring's resolver reads it as 500 (Integer.parseInt) and would clamp it
+        String body = restTestClient.get().uri(PAGES + "?size={size}", "\uFF15\uFF10\uFF10")
+                .header("Authorization", "Bearer " + TestJwts.token("user-a", "KIT-A"))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+        JsonNode error = JSON.readTree(body).path("error");
+        assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.path("detail").asString()).isEqualTo("Invalid fields: size");
+    }
+
+    @Test
     @DisplayName("no size uses Spring's default of 20")
     void noSizeUsesTheDefault20() {
         assertThat(get("", 200)).isEqualTo("20");

@@ -1,11 +1,11 @@
 package com.elioo.analytics.core.migrate;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
@@ -14,7 +14,7 @@ import org.springframework.core.env.Environment;
  * replaces {@link MigrateRunner} with one that records its exit instead of ending the JVM.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnExpression("'${elioo.migrate:}' != ''")
+@Conditional(RunMode.Migrate.class)
 @EnableConfigurationProperties(MigrateProperties.class)
 public class MigrateConfig {
 

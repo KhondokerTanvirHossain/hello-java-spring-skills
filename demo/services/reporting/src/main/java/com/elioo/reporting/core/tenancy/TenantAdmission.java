@@ -33,8 +33,11 @@ public final class TenantAdmission {
 
     /**
      * The refusal for this caller, or empty when its tenant is admitted. The first of these that applies wins:
-     * a service token (R5) or no tenant is {@code AUTH_REQUIRED}; a tenant the directory does not hold is
-     * {@code TENANT_NOT_READY} (R3); {@code removed} is {@code AUTH_REQUIRED}; {@code suspended} and {@code offboarding}
+     * a service token (R5) or no tenant is {@code AUTH_REQUIRED}; any tenant, while the directory has not been read to
+     * the end of {@code platform.tenant.v1} once ({@link TenantDirectory#caughtUp()}), is {@code TENANT_NOT_READY}: a
+     * record held as {@code active} may be one whose {@code suspended} or {@code removed} record is still to come
+     * (readiness keeps traffic away until then; this holds for a request that comes anyway); a tenant the directory
+     * does not hold is {@code TENANT_NOT_READY} (R3); {@code removed} is {@code AUTH_REQUIRED}; {@code suspended} and {@code offboarding}
      * are {@code TENANT_SUSPENDED}; {@code provisioning} is {@code TENANT_NOT_READY}; a mode the tenant does not use
      * (or a token that names none) is {@code TENANT_MODE_MISMATCH}; a token from a realm under {@code elioo.tenancy.issuer-base}
      * that is not the tenant's own, in any mode, is {@code AUTH_REQUIRED}; mode {@code realm} from the shared issuer, or with an
@@ -50,6 +53,9 @@ public final class TenantAdmission {
     public Optional<ErrorCode> check(Caller caller, String tenantMode, String issuer, boolean serviceToken) {
         if (serviceToken || caller == null || !caller.hasTenant()) {
             return Optional.of(ErrorCode.AUTH_REQUIRED);
+        }
+        if (!directory.caughtUp()) {
+            return Optional.of(ErrorCode.TENANT_NOT_READY);
         }
         Optional<TenantRecord> found = directory.find(caller.tenantId());
         if (found.isEmpty()) {

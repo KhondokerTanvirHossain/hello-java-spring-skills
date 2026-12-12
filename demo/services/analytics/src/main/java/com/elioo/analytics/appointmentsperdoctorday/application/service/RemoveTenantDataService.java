@@ -6,6 +6,7 @@ import com.elioo.analytics.appointmentsperdoctorday.application.port.in.RemoveTe
 import com.elioo.analytics.appointmentsperdoctorday.application.port.out.TenantDataPersistencePort;
 import com.elioo.analytics.core.security.Caller;
 import com.elioo.analytics.core.util.exception.AppException;
+import com.elioo.analytics.core.util.exception.ErrorCodes;
 import com.elioo.analytics.core.validation.ErrorCode;
 
 import lombok.RequiredArgsConstructor;
@@ -16,7 +17,8 @@ import reactor.core.publisher.Mono;
  * Implements {@link RemoveTenantDataUseCase} (P52, R19). The tenant must be a slug: the id goes into the transaction's
  * {@code app.tenant}, and a value that is no slug (the all-tenants marker {@code *} among them) never reaches it. Logs
  * follow GUIDE §7: INFO when rows were deleted, DEBUG when there were none (a replay of the topic), the tenant's id and
- * the number of rows, never a row.
+ * the number of rows, never a row; a failure passes through at DEBUG with {@code ErrorCodes.of(e)}, as the adapter
+ * logged it.
  */
 @Service
 @RequiredArgsConstructor
@@ -39,6 +41,7 @@ public class RemoveTenantDataService implements RemoveTenantDataUseCase {
                     } else {
                         log.debug("Tenant data already removed: tenant={}", slug);
                     }
-                });
+                })
+                .doOnError(e -> log.debug("Removing the data of tenant failed: tenant={}, error={}", slug, ErrorCodes.of(e)));
     }
 }

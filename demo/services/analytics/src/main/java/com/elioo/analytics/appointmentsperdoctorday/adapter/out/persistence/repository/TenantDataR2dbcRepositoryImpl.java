@@ -16,7 +16,8 @@ import reactor.core.publisher.Mono;
  * never recounts the tenant's rows while they are being deleted (a refresh that finds the lock held answers 0 and runs
  * again next interval); then one {@code DELETE} per table. The tables are not named here: they are every table of the
  * schemas {@code raw} and {@code report} that has a {@code tenant_id}, read from {@code information_schema.columns}, so a
- * table a later changeset adds is covered. The names come from the catalog, are checked against a plain-identifier
+ * table a later changeset adds is covered. Base tables only: a view over them (one with a {@code tenant_id} too) holds
+ * no rows of its own, and a {@code DELETE} through it would fail the removal. The names come from the catalog, are checked against a plain-identifier
  * pattern and quoted before they go into a statement. Each {@code DELETE} also names the tenant, so the bound is stated
  * twice: by the policy and by the statement.
  *
@@ -34,9 +35,11 @@ public class TenantDataR2dbcRepositoryImpl implements TenantDataR2dbcRepository 
             "SELECT pg_advisory_xact_lock(hashtext('report.appointments_per_doctor_day'))";
 
     private static final String TABLES = """
-            SELECT table_schema, table_name FROM information_schema.columns
-            WHERE table_schema IN ('raw', 'report') AND column_name = 'tenant_id'
-            ORDER BY table_schema, table_name
+            SELECT c.table_schema, c.table_name
+            FROM information_schema.columns c
+            JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+            WHERE c.table_schema IN ('raw', 'report') AND c.column_name = 'tenant_id' AND t.table_type = 'BASE TABLE'
+            ORDER BY c.table_schema, c.table_name
             """;
 
     private final DatabaseClient databaseClient;

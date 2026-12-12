@@ -1,6 +1,7 @@
 package com.elioo.appointment.core.tenancy;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -14,6 +15,8 @@ import com.elioo.appointment.core.messaging.EventKey;
 import com.elioo.appointment.core.messaging.InvalidEventException;
 import com.elioo.appointment.core.messaging.MissingTenantException;
 import com.elioo.appointment.core.security.TenantContext;
+import com.elioo.appointment.core.util.exception.AppException;
+import com.elioo.appointment.core.validation.ErrorCode;
 
 /**
  * Every record a listener of a service with tenancy gets is applied in the tenant its {@code tenant-id} header names
@@ -28,10 +31,21 @@ import com.elioo.appointment.core.security.TenantContext;
  * {@link TenantKeyMismatchException}, dead-lettered the same way; a key of any other form (a bare id, the audit trail's
  * {@code <slug>:<entityType>:<id>}) is not compared. A tenant the directory holds as {@code removed} is refused with
  * {@link RemovedTenantException}, dead-lettered the
- * same way: it will never be served again, so retrying it in place would stall the partition for every tenant. Any other
- * slug is only checked for its form: a tenant the directory does not hold yet fails in the use case's transaction with
- * {@code TENANT_NOT_READY}, which the error handler retries in place until the directory has it. Registered on every
- * listener container factory by {@code TenancyConfig}, before any interceptor of the service's own.
+ * same way: it will never be served again, so retrying it in place would stall the partition for every tenant.
+ *
+ * <p>A record that passes those checks is still refused, with {@code TENANT_NOT_READY}, which the error handler retries
+ * in place ({@code TransientFailures}), pausing the partition, until the record can be placed, whatever the isolation
+ * (a {@code removed} tenant is dead-lettered whether or not the directory has caught up: that status is final):
+ * <ul>
+ *   <li>while the directory has not been read to the end of {@code platform.tenant.v1} once
+ *       ({@link TenantDirectory#caughtUp()}): the listeners start with the service, before the directory is read, and a
+ *       record held as {@code active} may be one whose {@code removed} record is still to come;</li>
+ *   <li>for a tenant the directory does not hold: with {@code isolation=schema} it has no placement yet, and with
+ *       {@code isolation=rls} (R20), where nothing places a tenant, the record would otherwise be written to the shared
+ *       tables under a tenant the service does not know.</li>
+ * </ul>
+ * The listener never runs for a refused record. Registered on every listener container factory by
+ * {@code TenancyConfig}, before any interceptor of the service's own.
  *
  * <p>A record of a platform topic ({@value #PLATFORM_TOPIC_PREFIX}*, such as {@code platform.tenant.v1}) is passed on
  * unchanged, with no tenant bound and none of these checks: platform topics carry records about tenants, not data in
@@ -64,6 +78,8 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
      * @throws MissingTenantException the record has no {@code tenant-id} header, or it is not a slug
      * @throws TenantKeyMismatchException the record's key is {@code <slug>:<uuid>} with another slug than the header's
      * @throws RemovedTenantException  the directory holds the record's tenant as {@code removed}
+     * @throws AppException             {@code TENANT_NOT_READY}: the directory has not caught up, or does not hold the
+     *                                  record's tenant
      */
     @Override
     public ConsumerRecord<String, String> intercept(ConsumerRecord<String, String> record,
@@ -82,8 +98,13 @@ public final class TenantRecordInterceptor implements RecordInterceptor<String, 
         if (keyTenant != null && !keyTenant.equals(tenant)) {
             throw new TenantKeyMismatchException();
         }
-        if (directory.get().find(tenant).filter(known -> known.status() == TenantStatus.REMOVED).isPresent()) {
+        TenantDirectory tenants = directory.get();
+        Optional<TenantRecord> known = tenants.find(tenant);
+        if (known.filter(held -> held.status() == TenantStatus.REMOVED).isPresent()) {
             throw new RemovedTenantException();
+        }
+        if (!tenants.caughtUp() || known.isEmpty()) {
+            throw new AppException(ErrorCode.TENANT_NOT_READY);
         }
         bound.set(TenantContext.open(tenant));
         return record;

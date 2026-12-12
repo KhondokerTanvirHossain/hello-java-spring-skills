@@ -79,6 +79,10 @@ class AnalyticsSchedulingIntegrationTest extends AbstractAnalyticsIntegrationTes
     @Test
     @DisplayName("a refresh held longer than the timeout ends as a failed run")
     void heldRefreshEndsAtTheTimeout() throws InterruptedException {
+        // Counted from a run held in this test: the job starts a run only once the last one ended and was counted, so
+        // a run the other test's teardown ended is in the count already, and the only end of this one within the
+        // wait (the hold is 30 seconds) is the timeout.
+        assertThat(waitFor(this::refreshIsHeld, Duration.ofSeconds(10))).as("a refresh is held").isTrue();
         double before = failures();
 
         assertThat(waitFor(() -> failures() > before, Duration.ofSeconds(15))).as("the held run failed").isTrue();

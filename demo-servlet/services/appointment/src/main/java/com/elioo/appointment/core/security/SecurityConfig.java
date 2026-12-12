@@ -1,13 +1,9 @@
 package com.elioo.appointment.core.security;
 
-import java.io.IOException;
 import java.util.Locale;
 
 import jakarta.servlet.Filter;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,14 +22,10 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderInitializationException;
 import org.springframework.security.oauth2.jwt.JwtException;
-import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
@@ -44,7 +36,6 @@ import org.springframework.security.web.authentication.AuthenticationFilter;
 import org.springframework.security.web.firewall.CompositeRequestRejectedHandler;
 import org.springframework.security.web.firewall.ObservationMarkingRequestRejectedHandler;
 import org.springframework.security.web.firewall.RequestRejectedHandler;
-import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.elioo.appointment.core.validation.ErrorCode;
 
@@ -58,7 +49,7 @@ import lombok.extern.slf4j.Slf4j;
  * <ul>
  *   <li>standard (default): Spring's resource server verifies the JWT locally (signature with the
  *       issuer's cached keys, expiry, issuer, audiences); no call per request.</li>
- *   <li>strict: standard plus {@link TokenRevocationCheck} on every request.</li>
+ *   <li>strict: standard plus {@link TokenRevocationCheck} on every request, run by {@link CallerContextFilter}.</li>
  *   <li>trust-gateway: the gateway's identity header, for demos and PoCs only.</li>
  * </ul>
  *
@@ -69,9 +60,9 @@ import lombok.extern.slf4j.Slf4j;
  * envelope (401 AUTH_REQUIRED, 403 AUTH_FORBIDDEN). Record-level checks (whose record is this?) are
  * the services' job: every read takes the caller's owner in its query.
  *
- * <p>Stateless: no session, no saved request; every request authenticates itself. The filters this
- * chain adds ({@link CallerContextFilter}, strict mode's revocation check) are not beans, or the
- * servlet container would run them a second time, outside the chain. {@link CallerBaggageFilter}
+ * <p>Stateless: no session, no saved request; every request authenticates itself. The filter this
+ * chain adds ({@link CallerContextFilter}, which also runs strict mode's revocation check) is not a
+ * bean, or the servlet container would run it a second time, outside the chain. {@link CallerBaggageFilter}
  * is the one filter registered outside it, on purpose: right after the chain.
  */
 @Configuration
@@ -141,16 +132,18 @@ public class SecurityConfig {
                 errorWriter, tenancy);
             authentication = BearerTokenAuthenticationFilter.class;
         }
-        // Right after authentication: every line after it carries userId, the refusals' included.
-        http.addFilterAfter(new CallerContextFilter(properties, errorWriter), authentication);
+        TokenRevocationCheck check = null;
         if (mode == SecurityMode.STRICT) {
-            TokenRevocationCheck check = revocationCheck.getIfAvailable();
+            check = revocationCheck.getIfAvailable();
             if (check == null) {
                 throw new IllegalStateException(
                     "elioo.security.mode=strict needs a TokenRevocationCheck bean: provide one, or use mode standard");
             }
-            http.addFilterAfter(new RevocationFilter(check, entryPoint, errorWriter), CallerContextFilter.class);
         }
+        // Right after authentication, one filter in one order, as on the reactive stack (GUIDE §6): the token's
+        // userId and tenantId on every line after it, the refusals' included; then strict mode's revocation check,
+        // so a revoked token is 401 whatever its other headers; then X-Subject-Ref.
+        http.addFilterAfter(new CallerContextFilter(properties, errorWriter, check), authentication);
         // A layer's filters (the tenant admission, P51) come last: they see the caller, and a revoked token is already refused.
         for (SecurityChainCustomizer customizer : customizers.orderedStream().toList()) {
             customizer.customize(http);
@@ -257,45 +250,5 @@ public class SecurityConfig {
         filter.setSuccessHandler((request, response, authentication) -> { });
         filter.setFailureHandler(new AuthenticationEntryPointFailureHandler(entryPoint));
         return filter;
-    }
-
-    /**
-     * Strict mode's check. A revoked token is 401; the check itself failing (its store down) is
-     * 503, decided here, so the error never leaves the chain for the last-resort 500.
-     */
-    private static final class RevocationFilter extends OncePerRequestFilter {
-
-        private final TokenRevocationCheck check;
-        private final AuthenticationEntryPoint entryPoint;
-        private final SecurityErrorWriter errorWriter;
-
-        RevocationFilter(TokenRevocationCheck check, AuthenticationEntryPoint entryPoint, SecurityErrorWriter errorWriter) {
-            this.check = check;
-            this.entryPoint = entryPoint;
-            this.errorWriter = errorWriter;
-        }
-
-        @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
-                throws ServletException, IOException {
-            Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
-            if (!(authentication instanceof JwtAuthenticationToken token)) {
-                chain.doFilter(request, response);
-                return;
-            }
-            boolean revoked;
-            try {
-                revoked = check.isRevoked(token.getToken());
-            } catch (RuntimeException e) {
-                log.error("Token revocation check failed at {}: {}", request.getRequestURI(), e.getClass().getSimpleName(), e);
-                errorWriter.write(request, response, ErrorCode.DOWNSTREAM_UNAVAILABLE);
-                return;
-            }
-            if (revoked) {
-                entryPoint.commence(request, response, new InvalidBearerTokenException("Token revoked"));
-                return;
-            }
-            chain.doFilter(request, response);
-        }
     }
 }

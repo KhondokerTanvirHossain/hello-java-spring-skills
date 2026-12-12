@@ -6,6 +6,7 @@ import java.time.Instant;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -70,12 +71,16 @@ public class SecurityErrorWriter {
         }
     }
 
-    /** Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1). */
+    /**
+     * Spring's own status errors keep their status, with code {@code HTTP_<status>} (decided: D1), a
+     * status {@link HttpStatus} does not name (a {@code ResponseStatusException} built with
+     * {@code HttpStatusCode.valueOf(499)}) included, as on the servlet stack.
+     */
     public Mono<Void> respondStatus(ServerWebExchange exchange, int status) {
-        HttpStatus httpStatus = HttpStatus.valueOf(status);
+        HttpStatus known = HttpStatus.resolve(status);
         ProblemDetail problem = ProblemDetail.builder()
             .type(problemBaseUri + "http-" + status)
-            .title(httpStatus.getReasonPhrase())
+            .title(known != null ? known.getReasonPhrase() : "HTTP " + status)
             .status(status)
             .instance(exchange.getRequest().getPath().value())
             .code("HTTP_" + status)
@@ -94,7 +99,7 @@ public class SecurityErrorWriter {
             envelope.getMeta().setRequestId(traceId);
         }
         byte[] body = jsonMapper.writeValueAsBytes(envelope);
-        response.setStatusCode(HttpStatus.valueOf(status));
+        response.setStatusCode(HttpStatusCode.valueOf(status));
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }

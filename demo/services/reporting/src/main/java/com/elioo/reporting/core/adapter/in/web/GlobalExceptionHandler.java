@@ -11,6 +11,7 @@ import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -112,7 +113,7 @@ public class GlobalExceptionHandler {
         log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /** Unreadable body, wrong parameter type, missing header. */
@@ -142,7 +143,7 @@ public class GlobalExceptionHandler {
             .build();
         // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
         HttpHeaders responseHeaders = ex.getHeaders();
-        return Mono.just(ResponseEntity.status(status).headers(responseHeaders).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(status).headers(responseHeaders), problem);
     }
 
     /**
@@ -154,7 +155,7 @@ public class GlobalExceptionHandler {
         log.error("Unhandled error at {}: {}", request.getPath().value(), ex.getClass().getSimpleName(), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /** The name the client sent: the annotation's, or the Java parameter's when it gives none. */
@@ -191,6 +192,15 @@ public class GlobalExceptionHandler {
         if (errorCode.getRetryAfterSeconds() > 0) {
             response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
         }
-        return Mono.just(response.body(ApiResponse.error(problem)));
+        return json(response, problem);
+    }
+
+    /**
+     * The envelope is JSON whatever the request's {@code Accept} says, as on the servlet stack. Without
+     * the content type set here, a client asking for HTML gets no body Spring can write: the answer
+     * becomes 406, and the real status, {@code Retry-After} and {@code Allow} are lost.
+     */
+    private static Mono<ResponseEntity<ApiResponse<Void>>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+        return Mono.just(response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem)));
     }
 }

@@ -701,6 +701,42 @@ class FlagEngineTest {
         }
 
         @Test
+        @DisplayName("true evaluates an expression over the other features' real state: a referenced feature that is off stays off")
+        void trueExpressionReadsAReferencedFeatureThatIsOff() {
+            engine.replace(with(Map.of("tenant.beta.a", "true", "tenant.beta.d", "true"),
+                    new Feature("a", false, null, null, null, new ExpressionFlipStrategy("a", "b")),
+                    new Feature("b", false),
+                    new Feature("c", false, null, null, null, new WhiteListStrategy("u2")),
+                    new Feature("d", false, null, null, null, new ExpressionFlipStrategy("d", "c"))));
+
+            assertThat(engine.isOn("a", BETA)).as("b is off everywhere, so a's rule is not met").contains(false);
+            assertThat(engine.isOn("d", BETA)).as("c is off, so its whitelist is never asked").contains(false);
+            assertThat(engine.isOn("b", BETA)).contains(false);
+        }
+
+        @Test
+        @DisplayName("true evaluates an expression over the other features' real state: a referenced feature that is on counts")
+        void trueExpressionReadsAReferencedFeatureThatIsOn() {
+            engine.replace(with(Map.of("tenant.beta.a", "true"),
+                    new Feature("a", false, null, null, null, new ExpressionFlipStrategy("a", "b")),
+                    new Feature("b", true)));
+
+            assertThat(engine.isOn("a", BETA)).as("b is on, so a's rule is met").contains(true);
+            assertThat(engine.isOn("a", ALPHA)).as("no override: a is off").contains(false);
+        }
+
+        @Test
+        @DisplayName("inside an expression another feature reads its global state, not the tenant's override of it")
+        void expressionIgnoresTheTenantsOverrideOfAnotherFeature() {
+            engine.replace(with(Map.of("tenant.beta.a", "true", "tenant.beta.b", "true"),
+                    new Feature("a", false, null, null, null, new ExpressionFlipStrategy("a", "b")),
+                    new Feature("b", false)));
+
+            assertThat(engine.isOn("b", BETA)).contains(true);
+            assertThat(engine.isOn("a", BETA)).as("b is off globally").contains(false);
+        }
+
+        @Test
         @DisplayName("the override never changes what a later call without it sees, nor the feature's own state")
         void overrideLeavesTheSnapshotAlone() {
             engine.replace(with(Map.of("tenant.beta.x", "true"), new Feature("x", false)));

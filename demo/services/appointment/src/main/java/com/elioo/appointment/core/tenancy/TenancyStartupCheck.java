@@ -3,6 +3,7 @@ package com.elioo.appointment.core.tenancy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -10,6 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.EnvironmentAware;
+import org.springframework.core.ResolvableType;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -38,7 +40,9 @@ import com.elioo.appointment.core.config.ServiceNames;
  * With {@code elioo.tenancy.isolation=schema} (the default), the tenant data path's settings too:
  * <ul>
  *   <li>{@code elioo.tenancy.platform-database} missing, or naming no alias of {@code elioo.tenancy.databases}: the
- *       platform tables and every piece of work with no tenant need a database;</li>
+ *       platform tables and every piece of work with no tenant need a database. The alias must be one of the map's
+ *       keys exactly, as the pools are found by it: {@code shared1} does not name {@code shared-1}, and a value that
+ *       is no property name ({@code Shared_1}) is refused like any other;</li>
  *   <li>{@code elioo.messaging.outbox-table} other than {@code platform.outbox_event}: every tenant's events go to the
  *       platform table, whose {@code tenant_id} the column default fills (R9).</li>
  * </ul>
@@ -61,6 +65,11 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
 
     /** The kit's own tables a service with identity-only tenancy keeps in its schema, not in {@code platform}. */
     private static final List<String> OWN_TABLES = List.of("elioo.messaging.outbox-table", "elioo.idempotency.table");
+
+    /** {@code elioo.tenancy.databases}: each alias with its settings, keyed as the pools are. */
+    private static final Bindable<Map<String, Map<String, String>>> DATABASES = Bindable.of(
+            ResolvableType.forClassWithGenerics(Map.class, ResolvableType.forClass(String.class),
+                    ResolvableType.forClassWithGenerics(Map.class, String.class, String.class)));
 
     private Environment environment;
 
@@ -119,9 +128,14 @@ public class TenancyStartupCheck implements BeanFactoryPostProcessor, Environmen
         }
     }
 
+    /**
+     * Whether the alias is a key of {@code elioo.tenancy.databases}, exactly: the map is bound whole, so the alias is
+     * never made into a property name (relaxed binding would let {@code shared1} name {@code shared-1}, and a name
+     * with {@code _} or capitals would throw, quoting it).
+     */
     private boolean isAlias(String alias) {
-        return Binder.get(environment)
-                .bind("elioo.tenancy.databases." + alias, Bindable.mapOf(String.class, String.class))
-                .isBound();
+        return Binder.get(environment).bind("elioo.tenancy.databases", DATABASES)
+                .map(databases -> databases.containsKey(alias))
+                .orElse(false);
     }
 }

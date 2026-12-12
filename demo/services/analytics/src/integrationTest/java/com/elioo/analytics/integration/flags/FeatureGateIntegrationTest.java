@@ -87,6 +87,8 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     private static final String FN_REGEX = BASE + "/fn/regex/{id:[0-9]{2,4}}";
     /** The regex route as a hand-written {@code @RouterOperation} names it: no regex, a trailing slash. */
     private static final String FN_REGEX_DOC = BASE + "/fn/regex/{id}/";
+    private static final String PUBLIC_RELEASED = "/api/v1/test/public/flags/released";
+    private static final String PUBLIC_FN_RELEASED = "/api/v1/test/public/flags/fn-released";
     private static final String PUBLIC_FN_UNRELEASED = "/api/v1/test/public/flags/fn-unreleased";
     private static final String PUBLIC_MISSING = "/api/v1/test/public/flags/missing";
     /** Headers that differ between any two responses: never compared. */
@@ -113,7 +115,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
     /**
      * Test-only routes: released, unreleased, unreleased with a path variable, a path with a released
      * GET and an unreleased POST (with its own body and tag), a route for any method, a released POST
-     * with a body, and one for the kit-b role.
+     * with a body, one for the kit-b role, and a public released one.
      */
     @RestController
     static class Routes {
@@ -166,6 +168,11 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         String doctor() {
             return "doctor";
         }
+
+        @GetMapping(PUBLIC_RELEASED)
+        String publicReleased() {
+            return "public-released";
+        }
     }
 
     /**
@@ -195,6 +202,7 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
                     .withAttribute(Unreleased.class.getName(), true)
                     .GET(PUBLIC_FN_UNRELEASED, request -> ServerResponse.ok().bodyValue("public-fn"))
                     .withAttribute(Unreleased.class.getName(), true)
+                    .GET(PUBLIC_FN_RELEASED, request -> ServerResponse.ok().bodyValue("public-fn-released"))
                     .build();
         }
     }
@@ -589,6 +597,21 @@ class FeatureGateIntegrationTest extends AbstractIntegrationTest {
         flags();
         assertSameAnswer(get(FN_REGEX.replace("{id:[0-9]{2,4}}", "123"), patient("u1")), get(MISSING, patient("u1")),
                 BASE + "/fn/regex/123");
+    }
+
+    @Test
+    @DisplayName("with a CORS policy, a preflight to a switched-off route is answered as usual, controller or functional")
+    void preflightToSwitchedOffAnsweredAsUsual() {
+        for (String route : List.of(PUBLIC_RELEASED, PUBLIC_FN_RELEASED)) {
+            flags();
+            EntityExchangeResult<String> released = preflight(route);
+            assertThat(released.getStatus().value()).as("%s released", route).isEqualTo(200);
+            assertThat(released.getResponseHeaders().getAccessControlAllowOrigin()).isEqualTo(ALLOWED_ORIGIN);
+
+            flags(new Feature(flagOf(route), false));
+            assertThat(get(route, null).getStatus().value()).as("%s is switched off", route).isEqualTo(503);
+            assertSameAnswer(preflight(route), released, route);
+        }
     }
 
     private EntityExchangeResult<String> preflight(String uri) {

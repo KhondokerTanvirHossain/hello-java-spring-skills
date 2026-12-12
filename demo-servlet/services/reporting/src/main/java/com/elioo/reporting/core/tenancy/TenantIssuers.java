@@ -3,16 +3,22 @@ package com.elioo.reporting.core.tenancy;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.core.type.AnnotatedTypeMetadata;
+
+import com.elioo.reporting.core.migrate.RunMode;
+
 /**
  * Which token issuers a service believes (P51, R3): the shared realm's, and the realm of every tenant in the
  * {@link TenantDirectory} that uses realm mode. The realm is the record's {@code identity.realm}, never derived from the
  * tenant id; the issuer is {@code elioo.tenancy.issuer-base} plus that realm. The directory is read on every question, so
- * a realm that arrives (or is removed) counts from the next request.
+ * a realm that arrives (or is removed) counts from the next request. Until the directory has been read to the end of
+ * {@code platform.tenant.v1} once ({@link TenantDirectory#caughtUp()}) no realm is trusted and every realm under the
+ * base is pending: a realm held as a live tenant's may be one whose {@code removed} record is still to come.
  */
 public final class TenantIssuers {
-
-    /** The condition of every bean that serves realm issuers: {@code elioo.tenancy.issuer-base} is set. */
-    static final String ISSUER_BASE_SET = "!'${elioo.tenancy.issuer-base:}'.isBlank()";
 
     private static final Pattern REALM = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*$");
     /** Where a Keycloak realm serves its key set, after the realm's own path. */
@@ -32,8 +38,9 @@ public final class TenantIssuers {
     }
 
     /**
-     * True for the shared realm's issuer ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and for
-     * {@code issuerBase + realm} of every directory tenant with mode REALM and status other than REMOVED.
+     * True for the shared realm's issuer ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and, once the
+     * directory has caught up, for {@code issuerBase + realm} of every directory tenant with mode REALM and status other
+     * than REMOVED.
      */
     public boolean trusted(String issuer) {
         if (issuer == null) {
@@ -42,7 +49,7 @@ public final class TenantIssuers {
         if (issuer.equals(shared)) {
             return true;
         }
-        return realmOf(issuer).filter(realm -> directory.all().stream()
+        return directory.caughtUp() && realmOf(issuer).filter(realm -> directory.all().stream()
                 .anyMatch(tenant -> tenant.status() != TenantStatus.REMOVED
                         && tenant.modes().contains(TenantMode.REALM)
                         && realm.equals(tenant.identity().realm()))).isPresent();
@@ -51,13 +58,14 @@ public final class TenantIssuers {
     /**
      * An issuer under the issuer base whose realm no directory record names yet (R3): the service cannot tell a realm
      * that is new from one that does not exist, and the gateway has already refused the second, so it is answered
-     * {@code TENANT_NOT_READY}. A realm a record names, whatever its status or modes, is never pending.
+     * {@code TENANT_NOT_READY}. Until the directory has caught up every realm under the base is pending. Once it has, a
+     * realm a record names, whatever its status or modes, is never pending.
      */
     public boolean pending(String issuer) {
         if (issuer == null || issuer.equals(shared)) {
             return false;
         }
-        return realmOf(issuer).filter(realm -> directory.all().stream()
+        return realmOf(issuer).filter(realm -> !directory.caughtUp() || directory.all().stream()
                 .noneMatch(tenant -> realm.equals(tenant.identity().realm()))).isPresent();
     }
 
@@ -102,5 +110,19 @@ public final class TenantIssuers {
         }
         String realm = issuer.substring(base.length());
         return REALM.matcher(realm).matches() ? Optional.of(realm) : Optional.empty();
+    }
+
+    /**
+     * The condition of every bean that serves realm issuers: {@code elioo.tenancy.issuer-base} is set, not blank. The
+     * value is only tested, never put into an expression, so no value of it can fail the context with a parse error.
+     */
+    static final class IssuerBaseSet extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            return RunMode.isSet(context.getEnvironment(), "elioo.tenancy.issuer-base")
+                    ? ConditionOutcome.match("realm issuers under elioo.tenancy.issuer-base")
+                    : ConditionOutcome.noMatch("no elioo.tenancy.issuer-base: the shared issuer only");
+        }
     }
 }

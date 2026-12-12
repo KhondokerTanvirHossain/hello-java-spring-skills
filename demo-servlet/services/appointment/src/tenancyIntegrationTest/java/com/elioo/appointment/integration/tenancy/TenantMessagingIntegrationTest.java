@@ -16,10 +16,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Header;
 import org.junit.jupiter.api.AfterAll;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,12 +44,17 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.kafka.KafkaContainer;
 
+import com.elioo.appointment.core.config.DatabaseAliases;
+import com.elioo.appointment.core.filters.MDCKeys;
 import com.elioo.appointment.core.messaging.ChangeType;
 import com.elioo.appointment.core.messaging.CloudEventHeaders;
 import com.elioo.appointment.core.messaging.EventEnvelope;
@@ -77,6 +85,9 @@ import com.elioo.appointment.integration.messaging.AbstractMessagingIntegrationT
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.BaggageInScope;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -85,8 +96,10 @@ import tools.jackson.databind.json.JsonMapper;
  * names, a record without one goes to the dead-letter topic at once, and one naming a tenant the directory does not hold
  * yet waits in place until it does; the relay runs once per database, and a republish once per tenant. The consumer is
  * {@link TenantProbeListener}, a slice's listener in miniature that writes {@code probe_view} in each tenant's schema
- * through the tenant transaction. The reactive stack's test of the same name asks the same questions and expects the
- * same answers.
+ * through the tenant transaction. Under tenancy, too, the consumer runs in the writing request's trace with its
+ * {@code userId}, and each database's relay rides out a Kafka outage on its own (the base kit's
+ * {@code MessagingTracingIntegrationTest} and {@code KafkaOutageIntegrationTest} ask the same of the single outbox). The
+ * reactive stack's test of the same name asks the same questions and expects the same answers.
  */
 @DisplayName("Kafka carries the tenant")
 @EnabledIf(value = "com.elioo.appointment.integration.TestTenancy#placesTenants",
@@ -105,6 +118,12 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
     private static final Duration WAIT = Duration.ofSeconds(30);
     private static final long SEND_SECONDS = 10;
     private static final JsonMapper JSON = new JsonMapper();
+    private static final String USER = "u-42";
+    /** The same image as every other Kafka here (P50 Versions): a broker of the outage test's own, paused through Docker. */
+    private static final String KAFKA_IMAGE = "apache/kafka:4.2.2";
+    /** A producer that knows no metadata: {@code max.block.ms} (5 s) and a second for the round's own work. */
+    private static final Duration COLD_ROUND_LIMIT = Duration.ofSeconds(6);
+    private static final Duration RECOVERY = Duration.ofSeconds(120);
 
     @Autowired
     private KafkaTemplate<String, String> kafkaTemplate;
@@ -129,6 +148,15 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Autowired
     private ObjectProvider<RepublishTenants> republishTenants;
+
+    @Autowired
+    private Tracer tracer;
+
+    @Autowired
+    private ProducerFactory<String, String> producerFactory;
+
+    @Autowired
+    private DatabaseAliases databaseAliases;
 
     @Value("${spring.application.name}")
     private String service;
@@ -473,6 +501,107 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
         assertThat(view("beta", id)).isEmpty();
     }
 
+    @Test
+    @DisplayName("an alpha change written in a request: the consumer runs in that request's trace with its userId, in alpha")
+    void consumerRunsInTheRequestsTraceAndUser() throws SQLException {
+        UUID id = Ids.newId();
+        Span request = tracer.nextSpan().name("tenant-messaging-tracing-test").start();
+        try (Tracer.SpanInScope span = tracer.withSpan(request);
+                BaggageInScope baggage = tracer.createBaggageInScope(MDCKeys.USER_ID, USER)) {
+            writeChange("alpha", id, "traced");
+        } finally {
+            request.end();
+        }
+        String key = new EventKey("alpha", id).value();
+
+        OutboxRelay relay = relay();
+        try {
+            assertThat(relay.round()).isEqualTo(new RoundResult(true, 1, 1, false));
+        } finally {
+            relay.stop();
+        }
+
+        await().atMost(WAIT).until(() -> listener.mdc().containsKey(key));
+        assertThat(listener.mdc().get(key)).containsEntry(MDCKeys.TRACE_ID, request.context().traceId())
+                .containsEntry(MDCKeys.USER_ID, USER);
+        assertThat(listener.tenants()).containsEntry(key, "alpha");
+        ConsumerRecord<String, String> sent = consumeAll(TOPIC, Integer.MAX_VALUE, Duration.ofSeconds(5)).stream()
+                .filter(record -> key.equals(record.key())).findFirst().orElseThrow();
+        assertThat(header(sent, CloudEventHeaders.TRACEPARENT))
+                .matches("00-" + request.context().traceId() + "-[0-9a-f]{16}-[0-9a-f]{2}");
+        assertThat(header(sent, CloudEventHeaders.TENANT_ID)).isEqualTo("alpha");
+        await().atMost(WAIT).untilAsserted(() -> assertThat(view("alpha", id)).containsExactly("traced"));
+    }
+
+    @Test
+    @DisplayName("Kafka down: alpha's change (shared-1) and delta's (own-1) commit, each database's relay ends its rounds marking nothing; Kafka back: both are sent")
+    void eachDatabasesRelayRidesOutAKafkaOutage() throws SQLException {
+        KafkaContainer outage = new KafkaContainer(KAFKA_IMAGE).withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false");
+        outage.start();
+        DefaultKafkaProducerFactory<String, String> producer = null;
+        OutboxRelays relays = null;
+        try {
+            ensureTopic(outage.getBootstrapServers(), TOPIC, true);
+            producer = (DefaultKafkaProducerFactory<String, String>)
+                    ((DefaultKafkaProducerFactory<String, String>) producerFactory).copyWithConfigurationOverride(
+                            Map.of(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, outage.getBootstrapServers()));
+            SimpleMeterRegistry meters = new SimpleMeterRegistry();
+            MessagingProperties properties = new MessagingProperties(true, OUTBOX, new MessagingProperties.Relay(
+                    true, Duration.ofMillis(200), 500, LOCK_ID, Duration.ofDays(7), Duration.ofHours(1)), null);
+            relays = OutboxRelays.perDatabase(databaseAliases, jdbcClient, transaction, properties,
+                    new OutboxSender(new KafkaTemplate<>(producer), traceContextCodec), meters, Clock.systemUTC(), service);
+            assertThat(relays.relays()).containsOnlyKeys(TenancySql.SHARED_ALIAS, TenancySql.OWN_ALIAS);
+            UUID alphaId = Ids.newId();
+            UUID deltaId = Ids.newId();
+
+            outage.getDockerClient().pauseContainerCmd(outage.getContainerId()).exec();
+            try {
+                writeChange("alpha", alphaId, "alpha's");
+                writeChange(OWN_TENANT, deltaId, "delta's");
+                assertThat(unpublished(TenancySql.SHARED_ALIAS)).as("alpha's write commits, Kafka down").isEqualTo(1);
+                assertThat(unpublished(TenancySql.OWN_ALIAS)).as("delta's write commits, Kafka down").isEqualTo(1);
+
+                for (Map.Entry<String, OutboxRelay> relay : relays.relays().entrySet()) {
+                    long start = System.nanoTime();
+                    assertThat(relay.getValue().round()).as(relay.getKey()).isEqualTo(new RoundResult(true, 1, 0, true));
+                    assertThat(Duration.ofNanos(System.nanoTime() - start)).as("%s's round", relay.getKey())
+                            .isLessThan(COLD_ROUND_LIMIT);
+                    assertThat(meters.get("elioo.outbox.send.failures").tag("database", relay.getKey()).counter().count())
+                            .as("%s's failures", relay.getKey()).isEqualTo(1.0);
+                }
+                assertThat(unpublished(TenancySql.SHARED_ALIAS) + unpublished(TenancySql.OWN_ALIAS)).as("nothing marked")
+                        .isEqualTo(2);
+            } finally {
+                outage.getDockerClient().unpauseContainerCmd(outage.getContainerId()).exec();
+            }
+
+            long deadline = System.nanoTime() + RECOVERY.toNanos();
+            while (unpublished(TenancySql.SHARED_ALIAS) + unpublished(TenancySql.OWN_ALIAS) > 0) {
+                assertThat(System.nanoTime()).as("every row sent within %s of Kafka's return", RECOVERY)
+                        .isLessThan(deadline);
+                relays.relays().values().forEach(OutboxRelay::round);
+            }
+            List<ConsumerRecord<String, String>> sent = consumeAll(outage.getBootstrapServers(), TOPIC, 2, WAIT);
+            assertThat(sent).extracting(ConsumerRecord::key)
+                    .contains(new EventKey("alpha", alphaId).value(), new EventKey(OWN_TENANT, deltaId).value());
+            assertThat(sent).filteredOn(record -> record.key().startsWith(OWN_TENANT + ":"))
+                    .allSatisfy(record -> assertThat(header(record, CloudEventHeaders.TENANT_ID)).isEqualTo(OWN_TENANT));
+        } finally {
+            if (relays != null) {
+                relays.stop();
+            }
+            if (producer != null) {
+                producer.destroy();
+            }
+            outage.stop();
+        }
+    }
+
+    /** How many rows of a database's {@code platform.outbox_event} wait to be sent, as the superuser. */
+    private static long unpublished(String alias) throws SQLException {
+        return outbox(alias, "(published_at IS NULL)::text").stream().filter("true"::equals).count();
+    }
+
     /** The relays as the kit wires them, running in the service's context. */
     @Nested
     @DisplayName("with the relay switched on")
@@ -510,7 +639,8 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
     /**
      * A slice's listener in miniature, under tenancy: it applies each record of {@value #TOPIC} to {@code probe_view},
      * named without a schema, in a transaction, so it lands in the schema of the tenant the record's header names
-     * ({@code TenantRecordInterceptor} binds it). Every key it is called with is recorded.
+     * ({@code TenantRecordInterceptor} binds it). Every key it is called with is recorded, with the MDC and the tenant it
+ * ran with.
      */
     static final class TenantProbeListener {
 
@@ -525,6 +655,8 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
         private final TransactionTemplate transaction;
         private final JsonMapper mapper;
         private final List<String> keys = new CopyOnWriteArrayList<>();
+        private final Map<String, Map<String, String>> mdc = new ConcurrentHashMap<>();
+        private final Map<String, String> tenants = new ConcurrentHashMap<>();
 
         TenantProbeListener(JdbcClient db, TransactionTemplate transaction, JsonMapper mapper) {
             this.db = db;
@@ -535,6 +667,9 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
         @KafkaListener(topics = TOPIC)
         void onRecord(ConsumerRecord<String, String> record) {
             keys.add(record.key());
+            Map<String, String> seen = MDC.getCopyOfContextMap();
+            mdc.put(record.key(), seen == null ? Map.of() : Map.copyOf(seen));
+            tenants.put(record.key(), TenantContext.current().orElse("none"));
             UUID id = EventKey.parse(record.key()).id();
             EventEnvelope<Probe> event = record.value() == null ? null
                     : EventEnvelope.read(mapper, record.value(), Probe.class);
@@ -553,6 +688,16 @@ class TenantMessagingIntegrationTest extends AbstractMessagingIntegrationTest {
 
         List<String> keys() {
             return keys;
+        }
+
+        /** The MDC the listener ran with, by record key. */
+        Map<String, Map<String, String>> mdc() {
+            return mdc;
+        }
+
+        /** The tenant bound where the listener ran, by record key. */
+        Map<String, String> tenants() {
+            return tenants;
         }
     }
 

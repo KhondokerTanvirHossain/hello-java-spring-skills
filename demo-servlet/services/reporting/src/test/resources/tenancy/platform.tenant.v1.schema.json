@@ -51,7 +51,7 @@
           "type": "string",
           "oneOf": [
             { "const": "with-data" },
-            { "pattern": "^P(\\d+Y)?(\\d+M)?(\\d+D)?$" }
+            { "pattern": "^P(\\d+Y(\\d+M)?(\\d+D)?|\\d+M(\\d+D)?|\\d+D)$" }
           ]
         }
       }
