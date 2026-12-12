@@ -53,7 +53,7 @@ public class RoundedReadingHandler {
             return Mono.just(body);
         }
         String field = violations.iterator().next().getPropertyPath().toString();
-        log.warn("RoundedReading request rejected: field={}, code={}", field, ErrorCode.FIELD_INVALID);
+        log.debug("RoundedReading request rejected: field={}, code={}", field, ErrorCode.FIELD_INVALID);
         return Mono.error(new AppException(ErrorCode.FIELD_INVALID, field));
     }
 }

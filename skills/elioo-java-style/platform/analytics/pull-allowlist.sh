@@ -5,7 +5,7 @@
 # never changes, so the source must raise its version first.
 # Usage: pull-allowlist.sh <source allowlist> <analytics resources dir> <service>
 #   e.g. pull-allowlist.sh ../appointment/src/main/resources/analytics/allowlist.yaml src/main/resources appointment
-# Exit 0 on success; usage errors and refusals exit 2.
+# Exit 0 on success; usage errors and refusals exit 2; any other failure (a mkdir or cp that fails) exits 1.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: $0 <source allowlist> <analytics resources dir> <service>" >&2; exit 2; }
 SOURCE=$1

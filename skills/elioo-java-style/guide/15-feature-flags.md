@@ -97,7 +97,12 @@ with the caller's id and roles in the evaluation context.
   answers. Give the unreleased route its own path or method.
 
 ```java
-public record RoundReadingRequestDto(@NotNull BigDecimal value) { }
+public record RoundReadingRequestDto(
+        @Schema(description = "The reading to round.", example = "72.45")
+        @NotNull(message = "Value is required")
+        BigDecimal value
+) {
+}
 
 @Unreleased
 @PostMapping("/api/v1/meds/patient/rounded-readings")

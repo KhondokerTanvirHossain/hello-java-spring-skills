@@ -27,8 +27,10 @@ builds it.
 - `analytics/service.env`: with `--analytics-service` (a mode of `build-sample.sh`), the values laid over
   `values.env` to render the analytics service kind (P52) instead of the slice. A key here wins over the
   same key there.
-- `--tenancy` (a modifier of `build-sample.sh`, with the default mode, `--kit-only`, `--violation` or
-  `--audit`; implies `--messaging`): the service serves tenants (GUIDE §18, P51). It lays down
+- `--tenancy` (a modifier of `build-sample.sh`, with the default mode, `--kit-only` or `--violation`, and
+  beside `--audit` or `--analytics`; with `--analytics-service` it is that service's identity-only tenancy
+  (R18), with `--demo-analytics` the demo's tenancy overlay; implies `--messaging`): the service serves
+  tenants (GUIDE §18, P51). It lays down
   `kit/{common,<stack>}/tenancy/` and `templates/{common,<stack>}/tenancy/`. A violation fixture holding a
   file named `TENANCY` turns it on by itself. `--tenancy-rls` (with the default mode or `--kit-only`) lays
   down the same layer for identity-only tenancy (`elioo.tenancy.isolation=rls`), with no tenancy template

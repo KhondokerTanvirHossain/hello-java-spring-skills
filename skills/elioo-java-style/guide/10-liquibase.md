@@ -46,7 +46,8 @@ java -jar app.jar --elioo.migrate=deploy
   (`spring.liquibase.enabled=${LIQUIBASE_AT_STARTUP:true}`), so the app applies nothing at start-up.
 - The run switches off the web server, start-up Liquibase, Kafka, flags and audit, and makes beans
   lazy (`MigrateModeEnvironment`); `@NotMigrating` keeps a service's own scheduled job, lifecycle or
-  runner out of it.
+  runner out of it: on the class of a scanned `@Component`, or on the `@Bean` method (or configuration
+  class) of a bean a method makes, never on that bean's class.
 - Without tenancy it applies `db.changelog-master.yaml` (`SingleSchemaMigrationPlan`), only the
   changesets of `spring.liquibase.contexts` when it is set, as start-up Liquibase does, then logs
   `Migrated: database=main, status=succeeded, changesets=<n>, ms=<n>` (INFO), or on a failure

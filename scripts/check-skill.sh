@@ -1186,7 +1186,8 @@ check_skill() {
   done
   # The guide's file range ends at its last section, so a new section moves the range end.
   phrase=$(basename "$(ls "$S"/guide/[0-9][0-9]-*.md | tail -n 1)")
-  grep -qF -- "to \`$phrase\`" "$f" || fail skill "the guide's file range does not end at its last section, $phrase"
+  grep -qF -- "\`00-how-to-use.md\` to \`$phrase\`" "$f" \
+    || fail skill "the guide's file range is not '\`00-how-to-use.md\` to \`$phrase\`', its last section"
   [ $FAILS -eq $before ] && ok skill
 }
 
