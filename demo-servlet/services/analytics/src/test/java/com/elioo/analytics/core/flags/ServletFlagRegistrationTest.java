@@ -14,8 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -317,28 +317,30 @@ class ServletFlagRegistrationTest {
     @Test
     @DisplayName("the context starts while the flags server is down; the registration fails with one WARN, after startup")
     void contextStartsWhileTheServerIsDown() throws Exception {
-        String down;
-        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
-            down = "http://localhost:" + socket.getLocalPort();
-        }
-        http.withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
-                .withBean(SecurityErrorWriter.class, () -> new SecurityErrorWriter(Clock.systemUTC(),
-                        JsonMapper.builder().build(), "https://example.org/errors/"))
-                .withPropertyValues("spring.application.name=" + SERVICE, "elioo.flags.enabled=true",
-                        "elioo.flags.server.base-url=" + down, "elioo.flags.server.register-token=" + REGISTER_TOKEN,
-                        "elioo.flags.refresh-interval=1h", "elioo.flags.registration-interval=24h",
-                        "elioo.flags.server.connect-timeout=200ms", "elioo.flags.server.response-timeout=1s")
-                .run(context -> {
-                    assertThat(context).hasNotFailed().hasSingleBean(FlagRegistrar.class)
-                            .hasSingleBean(ServletFlagRefresher.class);
-                    await(() -> !events(Level.WARN).isEmpty());
+        // Bound, never listening: a connection to the port is refused, and no listener can take it during the test.
+        try (Socket held = new Socket()) {
+            held.bind(new InetSocketAddress("127.0.0.1", 0));
+            String down = "http://127.0.0.1:" + held.getLocalPort();
+            http.withUserConfiguration(ClockConfig.class, FeatureFlagsConfig.class)
+                    .withBean(SecurityErrorWriter.class, () -> new SecurityErrorWriter(Clock.systemUTC(),
+                            JsonMapper.builder().build(), "https://example.org/errors/"))
+                    .withPropertyValues("spring.application.name=" + SERVICE, "elioo.flags.enabled=true",
+                            "elioo.flags.server.base-url=" + down,
+                            "elioo.flags.server.register-token=" + REGISTER_TOKEN,
+                            "elioo.flags.refresh-interval=1h", "elioo.flags.registration-interval=24h",
+                            "elioo.flags.server.connect-timeout=200ms", "elioo.flags.server.response-timeout=1s")
+                    .run(context -> {
+                        assertThat(context).hasNotFailed().hasSingleBean(FlagRegistrar.class)
+                                .hasSingleBean(ServletFlagRefresher.class);
+                        await(() -> !events(Level.WARN).isEmpty());
 
-                    assertThat(events(Level.WARN)).singleElement().satisfies(warn -> {
-                        assertThat(warn.getThreadName()).isEqualTo(ServletFlagRefresher.THREAD_NAME);
-                        assertThat(warn.getFormattedMessage()).startsWith("Flag registration failing")
-                                .doesNotContain(down).doesNotContain(REGISTER_TOKEN);
+                        assertThat(events(Level.WARN)).singleElement().satisfies(warn -> {
+                            assertThat(warn.getThreadName()).isEqualTo(ServletFlagRefresher.THREAD_NAME);
+                            assertThat(warn.getFormattedMessage()).startsWith("Flag registration failing")
+                                    .doesNotContain(down).doesNotContain(REGISTER_TOKEN);
+                        });
                     });
-                });
+        }
     }
 
     /** The service's one route, for the registration the configuration builds. */
