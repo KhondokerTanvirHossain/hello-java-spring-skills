@@ -75,14 +75,16 @@ replaces the whole list, and the service then reads the endpoints at start in ev
 
 ## Run modes
 
-The image's argument selects the mode; none serves. Every mode except migrate needs the digest destination
-and key (A run records itself in the `console` stream). One-shot modes log to **stderr**; stdout is the run's
+The image's argument selects the mode; none serves. Every mode records itself in the `console` stream, except
+migrate; retention writes its `RETENTION` row after its work, with what it made, dropped and pruned (on a failure,
+what it dropped before it). Verify and the exports need the digest destination and key; migrate and retention
+do not (the owner's runs never hold the signing key). One-shot modes log to **stderr**; stdout is the run's
 result. Exit 0 done, 1 failed or a problem found, 2 usage error.
 
 | Argument | Runs as | Does |
 | --- | --- | --- |
 | `--elioo.audit.migrate` | owner | Liquibase: the schema, the grants (the tenant removal's from `AUDIT_TENANCY_ENABLED`). Once per release, before the new version rolls out, and again after `AUDIT_TENANCY_ENABLED` changes |
-| `--elioo.audit.retention-run` | owner | creates the coming months' partitions, drops those past retention, prunes `audit_dedupe`, writes anchors |
+| `--elioo.audit.retention-run` | owner | creates the coming months' partitions, drops those past retention, prunes `audit_dedupe` and `audit_quarantine`, writes anchors; records a `RETENTION` row (actor `system:retention`) |
 | `--elioo.audit.verify --elioo.audit.operator=<id>` | runtime | verifies every chain against the database and the digests; report on stdout or `--elioo.audit.out=<file>` |
 | `--elioo.audit.export=subject:<uuid>\|entity:<type>:<uuid>\|actor:<id> --elioo.audit.operator=<id>` | runtime | the console's CSV to a file; optional `--elioo.audit.from`, `--elioo.audit.to`, `--elioo.audit.out` |
 | `--elioo.audit.tenant-export=<slug> --elioo.audit.operator=<id>` | runtime | one tenant's export zip to a file (see "Tenant export"); optional `--elioo.audit.out` |

@@ -179,7 +179,8 @@ gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.
   chain. Signing in, searching, exporting and verifying are themselves audited, before the result is
   returned.
 - **Retention**: `elioo.audit.retention` (default 7 years), `elioo.activity.retention` (180 days),
-  done only by the retention run mode with the owner's credentials.
+  done only by the retention run mode with the owner's credentials, which records each run, with the
+  partitions it dropped, as a `RETENTION` row in the `console` stream.
 - **Erasure does not remove audit rows.** The trail is kept for its retention even when the
   subject's data is erased elsewhere; it is a regulator's record. `elioo.audit.retention` is where a
   jurisdiction's rule is applied.

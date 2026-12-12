@@ -1610,11 +1610,15 @@ check_platform_audit() {
     grep -qE '^    type: Recreate$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'type: Recreate'"
     grep -q 'AUDIT_DB_MIGRATION' "$a/k8s/deployment.yaml" && fail platform "audit deployment.yaml: the service never holds the owner's credentials"
   fi
-  # A22: every run mode but migrate needs a digest destination and key: the service and the retention run.
-  for f in deployment.yaml retention-cronjob.yaml; do
+  # A22: the service signs and checks digests, so it needs a digest destination and key; the owner's runs (migrate,
+  # retention) use neither and never hold the key beside the owner's password (R3-N-36).
+  if [ -f "$a/k8s/deployment.yaml" ]; then
+    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/deployment.yaml" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/deployment.yaml" \
+      || fail platform "audit deployment.yaml: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+  fi
+  for f in migrate-job.yaml retention-cronjob.yaml; do
     [ -f "$a/k8s/$f" ] || continue
-    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
-      || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+    grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" && fail platform "audit $f: an owner's run holds no digest key"
   done
   # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
   for f in "$a"/k8s/*.yaml; do
