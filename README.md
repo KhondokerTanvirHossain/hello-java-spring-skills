@@ -32,24 +32,28 @@ hello-java-spring-skills/
 │   ├── build-sample.sh                proof harness: renders kit + templates into a real service and builds it
 │   ├── build-flags-server.sh          builds and tests the flags server; --up runs its image and smoke test
 │   ├── build-audit.sh                 builds and tests the audit service; --up runs it beside a demo and the smoke test
+│   ├── build-connect-image.sh         builds the Kafka Connect image of the analytics pipeline (Debezium, JDBC sink, the SMT jar)
 │   ├── build-demo-images.sh           builds every image a demo's one `docker compose up` needs
 │   ├── build-gateway.sh               builds and tests the gateway; --up runs the demo platform behind it and the smoke test
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
+│   ├── build-tenant-registry.sh       builds and tests the tenant registry; --up runs its compose smoke test
+│   ├── measure-keycloak-realms.sh     measures one Keycloak at growing tenant-realm counts: the realm ceiling §18 states
 │   └── rules-index.py                 generates RULES.md from the guide
-├── demo/                              the appointment service built with the skill, reactive stack, and `reporting`, which keeps a copy of its appointments; `docker-compose.tenancy.yml` adds the tenancy overlay
+├── demo/                              the appointment service built with the skill, reactive stack, `reporting`, which keeps a copy of its appointments, and `analytics`, the analytics service (§19); `docker-compose.tenancy.yml` adds the tenancy overlay
 ├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests; its own `docker-compose.tenancy.yml`)
 ├── skills/
 │   └── elioo-java-style/
 │       ├── SKILL.md                   what Claude loads: first steps, the stack choice, the four jobs, the proposal protocol
 │       ├── RULES.md                   every rule, one line each (generated)
-│       ├── guide/                     the guide, one file per section, §0–§17; per-stack parts under ### Reactive / ### Servlet
-│       ├── decisions.md               every proposal and verdict (P1–P50), and the fixed defects
+│       ├── guide/                     the guide, one file per section, §0–§19; per-stack parts under ### Reactive / ### Servlet
+│       ├── decisions.md               every proposal and verdict (P1–P52), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49)
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49), tenant-registry/ (the tenant registry and its console, §18, P51), analytics/ (the analytics pipeline's connector rendering, allowlist pull and go-live, §19, P52)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
+│   ├── analytics/                     the analytics smoke test (up.sh): a demo's pipeline end to end, --tenancy for tenant isolation and removal
 │   ├── audit/                         the audit service's compose smoke test (up.sh)
 │   ├── keycloak/                      realms and clients the Keycloak overlay tests use
 │   ├── lib/                           shell helpers the smoke tests share (demo sign-in)
@@ -57,10 +61,12 @@ hello-java-spring-skills/
 │   ├── flags-server/                  the flags server's compose smoke test (up.sh)
 │   ├── gateway/                       the gateway's compose smoke test (up.sh)
 │   ├── tenancy/                       the tenancy compose smoke tests (isolation, placement, offboarding; run through the demos' docker-compose.tenancy.yml)
+│   ├── tenant-registry/               the tenant registry's compose smoke test (up.sh)
 │   └── sample/                        inputs of the proof harness, per stack
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
     ├── page/house-java-style.html     source of the visual page
+    ├── page/second-review-proposals.html  the second review's proposals, as a page
     └── superpowers/                   the design (specs/) and the build plan (plans/)
 ```
 
@@ -110,6 +116,9 @@ bash scripts/build-sample.sh --violation <r>  # one deliberate violation; passes
 bash scripts/build-sample.sh --up             # image, compose stack with Collector and development backend, real token, create and list, trace and metrics in the backend, JSON logs on stdout
 bash scripts/build-sample.sh --messaging      # a modifier (default mode, --kit-only or --violation): the service also publishes and consumes, with the messaging kit and templates (§16)
 bash scripts/build-sample.sh --audit          # a modifier (default mode; implies --messaging): the slice is audited, with the audit templates (§17)
+bash scripts/build-sample.sh --tenancy        # a modifier: the service serves tenants, a schema per tenant (§18); --tenancy-rls for identity-only tenancy
+bash scripts/build-sample.sh --analytics      # a modifier: the service publishes to analytics through CDC (§19)
+bash scripts/build-sample.sh --analytics-service  # the analytics service kind instead of the slice (§19); with --tenancy, its identity-only tenancy
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
@@ -147,7 +156,7 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   [docs/superpowers/specs/2026-12-03-ff4j-server-design.md](docs/superpowers/specs/2026-12-03-ff4j-server-design.md).
 - Defects found while building it are fixed under D20 (F10–F14 in `decisions.md`): three in the
   reactive base layer and one servlet outbound-error leak among them.
-- P36 to P40 were accepted and built on 2026-12-04: a pool rule for the reactive stack,
+- P36 to P40 were accepted and built in the kit and templates on 2026-12-04: a pool rule for the reactive stack,
   `FIELD_INVALID` for a constrained parameter, `DATABASE_ERROR` when no connection can be had, a
   page-size cap of 100, and reads across owners.
 - `Idempotency-Key` on a create (P44) and the cached outbound client (P45) were accepted: the
@@ -174,4 +183,18 @@ project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distributi
   the token on every request, signs web users in (BFF), limits rate and size, applies timeouts and breakers, cleans
   headers, starts the trace and records activity. Both demos run behind it. Guide §6 "Behind the gateway" and §7
   "At the gateway". `bash scripts/build-gateway.sh` builds and tests it; `--up` runs the demo platform behind it.
+- Multi-tenancy (P51) was accepted on 2026-12-08: a schema per tenant on shared databases (or a database of
+  its own), three access modes mixed per route group, the tenant set on every transaction and carried through
+  Kafka, the outbox, idempotency keys, caches, flags, audit and telemetry, and per-tenant offboarding.
+  `platform/tenant-registry/` provisions and removes tenants; the opt-in `tenancy/` folders of the kit; guide
+  §18. `bash scripts/build-tenant-registry.sh` builds and tests the registry; `build-sample.sh --tenancy`
+  (or `--tenancy-rls`) proves the layer. The design is
+  [docs/superpowers/specs/2026-12-08-multi-tenancy-design.md](docs/superpowers/specs/2026-12-08-multi-tenancy-design.md).
+- Analytics through change data capture (P52) was accepted on 2026-12-08: Debezium streams each service's
+  allowlisted columns through Kafka into a separate `analytics` Postgres, where an analytics service keeps
+  report tables; ids are hashed on the way and, with tenancy, row-level security bounds every reader. Guide
+  §19, the opt-in `analytics/` folders of the kit and templates, `platform/analytics/`, and the analytics
+  service in both demos. `build-sample.sh --analytics` and `--analytics-service` prove the two halves,
+  `scripts/build-connect-image.sh` the Connect image. The design is
+  [docs/superpowers/specs/2026-12-08-analytics-cdc-design.md](docs/superpowers/specs/2026-12-08-analytics-cdc-design.md).
 - `SafeRepository<E>` is still to be built, in `elioo-java-template`.
