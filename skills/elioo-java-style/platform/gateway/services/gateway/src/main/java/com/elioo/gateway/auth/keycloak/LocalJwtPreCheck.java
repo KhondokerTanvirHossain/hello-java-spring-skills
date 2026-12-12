@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import com.elioo.gateway.auth.TokenVerdict;
 
@@ -28,7 +29,8 @@ public final class LocalJwtPreCheck {
 
     /**
      * Empty: locally fine, ask the auth server. Otherwise {@code Inactive("malformed" | "signature" | "expired")},
-     * or {@code Unavailable("keys")} when the key set cannot be fetched.
+     * {@code Unavailable("keys")} when the key set cannot be fetched, or {@code Unavailable("refused")} when the
+     * auth server answers the key set with a 4xx (the realm is missing): up, so the breaker does not count it.
      */
     public Mono<Optional<TokenVerdict>> check(String token) {
         return Mono.defer(() -> decoder.decode(token))
@@ -45,7 +47,23 @@ public final class LocalJwtPreCheck {
             return e.getCause() instanceof ParseException
                     ? new TokenVerdict.Inactive("malformed") : new TokenVerdict.Inactive("signature");
         }
+        if (refusedByTheAuthServer(e)) {
+            log.error("Token pre-check unavailable: the auth server refused the key set (4xx)");
+            return new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED);
+        }
         log.error("Token pre-check unavailable: the key set could not be read ({})", e.getClass().getSimpleName());
         return new TokenVerdict.Unavailable("keys");
+    }
+
+    /** The key set's fetch got a 4xx, which Spring Security wraps (in an {@code IllegalStateException} or a {@code JwtException}). */
+    private static boolean refusedByTheAuthServer(Throwable e) {
+        Throwable c = e;
+        for (int depth = 0; c != null && depth < 16; depth++) {
+            if (c instanceof WebClientResponseException response && response.getStatusCode().is4xxClientError()) {
+                return true;
+            }
+            c = c.getCause() == c ? null : c.getCause();
+        }
+        return false;
     }
 }

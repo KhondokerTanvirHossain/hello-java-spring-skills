@@ -115,8 +115,11 @@ public class SecurityChains {
                         .authorizedClientRepository(authorizedClients)
                         .authorizationRequestResolver(authorizationRequestResolver)
                         .authorizationRequestRepository(authorizationRequests)
-                        .authenticationFailureHandler((exchange, failure) ->
-                                refusals.refuse(exchange.getExchange(), ErrorCode.AUTH_REQUIRED)))
+                        // Keycloak unusable at the callback (userinfo, or the ID token's key set) says nothing
+                        // about the user: the error handler answers 503, never 401.
+                        .authenticationFailureHandler((exchange, failure) -> authServerDown(failure)
+                                .<Mono<Void>>map(Mono::error)
+                                .orElseGet(() -> refusals.refuse(exchange.getExchange(), ErrorCode.AUTH_REQUIRED))))
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfTokens)
                         // Plain, not XOR-masked: the web app echoes the cookie's value as it is.
@@ -211,6 +214,18 @@ public class SecurityChains {
 
     static boolean hasSessionCookie(ServerWebExchange exchange) {
         return exchange.getRequest().getCookies().containsKey(SESSION_COOKIE);
+    }
+
+    /** Spring Security wraps a failed userinfo call in an authentication failure; the cause says the auth server was down. */
+    private static Optional<AuthServerUnavailableException> authServerDown(Throwable failure) {
+        Throwable c = failure;
+        for (int depth = 0; c != null && depth < 16; depth++) {
+            if (c instanceof AuthServerUnavailableException down) {
+                return Optional.of(down);
+            }
+            c = c.getCause() == c ? null : c.getCause();
+        }
+        return Optional.empty();
     }
 
     private static ServerWebExchangeMatcher matcher(Predicate<ServerWebExchange> test) {

@@ -18,7 +18,8 @@ import com.elioo.gateway.edge.GatewayAttributes;
  * service, and nothing else does (P42). It replaces whatever the header held, and writes nothing when
  * no caller is known. It runs last, after Spring Cloud Gateway's observed-request filter (ordered just
  * ahead of it in {@link TraceConfig}), which removes every propagation field, {@code baggage} included,
- * before it injects the trace context.
+ * before it injects the trace context. The value is percent-encoded (RFC 3986): a space is {@code %20}, never the
+ * form encoding's {@code +}, which the services' W3C baggage decoder keeps as a literal {@code +}.
  */
 @Component
 public class BaggageHeadersFilter implements HttpHeadersFilter, Ordered {
@@ -35,9 +36,14 @@ public class BaggageHeadersFilter implements HttpHeadersFilter, Ordered {
         });
         String userId = exchange.getAttribute(GatewayAttributes.USER_ID);
         if (userId != null && !userId.isBlank()) {
-            out.set(HeaderNames.BAGGAGE, "userId=" + URLEncoder.encode(userId, StandardCharsets.UTF_8));
+            out.set(HeaderNames.BAGGAGE, "userId=" + percentEncoded(userId));
         }
         return out;
+    }
+
+    /** Form encoding with its one difference from percent-encoding undone: a literal {@code +} is already {@code %2B}. */
+    static String percentEncoded(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     @Override

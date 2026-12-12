@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,11 +18,16 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 
+import com.elioo.gateway.auth.GuardedTokenCheck;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 
 /** The tenant gate on the real chains: what a tenant request is told, and what the service is sent. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -55,9 +61,13 @@ class TenantGateIntegrationTest extends AbstractTenancyIntegrationTest {
              "hosts":["gone.it.example"],"status":"removed","plan":"standard","limits":{"requestsPerSecond":50},
              "updatedAt":"2026-12-08T10:00:00Z"}""";
 
+    @Autowired
+    private CircuitBreakerRegistry breakers;
+
     @BeforeEach
     void reset() {
         resetServers();
+        breakers.circuitBreaker(GuardedTokenCheck.BREAKER_NAME).reset();
         for (String record : List.of(ACME, BETA, PARTNER, FROZEN, BUILDING, GONE)) {
             tenant(record);
         }
@@ -98,6 +108,26 @@ class TenantGateIntegrationTest extends AbstractTenancyIntegrationTest {
         for (String name : List.of("X-Tenant", "X-Tenant-Id", "Tenant-Id", "tenantId")) {
             assertThat(request.containsHeader(name)).as(name).isFalse();
         }
+    }
+
+    /**
+     * One tenant realm refusing the gateway (its gateway client missing or disabled: introspection answers 401) is
+     * 503 for that realm's callers, and does not open the one {@code auth-server} breaker for every other realm.
+     */
+    @Test
+    void oneRealmRefusingTheGatewayLeavesTheOtherRealmsWorking() {
+        String token = acmeToken();
+        keycloak.stubFor(post(urlEqualTo(realmKeycloak("t-acme").introspectPath())).willReturn(aResponse().withStatus(401)));
+        for (int i = 0; i < 12; i++) {
+            client.get().uri(PATIENT).header("Host", "acme.it.example").header("Authorization", "Bearer " + token)
+                    .exchange().expectStatus().isEqualTo(503).expectBody().jsonPath("$.error.code")
+                    .isEqualTo("DOWNSTREAM_UNAVAILABLE");
+        }
+
+        client.get().uri(PATIENT).header("Host", "app.it.example").header("Authorization", "Bearer " + betaToken())
+                .exchange().expectStatus().isOk();
+        assertThat(breakers.circuitBreaker(GuardedTokenCheck.BREAKER_NAME).getState())
+                .isEqualTo(CircuitBreaker.State.CLOSED);
     }
 
     @Test

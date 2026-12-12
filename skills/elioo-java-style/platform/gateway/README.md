@@ -24,7 +24,7 @@ Two hosts reach the same pods (`k8s/ingress.yaml` is an example, TLS ends at the
 
 | Host | Ingress sends to the gateway | Everything else |
 |---|---|---|
-| app (`app.example`) | `/api`, `/oauth2`, `/login`, `/logout` | `/` to the web app |
+| app (`app.example`) | `/api`, `/oauth2`, `/login`, `/logout`; and `/sign-in` with `TENANT_CODE_PAGE=true` (Tenancy) | `/` to the web app |
 | auth (`auth.example`), Keycloak systems only | everything | n/a |
 
 On the auth host the gateway passes an allowlist to Keycloak, paths unchanged: the sign-in, token, logout, key and
@@ -56,11 +56,11 @@ variable with the default shown; the Kubernetes example keeps the plain ones in 
 | `SESSION_COOKIE_SECURE` | `true` | `false` only for local http |
 | `TRUSTED_PROXIES` | empty | CIDR blocks whose `X-Forwarded-For` is believed (the ingress's range); none means the remote address is the client |
 | `CORS_ALLOWED_ORIGINS` | empty | CORS is off while empty, and never allows credentials |
-| `GATEWAY_CONNECT_TIMEOUT_MS`, `GATEWAY_RESPONSE_TIMEOUT` | `1000`, `10s` | upstream connect and default response timeout |
+| `GATEWAY_CONNECT_TIMEOUT_MS`, `GATEWAY_RESPONSE_TIMEOUT` | `1000`, `10s` | upstream connect timeout (every route), and the response timeout of a service with no `response-timeout` of its own and of the auth host (`elioo.gateway.connect-timeout`, `elioo.gateway.default-response-timeout`) |
 | `GATEWAY_UPSTREAM_MAX_CONNECTIONS`, `GATEWAY_UPSTREAM_ACQUIRE_TIMEOUT_MS` | `500`, `1000` | the upstream pool |
 | `INTROSPECTION_CONNECT_TIMEOUT`, `INTROSPECTION_RESPONSE_TIMEOUT` | `300ms`, `1s` | introspection budget |
 | `INTROSPECTION_MAX_CONNECTIONS`, `INTROSPECTION_ACQUIRE_TIMEOUT`, `INTROSPECTION_ACQUIRE_MAX_PENDING` | `200`, `500ms`, `1000` | pool `elioo-auth-server` |
-| `TOKEN_ENDPOINT_*` | see `application.properties` | the sign-in code exchange and refreshes, pool `elioo-auth-token` |
+| `TOKEN_ENDPOINT_*` | see `application.properties` | the sign-in's calls (code exchange, the ID token's key set, userinfo) and refreshes, pool `elioo-auth-token`; Keycloak down at the callback is 503 `DOWNSTREAM_UNAVAILABLE` |
 | `KAFKA_BOOTSTRAP_SERVERS` | empty | required while activity is on |
 | `ACTIVITY_ENABLED`, `ACTIVITY_TOPIC`, `ACTIVITY_QUEUE_CAPACITY` | `true`, `gateway.activity.v1`, `10000` | activity records |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | traces and metrics over OTLP |
@@ -129,6 +129,11 @@ up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise c
 - Window: the last 20 calls, judged after 10. Opens at 50 % failures or 80 % slow calls, stays open 10 s, then allows 5
   trial calls. Open is 503 `SERVICE_UNAVAILABLE` with `Retry-After: 10`, with no fallback data.
 - The time limiter is the route's timeout plus 1 s, never the 1 s default: a download whose headers come fast is not cut.
+- **The edge must buffer request bodies.** The route's timeout and its breaker call start before the request body is sent
+  on, so a body trickled through to the gateway would spend the service's timeout and count against its breaker. The
+  ingress reads the whole body first (`proxy-request-buffering: "on"` in `k8s/ingress.yaml`, ingress-nginx's default,
+  pinned); a slow upload then meets the ingress's body-read timeout, never the service's. Never expose the gateway
+  directly or behind a proxy that streams request bodies.
 - Retries: GET and HEAD only, once, and only when no connection was made. State lives per replica.
 
 ## Token check
@@ -138,7 +143,10 @@ up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise c
   **unavailable** is 503 `DOWNSTREAM_UNAVAILABLE` with `Retry-After: 10`, never 401.
 - Introspection budget: connect 300 ms, response 1 s, pool `elioo-auth-server` of 200 connections with 500 ms to get one,
   and a breaker `auth-server`. Any answer other than a 200 with `active` is unavailable and logged at ERROR (a wrong
-  client secret included).
+  client secret included). The breaker counts the auth server being down or slow (connection errors, timeouts, 5xx,
+  an unreadable answer), not a 4xx to the gateway's own call (its introspection or a realm's key set): a 4xx means the
+  auth server is up and refuses this client or realm. It is still 503, but under tenancy one tenant realm that is
+  missing or set up wrongly cannot open the one breaker for every realm.
 - **Web sign-in (Keycloak systems):** `/oauth2/authorization/keycloak`, `/login/oauth2/code/keycloak` and
   `POST /logout`. Cookie `SESSION` (`HttpOnly`, `Secure`, `SameSite=Lax`, path `/`) with the session in Redis.
   CSRF: the readable cookie `XSRF-TOKEN` is echoed in `X-XSRF-TOKEN` on every unsafe method; a request with
@@ -305,7 +313,7 @@ unchanged. Without a tenant the keys are as before.
 - On any other host it goes to the shared realm, with scope `openid organization` when some group is in organization mode,
   so that Keycloak asks which organization.
 - **Tenant-code page** (`TENANT_CODE_PAGE=true`, for systems with no host per tenant): `GET /sign-in` asks for the tenant
-  code (the slug). An active realm tenant is sent to its sign-in; anything else gets the same page with one alert, so the
+  code (the slug). The ingress must send `/sign-in` on the app host to the gateway (commented in `k8s/ingress.yaml`). An active realm tenant is sent to its sign-in; anything else gets the same page with one alert, so the
   page cannot be used to find tenants. The sign-in then comes back to the **shared host**
   (`<scheme>://<shared host>/login/oauth2/code/tenant-<slug>`) and the session lives there, so the page works only when:
   (a) every realm tenant's gateway client also holds the shared host's redirect URI and post-logout URI `<scheme>://<shared

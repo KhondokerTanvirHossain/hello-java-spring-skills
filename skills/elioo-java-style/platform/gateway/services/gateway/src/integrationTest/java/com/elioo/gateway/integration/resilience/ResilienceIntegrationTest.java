@@ -109,6 +109,23 @@ class ResilienceIntegrationTest extends AbstractGatewayIntegrationTest {
         assertThat(appointment.findAll(anyRequestedFor(anyUrl()))).isEmpty();
     }
 
+    /**
+     * A route timeout is a failure, not a slow success. Two fast answers then two timeouts are 50 % failures
+     * (the failure rule opens at 50 %) but only 50 % slow calls (the slow rule needs 80 %), so only the
+     * failure rule can open the breaker here; {@link #opensOnTimeouts()} cannot tell the two rules apart.
+     */
+    @Test
+    void opensOnTimeoutFailureRateBelowSlowRate() {
+        appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("ok")));
+        drive(APPOINTMENT, 2);
+        stubDelay(200, 1000);
+        for (int i = 0; i < 2; i++) {
+            get(APPOINTMENT).expectStatus().isEqualTo(504).expectBody().jsonPath("$.error.code").isEqualTo("UPSTREAM_TIMEOUT");
+        }
+        assertThat(breaker("appointment").getMetrics().getNumberOfFailedCalls()).isEqualTo(2);
+        assertThat(breaker("appointment").getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    }
+
     @Test
     void opensOn502And504PassingThemThrough() {
         appointment.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(502).withBody("their-502")));

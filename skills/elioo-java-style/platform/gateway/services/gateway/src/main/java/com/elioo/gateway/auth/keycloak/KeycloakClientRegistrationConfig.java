@@ -15,9 +15,14 @@ import org.springframework.security.oauth2.client.endpoint.OAuth2RefreshTokenGra
 import org.springframework.security.oauth2.client.endpoint.ReactiveOAuth2AccessTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.WebClientReactiveAuthorizationCodeTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.WebClientReactiveRefreshTokenTokenResponseClient;
+import org.springframework.security.oauth2.client.oidc.authentication.OidcIdTokenValidator;
+import org.springframework.security.oauth2.client.oidc.authentication.ReactiveOidcIdTokenDecoderFactory;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.InMemoryReactiveClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
+import org.springframework.security.oauth2.client.userinfo.DefaultReactiveOAuth2UserService;
+import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
+import org.springframework.security.oauth2.client.userinfo.ReactiveOAuth2UserService;
 import org.springframework.security.oauth2.client.web.DefaultReactiveOAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
 import org.springframework.security.oauth2.client.web.server.DefaultServerOAuth2AuthorizationRequestResolver;
@@ -28,9 +33,15 @@ import org.springframework.security.oauth2.client.web.server.WebSessionOAuth2Ser
 import org.springframework.security.oauth2.client.web.server.WebSessionServerOAuth2AuthorizedClientRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
+import org.springframework.security.oauth2.core.converter.ClaimTypeConverter;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
+import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoderFactory;
 import org.springframework.session.ReactiveSessionRepository;
 import org.springframework.web.server.ServerWebExchange;
 
@@ -42,7 +53,9 @@ import reactor.core.publisher.Mono;
  * Web sign-in on a Keycloak system (P49, spec §5.4): the client registration {@code keycloak}, the
  * gateway's confidential client with PKCE, built in code so that startup makes no discovery call. The
  * browser goes to the public issuer; the gateway's own calls (code exchange, key set, userinfo) go to
- * the internal URL. The tokens live in the session (Redis), never in the gateway's memory.
+ * the internal URL, every one of them on the token endpoint's pool and budget ({@link TokenEndpointClient}), so
+ * Keycloak down at the callback is 503, never a hang or a 401. The tokens live in the session (Redis), never in
+ * the gateway's memory.
  */
 @Configuration
 @ConditionalOnProperty(name = "elioo.gateway.auth.provider", havingValue = "keycloak", matchIfMissing = true)
@@ -153,6 +166,38 @@ public class KeycloakClientRegistrationConfig {
         WebClientReactiveAuthorizationCodeTokenResponseClient client = new WebClientReactiveAuthorizationCodeTokenResponseClient();
         client.setWebClient(tokenEndpoint.webClient());
         return client;
+    }
+
+    /**
+     * The sign-in's userinfo call, within the token endpoint's budget. oauth2Login takes this bean, and the OIDC
+     * user service it builds asks it. Spring wraps any failure in an authentication failure; the session chain's
+     * failure handler answers one caused by Keycloak being down with 503 ({@code SecurityChains}).
+     */
+    @Bean
+    public ReactiveOAuth2UserService<OAuth2UserRequest, OAuth2User> userInfoService(TokenEndpointClient tokenEndpoint) {
+        DefaultReactiveOAuth2UserService service = new DefaultReactiveOAuth2UserService();
+        service.setWebClient(tokenEndpoint.webClient());
+        return service;
+    }
+
+    /**
+     * The ID token's decoder at the callback (oauth2Login takes this bean): Spring Security's own defaults (RS256,
+     * the default validators with the OIDC ID-token checks, the default claim types), with the key set fetched
+     * within the token endpoint's budget instead of on an unbounded client of its own.
+     */
+    @Bean
+    public ReactiveJwtDecoderFactory<ClientRegistration> idTokenDecoderFactory(TokenEndpointClient tokenEndpoint) {
+        ClaimTypeConverter claimTypes = new ClaimTypeConverter(ReactiveOidcIdTokenDecoderFactory.createDefaultClaimTypeConverters());
+        return registration -> {
+            NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder
+                    .withJwkSetUri(registration.getProviderDetails().getJwkSetUri())
+                    .jwsAlgorithm(SignatureAlgorithm.RS256)
+                    .webClient(tokenEndpoint.webClient())
+                    .build();
+            decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(new OidcIdTokenValidator(registration)));
+            decoder.setClaimSetConverter(claimTypes);
+            return decoder;
+        };
     }
 
     /** A session's refresh, within the token endpoint's budget. */
