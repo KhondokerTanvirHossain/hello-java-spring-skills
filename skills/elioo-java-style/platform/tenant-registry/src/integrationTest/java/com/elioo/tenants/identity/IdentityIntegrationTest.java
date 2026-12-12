@@ -57,6 +57,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * The identity steps and the credential hand-over against a real Keycloak and the registry's Postgres, called directly.
@@ -413,14 +414,30 @@ class IdentityIntegrationTest {
         hosts.add("new.example.org");
         Tenant changed = tenants.update(acme, tenant -> tenant.withSettings(tenant.name(), tenant.plan(), tenant.limits(),
                 tenant.offboarding(), hosts));
-        new RealmHostsSync(overlay, history, settings).run(changed);
+        // An entry an operator added by hand, not built from the gateway origin: the sync leaves it.
+        KeycloakProbe.updateClient(realmOf(acme), GATEWAY, client -> ((ArrayNode) client.get("redirectUris"))
+                .add("https://manual.example.net/callback"));
+        String removedRedirect = "https://care.example.org/login/oauth2/code/tenant-" + acme;
 
+        new RealmHostsSync(overlay, admin, history, settings).run(changed);
+
+        JsonNode client = KeycloakProbe.client(realmOf(acme), GATEWAY);
         List<String> redirects = new ArrayList<>();
-        KeycloakProbe.client(realmOf(acme), GATEWAY).get("redirectUris").forEach(uri -> redirects.add(uri.asString()));
+        client.get("redirectUris").forEach(uri -> redirects.add(uri.asString()));
         assertThat(redirects).contains("https://new.example.org/login/oauth2/code/tenant-" + acme,
-                // Redirect URIs are only added: a removed host's stay until the realm is deleted.
-                "https://care.example.org/login/oauth2/code/tenant-" + acme);
-        assertThat(history.of(acme)).anySatisfy(row -> assertThat(row.action()).isEqualTo("hosts-synced"));
+                "https://" + acme + ".example.org/login/oauth2/code/tenant-" + acme, "https://manual.example.net/callback")
+                // The removed host is no redirect URI of the realm any more.
+                .doesNotContain(removedRedirect);
+        assertThat(client.get("attributes").get("post.logout.redirect.uris").asString().split("##"))
+                .contains("https://new.example.org/", "https://" + acme + ".example.org/")
+                .doesNotContain("https://care.example.org/");
+        List<String> origins = new ArrayList<>();
+        client.get("webOrigins").forEach(origin -> origins.add(origin.asString()));
+        assertThat(origins).contains("https://new.example.org", "https://" + acme + ".example.org")
+                .doesNotContain("https://care.example.org");
+        assertThat(history.of(acme)).filteredOn(row -> row.action().equals("hosts-synced")).last()
+                .satisfies(row -> assertThat(row.detail().get("removed").toString()).contains("redirectUris " + removedRedirect,
+                        "post.logout.redirect.uris https://care.example.org/", "webOrigins https://care.example.org"));
     }
 
     @Test

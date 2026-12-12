@@ -7,8 +7,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -116,6 +120,78 @@ public class KeycloakAdmin {
         ObjectNode representation = (ObjectNode) current.body();
         representation.put("secret", secret);
         expect("set client secret", call(HttpMethod.PUT, "/" + enc(realm) + "/clients/" + uuid, representation), 204);
+    }
+
+    /**
+     * Takes from the gateway client of a tenant realm the redirect URI, post-logout redirect URI and web origin of every
+     * host the tenant no longer has (the overlay only adds them). Only an entry built from the gateway origin goes:
+     * {@code <origin>/login/oauth2/code/tenant-<slug>}, {@code <origin>/} and {@code <origin>}, where {@code <origin>} is
+     * {@code gatewayOrigin} with some host in place of {@code {host}} and that host is not one of {@code hosts}. Anything else
+     * on the client (an entry an operator added) is kept.
+     *
+     * @param gatewayOrigin {@code keycloak.gateway-origin}, with {@code {host}} in it
+     * @return the entries removed, each {@code <field> <value>}; empty when nothing was stale (no write then)
+     */
+    public List<String> removeStaleGatewayOrigins(String realm, String clientId, String gatewayOrigin, String tenantId,
+            List<String> hosts) {
+        int at = gatewayOrigin.indexOf("{host}");
+        if (at < 0) {
+            throw new StepFailedException("keycloak.gateway-origin has no {host}");
+        }
+        Pattern built = Pattern.compile(Pattern.quote(gatewayOrigin.substring(0, at)) + "[^/]+?"
+                + Pattern.quote(gatewayOrigin.substring(at + "{host}".length())));
+        Set<String> current = new HashSet<>();
+        hosts.forEach(host -> current.add(gatewayOrigin.replace("{host}", host)));
+        Predicate<String> stale = origin -> built.matcher(origin).matches() && !current.contains(origin);
+        String redirectPath = "/login/oauth2/code/tenant-" + tenantId;
+
+        String uuid = requireClient(realm, clientId);
+        Reply reply = call(HttpMethod.GET, "/" + enc(realm) + "/clients/" + uuid, null);
+        expect("read client", reply, 200);
+        ObjectNode representation = (ObjectNode) reply.body();
+        List<String> removed = new ArrayList<>();
+        List<String> redirects = new ArrayList<>();
+        representation.path("redirectUris").forEach(node -> {
+            String uri = node.asString();
+            if (uri.endsWith(redirectPath) && stale.test(uri.substring(0, uri.length() - redirectPath.length()))) {
+                removed.add("redirectUris " + uri);
+            } else {
+                redirects.add(uri);
+            }
+        });
+        List<String> origins = new ArrayList<>();
+        representation.path("webOrigins").forEach(node -> {
+            String origin = node.asString();
+            if (stale.test(origin)) {
+                removed.add("webOrigins " + origin);
+            } else {
+                origins.add(origin);
+            }
+        });
+        List<String> postLogout = new ArrayList<>();
+        String joined = representation.path("attributes").path("post.logout.redirect.uris").asString("");
+        for (String uri : joined.split("##")) {
+            if (uri.isEmpty()) {
+                continue;
+            }
+            if (uri.endsWith("/") && stale.test(uri.substring(0, uri.length() - 1))) {
+                removed.add("post.logout.redirect.uris " + uri);
+            } else {
+                postLogout.add(uri);
+            }
+        }
+        if (removed.isEmpty()) {
+            return removed;
+        }
+        ArrayNode redirectNode = representation.putArray("redirectUris");
+        redirects.forEach(redirectNode::add);
+        ArrayNode originNode = representation.putArray("webOrigins");
+        origins.forEach(originNode::add);
+        ObjectNode attributes = representation.has("attributes") && representation.get("attributes").isObject()
+                ? (ObjectNode) representation.get("attributes") : representation.putObject("attributes");
+        attributes.put("post.logout.redirect.uris", String.join("##", postLogout));
+        expect("remove stale gateway origins", call(HttpMethod.PUT, "/" + enc(realm) + "/clients/" + uuid, representation), 204);
+        return removed;
     }
 
     /** Gives the client a new secret and returns it; the old one stops working. */

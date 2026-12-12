@@ -133,8 +133,11 @@ curl -s -X POST "$REG/api/tenants/republish" -H "$AUTH"
 ```
 
 PATCH takes `name`, `plan`, `requestsPerSecond`, `addHosts`, `removeHosts` (realm mode; the default host stays) and
-`offboarding`. A change of hosts runs the overlay for the tenant's realm before it answers (10 to 40 s); when that fails the
-change is stored, the answer says so, and the next PATCH of hosts runs it again. `REGISTRY_STEP_POLL` sets how often the
+`offboarding`. A change of hosts runs the overlay for the tenant's realm before it answers (10 to 40 s), which adds the new
+hosts' redirect URI, post-logout URI and web origin to the gateway client; the overlay removes nothing, so the registry then
+takes a removed host's three entries off the client itself (an entry not built from `keycloak.gateway-origin`, one an
+operator added, stays), and the history's `hosts-synced` row lists what it removed. When that fails the change is stored,
+the answer says so, and the next PATCH of hosts runs it again. `REGISTRY_STEP_POLL` sets how often the
 engine looks at a waiting step (a smoke run uses `1s`).
 
 The console is at `/tenants`: the same actions as pages, signed in at the platform realm, with CSRF tokens, and the shown-once
@@ -144,7 +147,7 @@ secrets rendered in the answer to one POST and nowhere else.
 
 | Mode | What the identity step makes | Token claims |
 |---|---|---|
-| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>` and post-logout `<origin>/` for each host, and the audit console's client when configured. | `tenant_id=<slug>`, `tenant_mode=realm` |
+| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>`, post-logout `<origin>/` and web origin `<origin>` for each host (a removed host's go with it), and the audit console's client when configured. | `tenant_id=<slug>`, `tenant_mode=realm` |
 | `organization` | An organization in the shared realm, alias = slug, with one unverified domain `<slug>.<organization-domain-suffix>`; the first admin is its member. | with scope `organization:<slug>`: `tenant_id`, `tenant_mode=organization`, `organization` |
 | `api-client` | The client `api-<slug>` (client credentials only) in the tenant's realm, or in the shared realm without `realm`; its service account holds `api-client-roles`. | `tenant_id=<slug>`, `tenant_mode=api-client` |
 

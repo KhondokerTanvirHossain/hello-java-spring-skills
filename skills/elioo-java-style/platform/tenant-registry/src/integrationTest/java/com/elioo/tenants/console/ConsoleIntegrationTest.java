@@ -27,12 +27,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.elioo.tenants.api.ApiTestBase;
 import com.elioo.tenants.config.RegistryProperties;
-import com.elioo.tenants.identity.KeycloakAdmin;
 import com.elioo.tenants.messaging.CommandResult;
 import com.elioo.tenants.tenant.CommandResultStore;
 import com.elioo.tenants.tenant.Identity;
@@ -53,8 +51,6 @@ class ConsoleIntegrationTest extends ApiTestBase {
 
     private static final SimpleGrantedAuthority PLATFORM_ADMIN = new SimpleGrantedAuthority("ROLE_PLATFORM-ADMIN");
 
-    @MockitoBean
-    private KeycloakAdmin keycloak;
     @Autowired
     private TenantChange change;
     @Autowired
