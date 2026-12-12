@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -55,6 +57,26 @@ class AnalyticsSchemaIntegrationTest {
     private static final String SINGLE = "analytics";
     private static final String TENANCY = "analytics_tenancy";
     private static final String ROLLBACK = "analytics_rollback";
+    /**
+     * Each copied column's type in the source, as the source's {@code allowlist.lock} records it ({@code types:}).
+     * FILL: copy them from the source's lock with the allowlist copy; a hashed column is {@code character(64)} here
+     * whatever its type there.
+     */
+    private static final Map<String, String> SOURCE_TYPES = Map.ofEntries(
+            Map.entry("appointment.id", "uuid"),
+            Map.entry("appointment.doctor_id", "uuid"),
+            Map.entry("appointment.patient_id", "uuid"),
+            Map.entry("appointment.starts_at", "timestamp with time zone"),
+            Map.entry("appointment.status", "character varying(16)"),
+            Map.entry("appointment.created_at", "timestamp with time zone"),
+            Map.entry("appointment.updated_at", "timestamp with time zone"),
+            Map.entry("appointment.deleted_at", "timestamp with time zone"),
+            Map.entry("doctor.id", "uuid"),
+            Map.entry("doctor.specialty", "character varying(80)"),
+            Map.entry("doctor.created_at", "timestamp with time zone"),
+            Map.entry("doctor.updated_at", "timestamp with time zone"),
+            Map.entry("doctor.deleted_at", "timestamp with time zone"));
+    private static final Pattern VARCHAR = Pattern.compile("character varying\\((\\d+)\\)");
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
@@ -107,6 +129,40 @@ class AnalyticsSchemaIntegrationTest {
                     .contains("id", "beat_at", "__op", "__source_ts_ms", "__deleted", "__ingested_at");
             assertThat(columnType(c, "raw", "{{source_context}}_appointment", "patient_id"))
                     .as("patient_id holds a keyed hash: 64 hex characters").isEqualTo("character(64)");
+        }
+    }
+
+    @Test
+    @DisplayName("every copied column's raw type holds whatever its source type holds: a narrower column would stop the sink")
+    void rawTypesHoldTheSourceTypes() throws Exception {
+        Map<String, Object> tables = map(copy().get("tables"));
+        assertThat(tables).isNotEmpty();
+        try (Connection c = connect(SINGLE, "migrator_analytics")) {
+            for (Map.Entry<String, Object> table : tables.entrySet()) {
+                Set<String> hashed = new TreeSet<>(strings(map(table.getValue()).get("hash")));
+                for (String column : strings(map(table.getValue()).get("columns"))) {
+                    String copied = table.getKey() + "." + column;
+                    String raw = columnType(c, "raw", "{{source_context}}_" + table.getKey(), column);
+                    if (hashed.contains(column)) {
+                        assertThat(raw).as(copied + " holds a keyed hash: 64 hex characters").isEqualTo("character(64)");
+                    } else {
+                        assertThat(SOURCE_TYPES).as("the source type of " + copied).containsKey(copied);
+                        assertHolds(copied, SOURCE_TYPES.get(copied), raw);
+                    }
+                }
+            }
+        }
+    }
+
+    /** The raw type is the source's, or for {@code character varying(n)} at least as long. */
+    private static void assertHolds(String copied, String source, String raw) {
+        Matcher sourceLength = VARCHAR.matcher(source);
+        Matcher rawLength = VARCHAR.matcher(raw);
+        if (sourceLength.matches() && rawLength.matches()) {
+            assertThat(Integer.parseInt(rawLength.group(1))).as(copied + ": raw " + raw + ", source " + source)
+                    .isGreaterThanOrEqualTo(Integer.parseInt(sourceLength.group(1)));
+        } else {
+            assertThat(raw).as(copied + ": raw " + raw + ", source " + source).isEqualTo(source);
         }
     }
 

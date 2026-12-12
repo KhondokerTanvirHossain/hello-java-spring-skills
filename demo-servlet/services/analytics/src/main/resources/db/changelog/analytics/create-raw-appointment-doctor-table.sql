@@ -6,7 +6,7 @@
 -- appointment copy. The sink has a topic for every table of the allowlist and cannot create a table, so each one has its own.
 CREATE TABLE raw.appointment_doctor (
     id               uuid NOT NULL,
-    specialty        character varying(64),
+    specialty        character varying(80),
     created_at       timestamp with time zone,
     updated_at       timestamp with time zone,
     deleted_at       timestamp with time zone,

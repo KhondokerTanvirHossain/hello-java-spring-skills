@@ -167,7 +167,9 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   lacks, or reads an identifying column without `sensitive`.
 - **`raw` and `report`** are schemas of the `analytics` database, built by the service's own
   changelog: `raw.<context>_<table>` one per copied table plus the heartbeat, each with `__ingested_at`
-  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. `report` tables are **ordinary tables
+  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. Each raw column holds what its source
+  column holds (the type in the source's `allowlist.lock`, a `character varying` at least as long; a hashed
+  column `character(64)`): a value the raw column refuses stops the sink task, and every table it writes. `report` tables are **ordinary tables
   kept by a job**, not materialized views: Postgres cannot apply row-level security to a view.
 - **The roles** (R11, `platform/analytics/compose/init-analytics.sql`): `migrator_analytics` owns the
   database (a migrate deploy works only on a database its migrator owns), `raw`, `report` and the report
@@ -276,6 +278,6 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).
 - **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
-- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
+- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column, each with a type that holds the source's (`SourcesTest`, `rawCoversEveryCopiedColumn`, `rawTypesHoldTheSourceTypes`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
