@@ -52,11 +52,11 @@ class SchemaIntegrationTest {
     }
 
     @Test
-    @DisplayName("the migration made exactly the registry's seven tables, and Liquibase's two")
+    @DisplayName("the migration made exactly the registry's eight tables, and Liquibase's two")
     void migrateCreatesTheRegistryTables() throws Exception {
         try (Connection connection = RegistryDatabase.asOwner()) {
             assertThat(tables(connection)).containsExactlyInAnyOrder("registry.tenant", "registry.tenant_host",
-                    "registry.tenant_step", "registry.migration_report", "registry.command_result",
+                    "registry.tenant_step", "registry.migration_report", "registry.command_result", "registry.tenant_command",
                     "registry.tenant_history", "registry.outbox_event", "public.databasechangelog",
                     "public.databasechangeloglock");
         }

@@ -18,6 +18,7 @@ import com.elioo.tenants.core.messaging.OutboxWriter;
 import com.elioo.tenants.core.messaging.TraceContextCodec;
 import com.elioo.tenants.core.util.Ids;
 import com.elioo.tenants.lifecycle.StepFailedException;
+import com.elioo.tenants.tenant.CommandResultStore;
 import com.elioo.tenants.tenant.TenantEvents;
 import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
@@ -31,13 +32,16 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Sends a command to every service on {@code platform.tenant-command.v1} (R4): through the outbox, in the caller's
  * transaction. The key is the slug, the headers are CloudEvents plus {@code tenant-id}, and the value is checked against the
- * topic's JSON Schema before it is written. Only the registry writes the topic (the broker's ACL vouches for it).
+ * topic's JSON Schema before it is written. Only the registry writes the topic (the broker's ACL vouches for it). The same
+ * transaction keeps the command's tenant and kind ({@link CommandResultStore#recordCommand}), so an answer is kept only for
+ * the tenant and kind its command was about.
  */
 public class TenantCommands {
 
     private static final String SCHEMA = "/tenancy/platform.tenant-command.v1.schema.json";
 
     private final OutboxWriter writer;
+    private final CommandResultStore results;
     private final JsonMapper mapper;
     private final Clock clock;
     private final TraceContextCodec trace;
@@ -47,8 +51,10 @@ public class TenantCommands {
     /**
      * @param serviceName the producing service: {@code ce_source} is {@code /<serviceName>}
      */
-    public TenantCommands(OutboxWriter writer, JsonMapper mapper, Clock clock, TraceContextCodec trace, String serviceName) {
+    public TenantCommands(OutboxWriter writer, CommandResultStore results, JsonMapper mapper, Clock clock, TraceContextCodec trace,
+            String serviceName) {
         this.writer = writer;
+        this.results = results;
         this.mapper = mapper;
         this.clock = clock;
         this.trace = trace;
@@ -69,7 +75,7 @@ public class TenantCommands {
     }
 
     /**
-     * Writes the command to the outbox, with a new command id (a UUIDv7).
+     * Writes the command to the outbox, with a new command id (a UUIDv7), and keeps its tenant and kind.
      *
      * @param kind {@code export} or {@code remove-audit}
      * @return the command's id
@@ -107,6 +113,7 @@ public class TenantCommands {
             }
         }
         writer.writeEvents(List.of(new OutboxEvent(eventId, TenantCommand.TOPIC, tenantId, headers, payload)));
+        results.recordCommand(commandId, tenantId, kind, at);
         return commandId;
     }
 }

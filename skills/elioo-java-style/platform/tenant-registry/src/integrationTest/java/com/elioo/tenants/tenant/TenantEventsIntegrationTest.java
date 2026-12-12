@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -30,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.tenants.TenantRegistryApplication;
 import com.elioo.tenants.core.messaging.OutboxStore;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.KafkaSupport;
 import com.elioo.tenants.support.RegistryDatabase;
 import com.networknt.schema.InputFormat;
@@ -43,9 +45,13 @@ import tools.jackson.databind.json.JsonMapper;
  * The registry's whole application against its Postgres and a Kafka broker, with the service's own DataSource and relay
  * lock running as the runtime user (registry_app): what the outbox needs of the grants (insert, mark published, delete,
  * the sequence) is exercised by the wired writer and relay, not by a test user.
+ *
+ * <p>The context is closed after the class: with messaging on, its listeners would go on reading the reports and results
+ * the other classes send, and write them into the same registry database.
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties")
+@DirtiesContext
 @DisplayName("TenantEvents")
 class TenantEventsIntegrationTest {
 
@@ -60,6 +66,7 @@ class TenantEventsIntegrationTest {
         registry.add("REGISTRY_DB_URL", RegistryDatabase.POSTGRES::getJdbcUrl);
         registry.add("REGISTRY_DB_USER", () -> RegistryDatabase.RUNTIME);
         registry.add("REGISTRY_DB_PASSWORD", () -> RegistryDatabase.RUNTIME_PASSWORD);
+        registry.add("REGISTRY_JWT_ISSUER_URI", () -> DownPort.url() + "/realms/platform");
         registry.add("MESSAGING_ENABLED", () -> "true");
         registry.add("KAFKA_BOOTSTRAP_SERVERS", KafkaSupport.KAFKA::getBootstrapServers);
     }

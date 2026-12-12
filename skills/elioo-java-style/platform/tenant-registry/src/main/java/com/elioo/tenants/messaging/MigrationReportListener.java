@@ -25,6 +25,9 @@ import lombok.extern.slf4j.Slf4j;
  *   <li>a report of a tenant the registry does not know is skipped with a DEBUG line: it may come from a tenant
  *       the registry never had, and the contract has no place for it.</li>
  * </ul>
+ * A report whose write fails goes to the container's error handler ({@link ListenerErrors}): it waits for a database
+ * that is away, without limit, and is skipped (logged, counted in {@code registry.listener.skipped}) only when it fails
+ * 3 times for another reason.
  */
 @Slf4j
 public class MigrationReportListener {

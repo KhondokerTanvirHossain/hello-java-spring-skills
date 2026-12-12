@@ -25,6 +25,7 @@ import com.elioo.tenants.lifecycle.Process;
 import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.tenant.Tenant;
 import com.elioo.tenants.tenant.TenantFixtures;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -118,11 +119,11 @@ class FlagsStepsIntegrationTest {
     @Test
     @DisplayName("an unreachable flags server fails without the URL or the token")
     void unreachableFailsWithoutSecrets() {
-        RegistryProperties down = settings(new Flags("http://user:pw@localhost:1", TOKEN, Map.of("route.reports", false)));
+        RegistryProperties down = settings(new Flags("http://user:pw@127.0.0.1:" + DownPort.PORT, TOKEN, Map.of("route.reports", false)));
 
         assertThatThrownBy(() -> seed(down).run(tenant, run(Process.PROVISION, "seed-flags")))
                 .isInstanceOf(StepFailedException.class)
-                .satisfies(failure -> assertThat(failure.toString()).doesNotContain(TOKEN).doesNotContain("pw@").doesNotContain("localhost"));
+                .satisfies(failure -> assertThat(failure.toString()).doesNotContain(TOKEN).doesNotContain("pw@").doesNotContain("127.0.0.1"));
     }
 
     @Test

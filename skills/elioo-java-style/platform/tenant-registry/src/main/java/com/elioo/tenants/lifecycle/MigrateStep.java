@@ -1,6 +1,7 @@
 package com.elioo.tenants.lifecycle;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,13 +25,20 @@ import tools.jackson.databind.node.ObjectNode;
  * service's migrator is asked, and waits until each of them has reported on each context it uses. Each attempt publishes
  * once (the detail {@code {"publishedAttempt": n}}); a retry publishes again.
  *
- * <p>A report counts only when its {@code at} is on or after the start of the attempt, so a report of an earlier attempt, or
- * a late or repeated one, never settles this one. Any failed report fails the step; when every report is a success the step
- * is done; past the timeout it fails naming who has not reported.
+ * <p>A report counts when its {@code at} is on or after the start of the attempt, or when the registry received it after
+ * the start and its {@code at} is at most {@link #CLOCK_SKEW} before it: {@code at} is the migrator's clock and the start
+ * is the registry's, so a migrator whose clock is a little behind still settles the attempt it answered. A report of an
+ * earlier attempt (received before this one began), or a late or repeated one, never settles this one. Any failed report
+ * fails the step; when every report is a success the step is done; past the timeout it fails naming who has not reported.
  */
 public class MigrateStep implements LifecycleStep {
 
     private static final String PUBLISHED = "publishedAttempt";
+    /**
+     * How far behind the registry's clock a migrator's may be: hosts kept by NTP differ by milliseconds, and 30 s is far
+     * shorter than the time between two attempts, which a person starts.
+     */
+    static final Duration CLOCK_SKEW = Duration.ofSeconds(30);
 
     private final TenantEvents events;
     private final MigrationReports reports;
@@ -66,8 +74,8 @@ public class MigrateStep implements LifecycleStep {
         }
         ObjectNode detail = mapper.createObjectNode().put(PUBLISHED, Math.max(published, run.attempt()));
 
-        List<MigrationReport> counted = reports.of(tenant.id()).stream()
-                .filter(report -> !report.at().isBefore(run.attemptStartedAt())).toList();
+        List<MigrationReport> counted = reports.stored(tenant.id()).stream()
+                .filter(stored -> counts(stored, run.attemptStartedAt())).map(MigrationReports.Stored::report).toList();
         List<String> missing = new ArrayList<>();
         for (String expected : expected(tenant, settings)) {
             String[] parts = expected.split("/", 2);
@@ -88,6 +96,13 @@ public class MigrateStep implements LifecycleStep {
             throw new StepFailedException("timed out " + waitingFor);
         }
         return new StepResult.Waiting(now.plus(settings.stepPoll()), waitingFor, detail);
+    }
+
+    /** True when the stored report answers the attempt that began at {@code attemptStartedAt}. */
+    static boolean counts(MigrationReports.Stored stored, Instant attemptStartedAt) {
+        Instant at = stored.report().at();
+        return !at.isBefore(attemptStartedAt)
+                || (!stored.receivedAt().isBefore(attemptStartedAt) && !at.isBefore(attemptStartedAt.minus(CLOCK_SKEW)));
     }
 
     /** Each service of each context the tenant has a schema in, as {@code service/context}. */

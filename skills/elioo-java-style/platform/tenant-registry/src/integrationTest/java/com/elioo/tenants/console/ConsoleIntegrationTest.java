@@ -27,12 +27,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.elioo.tenants.api.ApiTestBase;
 import com.elioo.tenants.config.RegistryProperties;
-import com.elioo.tenants.identity.KeycloakAdmin;
 import com.elioo.tenants.messaging.CommandResult;
 import com.elioo.tenants.tenant.CommandResultStore;
 import com.elioo.tenants.tenant.Identity;
@@ -53,8 +51,6 @@ class ConsoleIntegrationTest extends ApiTestBase {
 
     private static final SimpleGrantedAuthority PLATFORM_ADMIN = new SimpleGrantedAuthority("ROLE_PLATFORM-ADMIN");
 
-    @MockitoBean
-    private KeycloakAdmin keycloak;
     @Autowired
     private TenantChange change;
     @Autowired
@@ -168,6 +164,15 @@ class ConsoleIntegrationTest extends ApiTestBase {
         assertThat(body).contains("data-for=\"id\"").contains("data-for=\"name\"").contains("data-for=\"modes\"")
                 .contains("must be a slug").contains("value=\"a--b\"");
         assertThat(store.find("a--b")).isEmpty();
+
+        // A yes/no that is neither is refused, never read as "no export".
+        String unsure = slug();
+        String refused = mvc.perform(post("/tenants").with(alice()).with(csrf()).param("id", unsure).param("name", "Clinic " + unsure)
+                .param("modes", "realm").param("firstAdminUsername", "admin").param("firstAdminEmail", "admin@" + unsure + ".example.org")
+                .param("exportRequired", "yes"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(refused).contains("data-for=\"offboarding.exportRequired\"").contains("must be true or false");
+        assertThat(store.find(unsure)).isEmpty();
 
         String id = slug();
         mvc.perform(post("/tenants").with(alice()).with(csrf()).param("id", id).param("name", "Clinic " + id)
@@ -345,6 +350,9 @@ class ConsoleIntegrationTest extends ApiTestBase {
         UUID current = UUID.randomUUID();
         UUID removeAudit = UUID.randomUUID();
         Instant at = Instant.now();
+        results.recordCommand(earlier, id, "export", at);
+        results.recordCommand(current, id, "export", at);
+        results.recordCommand(removeAudit, id, "remove-audit", at);
         results.upsert(new CommandResult(earlier, id, "export", "appointment", "clinic", "failed", null, null, null, "disk full", at));
         results.upsert(new CommandResult(earlier, id, "export", "audit", "audit", "succeeded", "file:/old/audit-audit.zip",
                 "e".repeat(64), 11L, null, at));
@@ -372,7 +380,9 @@ class ConsoleIntegrationTest extends ApiTestBase {
     void noExportsBeforeTheCommand() throws Exception {
         String id = activeTenant();
         change.offboard(id, "setup");
-        results.upsert(new CommandResult(UUID.randomUUID(), id, "export", "audit", "audit", "succeeded", "file:/stray.zip",
+        UUID stray = UUID.randomUUID();
+        results.recordCommand(stray, id, "export", Instant.now());
+        results.upsert(new CommandResult(stray, id, "export", "audit", "audit", "succeeded", "file:/stray.zip",
                 "c".repeat(64), 1L, null, Instant.now()));
 
         assertThat(page("/tenants/" + id)).doesNotContain("file:/stray.zip");

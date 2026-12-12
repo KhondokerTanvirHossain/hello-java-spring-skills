@@ -1865,6 +1865,8 @@ check_platform_demo_tenancy() {
     done
     cmp -s "$S/platform/tenant-registry/docker/context-db-bootstrap.sql" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
       || fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql is not a copy of platform/tenant-registry/docker/context-db-bootstrap.sql"
+    grep -q "PASSWORD '" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
+      && fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql writes a password: it takes it from -v PROVISIONER_PASSWORD"
     for f in "$d"/tenancy/seed-tenants.sh "$d"/tenancy/postgres-init/init-tenancy.sh; do
       [ -f "$f" ] || continue
       [ -x "$f" ] || fail platform "$f is not executable"

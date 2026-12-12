@@ -1,5 +1,4 @@
-// The tenant registry's build (GUIDE §17, §18): the audit service's single-module build, as the kit's root
-// and service builds in one file. Every non-BOM version comes from gradle/libs.versions.toml.
+// The tenant registry's build (GUIDE §17, §18): one module, the kit's root and service builds in one file. Every non-BOM version comes from gradle/libs.versions.toml.
 plugins {
     id 'java'
     alias(libs.plugins.spring.boot)
@@ -57,7 +56,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'               // the console's pages, rendered on the server
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // JdbcClient, HikariCP (§9)
-    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // the migrate and retention run modes' schema, on the owner's DataSource
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // the migrate run mode's schema, on the owner's DataSource
     implementation 'org.springframework.boot:spring-boot-starter-kafka'       // the listeners (GUIDE §16); Versions are Boot's
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge (P43)
     implementation libs.resilience4j.circuitbreaker
@@ -71,8 +70,7 @@ dependencies {
     testImplementation 'org.springframework.security:spring-security-test'
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
-    testImplementation libs.archunit
-    testImplementation libs.wiremock   // the kit's HTTP-client pool tests
+    testImplementation libs.wiremock   // Keycloak's admin API and the flags server, stubbed on 127.0.0.1
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

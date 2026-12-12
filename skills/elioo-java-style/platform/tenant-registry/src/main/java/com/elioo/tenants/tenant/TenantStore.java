@@ -39,7 +39,12 @@ public class TenantStore {
             + " array_to_string(client_ids, ',') AS client_ids, placements::text AS placements, status, status_reason,"
             + " plan, export_required, grace_days, data_retention_days, audit_retention, requests_per_second,"
             + " first_admin::text AS first_admin, api_client::text AS api_client, created_at, updated_at,"
-            + " offboarding_started_at, handed_over_at, removed_at, version";
+            + " offboarding_started_at, handed_over_at, removed_at, version,"
+            // The hosts in the same statement: a second query from the row mapper would take a second pooled connection
+            // while the first is held (outside a transaction), and run once per tenant. A host is an RFC 1123 name, so
+            // it never holds a comma.
+            + " (SELECT array_to_string(array_agg(h.host ORDER BY h.position), ',') FROM registry.tenant_host h"
+            + " WHERE h.tenant_id = tenant.id) AS hosts";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -292,16 +297,13 @@ public class TenantStore {
         }
         OffboardingPolicy offboarding = new OffboardingPolicy(rs.getBoolean("export_required"), rs.getInt("grace_days"),
                 rs.getInt("data_retention_days"), AuditRetention.parse(rs.getString("audit_retention")));
-        return new Tenant(id, rs.getString("name"), modes, identity, hostsOf(id), placements,
+        String hosts = rs.getString("hosts");
+        return new Tenant(id, rs.getString("name"), modes, identity,
+                hosts == null || hosts.isEmpty() ? new ArrayList<>() : new ArrayList<>(List.of(hosts.split(","))), placements,
                 TenantStatus.of(rs.getString("status")), rs.getString("status_reason"), rs.getString("plan"), offboarding,
                 new Limits(rs.getInt("requests_per_second")), admin, client, instant(rs, "created_at"),
                 instant(rs, "updated_at"), instant(rs, "offboarding_started_at"), instant(rs, "handed_over_at"),
                 instant(rs, "removed_at"), rs.getLong("version"));
-    }
-
-    private List<String> hostsOf(String id) {
-        return new ArrayList<>(jdbc.sql("SELECT host FROM registry.tenant_host WHERE tenant_id = :id ORDER BY position")
-                .param("id", id).query(String.class).list());
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

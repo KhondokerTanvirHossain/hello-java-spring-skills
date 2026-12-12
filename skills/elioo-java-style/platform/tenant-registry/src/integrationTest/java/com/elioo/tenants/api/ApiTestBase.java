@@ -25,8 +25,10 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.elioo.tenants.TenantRegistryApplication;
 import com.elioo.tenants.console.RealmRolesMapper;
+import com.elioo.tenants.identity.KeycloakAdmin;
 import com.elioo.tenants.identity.OverlayResult;
 import com.elioo.tenants.identity.OverlayRunner;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.RegistryDatabase;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -45,6 +47,7 @@ public abstract class ApiTestBase {
         registry.add("REGISTRY_DB_URL", RegistryDatabase.POSTGRES::getJdbcUrl);
         registry.add("REGISTRY_DB_USER", () -> RegistryDatabase.RUNTIME);
         registry.add("REGISTRY_DB_PASSWORD", () -> RegistryDatabase.RUNTIME_PASSWORD);
+        registry.add("REGISTRY_JWT_ISSUER_URI", () -> DownPort.url() + "/realms/platform");
     }
 
     @Autowired
@@ -57,12 +60,16 @@ public abstract class ApiTestBase {
     /** No overlay runs under these tests (no Keycloak): a change of hosts reaches the real sync, which gets this one. */
     @MockitoBean
     protected OverlayRunner overlay;
+    /** No Keycloak either: the sync's clean-up of a removed host's URIs, and the console's calls, reach this one. */
+    @MockitoBean
+    protected KeycloakAdmin keycloak;
 
     protected MockMvc mvc;
 
     @BeforeEach
     protected void buildMvc() {
         when(overlay.run(any())).thenReturn(new OverlayResult(0, List.of()));
+        when(overlay.systemValue("GATEWAY_CLIENT_ID")).thenReturn("health-gateway");
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 

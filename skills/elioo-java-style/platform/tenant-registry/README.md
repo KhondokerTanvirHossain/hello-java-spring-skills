@@ -40,7 +40,9 @@ permanent; a new tenant uses another host).
 ## The processes and their steps
 
 The engine runs on one replica (one writer). A `waiting` step is looked at every `REGISTRY_STEP_POLL` (default `5s`); a
-step is never retried by itself: a failed one waits for `POST /api/tenants/{id}/retry`.
+step is never retried by itself: a failed one waits for `POST /api/tenants/{id}/retry`. A step found `running` at the
+start of a pass (left by a stop, or by a step whose outcome could not be written while the database was away) is set back
+to `pending` and runs again, with its attempt, so the steps must be safe to run twice (they are).
 
 Provisioning, from `POST /api/tenants`:
 
@@ -48,7 +50,8 @@ Provisioning, from `POST /api/tenants`:
    client `api-<slug>`).
 2. `database` creates the tenant's schema and roles in each context's database as `tenant_provisioner`.
 3. `migrate` publishes the tenant as `provisioning` and waits until each service has reported on each context it uses
-   on `platform.tenant-migration.v1` (`succeeded`, with `at` on or after the attempt's start). A `failed` report fails the
+   on `platform.tenant-migration.v1` (`succeeded`, with `at` on or after the attempt's start, or received after it with
+   `at` at most 30 s before it: a migrator's clock may be a little behind the registry's). A `failed` report fails the
    step; one after the tenant is `active` suspends it.
 4. `seed-flags` gives the tenant its flags at the flags server (skipped without a flags server).
 5. `seed-admin` makes the first admin and the role `admin`.
@@ -130,8 +133,11 @@ curl -s -X POST "$REG/api/tenants/republish" -H "$AUTH"
 ```
 
 PATCH takes `name`, `plan`, `requestsPerSecond`, `addHosts`, `removeHosts` (realm mode; the default host stays) and
-`offboarding`. A change of hosts runs the overlay for the tenant's realm before it answers (10 to 40 s); when that fails the
-change is stored, the answer says so, and the next PATCH of hosts runs it again. `REGISTRY_STEP_POLL` sets how often the
+`offboarding`. A change of hosts runs the overlay for the tenant's realm before it answers (10 to 40 s), which adds the new
+hosts' redirect URI, post-logout URI and web origin to the gateway client; the overlay removes nothing, so the registry then
+takes a removed host's three entries off the client itself (an entry not built from `keycloak.gateway-origin`, one an
+operator added, stays), and the history's `hosts-synced` row lists what it removed. When that fails the change is stored,
+the answer says so, and the next PATCH of hosts runs it again. `REGISTRY_STEP_POLL` sets how often the
 engine looks at a waiting step (a smoke run uses `1s`).
 
 The console is at `/tenants`: the same actions as pages, signed in at the platform realm, with CSRF tokens, and the shown-once
@@ -141,12 +147,14 @@ secrets rendered in the answer to one POST and nowhere else.
 
 | Mode | What the identity step makes | Token claims |
 |---|---|---|
-| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>` and post-logout `<origin>/` for each host, and the audit console's client when configured. | `tenant_id=<slug>`, `tenant_mode=realm` |
+| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>`, post-logout `<origin>/` and web origin `<origin>` for each host (a removed host's go with it), and the audit console's client when configured. | `tenant_id=<slug>`, `tenant_mode=realm` |
 | `organization` | An organization in the shared realm, alias = slug, with one unverified domain `<slug>.<organization-domain-suffix>`; the first admin is its member. | with scope `organization:<slug>`: `tenant_id`, `tenant_mode=organization`, `organization` |
 | `api-client` | The client `api-<slug>` (client credentials only) in the tenant's realm, or in the shared realm without `realm`; its service account holds `api-client-roles`. | `tenant_id=<slug>`, `tenant_mode=api-client` |
 
 The first admin gets the role `first-admin-role` and a temporary password the registry returns once. An existing user is
-matched by e-mail only, so one tenant's admin never takes over another tenant's user.
+matched by e-mail (ignoring case), whatever its username: the first admin of two organizations under two usernames is one
+user, and the password answer names the username that user signs in with. A user with the first admin's username and
+another e-mail is another person, and `seed-admin` fails, so one tenant's admin never takes over another tenant's user.
 
 The shared realm is the platform's realm, so it also holds the platform's own staff. The registry marks every user it
 creates with the attribute `elioo-tenant-registry=created` (declared in the realm's User Profile, admins only, set at
@@ -164,8 +172,13 @@ creation and never on a user that existed), and:
 Plan 1's `bootstrap.sql` (`kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql`) is run once per context database by
 a DBA. It makes `app_<service>`, `migrator_<service>`, `tenant_owner`, `ref_reader`, `tenant_platform` and the schemas `ref`,
 `platform` and `no_tenant`. This service ships `docker/context-db-bootstrap.sql`, run after it in every context database, which
-makes `tenant_provisioner`: `LOGIN CREATEROLE`, `CREATE` on the database, `tenant_owner` with `INHERIT TRUE, SET TRUE`, and
-`ref_reader` and `tenant_platform` `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`. The registry's `database` step runs as
+makes `tenant_provisioner`: `LOGIN CREATEROLE`, `CONNECT` and `CREATE` on the database, `tenant_owner` with `INHERIT TRUE, SET
+TRUE`, and `ref_reader` and `tenant_platform` `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`. It is the same script in production
+and locally, and it holds no password: the operator passes the value of the Secret `registry-tenant-provisioner-<alias>` as
+`-v PROVISIONER_PASSWORD=…` (with `-v DBNAME=<database>`), and a run without it stops before it changes anything. A role
+belongs to the whole server, so in a second context database of the same server the script finds `tenant_provisioner`, leaves
+its password as it is and adds only the grants on that database: every alias on one server holds the same password. The
+registry's `database` step runs as
 `tenant_provisioner`, with the statements of plan 1's `provision-tenant.sql`, and creates a schema `t_<slug>` owned by
 `tenant_owner`, a read-write and a read-only role, and the grants to `app_<service>`.
 
@@ -179,6 +192,12 @@ Two topics: `platform.tenant-command.v1` (key slug; `commandId`, `tenantId`, `ki
 `location`, `sha256`, `bytes`, `error`, `at`). Only the registry writes the first; the Kafka ACL vouches for it. Each attempt of
 a step sends a new `commandId`. Every service holding the tenant (its migrator in `watch` mode) and the audit service answer
 `export`; the audit service alone answers `remove-audit`.
+
+An answer is bound to its command. The registry keeps every command it sends (`registry.tenant_command`, written in the
+transaction that puts the command in the outbox) and keeps an answer only when that command was sent about the answer's
+`tenantId` and of its `kind`; an answer to a command it never sent, or one naming another tenant or kind, is refused (a WARN
+with the command id, counted in `registry.results.invalid`). So an answer cannot settle another tenant's command or put a
+location on another tenant's page.
 
 The registry trusts a result's `service` (and `context`) field as written: it does not check who sent the message. What
 vouches for it is the Kafka ACL on `platform.tenant-command-result.v1`, which lets only the services that hold tenants write
@@ -197,6 +216,16 @@ the hand-over (GO-LIVE, "The export bucket"; 30 days after the hand-over window 
 choice). So the recipient must copy the files out when they are handed over; the console says so beside the list. A crash
 or a retry can leave an extra object under another `commandId` of the same tenant (an attempt's answers that no longer
 count); the same rule deletes it.
+
+**What the listeners do with a record.** The migration reports and the command results are read one at a time, and a
+record's offset is committed once its write has committed. A value that is no report or result, a report about a tenant the
+registry does not know, and an answer its command does not admit (above) are logged (topic, partition, offset; never the
+value) and skipped; the unreadable report is counted in `registry.reports.invalid`, every refused answer in
+`registry.results.invalid`. A record whose write meets an unavailable database (a failover, a restart) is tried
+again in place with no limit, the pauses starting at 1 s and doubling up to 60 s (`elioo.tenant-registry.listener-retry.*`),
+so it is stored once the database is back; the records behind it on its partition wait. A record that fails for any other
+reason is tried 3 times, 1 s apart, then logged at ERROR with its topic, partition, offset and key, counted in
+`registry.listener.skipped` (tag `topic`), and skipped: the registry has no dead-letter topic.
 
 ## Configuration
 
@@ -228,14 +257,14 @@ The file's settings:
 
 | Property | Meaning |
 |---|---|
-| `base-domain` | The domain whose subdomains are the tenants' hosts. |
-| `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. |
+| `base-domain` | The domain whose subdomains are the tenants' hosts. The registry does not start unless `<slug>.<base-domain>` is a host name (at most 221 characters, lower-cased). |
+| `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. Its pool (2 connections) bounds every wait: a 60 s socket timeout, TCP keepalive, and a 30 s `lock_timeout` on the server, so a database that stops answering fails the step (retry it) instead of holding the engine. |
 | `contexts.<context>.default-database`, `.services` | The database a tenant's schema goes to by default, and the services that report on it. A context name is at most 25 characters. |
-| `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. |
+| `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider (a trailing `/` is dropped) and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. A call answered 401 signs in again once. |
 | `keycloak.shared-realm`, `.realm-prefix`, `.organization-domain-suffix` | The shared realm; `t-`; `tenants.internal`. |
 | `keycloak.overlay-env`, `.overlay-dir`, `.kcadm` | The system's overlay values file; the folder of `apply-overlay.sh` (the image: `/opt/overlay`); `kcadm.sh`. |
 | `keycloak.gateway-client-secret`, `.audit-console-client-secret` | The shared secrets above. |
-| `keycloak.first-admin-role`, `.api-client-roles`, `.gateway-origin` | The first admin's role; the API client's roles; a host's origin, `https://{host}`. |
+| `keycloak.first-admin-role`, `.api-client-roles`, `.gateway-origin` | The first admin's role; the API client's roles; a host's origin, `https://{host}`: a scheme, `{host}` and maybe a port, no path (the registry does not start otherwise). |
 | `flags.url`, `.token`, `.defaults` | The flags server (blank turns seeding off) and each feature's starting value. |
 | `audit.enabled` | Whether the audit service holds tenant streams. |
 | `default-requests-per-second` (50), `migration-timeout` (15m), `export-timeout` (6h), `step-poll` (5s) | The engine's timings. |

@@ -51,6 +51,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -71,6 +72,7 @@ import com.elioo.tenants.messaging.CommandResult;
 import com.elioo.tenants.messaging.MigrationReport;
 import com.elioo.tenants.messaging.TenantCommand;
 import com.elioo.tenants.support.ContextDatabase;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.KafkaSupport;
 import com.elioo.tenants.support.MutableClock;
 import com.elioo.tenants.support.RegistryDatabase;
@@ -96,11 +98,15 @@ import tools.jackson.databind.json.JsonMapper;
  * and the flags server are mocks, and the clock is the test's, so a grace period of 90 days is one assignment. The engine is
  * driven a step a call ({@code runDue}); a waiting step is made due by moving its time. The services that answer the
  * commands are played by the test, which publishes their results with a plain {@code KafkaTemplate}.
+ *
+ * <p>The context is closed after the class: its listeners, which stamp what they store with the test's clock (moved
+ * up to more than a year ahead), must not read the reports and results of the other classes that start listeners.
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties", properties = {
     "elioo.tenant-registry.audit.enabled=true"})
 @Import(OffboardingFlowIntegrationTest.ClockConfiguration.class)
+@DirtiesContext
 @DisplayName("Offboarding flow")
 class OffboardingFlowIntegrationTest {
 
@@ -124,6 +130,7 @@ class OffboardingFlowIntegrationTest {
         registry.add("REGISTRY_DB_URL", RegistryDatabase.POSTGRES::getJdbcUrl);
         registry.add("REGISTRY_DB_USER", () -> RegistryDatabase.RUNTIME);
         registry.add("REGISTRY_DB_PASSWORD", () -> RegistryDatabase.RUNTIME_PASSWORD);
+        registry.add("REGISTRY_JWT_ISSUER_URI", () -> DownPort.url() + "/realms/platform");
         registry.add("MESSAGING_ENABLED", () -> "true");
         registry.add("KAFKA_BOOTSTRAP_SERVERS", KafkaSupport.KAFKA::getBootstrapServers);
         registry.add("spring.kafka.consumer.group-id", () -> GROUP);
@@ -782,6 +789,39 @@ class OffboardingFlowIntegrationTest {
         answer(command, id, "export", AUDIT, AUDIT, "succeeded", null);
         assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
         assertThat(results.ofCommand(command)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("an answer that names another tenant, or another kind, than its command is refused and counted")
+    void answerIsBoundToItsCommandsTenantAndKind() throws Exception {
+        String id = offboardingTenant(policy(true, 90, 0, "with-data"));
+        String other = offboardingTenant(policy(true, 90, 0, "with-data"));
+        run(id, 1);
+        UUID command = commandOf(id, "export");
+        double before = meters.counter("registry.results.invalid").count();
+
+        // Another tenant's id on this tenant's command: it would settle the command and show its location on the other page.
+        RecordMetadata otherTenant = kafka.send(CommandResult.TOPIC, other + ":audit", "{\"commandId\":\"" + command
+                + "\",\"tenantId\":\"" + other + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\","
+                + "\"status\":\"succeeded\",\"location\":\"file:/exports/elsewhere.zip\",\"sha256\":\"" + "c".repeat(64)
+                + "\",\"bytes\":1,\"error\":null,\"at\":\"" + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(otherTenant));
+        RecordMetadata otherKind = kafka.send(CommandResult.TOPIC, id + ":audit", "{\"commandId\":\"" + command
+                + "\",\"tenantId\":\"" + id + "\",\"kind\":\"remove-audit\",\"service\":\"audit\",\"context\":\"audit\","
+                + "\"status\":\"succeeded\",\"location\":null,\"sha256\":null,\"bytes\":null,\"error\":null,\"at\":\""
+                + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(otherKind));
+
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
+        assertThat(results.ofCommand(command)).isEmpty();
+        assertThat(results.of(id)).isEmpty();
+        assertThat(results.of(other)).isEmpty();
+        poll(id);
+        assertThat(state(id, "export")).isEqualTo(StepState.WAITING);
+
+        answerExport(id, command);
+        poll(id);
+        assertThat(state(id, "export")).isEqualTo(StepState.DONE);
     }
 
     @Test

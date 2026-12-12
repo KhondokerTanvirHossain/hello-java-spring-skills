@@ -24,6 +24,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
 import com.elioo.tenants.config.TokenValidators;
+import com.elioo.tenants.support.DownPort;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -39,7 +40,7 @@ import com.nimbusds.jwt.SignedJWT;
 @DisplayName("API bearer tokens through the real chain")
 class BearerTokenIntegrationTest extends ApiTestBase {
 
-    private static final String ISSUER = "http://127.0.0.1:1/realms/platform";
+    private static final String ISSUER = DownPort.url() + "/realms/platform";
     private static final KeyPair KEYS = newKeys();
 
     private static KeyPair newKeys() {
