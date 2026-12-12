@@ -305,6 +305,7 @@ if [ "$TOKENS" = 1 ]; then
 fi
 require_vars KC_URL KC_REALM SYSTEM_AUDIENCE ROLES GATEWAY_CLIENT_ID MOBILE_CLIENT_ID
 audit_console_check
+registry_console_check
 require_vars KC_ADMIN_USER KC_ADMIN_PASSWORD
 KC_URL=${KC_URL%/}
 printf '%s\n' "$SYSTEM_AUDIENCE" | LC_ALL=C grep -Eq '^[a-z][a-z0-9-]*$' \
@@ -397,10 +398,11 @@ fi
 
 gw=$(admin_get "/clients?clientId=$GATEWAY_CLIENT_ID") || gw='[]'
 if jq_ok "$gw" '.[0] | (.publicClient == false and .standardFlowEnabled == true
-    and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false)'; then
+    and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false and .serviceAccountsEnabled == false
+    and .attributes["pkce.code.challenge.method"] == "S256")'; then
   check gateway-client 0 ""
 else
-  check gateway-client 1 "$GATEWAY_CLIENT_ID must be confidential with standard flow on and direct grants and implicit off"
+  check gateway-client 1 "$GATEWAY_CLIENT_ID must be confidential with standard flow on, PKCE S256, and direct grants, implicit and service accounts off"
 fi
 
 mob=$(admin_get "/clients?clientId=$MOBILE_CLIENT_ID") || mob='[]'
@@ -419,7 +421,8 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
   fi
   audit=$(admin_get "/clients?clientId=$AUDIT_CONSOLE_CLIENT_ID") || audit='[]'
   if jq_ok "$audit" '.[0] | (.publicClient == false and .standardFlowEnabled == true
-      and .directAccessGrantsEnabled == false
+      and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false and .serviceAccountsEnabled == false
+      and .attributes["pkce.code.challenge.method"] == "S256"
       and any(.protocolMappers[]?; .protocolMapper == "oidc-usermodel-realm-role-mapper"
         and .config["claim.name"] == "realm_access.roles" and .config["id.token.claim"] == "true"))'; then
     if client_scopes_of "$AUDIT_CONSOLE_CLIENT_ID" | grep -Fxq "$AUD_SCOPE" \
@@ -430,14 +433,48 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
       check audit-client 0 ""
     fi
   else
-    check audit-client 1 "$AUDIT_CONSOLE_CLIENT_ID must exist, confidential with standard flow on and direct grants off, with a realm-roles mapper for realm_access.roles that has id.token.claim true"
+    check audit-client 1 "$AUDIT_CONSOLE_CLIENT_ID must exist, confidential with standard flow on, PKCE S256, direct grants, implicit and service accounts off, with a realm-roles mapper for realm_access.roles that has id.token.claim true"
   fi
 fi
 
-if jq_ok "$realm" '(.accessTokenLifespan | type) == "number" and .accessTokenLifespan <= 300'; then
-  check token-lifespan 0 ""
-else
+# The registry console: the sign-in of platform-admin, who creates and offboards tenants. As the audit console's client,
+# except that its user's token calls the registry's API, so the audience scope is required as a default scope.
+if [ "$REGISTRY_CONSOLE" = 1 ]; then
+  if printf '%s' "$roles" | jq -e 'any(.[]; (.name | ascii_downcase) == "platform-admin")' >/dev/null 2>&1; then
+    check registry-role 0 ""
+  else
+    check registry-role 1 "the realm role platform-admin is missing"
+  fi
+  registry=$(admin_get "/clients?clientId=$REGISTRY_CONSOLE_CLIENT_ID") || registry='[]'
+  if jq_ok "$registry" '.[0] | (.publicClient == false and .standardFlowEnabled == true
+      and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false and .serviceAccountsEnabled == false
+      and .attributes["pkce.code.challenge.method"] == "S256"
+      and any(.protocolMappers[]?; .protocolMapper == "oidc-usermodel-realm-role-mapper"
+        and .config["claim.name"] == "realm_access.roles" and .config["id.token.claim"] == "true"))'; then
+    if client_scopes_of "$REGISTRY_CONSOLE_CLIENT_ID" | grep -Fxq "$AUD_SCOPE"; then
+      check registry-client 0 ""
+    else
+      check registry-client 1 "$AUD_SCOPE is not a default scope of $REGISTRY_CONSOLE_CLIENT_ID (its users' tokens would carry no aud for the registry)"
+    fi
+  else
+    check registry-client 1 "$REGISTRY_CONSOLE_CLIENT_ID must exist, confidential with standard flow on, PKCE S256, direct grants, implicit and service accounts off, with a realm-roles mapper for realm_access.roles that has id.token.claim true"
+  fi
+fi
+
+# A client's own access.token.lifespan overrides the realm's (-1: until the session's maximum), so the clients whose
+# tokens reach the services or a console are read too.
+long_clients=""
+for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID" ${AUDIT_CONSOLE_CLIENT_ID:+"$AUDIT_CONSOLE_CLIENT_ID"} \
+  ${REGISTRY_CONSOLE_CLIENT_ID:+"$REGISTRY_CONSOLE_CLIENT_ID"} ${API_SLUG:+"api-$API_SLUG"}; do
+  admin_get "/clients?clientId=$cid" | jq -e '(.[0].attributes["access.token.lifespan"] // "") as $l
+    | $l == "" or (($l | tonumber) as $n | $n > 0 and $n <= 300)' >/dev/null 2>&1 || long_clients="$long_clients $cid"
+done
+if ! jq_ok "$realm" '(.accessTokenLifespan | type) == "number" and .accessTokenLifespan <= 300'; then
   check token-lifespan 1 "accessTokenLifespan is $(printf '%s' "$realm" | jq -r .accessTokenLifespan), more than 300"
+elif [ -n "$long_clients" ]; then
+  check token-lifespan 1 "a client-level access.token.lifespan that is not 1 to 300 (or absent) on:$long_clients"
+else
+  check token-lifespan 0 ""
 fi
 if jq_ok "$realm" '.revokeRefreshToken == true and .refreshTokenMaxReuse == 0'; then
   check refresh-rotation 0 ""
@@ -521,7 +558,7 @@ if [ "$TENANCY" = shared-realm ]; then
         and .config[\"claim.name\"] == \"organization\" and .config[\"multivalued\"] == \"true\"
         and .config[\"addOrganizationId\"] == \"true\" and ($TENANT_CLAIMS)))" >/dev/null 2>&1; then
     missing=""
-    for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID"; do
+    for cid in "$GATEWAY_CLIENT_ID" "$MOBILE_CLIENT_ID" ${AUDIT_CONSOLE_CLIENT_ID:+"$AUDIT_CONSOLE_CLIENT_ID"}; do
       client_optional_or_default "$cid" organization || missing="$missing $cid"
     done
     if [ -z "$missing" ]; then
