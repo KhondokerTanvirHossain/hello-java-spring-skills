@@ -78,8 +78,9 @@ token and checks it as above, whatever the mode:
   `issuer-base` (start-up refuses any other ending), so a realm's keys are read from that plus
   `<realm>/protocol/openid-connect/certs`. Otherwise the keys are found from the issuer itself.
   Whatever the source, the token's `iss` is checked against the public issuer (`issuer-base` plus
-  the realm, or `issuer-uri`), and the audience as without realms. Keys read from a key-set URL
-  are RS256 keys, Keycloak's default; Boot's `jws-algorithms` is not used. Without `issuer-base` the
+  the realm, or `issuer-uri`), and the audience as without realms. A decoder that reads a key-set
+  URL accepts the algorithms Boot's `jws-algorithms` lists (RS256 when unset, Keycloak's default);
+  one that finds its keys from the issuer accepts those its key set names. Without `issuer-base` the
   service verifies the one `issuer-uri` only, and a realm tenant's token is refused 401
   (`RealmIssuerIntegrationTest`).
 - **`organization`**: tenants share one realm; the active organisation is mapped to `tenant_id`.

@@ -35,9 +35,13 @@ import com.elioo.analytics.core.security.SecurityProperties;
 import com.elioo.analytics.core.validation.ErrorCode;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
@@ -239,6 +243,33 @@ class TenantIssuerResolverTest {
             assertThat(authenticate(real, audienceToken(key, shared, "elioo-test"))).isInstanceOf(JwtAuthenticationToken.class);
         } finally {
             keys.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("keys from a key-set URL follow Boot's jws-algorithms: an ES256 realm token is accepted through the internal base")
+    void internalKeysUseTheConfiguredAlgorithms() throws Exception {
+        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("realm-ec-key").generate();
+        HttpServer internal = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serve(internal, "/realms/alpha/protocol/openid-connect/certs", new JWKSet(key.toPublicJWK()).toString());
+        internal.start();
+        try {
+            realm("alpha", "active", "alpha");
+            MockEnvironment environment = audience()
+                    .withProperty("spring.security.oauth2.resourceserver.jwt.jws-algorithms", "ES256");
+            TenantIssuerResolver real = new TenantIssuerResolver(
+                    new TenantIssuers(directory, properties(PUBLIC_BASE, internalBase(internal)), SHARED),
+                    new TenantAdmissionConfig().tenantIssuerDecoders(properties(PUBLIC_BASE, internalBase(internal)), environment),
+                    new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(),
+                    new JWTClaimsSet.Builder().issuer(PUBLIC_BASE + "alpha").subject("user-a").audience("elioo-test")
+                            .expirationTime(Date.from(Instant.now().plusSeconds(300))).build());
+            jwt.sign(new ECDSASigner(key));
+
+            assertThat(authenticate(real, jwt.serialize())).isInstanceOf(JwtAuthenticationToken.class);
+        } finally {
+            internal.stop(0);
         }
     }
 
