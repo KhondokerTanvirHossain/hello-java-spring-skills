@@ -48,7 +48,10 @@ public class BreakerConfigs {
         };
     }
 
-    /** Failures: connect errors, timeouts, and an upstream 502 or 504. Slow: over 80 % of the timeout. */
+    /**
+     * Failures: connect errors, timeouts (the route's response timeout, the time limiter's, Netty's; see
+     * {@link UpstreamFailures}), and an upstream 502 or 504. Slow: over 80 % of the timeout.
+     */
     static CircuitBreakerConfig breakerConfig(BreakerProperties p, Duration responseTimeout) {
         return CircuitBreakerConfig.custom()
                 .slidingWindowType(SlidingWindowType.COUNT_BASED)

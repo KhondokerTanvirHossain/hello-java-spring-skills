@@ -9,7 +9,9 @@ import io.netty.channel.ConnectTimeoutException;
 
 /**
  * What counts as an upstream failure, read from the whole cause chain. A 504 raised by the gateway
- * for a slow service carries the timeout as its cause, so the chain alone decides.
+ * for a slow service carries the timeout as its cause, so the chain alone decides. Three timeout types
+ * count: Spring Cloud Gateway's own {@code support.TimeoutException} (the route's response timeout,
+ * always behind a 504 {@code ResponseStatusException}), the JDK's (the time limiter) and Netty's.
  */
 public final class UpstreamFailures {
 
@@ -24,9 +26,10 @@ public final class UpstreamFailures {
                 || c instanceof UnknownHostException);
     }
 
-    /** The service did not answer in time: a timeout, the JDK's or Netty's, anywhere in the chain. */
+    /** The service did not answer in time: a timeout, the gateway's, the JDK's or Netty's, anywhere in the chain. */
     public static boolean isUpstreamTimeout(Throwable t) {
-        return inChain(t, c -> c instanceof TimeoutException || c instanceof io.netty.handler.timeout.TimeoutException);
+        return inChain(t, c -> c instanceof org.springframework.cloud.gateway.support.TimeoutException
+                || c instanceof TimeoutException || c instanceof io.netty.handler.timeout.TimeoutException);
     }
 
     /** A failure for the breaker. */

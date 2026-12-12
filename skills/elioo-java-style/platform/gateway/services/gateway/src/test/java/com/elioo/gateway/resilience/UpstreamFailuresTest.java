@@ -31,12 +31,13 @@ class UpstreamFailuresTest {
         assertThat(UpstreamFailures.isConnectFailure(null)).isFalse();
     }
 
+    /** The shape NettyRoutingFilter raises for a route's response timeout: a 504 caused by the gateway's own type. */
     @Test
     void timeoutsAreFoundIncludingTheOnesBehindA504() {
+        assertThat(UpstreamFailures.isUpstreamTimeout(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "late",
+                new org.springframework.cloud.gateway.support.TimeoutException("late")))).isTrue();
         assertThat(UpstreamFailures.isUpstreamTimeout(new TimeoutException("late"))).isTrue();
         assertThat(UpstreamFailures.isUpstreamTimeout(ReadTimeoutException.INSTANCE)).isTrue();
-        assertThat(UpstreamFailures.isUpstreamTimeout(
-                new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "late", new TimeoutException()))).isTrue();
         assertThat(UpstreamFailures.isUpstreamTimeout(new ConnectException())).isFalse();
         assertThat(UpstreamFailures.isUpstreamTimeout(new ResponseStatusException(HttpStatus.BAD_REQUEST))).isFalse();
     }
@@ -45,6 +46,8 @@ class UpstreamFailuresTest {
     void recordedIsEitherKindAndNothingElse() {
         assertThat(UpstreamFailures.isRecorded(new ConnectException())).isTrue();
         assertThat(UpstreamFailures.isRecorded(new TimeoutException())).isTrue();
+        assertThat(UpstreamFailures.isRecorded(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "late",
+                new org.springframework.cloud.gateway.support.TimeoutException("late")))).isTrue();
         assertThat(UpstreamFailures.isRecorded(new IllegalArgumentException("bug"))).isFalse();
     }
 

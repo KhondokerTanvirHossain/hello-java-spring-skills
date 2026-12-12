@@ -78,9 +78,11 @@ class GatewayErrorHandlerTest {
                     HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "10");
         }
 
+        /** The shape NettyRoutingFilter raises when a route's response timeout passes. */
         @Test
         void gatewayTimeoutWithTimeoutCause() throws Exception {
-            answer(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "x", new TimeoutException()),
+            answer(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "x",
+                    new org.springframework.cloud.gateway.support.TimeoutException("x")),
                     HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", null);
         }
 
