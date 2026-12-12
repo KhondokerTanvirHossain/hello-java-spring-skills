@@ -129,6 +129,11 @@ up, so a request can lose up to 200 ms per layer, and mobile traffic otherwise c
 - Window: the last 20 calls, judged after 10. Opens at 50 % failures or 80 % slow calls, stays open 10 s, then allows 5
   trial calls. Open is 503 `SERVICE_UNAVAILABLE` with `Retry-After: 10`, with no fallback data.
 - The time limiter is the route's timeout plus 1 s, never the 1 s default: a download whose headers come fast is not cut.
+- **The edge must buffer request bodies.** The route's timeout and its breaker call start before the request body is sent
+  on, so a body trickled through to the gateway would spend the service's timeout and count against its breaker. The
+  ingress reads the whole body first (`proxy-request-buffering: "on"` in `k8s/ingress.yaml`, ingress-nginx's default,
+  pinned); a slow upload then meets the ingress's body-read timeout, never the service's. Never expose the gateway
+  directly or behind a proxy that streams request bodies.
 - Retries: GET and HEAD only, once, and only when no connection was made. State lives per replica.
 
 ## Token check
