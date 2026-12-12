@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -162,6 +163,12 @@ class RealmIssuerIntegrationTest extends AbstractIntegrationTest {
                         .withHeader("Content-Type", "application/json")
                         .withBody(TestJwts.jwkSet())));
             }
+        }
+
+        /** The key server is this class's own: stopped after its last test, so no port or thread outlives it. */
+        @AfterAll
+        static void stopKeys() {
+            KEYS.stop();
         }
 
         @DynamicPropertySource
