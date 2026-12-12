@@ -214,6 +214,18 @@ class ShippedConfigMapTest {
                 .hasStackTraceContaining("perUserPerMinute");
     }
 
+    /** Validated with no @Valid on the map: the binder validates every object it binds, at any depth (as Boot's does). */
+    @Test
+    void aRouteRateLimitBelowOneFailsValidation() throws IOException {
+        String zero = applicationK8sYml().replace("per-user-per-minute: 10", "per-user-per-minute: 0");
+        assertThat(zero).isNotEqualTo(applicationK8sYml());
+
+        assertThatThrownBy(() -> bindAll(keysOf(zero)))
+                .isInstanceOf(BindException.class)
+                .hasRootCauseInstanceOf(BindValidationException.class)
+                .hasStackTraceContaining("perUserPerMinute");
+    }
+
     @Test
     void anUnknownEdgeKeyFailsNamingIt() throws IOException {
         String mutated = applicationK8sYml().replace("trusted-proxies:", "trusted-proxy:");
