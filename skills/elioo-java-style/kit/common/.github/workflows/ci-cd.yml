@@ -44,7 +44,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        # A registry image name is lower case only, and github.repository keeps the owner's case
+        # (My-Org/booking): ${GITHUB_REPOSITORY,,} lower-cases it (bash, the runner's shell).
         run: |
-          IMAGE=ghcr.io/${{ github.repository }}:${{ github.sha }}
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
           docker build -t "$IMAGE" .
           docker push "$IMAGE"

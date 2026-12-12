@@ -38,7 +38,9 @@ ALLOWLIST below names every demo file that differs from the kit on purpose, each
             creates it).
 An entry that matches nothing is stale and fails the check, so the list cannot outlive the differences it explains.
 
-Both modes also report a kit "FILL:" placeholder left anywhere in a service's sources (R3-N-57); a person fills it.
+Both modes also report a kit "FILL:" placeholder left anywhere in a service's sources (R3-N-57), and a demo CI
+workflow whose image job misses a service or does not lower-case the image name (AG-N-15, R3-N-9); a person fixes
+those.
 """
 import argparse
 import fnmatch
@@ -407,6 +409,25 @@ class Sync:
                 else:
                     self.missing(dest, kit_path, rendered)
 
+    def ci_images(self, demo, services):
+        """The demo's CI workflow is its own (ALLOWLIST), so nothing above compares it: hold it to what it must do
+        (AG-N-15, R3-N-9). The image job's matrix names every service, each image is built with --build-arg SERVICE,
+        and the image name is lower-cased (a registry refuses upper case; github.repository keeps the owner's)."""
+        path = f"{demo}/.github/workflows/ci-cd.yml"
+        if not os.path.exists(os.path.join(REPO, path)):
+            self.problems.append(f"CI {path} is missing")
+            return
+        text = read(path).decode("utf-8")
+        found = re.search(r"^\s+service:\s*\[([^\]]*)\]", text, re.MULTILINE)
+        listed = {name.strip() for name in found.group(1).split(",")} if found else set()
+        for svc in services:
+            if svc not in listed:
+                self.problems.append(f"CI {path}: the image job's matrix (service: [...]) does not build {svc}")
+        if '--build-arg SERVICE="$SERVICE"' not in text:
+            self.problems.append(f"CI {path}: the image is not built with --build-arg SERVICE=\"$SERVICE\"")
+        if "${GITHUB_REPOSITORY,,}" not in text or "${{ github.repository }}" in text:
+            self.problems.append(f"CI {path}: the image name must use ${{GITHUB_REPOSITORY,,}} (lower case), not github.repository")
+
     def placeholders(self, demo, svc):
         """A kit "FILL:" placeholder left in a service's sources (R3-N-57). The one stated exception: the kit's
         create-schema.sql, an applied changeset that is never edited, when a later comment-schema.sql (included in the
@@ -438,6 +459,7 @@ class Sync:
             self.root_files(demo, stack, known)
             for svc in known:
                 self.placeholders(demo, svc)
+            self.ci_images(demo, present)
         for index, (pattern, mode, _reason) in enumerate(ALLOWLIST):
             if index not in self.used:
                 self.problems.append(f"STALE allowlist entry ({mode}) {pattern}: it matches no demo copy of a kit file")
