@@ -118,7 +118,8 @@ Three questions, all answered in every service (decided: D4, accepted: P20):
    dotted path such as `realm_access.roles`) holding `DOCTOR`, matched regardless of case.
    `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
    role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
-   service with such a route, naming it, so it never gets that far. A public route takes no
+   service with such a route, naming it, so it never gets that far (a functional route is read
+   with its nesting, every branch of a path `or` included). A public route takes no
    `Caller`: there is none.
 
 `core/security/SecurityConfig` builds the one chain from `elioo.security.mode`:
