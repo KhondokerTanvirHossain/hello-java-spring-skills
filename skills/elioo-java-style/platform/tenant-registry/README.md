@@ -50,7 +50,8 @@ Provisioning, from `POST /api/tenants`:
    client `api-<slug>`).
 2. `database` creates the tenant's schema and roles in each context's database as `tenant_provisioner`.
 3. `migrate` publishes the tenant as `provisioning` and waits until each service has reported on each context it uses
-   on `platform.tenant-migration.v1` (`succeeded`, with `at` on or after the attempt's start). A `failed` report fails the
+   on `platform.tenant-migration.v1` (`succeeded`, with `at` on or after the attempt's start, or received after it with
+   `at` at most 30 s before it: a migrator's clock may be a little behind the registry's). A `failed` report fails the
    step; one after the tenant is `active` suspends it.
 4. `seed-flags` gives the tenant its flags at the flags server (skipped without a flags server).
 5. `seed-admin` makes the first admin and the role `admin`.

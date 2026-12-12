@@ -303,6 +303,18 @@ class ProvisioningFlowIntegrationTest {
     }
 
     @Test
+    @DisplayName("a report received after the attempt began counts though a migrator's slow clock stamped it a little before")
+    void reportFromASlightlySlowClockCounts() {
+        String id = waitingForMigrators();
+        Instant start = step(id, "migrate").attemptStartedAt();
+
+        sendBoth(id, start.minusSeconds(2));
+        poll(id);
+
+        assertThat(step(id, "migrate").state()).isEqualTo(StepState.DONE);
+    }
+
+    @Test
     @DisplayName("a retry publishes again and ignores the reports of the earlier attempt")
     void retryRepublishesAndIgnoresReportsFromTheEarlierAttempt() {
         String id = waitingForMigrators();
