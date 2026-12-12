@@ -305,6 +305,7 @@ check_hash() {
   local name=patientIdIsHashed stored expected
   stored=$(an_q "SELECT patient_id FROM raw.appointment_appointment WHERE id = '$NEW_ID'")
   expected=$(expected_hash "$PATIENT_1" "$TENANT_OF_PRIMARY")
+  [ -n "$stored" ] && [ -n "$expected" ] || { bad $name "empty value: stored '$stored', expected '$expected'"; return; }
   [ "$stored" = "$expected" ] || { bad $name "stored $stored, expected $expected"; return; }
   [ "$stored" != "$PATIENT_1" ] || { bad $name "the raw patient_id is the source id"; return; }
   pass $name

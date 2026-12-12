@@ -175,7 +175,7 @@ class HmacHashTest {
     }
 
     @Test
-    void aTombstoneAndANullKeyPassThrough() {
+    void aTombstonePassesThrough() {
         HmacHash<SourceRecord> smt = transform("appointment.patient_id", "", KEY_B64);
         SourceRecord tombstone = new SourceRecord(null, null, "svc.public.appointment", null, KEY_SCHEMA,
                 new Struct(KEY_SCHEMA).put("id", VALUE), null, null);
@@ -184,6 +184,25 @@ class HmacHashTest {
 
         assertThat(out.value()).isNull();
         assertThat(out.key()).isEqualTo(tombstone.key());
+    }
+
+    @Test
+    void aNullKeyPassesThrough() {
+        HmacHash<SourceRecord> smt = transform("appointment.patient_id", "", KEY_B64);
+        Struct value = new Struct(VALUE_SCHEMA)
+                .put("tenant_id", "acme")
+                .put("id", VALUE)
+                .put("patient_id", VALUE)
+                .put("number", 42L)
+                .put("note", "n");
+        SourceRecord keyless = new SourceRecord(null, null, "svc.public.appointment", null, null, null,
+                VALUE_SCHEMA, value);
+
+        SourceRecord out = smt.apply(keyless);
+
+        assertThat(out.key()).isNull();
+        assertThat(((Struct) out.value()).getString("patient_id")).isEqualTo(HmacHash.hash(KEY, VALUE));
+        assertThat(((Struct) out.value()).getString("note")).isEqualTo("n");
     }
 
     @Test

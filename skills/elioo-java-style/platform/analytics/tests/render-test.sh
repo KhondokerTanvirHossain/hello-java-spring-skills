@@ -10,8 +10,15 @@ trap 'rm -rf "$WORK"' EXIT
 rc=0
 
 # Same environment for every render: no inherited CDC_*/ANALYTICS_* values.
-render() { env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP \
-  -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER "$RENDER" "$@" >/dev/null 2>"$WORK/err"; }
+# Each render keeps its stderr in its own file, $WORK/err.<out dir name>; a failed render prints it.
+render() { # args end with: --out <dir>
+  local out="${*: -1}" err
+  err="$WORK/err.$(basename "$out")"
+  if ! env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP \
+    -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER "$RENDER" "$@" >/dev/null 2>"$err"; then
+    echo "FAIL render $(basename "$out")"; sed 's/^/  | /' "$err"; rc=1
+  fi
+}
 check() { # name, command...
   local name="$1"; shift
   if "$@"; then echo "ok $name"; else echo "FAIL $name"; rc=1; fi

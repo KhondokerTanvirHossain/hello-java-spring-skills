@@ -6,7 +6,7 @@
 # Usage: pull-allowlist.sh <source allowlist> <analytics resources dir> <service>
 #   e.g. pull-allowlist.sh ../appointment/src/main/resources/analytics/allowlist.yaml src/main/resources appointment
 # Exit 0 on success; usage errors and refusals exit 2.
-set -u -o pipefail
+set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: $0 <source allowlist> <analytics resources dir> <service>" >&2; exit 2; }
 SOURCE=$1
 RESOURCES=$2
@@ -20,7 +20,7 @@ esac
 case $SERVICE in
   *[!a-z0-9-]*) echo "service may hold only a-z, 0-9 and -: $SERVICE" >&2; exit 2 ;;
 esac
-command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1 || { echo "needs python3 with PyYAML" >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' >/dev/null 2>&1 || { echo "needs python3 with PyYAML" >&2; exit 2; }
 
 VERSION=$(python3 -I -c '
 import sys, yaml
