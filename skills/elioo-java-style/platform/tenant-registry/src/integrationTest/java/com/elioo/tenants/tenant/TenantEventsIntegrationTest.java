@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -43,9 +44,13 @@ import tools.jackson.databind.json.JsonMapper;
  * The registry's whole application against its Postgres and a Kafka broker, with the service's own DataSource and relay
  * lock running as the runtime user (registry_app): what the outbox needs of the grants (insert, mark published, delete,
  * the sequence) is exercised by the wired writer and relay, not by a test user.
+ *
+ * <p>The context is closed after the class: with messaging on, its listeners would go on reading the reports and results
+ * the other classes send, and write them into the same registry database.
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties")
+@DirtiesContext
 @DisplayName("TenantEvents")
 class TenantEventsIntegrationTest {
 

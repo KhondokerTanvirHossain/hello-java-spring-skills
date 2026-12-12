@@ -51,6 +51,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -96,11 +97,15 @@ import tools.jackson.databind.json.JsonMapper;
  * and the flags server are mocks, and the clock is the test's, so a grace period of 90 days is one assignment. The engine is
  * driven a step a call ({@code runDue}); a waiting step is made due by moving its time. The services that answer the
  * commands are played by the test, which publishes their results with a plain {@code KafkaTemplate}.
+ *
+ * <p>The context is closed after the class: its listeners, which stamp what they store with the test's clock (moved
+ * up to more than a year ahead), must not read the reports and results of the other classes that start listeners.
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties", properties = {
     "elioo.tenant-registry.audit.enabled=true"})
 @Import(OffboardingFlowIntegrationTest.ClockConfiguration.class)
+@DirtiesContext
 @DisplayName("Offboarding flow")
 class OffboardingFlowIntegrationTest {
 

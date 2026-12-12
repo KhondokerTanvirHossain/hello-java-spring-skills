@@ -2,7 +2,9 @@ package com.elioo.tenants.lifecycle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
@@ -15,6 +17,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.AfterAll;
@@ -23,12 +26,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.elioo.tenants.TenantRegistryApplication;
@@ -36,6 +42,7 @@ import com.elioo.tenants.config.RegistryProperties;
 import com.elioo.tenants.identity.KeycloakAdmin;
 import com.elioo.tenants.identity.OverlayRunner;
 import com.elioo.tenants.messaging.MigrationReport;
+import com.elioo.tenants.messaging.MigrationReports;
 import com.elioo.tenants.support.ContextDatabase;
 import com.elioo.tenants.support.KafkaSupport;
 import com.elioo.tenants.support.RegistryDatabase;
@@ -55,10 +62,17 @@ import tools.jackson.databind.json.JsonMapper;
  * and Kafka, with the real steps and listener. Only the Keycloak calls are mocked, and the flags server is off. The engine
  * is driven one step a call ({@code runDue}); a waiting step is made due by moving its time, so no test sleeps for a poll.
  * The migrators are played by the test, which publishes their reports with a plain {@code KafkaTemplate}.
+ *
+ * <p>The context is closed after the class: its listeners must not read the reports of the other classes that start
+ * listeners (each in a group of its own, each writing the same registry database).
  */
 @SpringBootTest(classes = TenantRegistryApplication.class)
 @TestPropertySource(locations = "classpath:registry-service.properties", properties = {
-    "elioo.tenant-registry.contexts.clinic.services=appointment,billing"})
+    "elioo.tenant-registry.contexts.clinic.services=appointment,billing",
+    // Short pauses, so a test can make the database fail a dozen times in a few seconds.
+    "elioo.tenant-registry.listener-retry.first-pause=50ms",
+    "elioo.tenant-registry.listener-retry.longest-pause=200ms"})
+@DirtiesContext
 @DisplayName("Provisioning flow")
 class ProvisioningFlowIntegrationTest {
 
@@ -97,6 +111,8 @@ class ProvisioningFlowIntegrationTest {
     private OverlayRunner overlayRunner;
     @MockitoBean
     private KeycloakAdmin keycloakAdmin;
+    @MockitoSpyBean
+    private MigrationReports reports;
 
     @Autowired
     private LifecycleRunner runner;
@@ -438,7 +454,8 @@ class ProvisioningFlowIntegrationTest {
         tx.executeWithoutResult(status -> {
             jdbc.sql("SELECT id FROM registry.tenant WHERE id = :id FOR UPDATE").param("id", id).query(String.class).single();
             post(id, report(id, BILLING, "failed", "SQLException", Instant.now().truncatedTo(ChronoUnit.MILLIS)));
-            sleep(2000); // the listener has read the tenant as active and waits for the lock
+            // The listener has stored the report and waits for the tenant's row lock.
+            await().atMost(WAIT).until(() -> lockWaiters() > 0);
             change.suspend(id, "maintenance", "admin");
         });
         awaitRead(id);
@@ -449,12 +466,53 @@ class ProvisioningFlowIntegrationTest {
                 .param("id", id).query(String.class).single()).isEqualTo("failed");
     }
 
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+    /** Other sessions of the registry's database that wait for a lock (the listener and the test share the login). */
+    private int lockWaiters() {
+        return jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                        + " AND pid <> pg_backend_pid()").query(Integer.class).single();
+    }
+
+    @Test
+    @DisplayName("a report whose write meets an unavailable database waits for it, past Spring's ten tries, and is stored")
+    void reportOutlastsADatabaseOutage() {
+        String id = activeTenant();
+        AtomicInteger failures = new AtomicInteger();
+        doAnswer(invocation -> {
+            MigrationReport report = invocation.getArgument(0);
+            if (report.tenantId().equals(id) && report.service().equals(BILLING) && failures.getAndIncrement() < 12) {
+                throw new TransientDataAccessResourceException("the database is failing over");
+            }
+            return invocation.callRealMethod();
+        }).when(reports).upsert(any(), any());
+
+        send(id, BILLING, "failed", "SQLException", Instant.now());
+
+        assertThat(failures.get()).isEqualTo(13);
+        assertThat(jdbc.sql("SELECT status FROM registry.migration_report WHERE tenant_id = :id AND service = 'billing'")
+                .param("id", id).query(String.class).single()).isEqualTo("failed");
+        assertThat(status(id)).isEqualTo(TenantStatus.SUSPENDED);
+    }
+
+    @Test
+    @DisplayName("a report that fails for another reason is skipped after 3 attempts, counted, and the next one is read")
+    void poisonReportIsSkippedAfterThreeAttempts() {
+        String id = activeTenant();
+        double before = meters.counter("registry.listener.skipped", "topic", MigrationReport.TOPIC).count();
+        AtomicInteger attempts = new AtomicInteger();
+        doAnswer(invocation -> {
+            MigrationReport report = invocation.getArgument(0);
+            if (report.tenantId().equals(id) && report.service().equals(BILLING)) {
+                attempts.incrementAndGet();
+                throw new IllegalStateException("a bug");
+            }
+            return invocation.callRealMethod();
+        }).when(reports).upsert(any(), any());
+
+        send(id, BILLING, "failed", "SQLException", Instant.now());
+
+        assertThat(attempts.get()).isEqualTo(3);
+        assertThat(meters.counter("registry.listener.skipped", "topic", MigrationReport.TOPIC).count()).isEqualTo(before + 1);
+        assertThat(status(id)).isEqualTo(TenantStatus.ACTIVE);
     }
 
     @Test

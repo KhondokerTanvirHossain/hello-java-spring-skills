@@ -203,6 +203,15 @@ choice). So the recipient must copy the files out when they are handed over; the
 or a retry can leave an extra object under another `commandId` of the same tenant (an attempt's answers that no longer
 count); the same rule deletes it.
 
+**What the listeners do with a record.** The migration reports and the command results are read one at a time, and a
+record's offset is committed once its write has committed. A value that is no report or result, or one about a tenant the
+registry does not know, is logged (topic, partition, offset; never the value), counted in `registry.reports.invalid` or
+`registry.results.invalid`, and skipped. A record whose write meets an unavailable database (a failover, a restart) is tried
+again in place with no limit, the pauses starting at 1 s and doubling up to 60 s (`elioo.tenant-registry.listener-retry.*`),
+so it is stored once the database is back; the records behind it on its partition wait. A record that fails for any other
+reason is tried 3 times, 1 s apart, then logged at ERROR with its topic, partition, offset and key, counted in
+`registry.listener.skipped` (tag `topic`), and skipped: the registry has no dead-letter topic.
+
 ## Configuration
 
 Properties are `elioo.tenant-registry.*`; the deployment mounts them as a YAML file (`REGISTRY_CONFIG`, default

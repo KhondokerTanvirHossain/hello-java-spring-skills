@@ -76,5 +76,7 @@ In this order. The registry is internal: nothing here is reachable from the publ
 - [ ] **A first tenant.** Create a tenant through the API (README, "The API"), watch its steps reach `activate`, issue its
       credential, read the token's `tenant_id`, then offboard it with `exportRequired=false` and `graceDays=0`. The
       smoke (`bash scripts/build-tenant-registry.sh --up`) does the same on a throw-away stack.
-- [ ] **Alerts.** A step `failed` for longer than a person's response time; `registry.reports.invalid` growing; a `migrate` step
-      `waiting` past `migration-timeout`; the relay's unsent rows growing; consumer-group lag of `tenant-registry`.
+- [ ] **Alerts.** A step `failed` for longer than a person's response time; `registry.reports.invalid` or
+      `registry.results.invalid` growing; `registry.listener.skipped` above zero (a report or result the registry could not
+      store and skipped; its log line names the offset); a `migrate` step `waiting` past `migration-timeout`; the relay's
+      unsent rows growing; consumer-group lag of `tenant-registry` (it grows while a listener waits for its database).

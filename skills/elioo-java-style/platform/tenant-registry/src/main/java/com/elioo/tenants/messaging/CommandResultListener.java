@@ -17,7 +17,9 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>A value that is no result, or that is about a tenant the registry does not know, is logged as one WARN with its topic,
  * partition and offset (never the value), counted in {@code registry.results.invalid} and skipped, as a migration report is
- * (R3); there is no dead-letter topic.
+ * (R3); there is no dead-letter topic. A result whose read or write fails on the database goes to the container's error
+ * handler ({@link ListenerErrors}): it waits for a database that is away, without limit, and is skipped (logged, counted
+ * in {@code registry.listener.skipped}) only when it fails 3 times for another reason.
  */
 @Slf4j
 public class CommandResultListener {
