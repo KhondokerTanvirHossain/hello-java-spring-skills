@@ -206,6 +206,23 @@ class TenantRemovedIntegrationTest extends AbstractMessagingIntegrationTest {
     }
 
     @Test
+    @DisplayName("a view in raw with a tenant_id, readable by the app, is not deleted from: the tables are, and the "
+            + "removal runs")
+    void aViewWithATenantColumnIsSkipped() {
+        long alpha = rowsOf("alpha");
+        testData.sql("CREATE VIEW raw.tenant_removal_probe AS SELECT tenant_id FROM " + RawRows.APPOINTMENT).update();
+        testData.sql("GRANT SELECT ON raw.tenant_removal_probe TO app_analytics").update();
+        try {
+            listener.on(tenantRecord("north-clinic", "removed"));
+        } finally {
+            testData.sql("DROP VIEW raw.tenant_removal_probe").update();
+        }
+
+        assertThat(rowsOf("north-clinic")).isZero();
+        assertThat(rowsOf("alpha")).isEqualTo(alpha);
+    }
+
+    @Test
     @DisplayName("the same record twice, the topic read again, deletes nothing more and fails nothing")
     void removedTwiceIsHarmless() {
         long alpha = rowsOf("alpha");
