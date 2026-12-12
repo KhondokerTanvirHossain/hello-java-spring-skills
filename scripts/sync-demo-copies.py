@@ -90,6 +90,7 @@ ROOT_FILES = [
 TENANCY_SUITE_FILES = {
     "integrationTest/java/{{rootPath}}/integration/security/CallerTenantIntegrationTest.java",
     "integrationTest/java/{{rootPath}}/integration/security/SubjectRefIntegrationTest.java",
+    "integrationTest/java/{{rootPath}}/integration/security/StrictModeIntegrationTest.java",
     "integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeRoute.java",
     "integrationTest/java/{{rootPath}}/integration/idempotency/IdempotencyProbeService.java",
 }
