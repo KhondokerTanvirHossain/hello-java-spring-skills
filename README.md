@@ -82,7 +82,12 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 
 ```bash
 bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
+bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (CHECK_SKILL_STRICT=1 does the same)
 ```
+
+A check whose tool is missing (PyYAML, jq, shellcheck, promtool) prints a `skip` line, its part ends `skipped`
+instead of `ok`, and the run ends with `note: N check(s) skipped`. A plain run still passes; run `--strict`
+wherever green must mean that every check ran.
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,
 the decisions log, that templates and kit exist and do not log `e.getMessage()` or header
