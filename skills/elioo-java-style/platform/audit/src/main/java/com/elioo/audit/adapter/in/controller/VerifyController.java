@@ -72,9 +72,19 @@ public class VerifyController {
     public record Outcome(boolean intact, boolean found, Instant checkedAt, List<VerificationReport.StreamResult> streams,
             long rowsChecked, long millis) {
 
-        /** The page's verdict: INTACT, BROKEN, or NO ROWS FOUND. */
+        /**
+         * The page's verdict: INTACT, BROKEN, NO ROWS FOUND, or, when no stream has a problem but some were removed with
+         * their tenant, NO PROBLEM, n REMOVED: a removed stream is never called intact.
+         */
         public String result() {
-            return !found ? "NO ROWS FOUND" : intact ? "INTACT" : "BROKEN";
+            if (!found) {
+                return "NO ROWS FOUND";
+            }
+            if (!intact) {
+                return "BROKEN";
+            }
+            long removed = streams.stream().filter(VerificationReport.StreamResult::removed).count();
+            return removed == 0 ? "INTACT" : "NO PROBLEM, " + removed + " REMOVED";
         }
     }
 

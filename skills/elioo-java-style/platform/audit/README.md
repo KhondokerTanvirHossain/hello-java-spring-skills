@@ -9,7 +9,8 @@ shared with nothing.
   service published it on its `<service>.audit.v1` topic: who, what, when, before and after, why. Each
   row is chained to the one before it in its stream (`hash = SHA-256(prev_hash || canonical JSON)`), so an
   edited or removed row breaks the chain, and a signed daily digest of every stream's head is written
-  outside the database.
+  outside the database. The one removal that does not break a chain, a tenant's streams removed whole with
+  tenancy on, is recorded in the chain itself and reported by verify as removed (see "Tenants").
 - **Activity records.** One record per request that passed the gateway (`gateway.activity.v1`): caller,
   method, route (no query string, ids masked), status, time. Kept shorter than audit rows.
 - **Quarantine.** A record the service cannot store (unparseable, claims to be the console, repeats a
@@ -47,7 +48,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_SESSION_IDLE` | `30m` | an idle console session ends |
 | `AUDIT_COOKIE_SECURE` | `true` | `false` only for a local run over plain HTTP |
 | `AUDIT_EXPORT_TIMEOUT` | `10m` | the longest a CSV export may stream |
-| `AUDIT_TENANCY_ENABLED` | `false` | `true` for a multi-tenant system: the console is per tenant, and the service answers the registry's `remove-audit` and `export` commands (needs the next two) |
+| `AUDIT_TENANCY_ENABLED` | `false` | `true` for a multi-tenant system: the console is per tenant, and the service answers the registry's `remove-audit` and `export` commands (needs the next two). The migrate run reads it too, and grants the runtime user the tenant removal only when `true`: give the migrate Job the Deployment's value |
 | `AUDIT_TENANT_ISSUER_BASE_URI` | empty | the base of the tenant realms' issuers, ending in `/`: tenant `acme`'s is `<base>t-acme` (`t-` is the realm prefix) |
 | `AUDIT_TENANT_EXPORT_DESTINATION` | empty | where a tenant's export goes: `s3://bucket/prefix` (the digests' S3 endpoint, region and credential chain) or `file:/dir` |
 | `AUDIT_TENANT_ORGANIZATION_SCOPE` | `true` | with tenancy on, the platform sign-in asks for `openid organization`, so an organization tenant's auditor gets its `tenant_id`; `false` only for a platform realm without organizations |
@@ -80,7 +81,7 @@ result. Exit 0 done, 1 failed or a problem found, 2 usage error.
 
 | Argument | Runs as | Does |
 | --- | --- | --- |
-| `--elioo.audit.migrate` | owner | Liquibase: the schema, the grants. Once per release, before the new version rolls out |
+| `--elioo.audit.migrate` | owner | Liquibase: the schema, the grants (the tenant removal's from `AUDIT_TENANCY_ENABLED`). Once per release, before the new version rolls out, and again after `AUDIT_TENANCY_ENABLED` changes |
 | `--elioo.audit.retention-run` | owner | creates the coming months' partitions, drops those past retention, prunes `audit_dedupe`, writes anchors |
 | `--elioo.audit.verify --elioo.audit.operator=<id>` | runtime | verifies every chain against the database and the digests; report on stdout or `--elioo.audit.out=<file>` |
 | `--elioo.audit.export=subject:<uuid>\|entity:<type>:<uuid>\|actor:<id> --elioo.audit.operator=<id>` | runtime | the console's CSV to a file; optional `--elioo.audit.from`, `--elioo.audit.to`, `--elioo.audit.out` |
@@ -122,7 +123,11 @@ service and its console are exactly what they were.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
     (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
 - **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
-  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). Every removal also writes the tenant
+  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
+  `TENANT_STREAMS_REMOVED` row to the `console` stream in the same transaction (actor `db:<the database login>`, type
+  `SYSTEM`; the tenant, the command id and each removed head as `head:<stream>` = `<seq>:<hash>`), so no removal exists
+  without its row, whoever called it. Verify then names each removed stream `removed by command <id> at <time>`, never
+  intact; a verification with no problem and removed streams reads `NO PROBLEM, n REMOVED`. Every removal also writes the tenant
   to `audit.removed_tenant`, whether it had streams or only activity records or nothing, and a later record of that
   tenant is dropped and counted (`audit.removed-tenant.dropped`). The removal, a tenanted record's append and a tenanted
   record's quarantine take the same per-tenant lock (`pg_advisory_xact_lock(hashtext('audit-tenant:<slug>'))`), so a
@@ -140,7 +145,7 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 | --- | --- |
 | `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns |
 | `activity-records.csv` | every activity record of the tenant, oldest first |
-| `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem"}], "verifiedAt"}` |
+| `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem", "removal"}], "verifiedAt"}`; `removal` is `{"commandId", "removedAt"}` for a stream removed with its tenant, else null |
 | `manifest.json` | `{"tenantId", "service", "context", "commandId", "createdAt", "files": [{"name", "rows", "sha256"}]}` |
 
 The chains are verified first and each stream's audit rows are read only up to the seq its verification saw, so
@@ -176,8 +181,21 @@ GRANT CONNECT ON DATABASE audit TO audit_app;
 
 The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, `activity_record`,
 `audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
-`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: nobody in the application can edit or
-remove an audit row. Only the owner drops partitions and writes the anchors that stand for them, in the
+`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: the runtime user cannot edit an audit row,
+or remove one by itself.
+
+Who can remove rows, and how it shows:
+
+- **The runtime user, with tenancy on only**: one tenant's rows whole, by `audit.remove_tenant_streams` (the
+  registry's `remove-audit` command calls it; so can anyone holding the runtime user's credentials). Each migrate
+  grants it `EXECUTE` when `AUDIT_TENANCY_ENABLED=true` and revokes it otherwise, so the migrate Job must carry the
+  Deployment's value. It shows: the function writes a `TENANT_STREAMS_REMOVED` row (actor `db:<login>`) to the
+  `console` stream in the removal's own transaction, records each removed head in `tenant_removal`, and verify reports
+  each removed stream as removed by that command, never intact. A digest signed before the removal still checks
+  against the recorded head.
+- **The owner** (the migrate and retention runs, and whoever holds its credentials): anything, as the database's
+  owner. Retention drops whole months and anchors them; any other change by the owner breaks a chain or a signed
+  digest head, which the verifier reports. Only the owner drops partitions and writes the anchors that stand for them, in the
 retention run; the verifier trusts an anchor only over rows old enough for retention to have dropped them: every valid
 digest counts as a head for every stream (the one it lists, else 0), and the newest one signed before those rows
 (head below the gap) must be older than the retention bound. The one case left open: rows removed before any

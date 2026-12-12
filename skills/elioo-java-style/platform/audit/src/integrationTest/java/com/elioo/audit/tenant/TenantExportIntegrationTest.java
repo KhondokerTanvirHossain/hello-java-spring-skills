@@ -211,6 +211,7 @@ class TenantExportIntegrationTest {
         assertThat(stream.get("rows").longValue()).isEqualTo(3);
         assertThat(stream.get("firstBrokenSeq").isNull()).isTrue();
         assertThat(stream.get("problem").isNull()).isTrue();
+        assertThat(stream.get("removal").isNull()).as("a stream not removed").isTrue();
 
         JsonNode manifest = JSON.readTree(zip.get("manifest.json"));
         assertThat(manifest.get("tenantId").stringValue()).isEqualTo(ACME);

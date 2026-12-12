@@ -35,6 +35,7 @@ class MigrationRollbackIntegrationTest {
         Database database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
         Liquibase liquibase = new Liquibase("db/changelog/db.changelog-master.yaml", new ClassLoaderResourceAccessor(), database);
         liquibase.setChangeLogParameter("runtimeUser", AuditDatabase.RUNTIME);
+        liquibase.setChangeLogParameter("tenancyEnabled", "true");
         return liquibase;
     }
 

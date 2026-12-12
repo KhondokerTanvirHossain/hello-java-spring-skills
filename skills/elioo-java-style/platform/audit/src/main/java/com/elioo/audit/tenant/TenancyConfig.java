@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import com.elioo.audit.adapter.in.messaging.TenantCommandListener;
-import com.elioo.audit.console.ConsoleAuditor;
 import com.elioo.audit.core.messaging.ResultSender;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -20,9 +19,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class TenancyConfig {
 
     @Bean
-    public TenantRemoval tenantRemoval(JdbcClient jdbcClient, PlatformTransactionManager transactionManager,
-            ConsoleAuditor consoleAuditor) {
-        return new TenantRemoval(jdbcClient, transactionManager, consoleAuditor);
+    public TenantRemoval tenantRemoval(JdbcClient jdbcClient, PlatformTransactionManager transactionManager) {
+        return new TenantRemoval(jdbcClient, transactionManager);
     }
 
     @Bean

@@ -37,7 +37,10 @@ import tools.jackson.databind.node.ObjectNode;
 @Slf4j
 public class ConsoleAuditor {
 
-    /** What the console records. */
+    /**
+     * What the console records. {@code TENANT_STREAMS_REMOVED} is written by {@code audit.remove_tenant_streams} itself,
+     * in the removal's transaction, never through this class: the name is here so every console action is in one list.
+     */
     public enum Action { SIGN_IN, SIGN_IN_REFUSED, SEARCH, EXPORT, VERIFY, DIGEST_DOWNLOAD, DIGEST_WRITE,
         TENANT_STREAMS_REMOVED }
 

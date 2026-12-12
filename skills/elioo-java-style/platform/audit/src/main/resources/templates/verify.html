@@ -38,7 +38,7 @@
             <tr th:each="stream : ${outcome.streams()}">
                 <td th:text="${stream.stream()}">topic:0</td>
                 <td th:text="${stream.rowsChecked()}">0</td>
-                <td th:text="${stream.problem() == null ? 'intact' : stream.problem()}">intact</td>
+                <td th:text="${stream.verdict()}">intact</td>
                 <td th:text="${stream.firstBrokenSeq()}">1</td>
             </tr>
             </tbody>
