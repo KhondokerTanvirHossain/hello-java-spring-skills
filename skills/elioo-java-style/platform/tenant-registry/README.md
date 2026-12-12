@@ -252,7 +252,7 @@ The file's settings:
 | Property | Meaning |
 |---|---|
 | `base-domain` | The domain whose subdomains are the tenants' hosts. |
-| `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. |
+| `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. Its pool (2 connections) bounds every wait: a 60 s socket timeout, TCP keepalive, and a 30 s `lock_timeout` on the server, so a database that stops answering fails the step (retry it) instead of holding the engine. |
 | `contexts.<context>.default-database`, `.services` | The database a tenant's schema goes to by default, and the services that report on it. A context name is at most 25 characters. |
 | `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. |
 | `keycloak.shared-realm`, `.realm-prefix`, `.organization-domain-suffix` | The shared realm; `t-`; `tenants.internal`. |
