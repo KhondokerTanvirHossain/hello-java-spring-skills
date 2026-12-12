@@ -51,9 +51,9 @@ public final class ContextDatabase implements AutoCloseable {
                 }
                 psql(DATABASE, "-f", "/work/bootstrap-" + service + ".sql");
             }
-            // How a DBA runs it: psql as the superuser, the database name and the password from the secret store as
-            // the variables DBNAME and PROVISIONER_PASSWORD.
-            psql(DATABASE, "-v", "DBNAME=" + DATABASE, "-v", "PROVISIONER_PASSWORD=" + PROVISIONER_PASSWORD,
+            // How a DBA runs it: psql as the superuser, connected to the database, the password from the secret store
+            // as the variable PROVISIONER_PASSWORD.
+            psql(DATABASE, "-v", "PROVISIONER_PASSWORD=" + PROVISIONER_PASSWORD,
                     "-f", "/work/context-db-bootstrap.sql");
         } catch (IOException e) {
             throw new IllegalStateException("could not render bootstrap.sql", e);

@@ -448,8 +448,9 @@ class Sync:
 
     def run(self):
         for demo, stack in DEMOS.items():
+            # A service is a Gradle subproject: services/build (Gradle's own output after a build) is not one.
             present = sorted(d for d in os.listdir(os.path.join(REPO, demo, "services"))
-                             if os.path.isdir(os.path.join(REPO, demo, "services", d)))
+                             if os.path.isfile(os.path.join(REPO, demo, "services", d, "build.gradle")))
             unknown = [svc for svc in present if svc not in SERVICES]
             for svc in unknown:
                 self.problems.append(f"SERVICE {demo}/services/{svc} is not in SERVICES of scripts/sync-demo-copies.py")

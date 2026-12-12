@@ -40,7 +40,7 @@ class ContextDbBootstrapIntegrationTest {
     void refusesARunWithoutAPassword() throws SQLException {
         server.createDatabase("ctx_no_password");
 
-        ExecResult result = server.runProvisionerBootstrap("ctx_no_password", "DBNAME=ctx_no_password");
+        ExecResult result = server.runProvisionerBootstrap("ctx_no_password");
 
         assertThat(result.getExitCode()).isNotZero();
         assertThat(result.getStderr()).contains("PROVISIONER_PASSWORD");
@@ -52,8 +52,7 @@ class ContextDbBootstrapIntegrationTest {
     void refusesAnEmptyPassword() throws SQLException {
         server.createDatabase("ctx_empty_password");
 
-        ExecResult result = server.runProvisionerBootstrap("ctx_empty_password", "DBNAME=ctx_empty_password",
-                "PROVISIONER_PASSWORD=");
+        ExecResult result = server.runProvisionerBootstrap("ctx_empty_password", "PROVISIONER_PASSWORD=");
 
         assertThat(result.getExitCode()).isNotZero();
         assertThat(result.getStderr()).contains("PROVISIONER_PASSWORD");
@@ -61,13 +60,16 @@ class ContextDbBootstrapIntegrationTest {
     }
 
     @Test
-    @DisplayName("a DBNAME other than the connected database stops the run")
-    void refusesAnotherDatabaseName() {
-        ExecResult result = server.runProvisionerBootstrap(ContextDatabase.DATABASE, "DBNAME=postgres",
+    @DisplayName("the grants land on the connected database, whatever -v DBNAME says: psql sets DBNAME itself")
+    void grantsOnTheConnectedDatabase() throws SQLException {
+        server.createDatabase("ctx_dbname");
+
+        ExecResult result = server.runProvisionerBootstrap("ctx_dbname", "DBNAME=postgres",
                 "PROVISIONER_PASSWORD=" + ContextDatabase.PROVISIONER_PASSWORD);
 
-        assertThat(result.getExitCode()).isNotZero();
-        assertThat(result.getStderr()).contains("DBNAME");
+        assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+        assertThat(provisionerMay("ctx_dbname", "CREATE")).isTrue();
+        assertThat(provisionerMay("postgres", "CREATE")).isFalse();
     }
 
     @Test
@@ -75,7 +77,7 @@ class ContextDbBootstrapIntegrationTest {
     void runsInASecondDatabaseOfTheSameServer() throws SQLException {
         server.createDatabase("ctx_second");
 
-        ExecResult result = server.runProvisionerBootstrap("ctx_second", "DBNAME=ctx_second", "PROVISIONER_PASSWORD=another-value");
+        ExecResult result = server.runProvisionerBootstrap("ctx_second", "PROVISIONER_PASSWORD=another-value");
 
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();
         assertThat(provisionerMay("ctx_second", "CONNECT")).isTrue();
@@ -91,7 +93,7 @@ class ContextDbBootstrapIntegrationTest {
     @Test
     @DisplayName("a second run in the same database is no error")
     void isIdempotent() {
-        ExecResult result = server.runProvisionerBootstrap(ContextDatabase.DATABASE, "DBNAME=" + ContextDatabase.DATABASE,
+        ExecResult result = server.runProvisionerBootstrap(ContextDatabase.DATABASE,
                 "PROVISIONER_PASSWORD=" + ContextDatabase.PROVISIONER_PASSWORD);
 
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();
@@ -103,7 +105,7 @@ class ContextDbBootstrapIntegrationTest {
         server.createDatabase("ctx_private");
         server.asSuperuser("REVOKE CONNECT ON DATABASE ctx_private FROM PUBLIC");
 
-        ExecResult result = server.runProvisionerBootstrap("ctx_private", "DBNAME=ctx_private",
+        ExecResult result = server.runProvisionerBootstrap("ctx_private",
                 "PROVISIONER_PASSWORD=" + ContextDatabase.PROVISIONER_PASSWORD);
 
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();

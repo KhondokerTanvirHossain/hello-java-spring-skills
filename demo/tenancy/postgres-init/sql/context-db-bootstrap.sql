@@ -4,16 +4,16 @@
 --
 -- How to run it (psql, as the superuser, connected to the context's database):
 --
---   psql -v ON_ERROR_STOP=1 -U postgres -d clinic -v DBNAME=clinic \
+--   psql -v ON_ERROR_STOP=1 -U postgres -d clinic \
 --        -v PROVISIONER_PASSWORD="$REGISTRY_CLINIC_DB_PASSWORD" -f context-db-bootstrap.sql
 --
--- Two variables, both required, neither with a default:
---   DBNAME                the name of the database psql is connected to, which the script quotes itself (:"DBNAME");
---                         another name stops the run.
+-- One variable, required, with no default:
 --   PROVISIONER_PASSWORD  tenant_provisioner's password: the value of the Secret registry-tenant-provisioner-<alias>,
 --                         taken from the secret store by the operator. No password is written in this file; the local
 --                         files (compose, the demos, the tests) pass their own throw-away value. A run without it, or
 --                         with an empty one, stops before it changes anything.
+-- The grants name the database through :"DBNAME", psql's own variable: psql sets it to the database it is connected
+-- to on every connect, over any -v DBNAME=, so the grants always land on the database the script runs in.
 -- Anything that cannot substitute psql variables (JDBC, an init folder of a Postgres image) cannot run this file;
 -- run it through psql. The integration tests do (IT/support/ContextDatabase).
 --
@@ -28,14 +28,6 @@
 -- The services never hold it.
 \set ON_ERROR_STOP on
 
-\if :{?DBNAME}
-    SELECT :'DBNAME' <> current_database() AS dbname_wrong \gset
-\else
-    \set dbname_wrong true
-\endif
-\if :dbname_wrong
-    DO $$ BEGIN RAISE EXCEPTION 'context-db-bootstrap.sql needs -v DBNAME=<the database psql is connected to>'; END $$;
-\endif
 \if :{?PROVISIONER_PASSWORD}
     SELECT :'PROVISIONER_PASSWORD' = '' AS provisioner_password_missing \gset
 \else

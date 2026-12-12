@@ -7,7 +7,7 @@ In this order. The registry is internal: nothing here is reachable from the publ
       passwords are in the secret store as `registry-db-owner` and `registry-db-runtime`; the connection uses TLS
       (`sslmode=verify-full` in `REGISTRY_DB_URL`).
 - [ ] **`tenant_provisioner` in every context database.** Per database that holds a bounded context: plan 1's `bootstrap.sql`
-      has run (a DBA, as a superuser, once), then `docker/context-db-bootstrap.sql` with `-v DBNAME=<database>` and
+      has run (a DBA, as a superuser, once), then `docker/context-db-bootstrap.sql`, connected to that database, with
       `-v PROVISIONER_PASSWORD=<the Secret's value>`. The password is generated into the secret store first, one Secret per
       database (`registry-tenant-provisioner-<alias>`), and the DBA passes that value: the script holds none and stops
       without it. Databases on one server share the role, so their Secrets hold the same value (the script leaves an existing

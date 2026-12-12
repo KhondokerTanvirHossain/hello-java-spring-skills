@@ -273,8 +273,9 @@ class LifecycleRunnerIntegrationTest {
 
         f.runner.tick();
 
+        // The tick runs every due tenant in the shared database, other tests' too: only this tenant's calls count.
         assertThat(states(id)).containsExactly(StepState.DONE, StepState.DONE, StepState.PENDING);
-        assertThat(f.two.calls).containsExactly(id + "#2");
+        assertThat(f.two.calls).filteredOn(call -> call.startsWith(id)).containsExactly(id + "#2");
 
         String other = f.newTenant();
         steps.begin(other, Process.PROVISION, "one", CLOCK.instant());
