@@ -476,11 +476,13 @@ src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
 src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/java/{{rootPath}}/core/migrate/RunMode.java
 src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
+src/test/java/{{rootPath}}/core/migrate/RunModeTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/config/ServiceNamesTest.java

@@ -2,8 +2,15 @@ package {{root}}.core.tenancy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
 
 /**
  * Which issuers a service trusts, and which one it only has not heard of yet (P51, R3). The directory holds one tenant
@@ -198,5 +205,35 @@ class TenantIssuersTest {
                 .as("a realm with an empty internal base (tenancy.properties' default)").isEmpty();
         assertThat(TenantIssuers.keySetUri(withInternalBase(internal), SHARED, sharedKeys,
                 "https://elsewhere.example.org/realms/t-alpha")).as("an issuer outside the base").isEmpty();
+    }
+
+    /** A bean present exactly when the realm issuers' beans are. */
+    @Configuration(proxyBeanMethods = false)
+    static class OnIssuerBase {
+
+        @Bean
+        @Conditional(TenantIssuers.IssuerBaseSet.class)
+        String realmIssuers() {
+            return "realm issuers";
+        }
+    }
+
+    @Test
+    @DisplayName("the realm issuers' beans exist when issuer-base is set, not blank; a quote in it is no failed start")
+    void issuerBaseSetIsReadAsAValue() {
+        for (String base : new String[] {BASE, "https://id.example.org/it's/realms/"}) {
+            withIssuerBase(base).run(context -> assertThat(context).hasNotFailed().hasBean("realmIssuers"));
+        }
+        for (String base : new String[] {"", " "}) {
+            withIssuerBase(base).run(context -> assertThat(context).hasNotFailed().doesNotHaveBean("realmIssuers"));
+        }
+        new ApplicationContextRunner().withUserConfiguration(OnIssuerBase.class)
+                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean("realmIssuers"));
+    }
+
+    private static ApplicationContextRunner withIssuerBase(String base) {
+        return new ApplicationContextRunner().withUserConfiguration(OnIssuerBase.class)
+                .withInitializer(context -> context.getEnvironment().getPropertySources()
+                        .addFirst(new MapPropertySource("run", Map.of("elioo.tenancy.issuer-base", base))));
     }
 }

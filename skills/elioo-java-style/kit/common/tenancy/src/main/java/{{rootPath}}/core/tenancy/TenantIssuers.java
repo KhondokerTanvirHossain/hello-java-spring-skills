@@ -3,6 +3,13 @@ package {{root}}.core.tenancy;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.core.type.AnnotatedTypeMetadata;
+
+import {{root}}.core.migrate.RunMode;
+
 /**
  * Which token issuers a service believes (P51, R3): the shared realm's, and the realm of every tenant in the
  * {@link TenantDirectory} that uses realm mode. The realm is the record's {@code identity.realm}, never derived from the
@@ -12,9 +19,6 @@ import java.util.regex.Pattern;
  * base is pending: a realm held as a live tenant's may be one whose {@code removed} record is still to come.
  */
 public final class TenantIssuers {
-
-    /** The condition of every bean that serves realm issuers: {@code elioo.tenancy.issuer-base} is set. */
-    static final String ISSUER_BASE_SET = "!'${elioo.tenancy.issuer-base:}'.isBlank()";
 
     private static final Pattern REALM = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*$");
     /** Where a Keycloak realm serves its key set, after the realm's own path. */
@@ -106,5 +110,19 @@ public final class TenantIssuers {
         }
         String realm = issuer.substring(base.length());
         return REALM.matcher(realm).matches() ? Optional.of(realm) : Optional.empty();
+    }
+
+    /**
+     * The condition of every bean that serves realm issuers: {@code elioo.tenancy.issuer-base} is set, not blank. The
+     * value is only tested, never put into an expression, so no value of it can fail the context with a parse error.
+     */
+    static final class IssuerBaseSet extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            return RunMode.isSet(context.getEnvironment(), "elioo.tenancy.issuer-base")
+                    ? ConditionOutcome.match("realm issuers under elioo.tenancy.issuer-base")
+                    : ConditionOutcome.noMatch("no elioo.tenancy.issuer-base: the shared issuer only");
+        }
     }
 }
