@@ -22,6 +22,7 @@ import org.springframework.web.servlet.ModelAndView;
 
 import com.elioo.audit.console.ConsoleActors;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.core.util.exception.ErrorCodes;
 import com.elioo.audit.store.StreamForkedException;
 
@@ -67,7 +68,7 @@ public class ConsoleExceptionAdvice {
             if (tenant != null) {
                 query.put("tenant", tenant);
             }
-            query.put("reason", String.valueOf(e.getMessage()));
+            query.put("reason", e instanceof ConsoleScope.OutOfScope outOfScope ? outOfScope.reason() : "access denied");
             try {
                 auditor.record(ConsoleAuditor.Action.ACCESS_REFUSED, ConsoleActors.actor(authentication),
                         ConsoleActors.roles(authentication), null, query);
