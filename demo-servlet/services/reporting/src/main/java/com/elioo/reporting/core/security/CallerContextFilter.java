@@ -50,7 +50,8 @@ import lombok.extern.slf4j.Slf4j;
  * {@code X-Subject-Ref} applies (P51, R16), only with tenancy on: an {@code api-client} token's valid
  * header makes {@code userId} {@code ref:<value>} (roles and tenant stay the token's), its malformed
  * one is 400 {@code FIELD_INVALID}, and any other token's header is ignored with one WARN
- * ({@link SubjectRef#WARNING}). The value is never logged.
+ * ({@link SubjectRef#WARNING}). A valid value is logged as the {@code userId}, like any subject (P30); a
+ * malformed or ignored one is never logged.
  *
  * <p>A token that names a tenant (P51) puts {@code tenantId} in the MDC, the baggage and the span attribute
  * {@code tenant.id}, except a service token's: it carries no tenant (R5), so whatever its claims name is

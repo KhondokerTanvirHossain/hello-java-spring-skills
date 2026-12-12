@@ -97,12 +97,16 @@ with the caller's id and roles in the evaluation context.
   answers. Give the unreleased route its own path or method.
 
 ```java
+public record RoundReadingRequestDto(@NotNull BigDecimal value) { }
+
 @Unreleased
-@GetMapping("/api/v1/meds/patient/rounded-readings")
-public ResponseEntity<ApiResponse<RoundedReadingResponseDto>> round(@RequestParam("value") BigDecimal value) { … }
+@PostMapping("/api/v1/meds/patient/rounded-readings")
+public ResponseEntity<ApiResponse<RoundedReadingResponseDto>> round(
+        @Valid @RequestBody RoundReadingRequestDto request) { … }
 ```
 
-To release it: switch `route.GET./api/v1/meds/patient/rounded-readings` on in the console
+The reading travels in the body, `{ "value": 72.45 }`, never in the URL (§6, P33).
+To release it: switch `route.POST./api/v1/meds/patient/rounded-readings` on in the console
 (registration has created it, off), or narrow it with a rule below first; then remove
 `@Unreleased` in the next release. The flag stays: it is now the route's incident switch.
 
@@ -330,7 +334,7 @@ code, as no retry will.
 
 ```java
 return route()
-        .GET(RouteNames.ROUNDED_READING, handler::round)
+        .POST(RouteNames.ROUNDED_READING, handler::round)
         .withAttribute(Unreleased.class.getName(), true)
         .build();
 ```

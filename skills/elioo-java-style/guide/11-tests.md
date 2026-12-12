@@ -148,12 +148,14 @@ void cleanDatabase() {
 @Test
 @DisplayName("the CHECK constraint refuses a pulse with a second value, even past the service")
 void databaseRefusesWrongShape() {
-    String patientId = givenPatient("PT123456789");
+    UUID patientId = givenPatient("PT123456789");
 
     StepVerifier.create(databaseClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
-                    VALUES ('x', :p, 'PULSE', 72, 1, 'bpm', now())
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at,
+                                                          created_by, created_at, updated_by, updated_at)
+                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now(), 'test', now(), 'test', now())
                     """)
+                    .bind("id", UUID.randomUUID())
                     .bind("p", patientId)
                     .then())
             .expectErrorSatisfies(e -> assertThat(e).hasMessageContaining("vital_sign_shape_chk"))
@@ -175,7 +177,8 @@ nothing needs `StepVerifier`.
   advice, filters and MVC configurers only, so the kit's security chain is imported by hand:
   `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class,
   GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (`ClockConfig` and
-  `LoggingConfig` for the kit's request filter and error writers), with
+  `LoggingConfig` for the kit's request filter and error writers), plus `IdempotencyWebConfig` when the
+  test reaches a marked create route, which then sends `Idempotency-Key` (§6), with
   `spring.security.oauth2.resourceserver.jwt.audiences` set and a `@MockitoBean JwtDecoder`. Without
   the import the test runs Boot's default chain and proves nothing about the service's: no
   role rule, no envelope on a refusal.
@@ -226,7 +229,7 @@ class VitalSignServiceTest {
 @WebMvcTest(controllers = VitalSignController.class,
         properties = "spring.security.oauth2.resourceserver.jwt.audiences=elioo-test")
 @Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class,
-        ClockConfig.class, LoggingConfig.class})
+        ClockConfig.class, LoggingConfig.class, IdempotencyWebConfig.class})
 class VitalSignControllerTest {
 
     @Autowired private MockMvcTester mvc;
@@ -238,6 +241,7 @@ class VitalSignControllerTest {
     void invalidBodyIs400() {
         MvcTestResult result = mvc.post().uri("/api/v2/health-record/patient/vitals")
                 .with(jwt().jwt(token -> token.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))
+                .header(IdempotencyKey.HEADER, "0b7c6f1e-8d2a-4c11-9f3e-5a6b7c8d9e0f")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         { "type": "PULSE", "value": -1 }
@@ -246,7 +250,7 @@ class VitalSignControllerTest {
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyJson().extractingPath("$.error.code").isEqualTo("FIELD_INVALID");
-        verify(useCase, never()).recordOwn(any(), any());
+        verify(useCase, never()).recordOwn(any(), any(), any());
     }
 }
 ```
@@ -260,8 +264,9 @@ void databaseRefusesWrongShape() {
     UUID patientId = givenPatient("PT123456789");
 
     assertThatThrownBy(() -> jdbcClient.sql("""
-                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at)
-                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now())
+                    INSERT INTO health_record.vital_sign (id, patient_id, type, value, secondary_value, unit, measured_at,
+                                                          created_by, created_at, updated_by, updated_at)
+                    VALUES (:id, :p, 'PULSE', 72, 1, 'bpm', now(), 'test', now(), 'test', now())
                     """)
                     .param("id", UUID.randomUUID())
                     .param("p", patientId)

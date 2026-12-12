@@ -187,7 +187,6 @@ public enum HealthRecordErrorCode implements ErrorCode {
 ```
 
 ```properties
-elioo.web.exception-handler.base-packages=com.elioo.healthrecord
 elioo.web.problem-base-uri=https://api.eliooo.org/errors/
 ```
 
@@ -217,5 +216,5 @@ Start with `web-starter`. Until the starters exist, a new project gets the same 
 - **Convention** Same repo: `implementation project(':shared:<module>')`; another repo: a pinned version from the team's package registry (GitHub Packages); `includeBuild` for local work on both.
 - **Convention** A service changes library behaviour by property, then extension point; replacing a library bean is a dated escape hatch with a ticket. (decided: D3)
 - **Convention** A library is published in ten steps: test with `ApplicationContextRunner`, semver, deprecate before removing, BOM, changelog, green build, publish from a CI tag, announce, Renovate bumps, security fixes for the previous major. (decided: D3)
-- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the handler's base package and problem URL are properties. (accepted: P12)
+- **Convention** Shared `core-commons` declares `interface ErrorCode`; each service implements it with its own enum; the problem URL is a property, and the one handler covers every controller (§8). (accepted: P12)
 - **Convention** Infrastructure is published as shared starters instead of copied between repos. (accepted: P5)

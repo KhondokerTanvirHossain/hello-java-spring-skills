@@ -102,7 +102,7 @@ DEBUG; at INFO each request is two to four lines.
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
 400 wrong shape
-  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, type=BLOOD_PRESSURE, code=VITAL_VALUE_SHAPE_INVALID
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_VALUE_SHAPE_INVALID
 · DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
   WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
 

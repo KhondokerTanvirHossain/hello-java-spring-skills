@@ -207,6 +207,9 @@ String getMessage(); }`. `AppException` takes it; each service keeps its own enu
 handler's base package and the problem URL become properties.
 Cost: a rename per service when it adopts the starter.
 Lean: accept. Agreed in chat.
+Note: 2026-12-12, the handler's base-package property is dropped. The one handler covers every
+controller, with no package restriction, so routing errors with no handler (404, 405) reach it too
+(§8). Only the problem URL is a property: `elioo.web.problem-base-uri`.
 Guide section: 3, 8
 
 ## P13 Liquibase files use formatted SQL headers
@@ -616,6 +619,8 @@ Change: a §6 Convention: paths and query strings carry ids only, never health d
 data; values go in the body. Tanvir's words: "never health data is in url".
 Cost: a search by a personal value (a phone number) is a POST with a body.
 Lean: accept.
+Note: 2026-12-12, a filter that picks a kind of record (an enum such as `type`) may be a query
+parameter; values about the person (readings, names, diagnoses, severity) may not.
 Guide section: 6
 
 ## P34 Reactive kit on Java 25

@@ -126,6 +126,8 @@ exporter errors, and its requests still answer.
 services:
   postgres:
     image: postgres:17-alpine
+    # Logical decoding on for every service, so one can join analytics without a restart (P52, R17).
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB"]
     environment:
       POSTGRES_DB: health_record
       POSTGRES_USER: elioo
@@ -346,6 +348,7 @@ grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
 Authorization: Bearer {{token.response.body.access_token}}
+Idempotency-Key: {{$uuid}}
 client-request-id: local-{{$uuid}}
 
 { "type": "BLOOD_PRESSURE", "value": 120, "secondaryValue": 80, "measuredAt": "2026-11-18T08:30:00Z" }

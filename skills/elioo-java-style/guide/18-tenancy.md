@@ -89,7 +89,9 @@ token and checks it as above, whatever the mode:
   (`[A-Za-z0-9._-]{1,128}`): the caller's `userId` becomes `ref:<value>`, roles and tenant stay the
   token's. A malformed header is 400 `FIELD_INVALID` ("Invalid header: X-Subject-Ref"); no header
   means the caller is the client itself. From any other token the header is ignored with one WARN.
-  The value is never logged (`SubjectRefIntegrationTest`).
+  A valid value is the caller's subject, so `userId=ref:<value>` is on every log line and in the
+  baggage (P30: logged as it is, not hashed); the client sends an opaque id, never a name or an
+  email. A malformed or ignored value is never logged (`SubjectRefIntegrationTest`).
 
 ### Placement and pools
 
@@ -251,8 +253,9 @@ A migrate run (and an export run) sets seven properties above everything the ser
 (`MigrateModeEnvironment`): `spring.main.web-application-type=none`, `spring.liquibase.enabled=false`,
 `elioo.messaging.enabled=false`, `spring.kafka.listener.auto-startup=false`,
 `elioo.flags.enabled=false`, `elioo.audit.enabled=false` and `spring.main.lazy-initialization=true`.
-`@NotMigrating` on a `@Bean` method (or configuration class) keeps a scheduled job, a lifecycle or a
-runner out of such a run; the kit's own carry it, a service puts it on its own.
+`@NotMigrating` keeps a scheduled job, a lifecycle or a runner out of such a run: on the class of a
+scanned `@Component`, or on the `@Bean` method (or configuration class) of a bean a method makes,
+never on that bean's class. The kit's own carry it, a service puts it on its own.
 
 **Deploy** (`TenantMigrationPlan`, `TenantSchemaMigrator`, which takes the `Clock`):
 1. waits for the tenant directory to catch up, at most `elioo.migrate.directory-timeout` (60 s); past
