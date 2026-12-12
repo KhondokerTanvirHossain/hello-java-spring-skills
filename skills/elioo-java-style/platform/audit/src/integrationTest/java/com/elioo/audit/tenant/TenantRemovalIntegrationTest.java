@@ -54,6 +54,8 @@ import com.elioo.audit.chain.VerificationReport.Problem;
 import com.elioo.audit.chain.VerificationReport.StreamResult;
 import com.elioo.audit.core.messaging.ResultSender;
 import com.elioo.audit.digest.DigestJob;
+import com.elioo.audit.store.QuarantineStore;
+import com.elioo.audit.store.QuarantinedRecord;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
@@ -427,6 +429,35 @@ class TenantRemovalIntegrationTest {
     }
 
     @Test
+    @DisplayName("a removed tenant's audit record that cannot be read is dropped and counted, never quarantined")
+    void removedTenantsMalformedRecordIsDroppedNotQuarantined() throws Exception {
+        MeterRegistry meters = context.getBean(MeterRegistry.class);
+        awaitResult(command("remove-audit", "beta"));
+        double before = meters.counter("audit.removed-tenant.dropped").count();
+
+        send(APPOINTMENT, "beta", "{not json".getBytes(StandardCharsets.UTF_8));
+        // Records on a partition are handled in order: once the later acme record is stored, the beta one was handled.
+        send(APPOINTMENT, "acme", event());
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'") == 4);
+
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isZero();
+        assertThat(meters.counter("audit.removed-tenant.dropped").count() - before).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the quarantine refuses a removed tenant's record under the tenant's lock; a live tenant's is stored")
+    void quarantineRefusesARemovedTenant() throws Exception {
+        QuarantineStore quarantine = context.getBean(QuarantineStore.class);
+        awaitResult(command("remove-audit", "beta"));
+
+        quarantine.quarantine(quarantined(7L), IllegalArgumentException.class, "beta");
+        quarantine.quarantine(quarantined(8L), IllegalArgumentException.class, "acme");
+
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'beta'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.audit_quarantine WHERE tenant_id = 'acme'")).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("the runtime user reads the removed-tenant markers but cannot write or delete one: SQLSTATE 42501")
     void runtimeUserCannotWriteAMarker() throws Exception {
         try (Connection runtime = AuditDatabase.asRuntime(); Statement statement = runtime.createStatement()) {
@@ -498,6 +529,10 @@ class TenantRemovalIntegrationTest {
                  "actorRoles": ["patient"], "occurredAt": "%s", "traceId": null, "clientRequestId": null,
                  "purpose": null, "changes": {"status": {"before": "NEW", "after": "PAID"}}}""")
                 .formatted(UUID.randomUUID(), UUID.randomUUID(), Instant.now()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static QuarantinedRecord quarantined(long offset) {
+        return new QuarantinedRecord(APPOINTMENT, 0, offset, null, "{not json".getBytes(StandardCharsets.UTF_8), List.of());
     }
 
     private static byte[] activity() {

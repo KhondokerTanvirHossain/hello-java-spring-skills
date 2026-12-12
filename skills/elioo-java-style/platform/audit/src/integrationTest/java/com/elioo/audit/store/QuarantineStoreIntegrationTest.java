@@ -23,6 +23,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import com.elioo.audit.AuditDatabase;
 import com.elioo.audit.adapter.in.messaging.RecordQuarantine;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -37,7 +38,7 @@ class QuarantineStoreIntegrationTest {
     private final QuarantineStore store = new QuarantineStore(JdbcClient.create(new DriverManagerDataSource(
             AuditDatabase.POSTGRES.getJdbcUrl(), AuditDatabase.RUNTIME, AuditDatabase.RUNTIME_PASSWORD)),
             JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC));
-    private final RecordQuarantine quarantine = new RecordQuarantine(store);
+    private final RecordQuarantine quarantine = new RecordQuarantine(store, new SimpleMeterRegistry());
 
     @AfterEach
     void clearAsOwner() throws SQLException {

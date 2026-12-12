@@ -34,7 +34,9 @@ import lombok.extern.slf4j.Slf4j;
  * tried 3 times and then put in {@code audit_quarantine}, and the partition moves on.
  *
  * <p>A record of a tenant removed whole ({@link RemovedTenants}) is dropped, not stored and not quarantined: either
- * would hold the removed tenant's value again. Counts {@code audit.ingest.stored}, {@code audit.ingest.duplicates} and
+ * would hold the removed tenant's value again. Its {@code tenant-id} header is looked at before its value is read, so a
+ * removed tenant's record that cannot be read is dropped too, never put in the quarantine; a record of no tenant is
+ * read as before. Counts {@code audit.ingest.stored}, {@code audit.ingest.duplicates} and
  * {@code audit.removed-tenant.dropped}. Logs carry ids only.
  */
 @Slf4j
@@ -92,16 +94,15 @@ public class AuditEventListener {
     // __listener is this bean: its topics are the ones elioo.audit.topics lists (AuditServiceProperties).
     @KafkaListener(topics = "#{__listener.topics()}", groupId = "audit")
     public void onRecord(ConsumerRecord<byte[], byte[]> record) {
+        // The tenant first: a removed tenant's record is dropped unread, so it never fails into the quarantine.
+        Optional<String> tenant = TenantHeader.of(record);
+        if (tenant.isPresent() && removedTenants.contains(tenant.get())) {
+            dropped(record);
+            return;
+        }
         IncomingAuditEvent event = reader.read(record.value());
         if (!record.topic().equals(event.service() + TOPIC_SUFFIX)) {
             throw new InvalidAuditRecordException("service: not the service of the topic the event came on");
-        }
-        Optional<String> tenant = TenantHeader.of(record);
-        if (tenant.isPresent() && removedTenants.contains(tenant.get())) {
-            removedTenantDropped.increment();
-            log.warn("Audit event dropped, its tenant was removed: topic={} partition={} offset={}", record.topic(),
-                    record.partition(), record.offset());
-            return;
         }
         String stream = TenantHeader.stream(record.topic() + ":" + record.partition(), tenant);
         Outcome outcome = tenant.isPresent() ? store.append(stream, tenant.get(), event) : store.append(stream, event);
@@ -109,14 +110,18 @@ public class AuditEventListener {
             stored.increment();
         } else if (outcome == Outcome.TENANT_REMOVED) {
             // Removed after the look above: the store looked again under the tenant's lock.
-            removedTenantDropped.increment();
-            log.warn("Audit event dropped, its tenant was removed: topic={} partition={} offset={}", record.topic(),
-                    record.partition(), record.offset());
+            dropped(record);
             return;
         } else {
             duplicates.increment();
         }
         log.debug("Audit event {}: stream={} offset={} auditId={} entityId={}", outcome, stream, record.offset(),
                 event.auditId(), event.entityId());
+    }
+
+    private void dropped(ConsumerRecord<byte[], byte[]> record) {
+        removedTenantDropped.increment();
+        log.warn("Audit event dropped, its tenant was removed: topic={} partition={} offset={}", record.topic(),
+                record.partition(), record.offset());
     }
 }

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.elioo.audit.core.util.Ids;
 
@@ -23,6 +24,13 @@ import tools.jackson.databind.json.JsonMapper;
  * its last): a value's UTF-8 text, with U+FFFD for bytes that are not UTF-8 and for NUL, which jsonb
  * refuses; a header that broke the insert would leave its record retried forever. The failure's class
  * name only, never its message, which can quote the data; the time from the {@link Clock}.
+ *
+ * <p>A tenant's record first takes the tenant's lock ({@link TenantLock}) and is not stored when the tenant was removed
+ * whole: its row would hold the removed tenant's value again, for as long as the audit trail. A record that fails while
+ * its tenant is removed is either stored before the removal (and removed with the rest) or not stored at all. A record
+ * of no tenant takes no lock, as before.
+ *
+ * <p>Not final: {@code @Transactional} proxies the class.
  */
 public class QuarantineStore {
 
@@ -52,8 +60,14 @@ public class QuarantineStore {
     /**
      * As {@link #quarantine(QuarantinedRecord, Class)}, with the tenant of a record whose {@code tenant-id}
      * header is a valid slug; null when it has none or an invalid one.
+     *
+     * @return false when the tenant was removed whole: nothing is stored
      */
-    public void quarantine(QuarantinedRecord record, Class<? extends Throwable> error, String tenantId) {
+    @Transactional
+    public boolean quarantine(QuarantinedRecord record, Class<? extends Throwable> error, String tenantId) {
+        if (tenantId != null && TenantLock.lockAndCheckRemoved(db, tenantId)) {
+            return false;
+        }
         Map<String, String> headers = new LinkedHashMap<>();
         for (QuarantinedRecord.Header header : record.headers()) {
             headers.put(jsonbSafe(header.name()),
@@ -75,6 +89,7 @@ public class QuarantineStore {
                 .param("at", OffsetDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC))
                 .param("tenantId", tenantId, java.sql.Types.VARCHAR)
                 .update();
+        return true;
     }
 
     /** How many records are in quarantine: the {@code audit.quarantine.records} gauge. */

@@ -23,6 +23,7 @@ import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.AuditQueries;
 import com.elioo.audit.store.QuarantineStore;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /** The service's own properties, the quarantine the listeners' error handling uses, the audit trail's store and the console's auditor. */
@@ -36,8 +37,8 @@ public class AuditConfig {
     }
 
     @Bean
-    public Quarantine quarantine(QuarantineStore quarantineStore) {
-        return new RecordQuarantine(quarantineStore);
+    public Quarantine quarantine(QuarantineStore quarantineStore, MeterRegistry registry) {
+        return new RecordQuarantine(quarantineStore, registry);
     }
 
     @Bean
