@@ -210,7 +210,8 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   column is `sensitive`, needs that column's `reason-identifying` at the source, and audits each read
   (§17, P46).
 - **The analytics database down** answers 503 `DOWNSTREAM_UNAVAILABLE` (R14), as a dependency would;
-  any other database failure stays 500 `DATABASE_ERROR` (§8). A report refresh that fails keeps the last
+  any other database failure stays 500 `DATABASE_ERROR` (§8). Down is no connection, or a driver error
+  whose SQLSTATE says the server or connection is gone (none, class 08, 53, or 57P), on both stacks. A report refresh that fails keeps the last
   good table and counts a failure.
 - **Reactive:** the refresh job waits for its run with `block(Duration)` in `adapter/in/schedule/*Job.java`,
   the one `block(Duration)` the kit's Checkstyle allows outside a messaging listener (§5). **Servlet:** it calls the use case directly.
