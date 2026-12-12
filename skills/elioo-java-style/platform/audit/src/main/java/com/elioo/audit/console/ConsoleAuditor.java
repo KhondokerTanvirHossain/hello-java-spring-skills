@@ -42,7 +42,7 @@ public class ConsoleAuditor {
      * in the removal's transaction, never through this class: the name is here so every console action is in one list.
      */
     public enum Action { SIGN_IN, SIGN_IN_REFUSED, SEARCH, EXPORT, VERIFY, DIGEST_DOWNLOAD, DIGEST_WRITE,
-        TENANT_STREAMS_REMOVED, RETENTION }
+        TENANT_STREAMS_REMOVED, RETENTION, ACCESS_REFUSED }
 
     static final String STREAM = "console";
     static final String SERVICE = "audit";

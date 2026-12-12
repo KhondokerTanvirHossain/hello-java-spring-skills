@@ -148,11 +148,16 @@ class TenantConsoleIntegrationTest {
 
     private static MvcResult fetch(MockMvc mvc, String path, SimpleGrantedAuthority role, String tenantClaim,
             String... params) throws Exception {
+        return fetchAs(mvc, path, "auditor-" + UUID.randomUUID(), role, tenantClaim, params);
+    }
+
+    private static MvcResult fetchAs(MockMvc mvc, String path, String subject, SimpleGrantedAuthority role,
+            String tenantClaim, String... params) throws Exception {
         MockHttpServletRequestBuilder request = get(path);
         for (int i = 0; i < params.length; i += 2) {
             request.param(params[i], params[i + 1]);
         }
-        return mvc.perform(as(request, "auditor-" + UUID.randomUUID(), role, tenantClaim)).andReturn();
+        return mvc.perform(as(request, subject, role, tenantClaim)).andReturn();
     }
 
     private static String body(MvcResult result) throws Exception {
@@ -173,17 +178,28 @@ class TenantConsoleIntegrationTest {
     }
 
     @Test
-    @DisplayName("a tenant auditor cannot widen the search with a parameter: 403 and the refused page, in every way of asking")
+    @DisplayName("a tenant auditor cannot widen the search with a parameter: 403 and the refused page, in every way of"
+            + " asking, and each refusal is an ACCESS_REFUSED row naming the path and the tenant asked for")
     void tenantAuditorCannotWidenWithAParameter() throws Exception {
         for (String requested : List.of(BETA, "-", "")) {
-            MvcResult audit = fetch(tenancyMvc, "/audit", AUDITOR, ACME, "tenant", requested);
-            MvcResult activity = fetch(tenancyMvc, "/activity", AUDITOR, ACME, "tenant", requested);
-            MvcResult export = fetch(tenancyMvc, "/audit/export.csv", AUDITOR, ACME, "tenant", requested);
+            String subject = "widen-" + UUID.randomUUID();
+            MvcResult audit = fetchAs(tenancyMvc, "/audit", subject, AUDITOR, ACME, "tenant", requested);
+            MvcResult activity = fetchAs(tenancyMvc, "/activity", subject, AUDITOR, ACME, "tenant", requested);
+            MvcResult export = fetchAs(tenancyMvc, "/audit/export.csv", subject, AUDITOR, ACME, "tenant", requested);
 
             for (MvcResult denied : List.of(audit, activity, export)) {
                 assertThat(denied.getResponse().getStatus()).as(requested).isEqualTo(403);
-                assertThat(body(denied)).as(requested).contains("You are signed in").doesNotContain(BETA_ENTITY);
+                assertThat(body(denied)).as(requested).contains("You are signed in").contains("has been recorded")
+                        .doesNotContain(BETA_ENTITY);
             }
+            List<String> refusals = consoleQueries(subject, "ACCESS_REFUSED");
+            assertThat(refusals).as(requested).hasSize(3);
+            assertThat(refusals.get(0)).contains("\"path\": \"/audit\"");
+            assertThat(refusals.get(1)).contains("\"path\": \"/activity\"");
+            assertThat(refusals.get(2)).contains("\"path\": \"/audit/export.csv\"");
+            assertThat(refusals).allSatisfy(row -> assertThat(row).contains("\"tenant\": \"" + requested + "\"")
+                    .contains("\"reason\": \"another tenant's rows\""));
+            assertThat(consoleQueries(subject, "SEARCH")).as("no search ran").isEmpty();
         }
     }
 
@@ -283,9 +299,12 @@ class TenantConsoleIntegrationTest {
     void unusableTenantClaimIsRefused() throws Exception {
         for (String claim : List.of("-", " ", "Acme Co")) {
             for (SimpleGrantedAuthority role : List.of(AUDITOR, PLATFORM_AUDITOR)) {
-                MvcResult result = fetch(tenancyMvc, "/audit", role, claim, "tenant", "-");
+                String subject = "claim-" + UUID.randomUUID();
+                MvcResult result = fetchAs(tenancyMvc, "/audit", subject, role, claim, "tenant", "-");
                 assertThat(result.getResponse().getStatus()).as(claim).isEqualTo(403);
                 assertThat(body(result)).as(claim).contains("You are signed in").doesNotContain(PLAIN_ENTITY);
+                assertThat(consoleQueries(subject, "ACCESS_REFUSED")).as(claim).singleElement().asString()
+                        .contains("\"reason\": \"an unusable tenant claim\"");
             }
         }
     }
@@ -295,8 +314,11 @@ class TenantConsoleIntegrationTest {
     void tenantAuditorCannotReachPlatformPages() throws Exception {
         String digest = "/digests/audit-heads-20260101T000000Z.json";
         for (String path : List.of("/digests", digest, "/quarantine")) {
-            assertThat(fetch(tenancyMvc, path, AUDITOR, ACME).getResponse().getStatus()).as(path).isEqualTo(403);
+            String subject = "platform-page-" + UUID.randomUUID();
+            assertThat(fetchAs(tenancyMvc, path, subject, AUDITOR, ACME).getResponse().getStatus()).as(path).isEqualTo(403);
             assertThat(fetch(tenancyMvc, path, AUDITOR, null).getResponse().getStatus()).as(path).isEqualTo(403);
+            assertThat(consoleQueries(subject, "ACCESS_REFUSED")).as(path).singleElement().asString()
+                    .contains("\"path\": \"" + path + "\"").contains("\"reason\": \"a platform page\"");
         }
         MvcResult write = tenancyMvc.perform(as(post("/digests").with(csrf()), "w-" + UUID.randomUUID(), AUDITOR, ACME))
                 .andReturn();

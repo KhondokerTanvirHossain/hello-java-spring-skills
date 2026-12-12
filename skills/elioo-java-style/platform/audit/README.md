@@ -17,8 +17,9 @@ shared with nothing.
   JSON key) is kept as raw bytes in `audit_quarantine`, never dead-lettered. The one exception is a record
   of a tenant removed whole: it is dropped and counted (`audit.removed-tenant.dropped`), never quarantined.
 - **Readers.** Auditors (support for disputes, the regulator's liaison) through the console, signed in
-  with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify and digest download
-  is itself an audit row, written before the result is returned. Nobody else reads it; no service calls it.
+  with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify, digest download and
+  refused read (`ACCESS_REFUSED`: another tenant's rows, a platform page) is itself an audit row, written before
+  the result is returned. Nobody else reads it; no service calls it.
 
 It is internal only and **never routed by the gateway**.
 
@@ -107,8 +108,8 @@ service and its console are exactly what they were.
     ID token's `tenant_id` must be that slug, or the sign-in is refused (`tenant_mismatch`) and recorded as
     `SIGN_IN_REFUSED`. At most 1000 registrations are kept in memory.
   - A user with a `tenant_id` reads that tenant's audit rows and activity records, search and CSV alike. Asking
-    for another tenant with the `tenant` parameter is 403 with the refused page, and a search is recorded with its
-    tenant.
+    for another tenant with the `tenant` parameter is 403 with the refused page, recorded as an `ACCESS_REFUSED` row
+    (the path, the tenant asked for and the reason), and a search is recorded with its tenant.
   - An organization tenant's auditor (an organization member with the realm role `auditor` in the platform realm,
     which is the shared realm) signs in on the platform console itself (`/oauth2/authorization/keycloak`). With
     tenancy on that registration asks for `openid organization`, so Keycloak lets the member pick the organization

@@ -177,7 +177,7 @@ gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.
 - **Console** for support and regulator, signed in through the realm's `auditor` role: search by
   entity, subject, actor or trace, with before and after side by side; export to CSV; verify the
   chain. Signing in, searching, exporting and verifying are themselves audited, before the result is
-  returned.
+  returned, and so is a refused read (another tenant's rows, a platform page).
 - **Retention**: `elioo.audit.retention` (default 7 years), `elioo.activity.retention` (180 days),
   done only by the retention run mode with the owner's credentials, which records each run, with the
   partitions it dropped, as a `RETENTION` row in the `console` stream.
