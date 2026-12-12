@@ -104,6 +104,7 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
                             return Mono.error(new AppException(ErrorCode.{{FEATURE}}_NOT_FOUND));
                         })))
                 .map(responseMapper::toDto)
+                .doOnSuccess(found -> log.debug("Read {{featureCamel}}: id={}", found.id()))
                 .doOnError(e -> log.debug("Reading {{featureCamel}} failed: id={}, error={}", id, ErrorCodes.of(e)));
     }
 

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import {{root}}.core.migrate.NotMigrating;
 import {{root}}.core.util.exception.ErrorCodes;
 
 import io.micrometer.core.instrument.Gauge;
@@ -39,6 +40,7 @@ import lombok.extern.slf4j.Slf4j;
  * them: the read runs in a transaction whose first statement sets {@code app.tenant = '*'} (R11).
  */
 @Component
+@NotMigrating
 @Slf4j
 public class RawLagGauge {
 

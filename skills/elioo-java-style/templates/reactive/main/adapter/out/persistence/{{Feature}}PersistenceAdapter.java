@@ -26,7 +26,9 @@ import reactor.core.publisher.Mono;
  * A constraint violation becomes {@code AppException(CONFLICT)}, logged by constraint name without
  * the driver's exception (P17); every other database failure becomes
  * {@code AppException(DATABASE_ERROR)} with the cause attached, logged here, once, with the stack
- * trace. Reads and writes log ids at DEBUG, never objects.
+ * trace. An {@code AppException} passes through as it is, on reads as on the write: the base
+ * layer's own refusal (a criteria or sort key the entity does not map: {@code FIELD_INVALID}) is the
+ * caller's error. Reads and writes log ids at DEBUG, never objects.
  */
 @Component
 @RequiredArgsConstructor
@@ -53,8 +55,10 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
         return repository.findLiveBy{{Owner}}IdAndType({{ownerCamel}}Id, type.name())
                 .map(mapper::toDomain)
                 .doOnComplete(() -> log.debug("{{Feature}} read: {{ownerCamel}}Id={}", {{ownerCamel}}Id))
-                .doOnError(e -> log.error("{{Feature}} read failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list {{featureCamel}}", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("{{Feature}} read failed: {{ownerCamel}}Id={}", {{ownerCamel}}Id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list {{featureCamel}}", e));
     }
 
     @Override
@@ -62,8 +66,10 @@ public class {{Feature}}PersistenceAdapter implements {{Feature}}PersistencePort
         return repository.findLiveByIdAndOwner(id, {{ownerCamel}}Id)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("{{Feature}} read: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("{{Feature}} read failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read {{featureCamel}}", e));
+                .doOnError(e -> !(e instanceof AppException),
+                        e -> log.error("{{Feature}} read failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException),
+                        e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read {{featureCamel}}", e));
     }
 
     /**

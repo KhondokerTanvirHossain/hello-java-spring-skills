@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.ReactiveTransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 
+import com.elioo.analytics.core.migrate.NotMigrating;
 import com.elioo.analytics.core.util.exception.ErrorCodes;
 
 import io.micrometer.core.instrument.Gauge;
@@ -39,6 +40,7 @@ import reactor.core.publisher.Mono;
  * them: the read runs in a transaction whose first statement sets {@code app.tenant = '*'} (R11).
  */
 @Component
+@NotMigrating
 @Slf4j
 public class RawLagGauge {
 

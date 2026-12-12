@@ -106,12 +106,14 @@ public class {{Feature}}Service implements {{Feature}}UseCase {
         log.debug("Reading {{featureCamel}}: id={}", id);
         try {
             {{Owner}}RefDto {{ownerCamel}} = {{ownerCamel}}UseCase.findByIdentity(caller.userId());
-            return {{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(id, {{ownerCamel}}.id())
+            {{Feature}}ResponseDto found = {{featureCamel}}PersistencePort.findLiveByIdAnd{{Owner}}Id(id, {{ownerCamel}}.id())
                     .map(responseMapper::toDto)
                     .orElseThrow(() -> {
                         log.warn("{{Feature}} not found for the caller: id={}, {{ownerCamel}}Id={}", id, {{ownerCamel}}.id());
                         return new AppException(ErrorCode.{{FEATURE}}_NOT_FOUND);
                     });
+            log.debug("Read {{featureCamel}}: id={}", found.id());
+            return found;
         } catch (RuntimeException e) {
             log.debug("Reading {{featureCamel}} failed: id={}, error={}", id, ErrorCodes.of(e));
             throw e;

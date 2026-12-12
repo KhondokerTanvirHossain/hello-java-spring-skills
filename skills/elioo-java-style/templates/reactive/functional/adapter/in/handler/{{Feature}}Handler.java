@@ -67,6 +67,7 @@ public class {{Feature}}Handler {
                 .flatMap(type -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.listOwn(caller, type).collectList()))
                 .flatMap(records -> ServerResponse.ok().bodyValue(
                         ApiResponse.ok(records, "{{Feature}} records retrieved successfully", PaginationMeta.single(records.size()))))
+                .doOnSuccess(response -> log.debug("GET {{resource}} done: status={}", response.statusCode()))
                 .doOnError(e -> log.debug("GET {{resource}} failed: error={}", ErrorCodes.of(e)));
     }
 
@@ -75,6 +76,7 @@ public class {{Feature}}Handler {
                 .doOnNext(id -> log.debug("GET {{resource}}/{id} id={}", id))
                 .flatMap(id -> CallerArgumentResolver.from(request).flatMap(caller -> useCase.getOwn(caller, id)))
                 .flatMap(found -> ServerResponse.ok().bodyValue(ApiResponse.ok(found, "{{Feature}} retrieved successfully")))
+                .doOnSuccess(response -> log.debug("GET {{resource}}/{id} done: status={}", response.statusCode()))
                 .doOnError(e -> log.debug("GET {{resource}}/{id} failed: error={}", ErrorCodes.of(e)));
     }
 
@@ -102,7 +104,7 @@ public class {{Feature}}Handler {
             return Mono.just(body);
         }
         String field = violations.iterator().next().getPropertyPath().toString();
-        log.warn("{{Feature}} request rejected: field={}, code={}", field, ErrorCode.FIELD_INVALID);
+        log.debug("{{Feature}} request rejected: field={}, code={}", field, ErrorCode.FIELD_INVALID);
         return Mono.error(new AppException(ErrorCode.FIELD_INVALID, field));
     }
 }
