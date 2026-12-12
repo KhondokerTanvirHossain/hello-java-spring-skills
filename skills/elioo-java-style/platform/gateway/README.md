@@ -56,7 +56,7 @@ variable with the default shown; the Kubernetes example keeps the plain ones in 
 | `SESSION_COOKIE_SECURE` | `true` | `false` only for local http |
 | `TRUSTED_PROXIES` | empty | CIDR blocks whose `X-Forwarded-For` is believed (the ingress's range); none means the remote address is the client |
 | `CORS_ALLOWED_ORIGINS` | empty | CORS is off while empty, and never allows credentials |
-| `GATEWAY_CONNECT_TIMEOUT_MS`, `GATEWAY_RESPONSE_TIMEOUT` | `1000`, `10s` | upstream connect and default response timeout |
+| `GATEWAY_CONNECT_TIMEOUT_MS`, `GATEWAY_RESPONSE_TIMEOUT` | `1000`, `10s` | upstream connect timeout (every route), and the response timeout of a service with no `response-timeout` of its own and of the auth host (`elioo.gateway.connect-timeout`, `elioo.gateway.default-response-timeout`) |
 | `GATEWAY_UPSTREAM_MAX_CONNECTIONS`, `GATEWAY_UPSTREAM_ACQUIRE_TIMEOUT_MS` | `500`, `1000` | the upstream pool |
 | `INTROSPECTION_CONNECT_TIMEOUT`, `INTROSPECTION_RESPONSE_TIMEOUT` | `300ms`, `1s` | introspection budget |
 | `INTROSPECTION_MAX_CONNECTIONS`, `INTROSPECTION_ACQUIRE_TIMEOUT`, `INTROSPECTION_ACQUIRE_MAX_PENDING` | `200`, `500ms`, `1000` | pool `elioo-auth-server` |
