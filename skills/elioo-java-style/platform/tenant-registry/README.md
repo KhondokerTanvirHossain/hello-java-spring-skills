@@ -40,7 +40,9 @@ permanent; a new tenant uses another host).
 ## The processes and their steps
 
 The engine runs on one replica (one writer). A `waiting` step is looked at every `REGISTRY_STEP_POLL` (default `5s`); a
-step is never retried by itself: a failed one waits for `POST /api/tenants/{id}/retry`.
+step is never retried by itself: a failed one waits for `POST /api/tenants/{id}/retry`. A step found `running` at the
+start of a pass (left by a stop, or by a step whose outcome could not be written while the database was away) is set back
+to `pending` and runs again, with its attempt, so the steps must be safe to run twice (they are).
 
 Provisioning, from `POST /api/tenants`:
 
