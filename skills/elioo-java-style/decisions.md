@@ -1246,6 +1246,12 @@ removes only a copy already marked deleted, and keep the live copy for good. Cos
 history per data topic on disk. The relay's lock session sets TCP keepalives (30 s idle, 3 probes 5 s
 apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
 kernel's two hours.
+Ruling (2026-12-13, R3-N-45): the Kafka UI in `strimzi/` asks for a login form (`AUTH_TYPE: LOGIN_FORM`, the
+user and password from the Secret `kafka-ui-login`) and sits behind a NetworkPolicy that admits no pod, so it is
+reached only by `kubectl port-forward`, given to named operators with `pods/portforward`; not a sign-in against the
+realm (OAUTH2). It works the same for Keycloak and Firebase systems and needs no overlay change. Cost: one shared UI
+login, no per-person sign-in or roles; moving to OAUTH2 later is a ConfigMap change plus a realm client, and
+`check-skill.sh` accepts LOGIN_FORM, OAUTH2 or LDAP.
 
 ## P51 Multi-tenancy: schema per tenant, three access modes
 
@@ -1306,6 +1312,13 @@ tenant export; R22 watch readiness. Build rulings that change that text:
   drops an inbound `tenantId` baggage entry as it drops `userId` (tenant baggage is never trusted).
 - Flags: the tenant override applies only to a feature the snapshot holds; `true` is evaluated as
   an enabled feature (permissions and strategy still narrow it).
+- Nothing is applied for a tenant before the service's tenant directory has caught up (2026-12-13, AG-N-10):
+  a tenant's Kafka record waits in place as `TENANT_NOT_READY` (transient, retried with the container paused),
+  under `isolation=rls` too, and admission, realm issuers and tenant connections answer 503 `TENANT_NOT_READY`;
+  a tenant the directory already holds as `removed` is dead-lettered at once, before or after catch-up.
+- R12's rule (every public method of an application service is `@Transactional` under tenancy) exempts a
+  `Republisher`'s `topic()` and `republishAll()` (2026-12-13, AG-N-1): the reactive `topic()` cannot run in a
+  transaction, and `republishAll()` opens one per page itself, inside the tenant the runner binds.
 Cost: a database role pair per tenant and context, a registry topic every service reads before it
 is ready, a migrator run per deploy, a tenant argument in every test, and the idempotency, outbox
 and cache tables keyed by tenant.
