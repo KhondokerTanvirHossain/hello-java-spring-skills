@@ -1243,6 +1243,7 @@ src/main/java/com/elioo/flags/account/AccountService.java
 src/main/java/com/elioo/flags/account/AccountStateFilter.java
 src/main/java/com/elioo/flags/account/AdminUsersController.java
 src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsolePrincipal.java
 src/main/java/com/elioo/flags/account/ConsoleUser.java
 src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
 src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
@@ -1276,6 +1277,7 @@ src/main/java/com/elioo/flags/store/FeatureState.java
 src/main/java/com/elioo/flags/store/PropertyState.java
 src/main/java/com/elioo/flags/store/RegisteredFlags.java
 src/main/resources/application-local.properties
+src/main/resources/db/changelog/add-console-user-credentials-version.sql
 src/main/resources/db/changelog/constrain-console-user-username.sql
 src/main/resources/static/img/db/db-audited.png
 src/main/resources/templates/audit.html

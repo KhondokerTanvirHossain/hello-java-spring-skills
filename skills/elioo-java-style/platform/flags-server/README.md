@@ -98,6 +98,9 @@ characters, at most 72 bytes, not your account name) before anything else. Then 
 account per person at `/admin/users` (each gets a temporary password to change at first sign-in),
 and remove the bootstrap variables from the environment. Five failed sign-ins lock an account for
 15 minutes. An account is disabled, never deleted, and the last enabled account cannot be disabled.
+A password change, a reset or a disable signs the account out everywhere else: each of its other
+sessions goes to `/login` at its next request (enabling the account again does not bring them back);
+the session that changed its own password stays signed in.
 
 ## Rotating a token
 

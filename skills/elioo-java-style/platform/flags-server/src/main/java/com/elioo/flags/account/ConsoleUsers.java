@@ -24,7 +24,8 @@ import com.elioo.flags.core.util.Ids;
 public class ConsoleUsers {
 
     private static final String COLUMNS =
-            "id, username, password_hash, enabled, must_change_password, failed_attempts, locked_until";
+            "id, username, password_hash, enabled, must_change_password, failed_attempts, locked_until, "
+                    + "credentials_version";
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -86,30 +87,48 @@ public class ConsoleUsers {
                 .param("createdBy", createdBy)
                 .param("createdAt", utc(Instant.now(clock)))
                 .update();
-        return new ConsoleUser(id, name, passwordHash, true, mustChangePassword, 0, null);
+        return new ConsoleUser(id, name, passwordHash, true, mustChangePassword, 0, null, 0);
     }
 
-    public void setPassword(UUID id, String passwordHash, boolean mustChangePassword) {
-        jdbc.sql("UPDATE flags.console_user SET password_hash = :hash, must_change_password = :mustChange WHERE id = :id")
+    /**
+     * The person's own new password. Moves the credentials version, which ends the account's other
+     * sessions; returns the new version, for the session that made the change to keep.
+     */
+    public long setPassword(UUID id, String passwordHash, boolean mustChangePassword) {
+        return jdbc.sql("""
+                UPDATE flags.console_user SET password_hash = :hash, must_change_password = :mustChange,
+                    credentials_version = credentials_version + 1
+                WHERE id = :id RETURNING credentials_version""")
                 .param("hash", passwordHash)
                 .param("mustChange", mustChangePassword)
                 .param("id", id)
-                .update();
+                .query(Long.class)
+                .single();
     }
 
-    /** A temporary password set by another person: it must be changed, and the account is unlocked. */
+    /**
+     * A temporary password set by another person: it must be changed, the account is unlocked, and
+     * every session the account has ends (the credentials version moves).
+     */
     public void resetPassword(UUID id, String passwordHash) {
         jdbc.sql("""
                 UPDATE flags.console_user SET password_hash = :hash, must_change_password = true, failed_attempts = 0,
-                    locked_until = NULL
+                    locked_until = NULL, credentials_version = credentials_version + 1
                 WHERE id = :id""")
                 .param("hash", passwordHash)
                 .param("id", id)
                 .update();
     }
 
+    /**
+     * Disabling moves the credentials version, so the account's sessions stay ended even if it is
+     * enabled again before they make another request; enabling leaves the version as it is.
+     */
     public void setEnabled(UUID id, boolean enabled) {
-        jdbc.sql("UPDATE flags.console_user SET enabled = :enabled WHERE id = :id")
+        jdbc.sql("""
+                UPDATE flags.console_user SET enabled = :enabled,
+                    credentials_version = CASE WHEN :enabled THEN credentials_version ELSE credentials_version + 1 END
+                WHERE id = :id""")
                 .param("enabled", enabled)
                 .param("id", id)
                 .update();
@@ -152,6 +171,7 @@ public class ConsoleUsers {
         OffsetDateTime lockedUntil = rs.getObject("locked_until", OffsetDateTime.class);
         return new ConsoleUser(rs.getObject("id", UUID.class), rs.getString("username"),
                 rs.getString("password_hash"), rs.getBoolean("enabled"), rs.getBoolean("must_change_password"),
-                rs.getInt("failed_attempts"), lockedUntil == null ? null : lockedUntil.toInstant());
+                rs.getInt("failed_attempts"), lockedUntil == null ? null : lockedUntil.toInstant(),
+                rs.getLong("credentials_version"));
     }
 }
