@@ -21,14 +21,61 @@ ok()   { echo "ok   $1"; }
 copy_fault() { if [ -e "$1" ]; then echo "differs from $2"; else echo "is missing (a copy of $2)"; fi; }
 
 # --- names -----------------------------------------------------------------
-# Employer/platform names never appear in the skill, the README or the page.
+# Employer, client and platform names never appear in the repository. The names are kept here only as SHA-256 hashes
+# of the lower-cased word, so this file does not spell them. Every file git tracks or would add (tracked, plus untracked
+# files that .gitignore does not exclude) is scanned, binaries skipped. A word is a run of [A-Za-z0-9._-]; each part of
+# it split at '.', '_', '-' and camelCase, and each pair of neighbouring parts with their separator, is hashed, so the
+# check also finds a name inside a package, path or identifier. A hit prints the path and line only.
+# To add a name: printf %s '<name in lower case>' | shasum -a 256
+NAME_HASHES='
+aeda5e0ad332115d3e9c245099fb76439ddd34e45682b7fb1b431efeff4759ca
+32fc91ae4937f80906bfa2df1f38a109e0bf074a732ff08d2530a865f1927714
+b9aeb46c5d515708882081050fd1c38ce58c2b064bad170b173882dc42325864
+9b3f4a4c42b58da7dba3bb10f66f980dd78a25b6556d4614e474a09efef74ceb
+9d96d9d5b1addd7e7e6119a23b1e5b5f68545312bfecb21d1cdc6af22b8628b8
+bce3b2cf287a844205c63fe22b2c30172d87044589311404eddd27e2caa4282c
+9b42b868bac24ab40d4d65010e96adf4582407fda2141bb615f4199778ac4452
+f18711d7c220c3d94866e2a5ed0439a084d9c65db49dd55a1a8763b5e2d73e98
+'
 check_names() {
-  local before=$FAILS targets=() hits
-  for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
-  [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
+  local before=$FAILS hits rc
+  hits=$(
+    { git ls-files -z --cached --others --exclude-standard 2>/dev/null \
+        || find . -path ./.git -prune -o -type f -print0; } |
+    python3 -I -c '
+import hashlib, re, sys
+wanted = set(sys.argv[1].split())
+word = re.compile(r"[A-Za-z0-9._-]+")
+part = re.compile(r"[._-]+|(?<=[a-z0-9])(?=[A-Z])")
+cache = {}
+def named(w):
+    if w not in cache:
+        cands = set()
+        pieces = part.split(w)
+        seps = [m.group(0) for m in part.finditer(w)]
+        for i, p in enumerate(pieces):
+            cands.add(p.lower())
+            if i + 1 < len(pieces):
+                cands.add((p + seps[i] + pieces[i + 1]).lower())
+        cands.add(w.lower())
+        cache[w] = any(hashlib.sha256(c.encode()).hexdigest() in wanted for c in cands if c)
+    return cache[w]
+paths = [p for p in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0") if p]
+for path in sorted(set(paths)):
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    if b"\0" in data[:8000]:
+        continue
+    for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        if any(named(w) for w in word.findall(line)):
+            print("%s:%d" % (path.removeprefix("./"), n))
+' "$NAME_HASHES"
+  ); rc=$?
+  [ $rc -eq 0 ] || fail names "the scan did not run (python3 exit $rc)"
   if [ -n "$hits" ]; then
-    while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
+    while IFS= read -r line; do fail names "forbidden name at $line"; done <<< "$hits"
   fi
   [ $FAILS -eq $before ] && ok names
 }

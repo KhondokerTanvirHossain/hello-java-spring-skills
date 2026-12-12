@@ -48,7 +48,7 @@ agreed so far).
 - A long aspirational guide that describes a design the code does not have. The
   office rulebook replaced a 2,864-line generic one for exactly this reason. Every
   rule here must be something he actually does or has accepted.
-- The word "niramoy" (or any employer platform name) anywhere in the skill, guide,
+- The employer's platform name (or any employer platform name) anywhere in the skill, guide,
   templates, kit or page. Everything is elioo.
 - The skill applying an improvement he has not accepted, or re-proposing one he
   rejected.
@@ -60,7 +60,7 @@ agreed so far).
 - **Naming:** packages `com.elioo.<service>` (shared modules `com.elioo.shared.<module>`),
   Gradle group `com.elioo`, properties `elioo.*`, domain `eliooo.org`, GitHub Actions,
   GHCR and GitHub Packages. Platform specifics from the office sources (Keycloak,
-  `role_permission`, the gateway `username` header, GitLab) become generic wording:
+  the permission table, the gateway `username` header, the code host) become generic wording:
   "the identity the edge injects", "wherever the system guards routes".
 - **Stack the guide assumes:** Java 21, Spring Boot 3.4, WebFlux + R2DBC, PostgreSQL,
   Lombok, Liquibase, Testcontainers, JUnit 5, Mockito, StepVerifier, AssertJ, ArchUnit.
@@ -72,15 +72,15 @@ agreed so far).
   repo or in `~/.claude/skills`; making the skill active (e.g. a symlink from
   `~/.claude/skills/elioo-java-style`) is Tanvir's own step, described in the README.
 - **Source authority** when sources disagree (decided):
-  1. office `user-management` (its ARCHITECTURE_RULEBOOK, `.claude/rules`, ArchitectureTest)
-  2. `pin-service`, `program-management` (helloperson) — only where 1 is silent:
+  1. the office reference service (its ARCHITECTURE_RULEBOOK, `.claude/rules`, ArchitectureTest)
+  2. `pin-service`, `program-management` (a client project) — only where 1 is silent:
      request/response filter, MDC propagation, WireMock, logback appenders
   3. `elioo-health` library modules — how a shared module is built
   4. `sms-alert-v2` — only the `shared/` + `services/` layout idea
 
-  Source checkouts to read: `~/Documents/000_office/umr/gitlab/user-management`,
-  `~/Documents/000_office/umr/gitlab/pin-service`,
-  `~/Documents/000_office/pfh/gitlab_com/program-management` (helloperson). Read-only.
+  Source checkouts to read: local clones of the reference service,
+  `pin-service`,
+  and `program-management` (a client project). Read-only.
 
 ## 4. Approaches considered
 
