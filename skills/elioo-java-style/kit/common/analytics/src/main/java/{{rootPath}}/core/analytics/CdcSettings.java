@@ -23,4 +23,13 @@ public record CdcSettings(
         @DefaultValue("main") String databaseAlias,
         @DefaultValue("") String cdcPassword,
         @DefaultValue("attribute") String replicationGrant) {
+
+    /** Never the password: {@code ***} when set, {@code none} when blank (D17, P32). */
+    @Override
+    public String toString() {
+        return "CdcSettings[enabled=" + enabled + ", service=" + service + ", sourceSchema=" + sourceSchema
+                + ", databaseAlias=" + databaseAlias + ", cdcPassword="
+                + (cdcPassword == null || cdcPassword.isBlank() ? "none" : "***")
+                + ", replicationGrant=" + replicationGrant + "]";
+    }
 }

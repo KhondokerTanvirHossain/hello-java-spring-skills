@@ -33,6 +33,14 @@ public record TenancyProperties(
         groups = groups == null ? List.of() : List.copyOf(groups);
     }
 
+    /** Never the values of {@code kafka}: a SASL login holds a password (D17, P32). Its keys only. */
+    @Override
+    public String toString() {
+        return "TenancyProperties[topic=" + topic + ", bootstrapServers=" + bootstrapServers + ", kafka="
+                + (kafka == null ? "none" : kafka.keySet()) + ", feedEnabled=" + feedEnabled + ", groups=" + groups
+                + ", signIn=" + signIn + "]";
+    }
+
     /** Web sign-in settings. */
     public record SignIn(@DefaultValue("false") boolean tenantCodePage) {
     }

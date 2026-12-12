@@ -966,6 +966,7 @@ src/integrationTest/java/{{rootPath}}/integration/analytics/CdcPublicationIntegr
 src/integrationTest/java/{{rootPath}}/integration/analytics/CdcMigrationStepIntegrationTest.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchema.java
 src/test/java/{{rootPath}}/core/analytics/ChangelogSchemaTest.java
+src/test/java/{{rootPath}}/core/analytics/CdcSettingsTest.java
 src/test/java/{{rootPath}}/core/analytics/AllowlistTest.java
 src/test/java/{{rootPath}}/core/analytics/AnalyticsAllowlistTest.java
 tenancy/src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateAnalyticsTenancyIntegrationTest.java'
