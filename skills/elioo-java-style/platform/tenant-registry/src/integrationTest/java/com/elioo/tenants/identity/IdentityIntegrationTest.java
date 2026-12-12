@@ -483,6 +483,16 @@ class IdentityIntegrationTest {
         insert(sameEmail, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner", "OWNER@Example.org"), null);
         runStep(identity, sameEmail);
         assertThat(detail(runStep(seedAdmin, sameEmail)).get("userId").asString()).isEqualTo(ownerId);
+        // The same person under another username is the same user too: matched by email, a member of this organization as
+        // well, and the password answer names the username the person signs in with.
+        String otherName = slug();
+        insert(otherName, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner-two", "owner@example.org"), null);
+        runStep(identity, otherName);
+        assertThat(detail(runStep(seedAdmin, otherName)).get("userId").asString()).isEqualTo(ownerId);
+        assertThat(admin.organizationMembers(SHARED, tenants.get(otherName).identity().organizationId())).containsExactly(ownerId);
+        assertThat(KeycloakProbe.user(SHARED, "owner-two")).isNull();
+        assertThat(credentials.firstAdminUsername(otherName)).isEqualTo("owner");
+        deleteIdentity.run(tenants.get(otherName), stub("delete-identity"));
         deleteIdentity.run(tenants.get(sameEmail), stub("delete-identity"));
         deleteIdentity.run(tenants.get(epsilon), stub("delete-identity"));
     }

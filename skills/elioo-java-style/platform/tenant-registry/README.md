@@ -152,7 +152,9 @@ secrets rendered in the answer to one POST and nowhere else.
 | `api-client` | The client `api-<slug>` (client credentials only) in the tenant's realm, or in the shared realm without `realm`; its service account holds `api-client-roles`. | `tenant_id=<slug>`, `tenant_mode=api-client` |
 
 The first admin gets the role `first-admin-role` and a temporary password the registry returns once. An existing user is
-matched by e-mail only, so one tenant's admin never takes over another tenant's user.
+matched by e-mail (ignoring case), whatever its username: the first admin of two organizations under two usernames is one
+user, and the password answer names the username that user signs in with. A user with the first admin's username and
+another e-mail is another person, and `seed-admin` fails, so one tenant's admin never takes over another tenant's user.
 
 The shared realm is the platform's realm, so it also holds the platform's own staff. The registry marks every user it
 creates with the attribute `elioo-tenant-registry=created` (declared in the realm's User Profile, admins only, set at

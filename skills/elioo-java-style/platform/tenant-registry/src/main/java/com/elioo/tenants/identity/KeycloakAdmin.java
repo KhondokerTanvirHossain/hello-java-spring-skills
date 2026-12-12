@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -328,6 +329,18 @@ public class KeycloakAdmin {
         return Optional.empty();
     }
 
+    /** The user whose email is this one, ignoring case; the realm keeps one user per email. */
+    private Optional<JsonNode> userWithEmail(String realm, String email) {
+        Reply reply = call(HttpMethod.GET, "/" + enc(realm) + "/users?email=" + enc(email.toLowerCase(Locale.ROOT)) + "&exact=true", null);
+        expect("find user", reply, 200);
+        for (JsonNode user : reply.body()) {
+            if (email.equalsIgnoreCase(user.path("email").asString(""))) {
+                return Optional.of(user);
+            }
+        }
+        return Optional.empty();
+    }
+
     /** The user is the first admin's only when the email is the same: a username alone is not an identity across tenants. */
     private static String idOfSamePerson(JsonNode user, String username, String email) {
         if (!email.equalsIgnoreCase(user.path("email").asString(""))) {
@@ -337,21 +350,22 @@ public class KeycloakAdmin {
     }
 
     /**
-     * The id of the user with this username, created with the required action UPDATE_PASSWORD and the attribute
-     * {@link #CREATED_BY} when it is not there. It has the realm role either way. A user that exists already is the one
-     * only when its email is this email (ignoring case), because one username can belong to different people in different
-     * tenants of the shared realm, and never when it holds a platform role ({@link #PLATFORM_ROLES}): a platform account is
-     * not a tenant's to own.
+     * The id of the first admin's user, created with this username, the required action UPDATE_PASSWORD and the attribute
+     * {@link #CREATED_BY} when no user has this email. It has the realm role either way. A user is matched by email
+     * (ignoring case), whatever its username: the person who is the first admin of two organizations under two usernames is
+     * one user, and the realm keeps one user per email. A user with this username and another email is another person (one
+     * username can belong to different people in different tenants of the shared realm) and is refused. A user holding a
+     * platform role ({@link #PLATFORM_ROLES}) is refused too: a platform account is not a tenant's to own.
      *
-     * @throws StepFailedException when the username belongs to a user with another email, or to a user holding a platform
+     * @throws StepFailedException when the username belongs to a user with another email, or the user holds a platform
      *                             role; nothing is changed then
      */
     public String ensureUser(String realm, String username, String email, String realmRole) {
-        Optional<JsonNode> existing = userNamed(realm, username);
+        Optional<JsonNode> existing = userWithEmail(realm, email).or(() -> userNamed(realm, username));
         String id;
         if (existing.isPresent()) {
             id = idOfSamePerson(existing.get(), username, email);
-            refusePlatformAccount(realm, id, username);
+            refusePlatformAccount(realm, id, existing.get().path("username").asString(username));
         } else {
             ensureCreatedByAttribute(realm);
             ObjectNode body = mapper.createObjectNode().put("username", username).put("email", email).put("enabled", true)
@@ -360,9 +374,11 @@ public class KeycloakAdmin {
             body.putObject("attributes").putArray(CREATED_BY).add(CREATED);
             Reply reply = call(HttpMethod.POST, "/" + enc(realm) + "/users", body);
             if (reply.status() == 409) {
-                JsonNode raced = userNamed(realm, username).orElseThrow(() -> new StepFailedException("user could not be created: conflict"));
+                // Made meanwhile by another run: the same lookups again.
+                JsonNode raced = userWithEmail(realm, email).or(() -> userNamed(realm, username))
+                        .orElseThrow(() -> new StepFailedException("user could not be created: conflict"));
                 id = idOfSamePerson(raced, username, email);
-                refusePlatformAccount(realm, id, username);
+                refusePlatformAccount(realm, id, raced.path("username").asString(username));
             } else {
                 expect("create user", reply, 201);
                 id = lastSegment(reply.location());
@@ -413,6 +429,13 @@ public class KeycloakAdmin {
         permissions.putArray("view").add("admin");
         permissions.putArray("edit").add("admin");
         expect("declare the registry's user attribute", call(HttpMethod.PUT, "/" + enc(realm) + "/users/profile", profile.body()), 200);
+    }
+
+    /** The user's username, which is the tenant's first admin username unless an existing user was matched by email. */
+    public String usernameOf(String realm, String userId) {
+        Reply reply = call(HttpMethod.GET, "/" + enc(realm) + "/users/" + enc(userId), null);
+        expect("read user", reply, 200);
+        return reply.body().path("username").asString();
     }
 
     /** Whether the registry created the user ({@link #CREATED_BY}); false for a user that is not there. */
