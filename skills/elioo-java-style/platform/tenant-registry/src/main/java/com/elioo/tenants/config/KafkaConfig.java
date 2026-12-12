@@ -87,9 +87,9 @@ class KafkaConfig {
         }
 
         @Bean
-        CommandResultListener commandResultListener(CommandResultStore commandResultStore, TenantStore tenantStore,
-                TransactionTemplate transactionTemplate, MeterRegistry meterRegistry) {
-            return new CommandResultListener(commandResultStore, tenantStore, transactionTemplate, meterRegistry);
+        CommandResultListener commandResultListener(CommandResultStore commandResultStore, TransactionTemplate transactionTemplate,
+                MeterRegistry meterRegistry) {
+            return new CommandResultListener(commandResultStore, transactionTemplate, meterRegistry);
         }
     }
 }

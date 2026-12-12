@@ -185,6 +185,12 @@ Two topics: `platform.tenant-command.v1` (key slug; `commandId`, `tenantId`, `ki
 a step sends a new `commandId`. Every service holding the tenant (its migrator in `watch` mode) and the audit service answer
 `export`; the audit service alone answers `remove-audit`.
 
+An answer is bound to its command. The registry keeps every command it sends (`registry.tenant_command`, written in the
+transaction that puts the command in the outbox) and keeps an answer only when that command was sent about the answer's
+`tenantId` and of its `kind`; an answer to a command it never sent, or one naming another tenant or kind, is refused (a WARN
+with the command id, counted in `registry.results.invalid`). So an answer cannot settle another tenant's command or put a
+location on another tenant's page.
+
 The registry trusts a result's `service` (and `context`) field as written: it does not check who sent the message. What
 vouches for it is the Kafka ACL on `platform.tenant-command-result.v1`, which lets only the services that hold tenants write
 there (`platform/kafka/strimzi`). A principal with Write on that topic could answer for another service; grant it to
@@ -204,9 +210,10 @@ or a retry can leave an extra object under another `commandId` of the same tenan
 count); the same rule deletes it.
 
 **What the listeners do with a record.** The migration reports and the command results are read one at a time, and a
-record's offset is committed once its write has committed. A value that is no report or result, or one about a tenant the
-registry does not know, is logged (topic, partition, offset; never the value), counted in `registry.reports.invalid` or
-`registry.results.invalid`, and skipped. A record whose write meets an unavailable database (a failover, a restart) is tried
+record's offset is committed once its write has committed. A value that is no report or result, a report about a tenant the
+registry does not know, and an answer its command does not admit (above) are logged (topic, partition, offset; never the
+value) and skipped; the unreadable report is counted in `registry.reports.invalid`, every refused answer in
+`registry.results.invalid`. A record whose write meets an unavailable database (a failover, a restart) is tried
 again in place with no limit, the pauses starting at 1 s and doubling up to 60 s (`elioo.tenant-registry.listener-retry.*`),
 so it is stored once the database is back; the records behind it on its partition wait. A record that fails for any other
 reason is tried 3 times, 1 s apart, then logged at ERROR with its topic, partition, offset and key, counted in

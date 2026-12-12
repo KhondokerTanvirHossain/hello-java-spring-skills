@@ -345,6 +345,9 @@ class ConsoleIntegrationTest extends ApiTestBase {
         UUID current = UUID.randomUUID();
         UUID removeAudit = UUID.randomUUID();
         Instant at = Instant.now();
+        results.recordCommand(earlier, id, "export", at);
+        results.recordCommand(current, id, "export", at);
+        results.recordCommand(removeAudit, id, "remove-audit", at);
         results.upsert(new CommandResult(earlier, id, "export", "appointment", "clinic", "failed", null, null, null, "disk full", at));
         results.upsert(new CommandResult(earlier, id, "export", "audit", "audit", "succeeded", "file:/old/audit-audit.zip",
                 "e".repeat(64), 11L, null, at));
@@ -372,7 +375,9 @@ class ConsoleIntegrationTest extends ApiTestBase {
     void noExportsBeforeTheCommand() throws Exception {
         String id = activeTenant();
         change.offboard(id, "setup");
-        results.upsert(new CommandResult(UUID.randomUUID(), id, "export", "audit", "audit", "succeeded", "file:/stray.zip",
+        UUID stray = UUID.randomUUID();
+        results.recordCommand(stray, id, "export", Instant.now());
+        results.upsert(new CommandResult(stray, id, "export", "audit", "audit", "succeeded", "file:/stray.zip",
                 "c".repeat(64), 1L, null, Instant.now()));
 
         assertThat(page("/tenants/" + id)).doesNotContain("file:/stray.zip");

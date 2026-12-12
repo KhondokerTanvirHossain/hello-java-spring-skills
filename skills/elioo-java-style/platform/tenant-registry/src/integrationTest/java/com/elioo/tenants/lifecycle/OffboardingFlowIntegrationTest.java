@@ -790,6 +790,39 @@ class OffboardingFlowIntegrationTest {
     }
 
     @Test
+    @DisplayName("an answer that names another tenant, or another kind, than its command is refused and counted")
+    void answerIsBoundToItsCommandsTenantAndKind() throws Exception {
+        String id = offboardingTenant(policy(true, 90, 0, "with-data"));
+        String other = offboardingTenant(policy(true, 90, 0, "with-data"));
+        run(id, 1);
+        UUID command = commandOf(id, "export");
+        double before = meters.counter("registry.results.invalid").count();
+
+        // Another tenant's id on this tenant's command: it would settle the command and show its location on the other page.
+        RecordMetadata otherTenant = kafka.send(CommandResult.TOPIC, other + ":audit", "{\"commandId\":\"" + command
+                + "\",\"tenantId\":\"" + other + "\",\"kind\":\"export\",\"service\":\"audit\",\"context\":\"audit\","
+                + "\"status\":\"succeeded\",\"location\":\"file:/exports/elsewhere.zip\",\"sha256\":\"" + "c".repeat(64)
+                + "\",\"bytes\":1,\"error\":null,\"at\":\"" + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(otherTenant));
+        RecordMetadata otherKind = kafka.send(CommandResult.TOPIC, id + ":audit", "{\"commandId\":\"" + command
+                + "\",\"tenantId\":\"" + id + "\",\"kind\":\"remove-audit\",\"service\":\"audit\",\"context\":\"audit\","
+                + "\"status\":\"succeeded\",\"location\":null,\"sha256\":null,\"bytes\":null,\"error\":null,\"at\":\""
+                + Instant.now() + "\"}").join().getRecordMetadata();
+        await().atMost(WAIT).until(() -> handled(otherKind));
+
+        assertThat(meters.counter("registry.results.invalid").count()).isEqualTo(before + 2);
+        assertThat(results.ofCommand(command)).isEmpty();
+        assertThat(results.of(id)).isEmpty();
+        assertThat(results.of(other)).isEmpty();
+        poll(id);
+        assertThat(state(id, "export")).isEqualTo(StepState.WAITING);
+
+        answerExport(id, command);
+        poll(id);
+        assertThat(state(id, "export")).isEqualTo(StepState.DONE);
+    }
+
+    @Test
     @DisplayName("an audit answer of failed after a succeeded one for the same command leaves the success in place")
     void laterFailureNeverReplacesASuccess() {
         String id = offboardingTenant(policy(true, 90, 0, "with-data"));
