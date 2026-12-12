@@ -21,14 +21,24 @@ class TenantAdmissionTest {
     private static final String ISSUER = "http://test-issuer";
     private static final String ALPHA_REALM_ISSUER = ISSUER + "/realms/t-alpha";
 
-    private final TenantDirectory directory = new TenantDirectory();
+    private final TenantDirectory directory = caughtUp(new TenantDirectory());
     private final TenantAdmission admission = new TenantAdmission(directory,
             new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, null), ISSUER);
     /** Realm issuers under {@code elioo.tenancy.issuer-base} beside the shared issuer, as a Keycloak-backed service runs. */
     private final TenantAdmission underIssuerBase = new TenantAdmission(directory,
             new TenancyProperties(true, "meds", null, null, null, null, ISSUER + "/realms/", null, null, null, null), ISSUER);
 
+    private static TenantDirectory caughtUp(TenantDirectory directory) {
+        directory.markCaughtUp();
+        return directory;
+    }
+
     private void tenant(String id, String status, String modes, String realm, String placementContext) {
+        tenant(directory, id, status, modes, realm, placementContext);
+    }
+
+    private static void tenant(TenantDirectory directory, String id, String status, String modes, String realm,
+            String placementContext) {
         directory.apply(id, """
                 {"id": "%s", "status": "%s", "modes": [%s],
                  "identity": {"realm": %s, "organizationId": null, "clientIds": []},
@@ -53,6 +63,23 @@ class TenantAdmissionTest {
     @DisplayName("a tenant the directory does not hold is 503 TENANT_NOT_READY (R3)")
     void unknownTenantIsNotReady() {
         assertThat(admission.check(caller("ghost"), "organization", ISSUER, false)).contains(ErrorCode.TENANT_NOT_READY);
+    }
+
+    @Test
+    @DisplayName("before the directory has caught up, a tenant it holds as active is 503 TENANT_NOT_READY, and admitted once it has")
+    void beforeCatchUpEveryTenantIsNotReady() {
+        TenantDirectory reading = new TenantDirectory();
+        TenantAdmission whileReading = new TenantAdmission(reading,
+                new TenancyProperties(true, "meds", null, null, null, null, null, null, null, null, null), ISSUER);
+        tenant(reading, "alpha", "active", "\"organization\"", null, "meds");
+
+        assertThat(whileReading.check(caller("alpha"), "organization", ISSUER, false))
+                .contains(ErrorCode.TENANT_NOT_READY);
+        assertThat(whileReading.check(caller("alpha"), "organization", ISSUER, true)).as("a service token, still")
+                .contains(ErrorCode.AUTH_REQUIRED);
+
+        reading.markCaughtUp();
+        assertThat(whileReading.check(caller("alpha"), "organization", ISSUER, false)).isEmpty();
     }
 
     @Test

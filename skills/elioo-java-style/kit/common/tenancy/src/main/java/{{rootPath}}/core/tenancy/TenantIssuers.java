@@ -7,7 +7,9 @@ import java.util.regex.Pattern;
  * Which token issuers a service believes (P51, R3): the shared realm's, and the realm of every tenant in the
  * {@link TenantDirectory} that uses realm mode. The realm is the record's {@code identity.realm}, never derived from the
  * tenant id; the issuer is {@code elioo.tenancy.issuer-base} plus that realm. The directory is read on every question, so
- * a realm that arrives (or is removed) counts from the next request.
+ * a realm that arrives (or is removed) counts from the next request. Until the directory has been read to the end of
+ * {@code platform.tenant.v1} once ({@link TenantDirectory#caughtUp()}) no realm is trusted and every realm under the
+ * base is pending: a realm held as a live tenant's may be one whose {@code removed} record is still to come.
  */
 public final class TenantIssuers {
 
@@ -32,8 +34,9 @@ public final class TenantIssuers {
     }
 
     /**
-     * True for the shared realm's issuer ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and for
-     * {@code issuerBase + realm} of every directory tenant with mode REALM and status other than REMOVED.
+     * True for the shared realm's issuer ({@code spring.security.oauth2.resourceserver.jwt.issuer-uri}) and, once the
+     * directory has caught up, for {@code issuerBase + realm} of every directory tenant with mode REALM and status other
+     * than REMOVED.
      */
     public boolean trusted(String issuer) {
         if (issuer == null) {
@@ -42,7 +45,7 @@ public final class TenantIssuers {
         if (issuer.equals(shared)) {
             return true;
         }
-        return realmOf(issuer).filter(realm -> directory.all().stream()
+        return directory.caughtUp() && realmOf(issuer).filter(realm -> directory.all().stream()
                 .anyMatch(tenant -> tenant.status() != TenantStatus.REMOVED
                         && tenant.modes().contains(TenantMode.REALM)
                         && realm.equals(tenant.identity().realm()))).isPresent();
@@ -51,13 +54,14 @@ public final class TenantIssuers {
     /**
      * An issuer under the issuer base whose realm no directory record names yet (R3): the service cannot tell a realm
      * that is new from one that does not exist, and the gateway has already refused the second, so it is answered
-     * {@code TENANT_NOT_READY}. A realm a record names, whatever its status or modes, is never pending.
+     * {@code TENANT_NOT_READY}. Until the directory has caught up every realm under the base is pending. Once it has, a
+     * realm a record names, whatever its status or modes, is never pending.
      */
     public boolean pending(String issuer) {
         if (issuer == null || issuer.equals(shared)) {
             return false;
         }
-        return realmOf(issuer).filter(realm -> directory.all().stream()
+        return realmOf(issuer).filter(realm -> !directory.caughtUp() || directory.all().stream()
                 .noneMatch(tenant -> realm.equals(tenant.identity().realm()))).isPresent();
     }
 

@@ -15,11 +15,20 @@ class TenantIssuersTest {
     private static final String SHARED = "https://id.example.org/shared";
     private static final String BASE = "https://id.example.org/realms/";
 
-    private final TenantDirectory directory = new TenantDirectory();
+    private final TenantDirectory directory = caughtUp(new TenantDirectory());
     private final TenantIssuers issuers = new TenantIssuers(directory,
             new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED);
 
+    private static TenantDirectory caughtUp(TenantDirectory directory) {
+        directory.markCaughtUp();
+        return directory;
+    }
+
     private void tenant(String id, String status, String modes, String realm) {
+        tenant(directory, id, status, modes, realm);
+    }
+
+    private static void tenant(TenantDirectory directory, String id, String status, String modes, String realm) {
         directory.apply(id, """
                 {"id": "%s", "status": "%s", "modes": [%s],
                  "identity": {"realm": %s, "organizationId": null, "clientIds": []},
@@ -134,6 +143,28 @@ class TenantIssuersTest {
 
         assertThat(issuers.trusted(BASE + "t-epsilon")).isTrue();
         assertThat(issuers.pending(BASE + "t-epsilon")).isFalse();
+    }
+
+    @Test
+    @DisplayName("before the directory has caught up no realm is trusted and every realm under the base is pending; the shared issuer is trusted")
+    void beforeCatchUpEveryRealmIsPending() {
+        TenantDirectory reading = new TenantDirectory();
+        TenantIssuers whileReading = new TenantIssuers(reading,
+                new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED);
+        tenant(reading, "alpha", "active", "\"realm\"", "t-alpha");
+        tenant(reading, "gone", "removed", "\"realm\"", "t-gone");
+
+        assertThat(whileReading.trusted(SHARED)).isTrue();
+        assertThat(whileReading.pending(SHARED)).isFalse();
+        assertThat(whileReading.trusted(BASE + "t-alpha")).isFalse();
+        assertThat(whileReading.pending(BASE + "t-alpha")).isTrue();
+        assertThat(whileReading.pending(BASE + "t-gone")).isTrue();
+        assertThat(whileReading.pending("https://elsewhere.example.org/realms/t-alpha")).as("outside the base").isFalse();
+
+        reading.markCaughtUp();
+        assertThat(whileReading.trusted(BASE + "t-alpha")).isTrue();
+        assertThat(whileReading.pending(BASE + "t-alpha")).isFalse();
+        assertThat(whileReading.pending(BASE + "t-gone")).isFalse();
     }
 
     /** The settings with the issuer base and, when not null, the internal one. */

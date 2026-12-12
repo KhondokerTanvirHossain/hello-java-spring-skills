@@ -376,7 +376,10 @@ event carries its tenant:
   (`MissingTenantException`): it could only be applied in the wrong tenant or none; so does one for a
   tenant the directory holds as `removed`, and one whose `<slug>:<id>` key names another tenant than
   its header. A tenant the directory does not hold yet is a transient
-  failure: the partition pauses and retries until it does. A record of a platform topic (`platform.*`)
+  failure (`TENANT_NOT_READY`, with `isolation=rls` too): the partition pauses and retries until it does.
+  So is every record until the directory has been read to the end once: the listeners start before
+  it is, and a tenant held as live by then may be one whose `removed` record is still to come. The
+  listener never runs for a refused record. A record of a platform topic (`platform.*`)
   passes unchanged with no tenant bound: it is about a tenant, not data in one (§18).
   A container built by hand or a batch listener has no interceptor: do not use one under tenancy.
 - **The outbox** is `platform.outbox_event`, one per database, its `tenant_id` filled by the tenant's
