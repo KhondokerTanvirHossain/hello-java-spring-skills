@@ -54,7 +54,7 @@ Give the evidence path absolute: `<skill repo>` is two folders above this file's
 (`realpath` on `SKILL.md`; the skill is usually a symlink). Only a stack the request names outright is
 an answer ("reactive", "WebFlux", "servlet", "MVC on virtual threads"); say which one you took. A
 library in the request is not. With the answer, first write the line `elioo stack: <stack>` in the
-root `CLAUDE.md` (create it if missing), before any other file; then copy `kit/common/` and `kit/<stack>/`.
+root `CLAUDE.md` (create it if missing), before any other file; then copy `kit/common/` and `kit/<stack>/` by `kit/README.md` "What goes where".
 
 **An existing repo** is detected from its build; the first row that matches wins:
 
@@ -114,7 +114,7 @@ shared part, then `### Reactive` and `### Servlet`: read the shared part and you
 
 | Job | Read these sections | Also |
 |---|---|---|
-| 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` (only for a new project) |
+| 1. New service or multi-module project | the stack question first; then §0, §1, §2, §3, §9, §12 | copy `kit/common/` + `kit/<stack>/` by `kit/README.md` "What goes where" (only for a new project; `messaging/`, `tenancy/`, `analytics/` only for a service that needs that layer) |
 | 2. New slice or endpoint | §0, §4, §5, §6, §7, §8, §9, §10, §11, §13 (shared part + your stack's subsection); §15 when the slice has a switch or an unreleased endpoint; §16 when the slice publishes or keeps a copy; §17 when the slice's entity is audited; §18 when the service serves tenants; §19 when the service publishes to analytics, or is the analytics service (`--analytics-service` template kind) | `templates/common/` + `templates/<stack>/`; the create endpoint takes `IdempotencyKey` |
 | 3. Change existing code | §0 and only the sections the change touches | |
 | 4. Review | the `### Rules` of every section the code touches (untagged + your stack's) | report each finding with the rule it breaks (`§7: passing line logs e.getMessage()`), the file and line, and the fix; change nothing unless asked |
@@ -180,8 +180,8 @@ test that fails on the defect first, then the fix, then a line under "Fixed defe
 
 An existing repo keeps its own `core/`. One with no `core/` gets only the kit pieces the new code
 needs (from `kit/common/` and its stack's folder), listed in your reply, and only on Spring Boot 4
-with Spring Security in place (see the version and security guard); otherwise none. Copy all of
-`kit/common/` and `kit/<stack>/` only for a new project, replacing `{{root}}`, `{{rootPath}}`,
+with Spring Security in place (see the version and security guard); otherwise none. Copy `kit/common/` and `kit/<stack>/` only for a new project, each file to the path `kit/README.md` "What goes where" gives it
+(the `messaging/`, `tenancy/` and `analytics/` folders only for a service that needs that layer), replacing `{{root}}`, `{{rootPath}}`,
 `{{service}}`, `{{schema}}`, `{{platform}}`, `{{Application}}`, `{{date}}` and `{{role}}` (every role
 segment the routes use, comma-separated); never over an existing build or `core/`. Both stacks are
 proven by `scripts/build-sample.sh --stack reactive|servlet` in the skill's repo (Spring Boot 4.1.3,
