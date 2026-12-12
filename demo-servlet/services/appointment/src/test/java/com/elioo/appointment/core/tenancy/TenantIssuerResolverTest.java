@@ -271,6 +271,20 @@ class TenantIssuerResolverTest {
         }
     }
 
+    @Test
+    @DisplayName("an unknown jws-algorithms name refuses start-up as the decoders are built, naming the setting, "
+            + "not the value")
+    void unknownJwsAlgorithmRefusesStartUp() {
+        MockEnvironment environment = audience()
+                .withProperty("spring.security.oauth2.resourceserver.jwt.jws-algorithms", "RS256,XS999");
+
+        assertThatThrownBy(() -> new TenantAdmissionConfig()
+                .tenantIssuerDecoders(properties(PUBLIC_BASE, null), environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.security.oauth2.resourceserver.jwt.jws-algorithms")
+                .hasMessageNotContaining("XS999");
+    }
+
     /** Tenancy settings with the issuer base and, when not null, the internal issuer base. */
     private static TenancyProperties properties(String issuerBase, String internalIssuerBase) {
         return new TenancyProperties(true, "meds", null, null, null, null, issuerBase, internalIssuerBase, null, null, null);

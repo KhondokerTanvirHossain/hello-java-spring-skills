@@ -13,6 +13,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -666,6 +667,23 @@ class FlagEngineTest {
             engine.replace(with(Map.of("tenant.beta.x", "true")));
 
             assertThat(engine.isOn("x", BETA)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("local flags (no flags server) keep another service's override as a property, and it changes nothing")
+        void localFlagsKeepAForeignOverrideThatChangesNothing() {
+            FlagsProperties local = new FlagsProperties(false, null, Duration.ofSeconds(10), Map.of(
+                    "meds.rounding", "true",
+                    "tenant.beta.meds.rounding", "false",
+                    "tenant.beta.billing.export", "false"));
+
+            engine.replace(local.localFlags());
+
+            assertThat(engine.isOn("meds.rounding", BETA)).as("an override of this service's feature").contains(false);
+            assertThat(engine.isOn("meds.rounding", ALPHA)).contains(true);
+            assertThat(engine.isOn("billing.export", BETA)).as("another service's feature is no feature here").isEmpty();
+            assertThat(engine.property("tenant.beta.billing.export")).as("kept: local flags have no group to filter by")
+                    .contains("false");
         }
 
         @Test

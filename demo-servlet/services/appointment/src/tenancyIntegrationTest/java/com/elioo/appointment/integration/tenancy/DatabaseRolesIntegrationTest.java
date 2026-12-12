@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +30,10 @@ class DatabaseRolesIntegrationTest {
     private static final String DATABASE = "tenancy_roles_test";
     /** The analytics layer's DBA addendum (P52), on the classpath only when the service has that layer too. */
     private static final String ANALYTICS_ADDENDUM = "db/analytics/bootstrap-analytics.sql";
+    /** The platform changelog's files (P51, R9): plain SQL naming the app login, quoted, in its policies and grants. */
+    private static final List<String> PLATFORM_CHANGELOGS = List.of(
+            "db/changelog/platform/create-outbox-event-table.sql",
+            "db/changelog/platform/create-idempotency-key-table.sql");
 
     @BeforeAll
     static void prepare() throws SQLException {
@@ -152,7 +157,8 @@ class DatabaseRolesIntegrationTest {
     }
 
     @Test
-    @DisplayName("a service whose name holds a '-' gets its logins: bootstrap, provision, connect, switch role")
+    @DisplayName("a service whose name holds a '-' gets its logins: bootstrap, provision, the platform tables, "
+            + "connect, switch role")
     void hyphenatedServiceProvisions() throws SQLException {
         String service = "health-record";
         String context = "health_record";
@@ -168,8 +174,20 @@ class DatabaseRolesIntegrationTest {
                 }
                 TenancySql.provision(superuser, "alpha", context, service);
                 statement.execute("ALTER ROLE " + TenancySql.quote(appLogin) + " PASSWORD '" + PASSWORD + "'");
+                // The migrator applies the platform changelog as itself (it owns the platform schema), rendered for
+                // this name.
+                statement.execute("SET ROLE " + TenancySql.quote(migratorLogin));
+                for (String changelog : PLATFORM_CHANGELOGS) {
+                    statement.execute(TenancySql.script(changelog, service));
+                }
+                statement.execute("RESET ROLE");
             }
             try (Connection app = TenancySql.connect(database, appLogin, PASSWORD); Statement statement = app.createStatement()) {
+                for (String table : List.of("platform.outbox_event", "platform.idempotency_key")) {
+                    try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM " + table)) {
+                        assertThat(rows.next()).as("the app login reads " + table + " (its grant and policy)").isTrue();
+                    }
+                }
                 try (ResultSet path = statement.executeQuery("SHOW search_path")) {
                     assertThat(path.next()).isTrue();
                     assertThat(path.getString(1)).isEqualTo("no_tenant");
