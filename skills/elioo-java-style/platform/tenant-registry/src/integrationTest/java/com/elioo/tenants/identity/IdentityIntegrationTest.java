@@ -44,6 +44,7 @@ import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.lifecycle.StepStore;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.KeycloakContainer;
 import com.elioo.tenants.support.KeycloakProbe;
 import com.elioo.tenants.support.RegistryDatabase;
@@ -511,7 +512,7 @@ class IdentityIntegrationTest {
     @Order(15)
     @DisplayName("anUnreachableKeycloakIsADownstreamFailureWithoutDetails")
     void anUnreachableKeycloakIsADownstreamFailureWithoutDetails() {
-        RegistryProperties down = properties(keycloak("http://127.0.0.1:1", KeycloakContainer.ADMIN_PASSWORD, GATEWAY_SECRET));
+        RegistryProperties down = properties(keycloak(DownPort.url(), KeycloakContainer.ADMIN_PASSWORD, GATEWAY_SECRET));
         Credentials unreachable = new Credentials(tenants, steps, history, new KeycloakAdmin(down.keycloak(), Clock.systemUTC()), down);
 
         assertThatThrownBy(() -> unreachable.issueApiClientSecret(acme, "tester")).isInstanceOfSatisfying(AppException.class, e -> {

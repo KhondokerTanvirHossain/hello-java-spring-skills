@@ -44,6 +44,7 @@ import com.elioo.tenants.identity.OverlayRunner;
 import com.elioo.tenants.messaging.MigrationReport;
 import com.elioo.tenants.messaging.MigrationReports;
 import com.elioo.tenants.support.ContextDatabase;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.KafkaSupport;
 import com.elioo.tenants.support.RegistryDatabase;
 import com.elioo.tenants.tenant.NewTenantRequest;
@@ -94,6 +95,7 @@ class ProvisioningFlowIntegrationTest {
         registry.add("REGISTRY_DB_URL", RegistryDatabase.POSTGRES::getJdbcUrl);
         registry.add("REGISTRY_DB_USER", () -> RegistryDatabase.RUNTIME);
         registry.add("REGISTRY_DB_PASSWORD", () -> RegistryDatabase.RUNTIME_PASSWORD);
+        registry.add("REGISTRY_JWT_ISSUER_URI", () -> DownPort.url() + "/realms/platform");
         registry.add("MESSAGING_ENABLED", () -> "true");
         registry.add("KAFKA_BOOTSTRAP_SERVERS", KafkaSupport.KAFKA::getBootstrapServers);
         registry.add("spring.kafka.consumer.group-id", () -> GROUP);

@@ -28,6 +28,7 @@ import com.elioo.tenants.console.RealmRolesMapper;
 import com.elioo.tenants.identity.KeycloakAdmin;
 import com.elioo.tenants.identity.OverlayResult;
 import com.elioo.tenants.identity.OverlayRunner;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.RegistryDatabase;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -46,6 +47,7 @@ public abstract class ApiTestBase {
         registry.add("REGISTRY_DB_URL", RegistryDatabase.POSTGRES::getJdbcUrl);
         registry.add("REGISTRY_DB_USER", () -> RegistryDatabase.RUNTIME);
         registry.add("REGISTRY_DB_PASSWORD", () -> RegistryDatabase.RUNTIME_PASSWORD);
+        registry.add("REGISTRY_JWT_ISSUER_URI", () -> DownPort.url() + "/realms/platform");
     }
 
     @Autowired
