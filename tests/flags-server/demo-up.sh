@@ -55,11 +55,8 @@ die() {
 }
 # The _csrf token of a page fetched with the cookie jar.
 csrf_of() { sed -nE 's/.*name="_csrf"[[:space:]]+value="([^"]+)".*/\1/p' | head -1; }
-# Succeeds only when the TOP-LEVEL "status" of a /actuator/health body (stdin) is UP: a nested component's
-# "status":"UP" in a DOWN answer does not count.
-health_up() {
-  python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null
-}
+# shellcheck source=tests/lib/health.sh
+. "$REPO/tests/lib/health.sh"
 # Waits up to $1 seconds for a URL's health to be UP.
 wait_up() {
   local health="" _

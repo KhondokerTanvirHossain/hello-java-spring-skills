@@ -4,6 +4,7 @@
 # toggle and its audit row, and the origin check.
 # Usage: bash tests/flags-server/up.sh <project dir (with Dockerfile and docker-compose.yml)>
 set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
 
 export IMAGE=elioo-flags-server:local
@@ -17,6 +18,8 @@ NEW_PASSWORD=Smoke-Admin-Pass-2
 JAR=$(mktemp)
 BODY=$(mktemp)
 compose() { docker compose -p "$PROJECT" --profile app "$@"; }
+# shellcheck source=tests/lib/health.sh
+. "$HERE/../lib/health.sh"
 down() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 cleanup() {
   down
@@ -25,11 +28,6 @@ cleanup() {
 trap cleanup EXIT
 step() { echo "== $*"; }
 die() { echo "FAIL: $*"; compose logs --tail 60 flags-server 2>/dev/null || true; exit 1; }
-# Succeeds only when the TOP-LEVEL "status" of a /actuator/health body (stdin) is UP: a nested component's
-# "status":"UP" in a DOWN answer does not count.
-health_up() {
-  python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "UP" else 1)' 2>/dev/null
-}
 # The _csrf token of a page fetched with the cookie jar.
 csrf_of() { sed -nE 's/.*name="_csrf"[[:space:]]+value="([^"]+)".*/\1/p' | head -1; }
 # enable=<true|false> of one uid in the group's answer.

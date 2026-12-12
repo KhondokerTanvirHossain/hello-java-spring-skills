@@ -128,7 +128,9 @@ integration=$(count integrationTest)
 [ "${unit:-0}" -gt 0 ] || fail "no unit test ran"
 [ "${integration:-0}" -gt 0 ] || fail "no integration test ran"
 # A test that was skipped (@Disabled, a failed assumption) proved nothing.
-skipped=$(( $(count test skipped) + $(count integrationTest skipped) ))
+skipped_unit=$(count test skipped)
+skipped_integration=$(count integrationTest skipped)
+skipped=$(( ${skipped_unit:-0} + ${skipped_integration:-0} ))
 [ "$skipped" -eq 0 ] || fail "$skipped test(s) skipped"
 
 echo "ok   audit build (unit tests $unit, integration tests $integration, Checkstyle checked $checked files)"
