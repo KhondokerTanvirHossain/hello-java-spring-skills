@@ -256,7 +256,7 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
       <div class="sec-head"><span class="eyebrow">00 · What the team decided on 21 November 2026, and since</span><h2>Team review: D1–D20</h2></div>
       <div class="prose">
         <p>The team of three reviewed the skill and decided twenty questions. The reasoning, options, pros and cons are on the <a href="https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9">decision page</a>. The headline changes are below. <strong>This page is a view of the guide: where it differs from <code>RULES.md</code>, <code>guide/NN-*.md</code> or <code>decisions.md</code>, those files bind</strong> (accepted: P27). The guide is one file per section; <code>§7</code> is <code>guide/07-logging.md</code>.</p>
-        <p class="muted">The kit and templates are now compiled and run: <code>scripts/build-sample.sh</code> renders them into a sample service on Spring Boot 4.1.3 and runs unit, ArchUnit, integration (Postgres in Testcontainers), a compose smoke test with a real token, and one deliberate violation per Enforced rule that has a fixture, on both stacks.</p>
+        <p class="muted">The kit and templates are now compiled and run: <code>scripts/build-sample.sh</code> renders them into a sample service on Spring Boot 4.1.3 and runs unit, ArchUnit and integration tests (Postgres in Testcontainers), on both stacks; <code>--up</code> adds a compose smoke test with a token from the mock issuer, and <code>--violation &lt;rule&gt;</code> proves that one rule fails the build (<code>tests/sample/README.md</code> lists the rules that have a fixture).</p>
       </div>
       <div class="table-scroll">
         <table>
@@ -317,8 +317,8 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
   },
   "meta": { "timestamp": "2026-11-21T08:20:00Z", "requestId": "…", "version": "v1" }
 }</pre></div>
-        <div class="code"><div class="bar"><span class="path">one JSON log line (D17, D18, P43)</span></div><pre>{ "message": "Vital sign recorded: id=01a1fdf7-…, patientId=8d2c…",
-  "traceId": "4bf92f3577b34da6…", "Trace-Id": "local-9b2e",
+        <div class="code"><div class="bar"><span class="path">one JSON log line (D17, D18, P43)</span></div><pre>{ "message": "VitalSign created: id=01a1fdf7-…, patientId=8d2c…",
+  "traceId": "4bf92f3577b34da6…", "Trace-Id": "4bf92f3577b34da6…", "client-request-id": "local-9b2e",
   "userId": "7c1e…", "Method": "POST", "Uri": "/api/v2/health-record/patient/vitals",
   "thread_name": "boundedElastic-3" }
 
@@ -531,10 +531,10 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
           <table>
             <thead><tr><th>Level</th><th>Use for</th><th>In the example</th></tr></thead>
             <tbody>
-              <tr><td><span class="lv lv-INFO">INFO</span></td><td>State changes and outcomes an operator would ask about</td><td>"Vital sign recorded: id=…, patientId=…, type=…"</td></tr>
+              <tr><td><span class="lv lv-INFO">INFO</span></td><td>State changes and outcomes an operator would ask about</td><td>"VitalSign created: id=…, patientId=…"</td></tr>
               <tr><td><span class="lv lv-WARN">WARN</span></td><td>A rejected or unresolvable request that is not a system fault</td><td>"Patient not found for the caller: userId=7c1e…"</td></tr>
               <tr><td><span class="lv lv-ERROR">ERROR</span></td><td>An unexpected failure. The exception goes last, so the stack trace is kept</td><td><code>log.error("… patientId={}", id, e)</code></td></tr>
-              <tr><td><span class="lv lv-DEBUG">DEBUG</span></td><td>Anything that fires per request or per row: entries, reads, cache hits</td><td>"Recording vital sign"</td></tr>
+              <tr><td><span class="lv lv-DEBUG">DEBUG</span></td><td>Anything that fires per request or per row: entries, reads, cache hits</td><td>"Creating vitalSign"</td></tr>
             </tbody>
           </table>
         </div>
@@ -594,7 +594,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
       <div class="sec-head"><span class="eyebrow">07 · One envelope, one catalogue, one handler</span><h2>Errors &amp; responses</h2></div>
       <div class="grid3">
         <div class="card"><h3>Throw</h3><p><code>new AppException(ErrorCode.X)</code>, or <code>(ErrorCode.X, detail)</code>, or <code>(ErrorCode.X, detail, cause)</code>. The code carries its own HTTP status.</p><span class="badge b-enf">Enforced</span></div>
-        <div class="card"><h3>Catalogue</h3><p>One enum, <code>core/validation/ErrorCode</code>, UPPER_SNAKE_CASE with a domain prefix: <code>VITAL_VALUE_SHAPE_INVALID(400, "…")</code>.</p><span class="badge b-enf">Enforced</span></div>
+        <div class="card"><h3>Catalogue</h3><p>One enum, <code>core/validation/ErrorCode</code>, UPPER_SNAKE_CASE with a domain prefix: <code>VITAL_SIGN_VALUE_INVALID(400, "…")</code>.</p><span class="badge b-enf">Enforced</span></div>
         <div class="card"><h3>Handle</h3><p>One <code>GlobalExceptionHandler</code> for the whole root package, with Spring's own 404, 405 and 415 in the same envelope. Never add a second <code>@RestControllerAdvice</code>.</p><span class="badge b-con">Convention</span></div>
       </div>
       <div class="grid2">
@@ -636,7 +636,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
         </ul></div>
         <div class="card"><h3>Accepted</h3><ul class="rules">
           <li><span class="badge b-agr">P3</span><span><code>./gradlew test</code> is unit only and needs no Docker. Integration tests live in their own <code>integrationTest</code> suite, which <code>check</code> runs.</span></li>
-          <li><span class="badge b-agr">P7</span><span>Integration cleanup reads the table list from <code>information_schema</code> and fails if it finds none.</span></li>
+          <li><span class="badge b-agr">P7</span><span>Integration cleanup reads the table list from <code>information_schema</code> and fails if a schema it cleans does not exist; a schema with no tables yet has nothing to clean.</span></li>
         </ul></div>
       </div>
       <div class="tabs" role="tablist" data-group="tests"></div>
@@ -845,7 +845,7 @@ public class WebStarterAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public IWebFilter iWebFilter(Clock clock, RequestLogProperties properties) {
-        return new IWebFilter(clock, properties);
+        return new IWebFilter(clock, properties);   // servlet kit: new IWebFilter(clock, properties, tracer), an ObjectProvider<Tracer>
     }
 
     @Bean
@@ -856,8 +856,8 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public GlobalExceptionHandler globalExceptionHandler(WebStarterProperties properties) {
-        return new GlobalExceptionHandler(properties);
+    public GlobalExceptionHandler globalExceptionHandler(Clock clock, WebStarterProperties properties) {
+        return new GlobalExceptionHandler(clock, properties.problemBaseUri());
     }
 }</script>
 
@@ -2541,6 +2541,11 @@ public interface ErrorCode {
     int getHttpStatus();
 
     String getMessage();
+
+    /** Seconds a client waits before it retries, sent as {@code Retry-After}; 0, the default, sends none. */
+    default int getRetryAfterSeconds() {
+        return 0;
+    }
 }
 
 // services/health-record: each service keeps its own enum
@@ -2550,7 +2555,8 @@ package com.elioo.healthrecord.core.validation;
 public enum HealthRecordErrorCode implements ErrorCode {
 
     PATIENT_NOT_FOUND(404, "Patient not found"),
-    VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
+    VITAL_SIGN_NOT_FOUND(404, "Vital sign not found"),
+    VITAL_SIGN_VALUE_INVALID(400, "Value must be positive and at most the type's maximum"),
     DATABASE_ERROR(500, "Database operation failed");
 
     private final int httpStatus;
@@ -2829,7 +2835,7 @@ public class ApiResponse<T> {
 <script type="text/plain" id="json-ok">{
   "success": true,
   "status": 201,
-  "message": "Vital sign recorded successfully",
+  "message": "VitalSign created successfully",
   "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "PULSE", "value": 72, "unit": "bpm",
             "createdAt": "2026-11-18T10:42:07.151Z" },
   "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
@@ -4355,7 +4361,7 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 
-### Record a blood pressure reading
+### Record a pulse reading
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
 Authorization: Bearer {{token.response.body.access_token}}
@@ -4558,7 +4564,7 @@ client-request-id: local-{{$uuid}}
       { n: "src/test/java/com/elioo/healthrecord/", d: "Mirrors the main package tree. Unit tests next to their class's package.", c: [
         { n: "ArchitectureTest.java", d: "ArchUnit rules for layers, suffix placement and the kit's own rules.", src: "ArchTest", lang: "java", r: [[E, "Runs in every build."]] },
         { n: "vitalsign/application/service/VitalSignServiceTest.java", d: "Mockito unit test: one @Nested class per method, both directions of each rule, verify(port, never()) on rejections.", src: "ServiceTest", lang: "java", r: [[C, "StepVerifier for every Mono and Flux."]] },
-        { n: "vitalsign/adapter/in/controller/VitalSignControllerTest.java", d: "@WebFluxTest with the real security chain and error handler, a mock JWT and a mocked use case: status code, envelope, errors passed through untouched.", src: "ControllerTest", lang: "java", r: [[C, "// Given and // When & Then comments mark the parts."]] }
+        { n: "vitalsign/adapter/in/controller/VitalSignControllerTest.java", d: "@WebFluxTest with the real security chain and error handler, a mock JWT and a mocked use case: status code, envelope, errors passed through untouched.", src: "ControllerTest", lang: "java", r: [[C, "// Given and // When & Then comments mark the parts when a test has more than a few lines."]] }
       ] },
       { n: "src/integrationTest/java/com/elioo/healthrecord/integration/", d: "The integrationTest suite: real Postgres in Testcontainers. check runs it; test does not.", c: [
         { n: "AbstractIntegrationTest.java", d: "Singleton Postgres container, a server on loopback only, WebTestClient, DatabaseClient, test configs for the identity provider and other outside services.", src: "AbstractIT", lang: "java", r: [[A, "P7: clean the tables found in information_schema, not a hand-written list."]] },
@@ -4658,7 +4664,7 @@ client-request-id: local-{{$uuid}}
   const FLOW = [
     ["filter", "IWebFilter", [["INFO", "Request received (method, path, header names)"], ["INFO", "Response sent: status in ms"]]],
     ["adapter in", "VitalSignController", [["DEBUG", "entry: POST /patient/vitals"], ["DEBUG", "done: status"], ["DEBUG", "failed: error code (passing)"]]],
-    ["application", "VitalSignService", [["DEBUG", "entry: Recording vital sign"], ["WARN", "rejected here: code, ids"], ["INFO", "outcome: recorded id, patientId"], ["DEBUG", "failed: error code (passing)"]]],
+    ["application", "VitalSignService", [["DEBUG", "entry: Creating vitalSign"], ["WARN", "rejected here: code, ids"], ["INFO", "outcome: created id, patientId"], ["DEBUG", "failed: error code (passing)"]]],
     ["other slice", "PatientUseCase", [["DEBUG", "its own lines, same rule"]]],
     ["adapter out", "VitalSignPersistenceAdapter", [["DEBUG", "persisted / read: ids, counts"], ["ERROR", "origin: failed + exception"]]],
     ["database", "health_record.vital_sign", [["", "CHECK + FK + partial index"]]],
@@ -4723,7 +4729,7 @@ client-request-id: local-{{$uuid}}
       ["10:45:32.720", "INFO", "IWebFilter", "Response sent: 500 INTERNAL_SERVER_ERROR in 2020 ms"]
     ]
   };
-  const SCN_LABELS = [["success", "201 recorded"], ["notfound", "404 unknown patient"], ["shape", "400 wrong shape"], ["dbdown", "500 database down"]];
+  const SCN_LABELS = [["success", "201 recorded"], ["notfound", "404 unknown patient"], ["shape", "400 value not allowed"], ["dbdown", "500 database down"]];
   const LVL_LABELS = [["INFO", "Production · INFO"], ["DEBUG", "Debugging · DEBUG"]];
   let scn = "success", lvl = "INFO";
   const RANK = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
@@ -4788,7 +4794,7 @@ client-request-id: local-{{$uuid}}
       cost: "One dependency and a few lines per adapter.", lean: "Accept. It is already the platform standard on paper." },
     { id: "P7", title: "Integration cleanup reads tables from information_schema", where: "AbstractIntegrationTest.cleanupDatabase (hand-written DELETE list)",
       now: "A table added later is not cleaned unless someone remembers to add it.",
-      change: "Truncate every base table in the schema found by query, and fail if the query finds none.",
+      change: "Truncate every base table in the schema found by query, and fail if the query finds none. (2026-12-13: it fails when a schema it cleans does not exist; a new project's schema has no tables before its first slice.)",
       cost: "TRUNCATE … CASCADE needs the test user to own the tables (it does in Testcontainers).", lean: "Accept." },
     { id: "P8", title: "Keep @Sensitive as a second safety net", where: "Gen 1: SensitiveTypeAdapterFactory in program-management and the reference service (current)",
       now: "PiiMasker covers values you log deliberately. Nothing covers a whole DTO logged by accident.",
