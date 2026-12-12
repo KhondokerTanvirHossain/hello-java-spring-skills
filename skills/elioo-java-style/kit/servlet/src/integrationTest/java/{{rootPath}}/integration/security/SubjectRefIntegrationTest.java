@@ -119,19 +119,24 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
 
         List<JsonNode> lines = LogLines.withTraceId(output, traceId);
         assertThat(lines.stream().filter(line -> SubjectRef.WARNING.equals(line.path("message").asString())))
-                .as("the one warning").hasSize(1);
+                .as("the one warning, with the caller's userId and tenantId").singleElement().satisfies(line -> {
+                    assertThat(line.path(MDCKeys.USER_ID).asString()).isEqualTo("user-a");
+                    assertThat(line.path(MDCKeys.TENANT_ID).asString()).isEqualTo("alpha");
+                });
         assertThat(lines).allSatisfy(line -> assertThat(line.path(MDCKeys.USER_ID).asString("user-a")).isEqualTo("user-a"));
         assertThat(output.getOut().lines().filter(line -> line.contains(value))).as("lines holding the value").isEmpty();
     }
 
     @Test
-    @DisplayName("a malformed X-Subject-Ref with an api-client token is 400 FIELD_INVALID, and the value is on no line")
+    @DisplayName("a malformed X-Subject-Ref with an api-client token is 400 FIELD_INVALID, logged with the client's userId and tenantId, and the value is on no line")
     void malformedSubjectRefIs400(CapturedOutput output) {
         String value = "bad value " + RUN;
+        String traceId = TestTraceparents.newTraceId();
 
         restTestClient.get().uri(WhoAmIRoute.PATH)
                 .headers(headers -> {
                     headers.setBearerAuth(TestJwts.forApiClient("client-a", "alpha", "KIT-A"));
+                    headers.set(HeaderNames.TRACEPARENT, TestTraceparents.header(traceId, true));
                     headers.set(HeaderNames.SUBJECT_REF, value);
                 })
                 .exchange()
@@ -141,6 +146,12 @@ class SubjectRefIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.detail").isEqualTo("Invalid header: X-Subject-Ref");
 
         assertThat(output.getOut().lines().filter(line -> line.contains(value))).as("lines holding the value").isEmpty();
+        assertThat(LogLines.withTraceId(output, traceId).stream()
+                .filter(line -> line.path("message").asString().startsWith("Request refused at")))
+                .as("the refusal's line").isNotEmpty().allSatisfy(line -> {
+                    assertThat(line.path(MDCKeys.USER_ID).asString()).isEqualTo("client-a");
+                    assertThat(line.path(MDCKeys.TENANT_ID).asString()).isEqualTo("alpha");
+                });
     }
 
     @Test
