@@ -28,7 +28,7 @@ class LocalJwtPreCheckTest {
 
     @BeforeEach
     void start() {
-        server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
         server.start();
         keycloak = new FakeKeycloak(server, server.baseUrl() + "/realms/demo");
         keycloak.publishKeys();

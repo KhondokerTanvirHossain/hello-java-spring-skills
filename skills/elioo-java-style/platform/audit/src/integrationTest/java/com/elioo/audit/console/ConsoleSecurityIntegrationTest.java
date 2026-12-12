@@ -83,6 +83,7 @@ class ConsoleSecurityIntegrationTest {
     private static ConfigurableApplicationContext start(boolean consoleEnabled, String cookieSecure) {
         return AuditApplication.start(AuditDatabase.runArgs(
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--AUDIT_COOKIE_SECURE=" + cookieSecure,
                 "--spring.security.oauth2.client.provider.keycloak.issuer-uri=http://idp.invalid/realms/main",
                 "--elioo.test.console-probe=true",

@@ -115,6 +115,7 @@ class TenantRemovalIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--AUDIT_DIGEST_DESTINATION=" + digests.toUri(),
                 "--AUDIT_DIGEST_KEY=" + AuditDatabase.DIGEST_KEY,
                 "--MESSAGING_ENABLED=true",
@@ -358,6 +359,7 @@ class TenantRemovalIntegrationTest {
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_PASSWORD=" + AuditDatabase.RUNTIME_PASSWORD,
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--AUDIT_DIGEST_DESTINATION=" + digests.toUri(),
                 "--AUDIT_DIGEST_KEY=" + AuditDatabase.DIGEST_KEY)) {
             assertThat(off.getBeanNamesForType(TenantCommandListener.class)).isEmpty();

@@ -18,9 +18,13 @@ elioo:
         client-id: demo-gateway
         client-secret: it-secret
         public-base-url: https://app.it.example
+# Every listener binds loopback only: on the wildcard, port 0 can be a port another process holds on 127.0.0.1.
+server:
+  address: 127.0.0.1
 management:
   server:
     port: 0
+    address: 127.0.0.1
   tracing:
     sampling:
       probability: 1.0

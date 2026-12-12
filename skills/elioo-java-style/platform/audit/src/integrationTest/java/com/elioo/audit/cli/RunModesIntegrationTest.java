@@ -328,7 +328,7 @@ class RunModesIntegrationTest {
     @DisplayName("a run-mode property or environment variable cannot make the service run a one-shot runner")
     void propertyCannotStartAOneShotRun() {
         System.setProperty(AuditApplication.RUN_MODE_PROPERTY, RunMode.VERIFY.name());
-        try (ConfigurableApplicationContext context = AuditApplication.start(AuditDatabase.runArgs("--server.port=0"))) {
+        try (ConfigurableApplicationContext context = AuditApplication.start(AuditDatabase.runArgs("--server.port=0", "--server.address=127.0.0.1"))) {
             assertThat(context).isInstanceOf(WebApplicationContext.class);
             assertThat(context.getEnvironment().getProperty(AuditApplication.RUN_MODE_PROPERTY)).isEqualTo("SERVICE");
             assertThat(context.getBeansOfType(RunModeRunner.class).values()).extracting(RunModeRunner::mode)
