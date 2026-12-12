@@ -54,6 +54,9 @@ class AnalyticsSchedulingIntegrationTest extends AbstractAnalyticsIntegrationTes
 
     @AfterEach
     void releaseTheHold() throws SQLException {
+        // A held run's connection stays busy in the sleep until its timeout ends it: end it now, or the DDL below waits.
+        testData.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")
+                .query().listOfRows();
         try (Connection migrator = connectAs("migrator_analytics"); Statement ddl = migrator.createStatement()) {
             ddl.execute("DROP TRIGGER hold_state ON report.refresh_state");
             ddl.execute("DROP FUNCTION report.hold_state()");
@@ -75,6 +78,10 @@ class AnalyticsSchedulingIntegrationTest extends AbstractAnalyticsIntegrationTes
     @Test
     @DisplayName("a refresh held longer than the timeout ends as a failed run")
     void heldRefreshEndsAtTheTimeout() throws InterruptedException {
+        // Counted from a run held in this test: the job starts a run only once the last one ended and was counted, so
+        // a run the other test's teardown ended is in the count already, and the only end of this one within the
+        // wait (the hold is 30 seconds) is the timeout.
+        assertThat(waitFor(this::refreshIsHeld, Duration.ofSeconds(10))).as("a refresh is held").isTrue();
         double before = failures();
 
         assertThat(waitFor(() -> failures() > before, Duration.ofSeconds(15))).as("the held run failed").isTrue();

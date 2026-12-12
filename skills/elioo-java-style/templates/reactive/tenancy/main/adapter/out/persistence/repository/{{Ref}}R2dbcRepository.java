@@ -9,7 +9,7 @@ import {{root}}.{{feature}}.adapter.out.persistence.entity.{{Ref}}Entity;
 import reactor.core.publisher.Mono;
 
 /**
- * The {{Ref}} reference data's R2DBC repository (GUIDE §9, §10, P51).
+ * The {{Ref}} reference data's R2DBC repository (GUIDE §9, §18, P51).
  *
  * <p>Extends the Spring Data marker {@link Repository}, not {@code GenericRepository}: a ref entity is read only, so
  * there is no save, update or delete to inherit (ArchUnit {@code ref_entities_are_read_only}). No logging in

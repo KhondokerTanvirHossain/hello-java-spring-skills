@@ -325,7 +325,9 @@ resources/db/changelog/analytics/enable-row-level-security.sql
 main/domain/AppointmentsPerDoctorDay.java
 main/domain/ReportRange.java
 main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
+main/config/AnalyticsModeCheck.java
 test/analytics/SourcesTest.java
+test/config/AnalyticsModeCheckTest.java
 test/domain/ReportRangeTest.java
 test-resources/analytics/init-analytics.sql
 integrationTest/AnalyticsSchemaIntegrationTest.java'
@@ -400,6 +402,15 @@ check_templates() {
   while IFS= read -r key; do
     grep -q "^$key=" tests/sample/values.env tests/sample/analytics/service.env || fail templates "placeholder {{$key}} has no value in tests/sample/values.env or tests/sample/analytics/service.env"
   done < <(grep -rhoE '\{\{[A-Za-z_-]+\}\}' "$d" 2>/dev/null | tr -d '{}' | sort -u)
+  # Every placeholder a template carries, in its path or its text, is in templates/README.md's placeholder
+  # table: an agent fills the templates from that table, not from values.env.
+  local placeholder_table
+  placeholder_table=$(awk '/^## Placeholders$/{f=1;next} /^## /{f=0} f' "$d/README.md" 2>/dev/null)
+  while IFS= read -r key; do
+    printf '%s\n' "$placeholder_table" | grep -qF "\`{{$key}}\`" \
+      || fail templates "placeholder {{$key}} is not in templates/README.md's placeholder table"
+  done < <({ find "$d" -type f ! -path "$d/README.md" | sed "s|^$d/||"; find "$d" -type f ! -path "$d/README.md" -exec cat {} +; } 2>/dev/null \
+             | grep -oE '\{\{[A-Za-z_-]+\}\}' | tr -d '{}' | sort -u)
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)

@@ -176,7 +176,9 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   lacks, or reads an identifying column without `sensitive`.
 - **`raw` and `report`** are schemas of the `analytics` database, built by the service's own
   changelog: `raw.<context>_<table>` one per copied table plus the heartbeat, each with `__ingested_at`
-  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. `report` tables are **ordinary tables
+  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. Each raw column holds what its source
+  column holds (the type in the source's `allowlist.lock`, a `character varying` at least as long; a hashed
+  column `character(64)`): a value the raw column refuses stops the sink task, and every table it writes. `report` tables are **ordinary tables
   kept by a job**, not materialized views: Postgres cannot apply row-level security to a view.
 - **The roles** (R11, `platform/analytics/compose/init-analytics.sql`): `migrator_analytics` owns the
   database (a migrate deploy works only on a database its migrator owns), `raw`, `report` and the report
@@ -184,7 +186,11 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   owns nothing and holds `SELECT`/`DELETE` on raw, `SELECT`/`INSERT`/`UPDATE`/`DELETE` on report.
   Changesets run in the Liquibase contexts `single` (default) and `tenancy`, chosen by `ANALYTICS_MODE`
   before the first deploy: with tenancy, every raw and report table has `tenant_id NOT NULL`. Switching an
-  existing single-tenant analytics database to tenancy needs a rebuild of `raw` and `report`.
+  existing single-tenant analytics database to tenancy needs a rebuild of `raw` and `report`. The service
+  gets `ELIOO_TENANCY_ENABLED=true` exactly when `ANALYTICS_MODE=tenancy`: `AnalyticsModeCheck` refuses to
+  start when they disagree (tenancy off over forced row-level security would serve every report empty, with
+  a 200), from the settings alone, so a start-up with the database down is unchanged; a migrate run, which has
+  no tenancy layer, takes `ANALYTICS_MODE` only.
 - **The refresh** (R12) runs every `elioo.analytics.refresh-interval` (`PT1M`) at READ COMMITTED: it
   re-reads the rows ingested since the watermark minus two minutes, so a late row is counted; a
   `<report>_src` table remembers where each source row was counted, so a reschedule moves the count;
@@ -286,7 +292,8 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 - **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).
 - **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
-- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
+- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column, each with a type that holds the source's (`SourcesTest`, `rawCoversEveryCopiedColumn`, `rawTypesHoldTheSourceTypes`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
+- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` or both `single`/`false` (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
 - **Convention** The analytics service's `analytics.properties` is last on the one `spring.config.import` line, after `messaging.properties` and `tenancy.properties`, so its relay switch and route split win. (accepted: P52)

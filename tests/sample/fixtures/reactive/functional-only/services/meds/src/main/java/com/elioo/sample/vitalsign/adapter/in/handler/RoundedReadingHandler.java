@@ -1,6 +1,7 @@
 package com.elioo.sample.vitalsign.adapter.in.handler;
 
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -38,7 +39,7 @@ public class RoundedReadingHandler {
         log.debug("POST rounded-readings");
 
         return request.bodyToMono(RoundReadingRequestDto.class)
-                .switchIfEmpty(Mono.error(new AppException(ErrorCode.FIELD_REQUIRED, "request body")))
+                .switchIfEmpty(Mono.error(new AppException(ErrorCode.REQUEST_INVALID, "request body")))
                 .flatMap(this::validate)
                 .flatMap(body -> useCase.round(body.value()))
                 .flatMap(rounded -> ServerResponse.ok().bodyValue(ApiResponse.ok(rounded, "Reading rounded successfully")))
@@ -46,14 +47,21 @@ public class RoundedReadingHandler {
                 .doOnError(e -> log.debug("POST rounded-readings failed: error={}", ErrorCodes.of(e)));
     }
 
-    /** Bean Validation by hand: functional endpoints have no @Valid. The detail names the field, never its value. */
+    /**
+     * Bean Validation by hand: functional endpoints have no @Valid. The detail names every invalid field,
+     * sorted so that it is the same on every run, never a value: the codes the controller's binding answers.
+     */
     private <T> Mono<T> validate(T body) {
         Set<ConstraintViolation<T>> violations = validator.validate(body);
         if (violations.isEmpty()) {
             return Mono.just(body);
         }
-        String field = violations.iterator().next().getPropertyPath().toString();
-        log.debug("RoundedReading request rejected: field={}, code={}", field, ErrorCode.FIELD_INVALID);
-        return Mono.error(new AppException(ErrorCode.FIELD_INVALID, field));
+        String fields = violations.stream()
+                .map(violation -> violation.getPropertyPath().toString())
+                .distinct()
+                .sorted()
+                .collect(Collectors.joining(", "));
+        log.debug("RoundedReading request rejected: fields={}, code={}", fields, ErrorCode.FIELD_INVALID);
+        return Mono.error(new AppException(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields));
     }
 }

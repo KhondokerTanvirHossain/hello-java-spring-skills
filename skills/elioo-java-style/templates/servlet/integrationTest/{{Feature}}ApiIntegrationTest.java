@@ -173,8 +173,12 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
     }
 
+    // A bad request answers the same code on both stacks and in both reactive styles (GUIDE §6, §8): a
+    // missing body or parameter, or one that does not bind, is REQUEST_INVALID; a body that breaks its
+    // constraints is FIELD_INVALID naming every such field.
+
     @Test
-    @DisplayName("a list request without its required type is 400, not 500")
+    @DisplayName("a list request without its required type is 400 REQUEST_INVALID, not 500")
     void missingTypeIs400() {
         given{{Owner}}(IDENTITY);
 
@@ -183,7 +187,74 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.success").isEqualTo(false);
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a list request with a type that does not exist is 400 REQUEST_INVALID")
+    void unknownTypeIs400() {
+        given{{Owner}}(IDENTITY);
+
+        restTestClient.get().uri(URI + "?type=NOT_A_TYPE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a create without a body is 400 REQUEST_INVALID, and nothing is stored")
+    void missingBodyIs400() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+
+        restTestClient.post().uri(URI)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+
+        assertThat(countRows("SELECT count(*) FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("a body with two invalid fields is 400 FIELD_INVALID naming both, never their values")
+    void invalidBodyNamesEveryField() {
+        given{{Owner}}(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "value": -1 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").value(String.class, detail -> assertThat(detail)
+                        .startsWith("Invalid fields: ")
+                        .contains("type")
+                        .contains("value")
+                        .doesNotContain("-1"));
+    }
+
+    @Test
+    @DisplayName("a value with more decimals than the column keeps is 400 FIELD_INVALID, never rounded or a 409")
+    void tooManyDecimalsIs400() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "type": "EXAMPLE", "value": 0.004 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid fields: value");
+
+        assertThat(countRows("SELECT count(*) FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isZero();
     }
 
     @Test
