@@ -196,6 +196,24 @@ class ShippedConfigMapTest {
                 .hasStackTraceContaining("uri");
     }
 
+    /**
+     * A route's requests a minute times 60 (a request's cost, and the burst) must fit an int: a larger value stops
+     * the gateway at startup, where before it bound and every request on the route was a 500.
+     */
+    @Test
+    void aRouteRateLimitTooLargeForItsBucketFailsValidation() throws IOException {
+        String largest = applicationK8sYml().replace("per-user-per-minute: 10", "per-user-per-minute: 35791394");
+        String tooLarge = applicationK8sYml().replace("per-user-per-minute: 10", "per-user-per-minute: 35791395");
+        assertThat(tooLarge).isNotEqualTo(applicationK8sYml());
+
+        assertThat(bindAll(keysOf(largest)).gateway().services().get("appointment").rateLimit().values())
+                .allSatisfy(limit -> assertThat(limit.perUserPerMinute()).isEqualTo(35_791_394));
+        assertThatThrownBy(() -> bindAll(keysOf(tooLarge)))
+                .isInstanceOf(BindException.class)
+                .hasRootCauseInstanceOf(BindValidationException.class)
+                .hasStackTraceContaining("perUserPerMinute");
+    }
+
     @Test
     void anUnknownEdgeKeyFailsNamingIt() throws IOException {
         String mutated = applicationK8sYml().replace("trusted-proxies:", "trusted-proxy:");

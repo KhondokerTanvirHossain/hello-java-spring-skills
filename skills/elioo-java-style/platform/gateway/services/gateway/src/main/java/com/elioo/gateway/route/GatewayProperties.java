@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
@@ -59,6 +60,10 @@ public record GatewayProperties(Map<String, @Valid ServiceRoute> services,
         }
     }
 
-    public record RouteRateLimit(@Positive int perUserPerMinute) {
+    /**
+     * Layer 4's requests a minute. A request costs 60 tokens and the burst is 60 times this, so it stays under
+     * {@code Integer.MAX_VALUE / 60}: a value that does not stops the gateway at startup, never a 500 at request time.
+     */
+    public record RouteRateLimit(@Positive @Max(Integer.MAX_VALUE / 60) int perUserPerMinute) {
     }
 }
