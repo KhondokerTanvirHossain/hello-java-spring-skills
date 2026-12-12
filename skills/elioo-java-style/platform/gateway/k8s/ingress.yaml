@@ -30,6 +30,8 @@ spec:
           - {path: /oauth2, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /login, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /logout, pathType: Exact, backend: {service: {name: gateway, port: {name: http}}}}
+          # With tenancy and TENANT_CODE_PAGE=true the gateway serves the tenant-code page; uncomment, or the web app gets it.
+          # - {path: /sign-in, pathType: Exact, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /, pathType: Prefix, backend: {service: {name: web, port: {name: http}}}}
     - host: auth.example
       http:

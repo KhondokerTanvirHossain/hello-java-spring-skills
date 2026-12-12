@@ -24,7 +24,7 @@ Two hosts reach the same pods (`k8s/ingress.yaml` is an example, TLS ends at the
 
 | Host | Ingress sends to the gateway | Everything else |
 |---|---|---|
-| app (`app.example`) | `/api`, `/oauth2`, `/login`, `/logout` | `/` to the web app |
+| app (`app.example`) | `/api`, `/oauth2`, `/login`, `/logout`; and `/sign-in` with `TENANT_CODE_PAGE=true` (Tenancy) | `/` to the web app |
 | auth (`auth.example`), Keycloak systems only | everything | n/a |
 
 On the auth host the gateway passes an allowlist to Keycloak, paths unchanged: the sign-in, token, logout, key and
@@ -313,7 +313,7 @@ unchanged. Without a tenant the keys are as before.
 - On any other host it goes to the shared realm, with scope `openid organization` when some group is in organization mode,
   so that Keycloak asks which organization.
 - **Tenant-code page** (`TENANT_CODE_PAGE=true`, for systems with no host per tenant): `GET /sign-in` asks for the tenant
-  code (the slug). An active realm tenant is sent to its sign-in; anything else gets the same page with one alert, so the
+  code (the slug). The ingress must send `/sign-in` on the app host to the gateway (commented in `k8s/ingress.yaml`). An active realm tenant is sent to its sign-in; anything else gets the same page with one alert, so the
   page cannot be used to find tenants. The sign-in then comes back to the **shared host**
   (`<scheme>://<shared host>/login/oauth2/code/tenant-<slug>`) and the session lives there, so the page works only when:
   (a) every realm tenant's gateway client also holds the shared host's redirect URI and post-logout URI `<scheme>://<shared

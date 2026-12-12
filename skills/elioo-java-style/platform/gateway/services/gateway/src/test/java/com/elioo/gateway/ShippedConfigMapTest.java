@@ -4,10 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -35,6 +38,8 @@ import com.elioo.gateway.edge.EdgeProperties;
 import com.elioo.gateway.limit.LimitProperties;
 import com.elioo.gateway.resilience.BreakerProperties;
 import com.elioo.gateway.route.GatewayProperties;
+import com.elioo.gateway.tenant.RouteGroups;
+import com.elioo.gateway.tenant.TenancyProperties;
 
 /**
  * The shipped ConfigMap's {@code application-k8s.yml} (k8s/configmap.yaml, read from the project copy) bound
@@ -75,6 +80,63 @@ class ShippedConfigMapTest {
         Map<String, Object> keys = keysOf(yml);
         assertThat(keys.keySet()).noneMatch(key -> key.contains("tenancy"));
         assertThat(bindAll(keys).gateway().services()).containsKeys("appointment", "health-record");
+    }
+
+    /**
+     * The tenancy example, uncommented as its own comment says: the groups bind strictly, pass the gateway's checks,
+     * and each group's paths reach the routes it is written for (/api/v<n>/<service>/<role>/...): a route in no group
+     * would be 404. The rest still binds as before.
+     */
+    @Test
+    void tenancyExampleUncommentedBindsAndReachesItsRoutes() throws IOException {
+        Map<String, Object> keys = keysOf(withTenancyUncommented(applicationK8sYml()));
+        assertThat(String.valueOf(keys.get("elioo.tenancy.enabled"))).isEqualTo("true");
+        Map<String, Object> tenancy = new LinkedHashMap<>();
+        Map<String, Object> rest = new LinkedHashMap<>();
+        keys.forEach((key, value) -> {
+            if (key.startsWith("elioo.gateway.tenancy.")) {
+                tenancy.put(key, value);
+            } else if (!key.startsWith("elioo.tenancy.")) {
+                rest.put(key, value);
+            }
+        });
+
+        TenancyProperties properties = new Binder(ConfigurationPropertySources.from(new MapPropertySource("tenancy", tenancy)))
+                .bind("elioo.gateway.tenancy", Bindable.of(TenancyProperties.class), handler()).get();
+        RouteGroups groups = new RouteGroups(properties.groups(), URI.create("https://app.example"));
+
+        assertThat(properties.groups()).hasSize(3);
+        assertThat(groups.match("acme.example", true, "/api/v2/appointment/patient/me").orElseThrow().name()).isEqualTo("app");
+        assertThat(groups.match("app.example", false, "/api/v2/appointment/patient/me").orElseThrow().name())
+                .isEqualTo("members");
+        assertThat(groups.match("api.example", false, "/api/v2/appointment/partner/bookings").orElseThrow().name())
+                .isEqualTo("partners");
+        assertThat(groups.match("api.example", false, "/api/v1/health-record/partner/records/7").orElseThrow().name())
+                .isEqualTo("partners");
+        assertThat(bindAll(rest).gateway().services()).containsKeys("appointment", "health-record");
+    }
+
+    /** The YAML with each block marked {@code # tenancy:} uncommented, as the comment above them tells an operator to do. */
+    private static String withTenancyUncommented(String yml) {
+        List<String> out = new ArrayList<>();
+        String block = null;
+        for (String line : yml.lines().toList()) {
+            String stripped = line.stripLeading();
+            String indent = line.substring(0, line.length() - stripped.length());
+            if (stripped.equals("# tenancy:")) {
+                block = indent;
+                out.add(indent + "tenancy:");
+            } else if (block != null && line.startsWith(block + "#   ")) {
+                out.add(block + line.substring(block.length() + 2));
+            } else {
+                block = null;
+                out.add(line);
+            }
+        }
+        String uncommented = String.join("\n", out);
+        assertThat(uncommented).as("both tenancy blocks uncommented").doesNotContain("#   enabled: true")
+                .doesNotContain("#   groups:");
+        return uncommented;
     }
 
     @Test
