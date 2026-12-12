@@ -53,9 +53,8 @@ data:
         labels:
           connector: "$1"
           task: "$2"
-      - pattern: debezium.postgres<type=connector-metrics, context=streaming, server=(.+), task=(.+)><>(MilliSecondsBehindSource|Connected|TotalNumberOfEventsSeen)
-        name: debezium_postgres_streaming_$3
+      - pattern: debezium.postgres<type=connector-metrics, context=streaming, server=(.+)><>(MilliSecondsBehindSource|Connected|TotalNumberOfEventsSeen)
+        name: debezium_postgres_streaming_$2
         type: GAUGE
         labels:
           server: "$1"
-          task: "$2"

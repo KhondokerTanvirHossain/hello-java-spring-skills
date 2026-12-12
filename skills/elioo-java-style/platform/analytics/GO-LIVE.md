@@ -142,7 +142,7 @@ deleted at the source during the gap stays in `raw` and in the reports. Check af
 whenever `AnalyticsConnectorNotRunning` or `AnalyticsSlotWalRetained` fired for a source (no alert reports a snapshot by
 itself, because Postgres keeps no slot creation time to compare):
 
-- Debezium's snapshot metrics: `debezium.postgres:type=connector-metrics,context=snapshot,server=<topic.prefix>,task=0`
+- Debezium's snapshot metrics: `debezium.postgres:type=connector-metrics,context=snapshot,server=<topic.prefix>`
   (JMX, `SnapshotCompleted`, `SnapshotRunning`, `SnapshotDurationInSeconds`); a completed snapshot nobody planned is the sign.
 - The connector's log: `Snapshot step 1 - Preparing`.
 - The slot: `SELECT slot_name, active, wal_status, restart_lsn FROM pg_replication_slots;` A `restart_lsn` that jumped far
