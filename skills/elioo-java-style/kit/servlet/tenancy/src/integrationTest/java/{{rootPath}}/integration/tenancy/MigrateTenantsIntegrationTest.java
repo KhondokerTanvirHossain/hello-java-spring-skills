@@ -3,6 +3,9 @@ package {{root}}.integration.tenancy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -385,10 +388,14 @@ class MigrateTenantsIntegrationTest extends AbstractMessagingIntegrationTest {
 
     @Test
     @DisplayName("a directory that does not catch up within elioo.migrate.directory-timeout fails the run before any database")
-    void deployWaitsForTheDirectory() throws SQLException {
-        deploy(Map.of("elioo.tenancy.directory.source", "kafka",
-                "spring.kafka.bootstrap-servers", "127.0.0.1:1",
-                "elioo.migrate.directory-timeout", "1s"));
+    void deployWaitsForTheDirectory() throws SQLException, IOException {
+        // A broker that is down: a loopback port held, never listening, for the run (GUIDE §11).
+        try (Socket broker = new Socket()) {
+            broker.bind(new InetSocketAddress("127.0.0.1", 0));
+            deploy(Map.of("elioo.tenancy.directory.source", "kafka",
+                    "spring.kafka.bootstrap-servers", "127.0.0.1:" + broker.getLocalPort(),
+                    "elioo.migrate.directory-timeout", "1s"));
+        }
 
         assertThat(EXITS).containsExactly(1);
         assertThat(planLines()).containsExactly("Migrate deploy: tenant directory not caught up, timeoutMs=1000");
