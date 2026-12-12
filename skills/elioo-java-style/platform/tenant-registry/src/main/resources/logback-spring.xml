@@ -9,8 +9,8 @@
     <springProperty scope="context" name="appName" source="spring.application.name"/>
     <springProperty scope="context" name="serviceVersion"
                     source="management.opentelemetry.resource-attributes.service.version" defaultValue="unknown"/>
-    <!-- System.out for the service; System.err in a one-shot run mode (set by TenantRegistryApplication), whose stdout
-         is its result: a verify report goes there, and nothing else may. -->
+    <!-- System.out for the service; System.err in the one-shot migrate run (set by TenantRegistryApplication), so its
+         stdout carries no log line. -->
     <springProperty scope="context" name="logTarget" source="elioo.tenant-registry.log-target" defaultValue="System.out"/>
     <springProperty scope="context" name="environment"
                     source="management.opentelemetry.resource-attributes.deployment.environment" defaultValue="unknown"/>
