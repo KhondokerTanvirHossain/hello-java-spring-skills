@@ -89,8 +89,7 @@ bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (
 
 A check whose tool is missing (PyYAML, jq, shellcheck, promtool) prints a `skip` line, its part ends `skipped`
 instead of `ok`, and the run ends with `note: N check(s) skipped`. A plain run still passes; run `--strict`
-wherever green must mean that every check ran. One exception: the Kubernetes secrets-by-reference check
-(`scripts/k8s-secret-refs.py`) reads the manifests with PyYAML and fails without it.
+wherever green must mean that every check ran.
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,
 the decisions log, that templates and kit exist and do not log `e.getMessage()` or header

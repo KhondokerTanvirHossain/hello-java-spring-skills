@@ -220,13 +220,82 @@ spec:
 YAML
 expect cnpg_initdb_without_secret_fails 1 'bootstrap.initdb owner migrator_analytics has no secret.name'
 
-# Without PyYAML (-S hides every installed package) the guard says so and exits 2: it never passes unread.
+cat > "$D/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: svc-tls
+data:
+  tls.key: |
+    -----BEGIN PRIVATE KEY-----
+    MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+    -----END PRIVATE KEY-----
+YAML
+expect multi_line_pem_key_fails 1 'ConfigMap/svc-tls: data.tls.key holds a literal'
+
+cat > "$D/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: svc-env
+data:
+  DB_PASSWORD: |
+    hunter2
+    x
+YAML
+expect multi_line_secret_value_fails 1 'data.DB_PASSWORD holds a literal'
+
+cat > "$D/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: svc-scripts
+data:
+  banner: |
+    password: shown here is not read, the key is no file
+    and no secret
+  app.properties: |
+    db.url=jdbc:postgresql://db/svc
+    db.password=${DB_PASSWORD}
+YAML
+expect multi_line_plain_value_and_placeholder_body_pass 0
+
+cat > "$D/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: svc-config
+data:
+  app.properties: |
+    db.url=jdbc:postgresql://db/svc
+    db.password=hunter2
+YAML
+expect properties_body_literal_fails 1 'data.app.properties line 2: db.password holds a literal'
+
+# A .json file is read by the json module: valid JSON indented with a tab (which YAML refuses) is read, and checked.
+printf '{
+	"name": "analytics-sink-svc",
+	"config": {"connector.class": "x", "connection.password": "${file:/s.properties:pw}"}
+}
+' \
+  > "$D/connector.json"
+expect json_with_tabs_passes 0
+printf '{
+	"name": "analytics-sink-svc",
+	"config": {"connector.class": "x", "connection.password": "hunter2"}
+}
+' \
+  > "$D/connector.json"
+expect json_with_tabs_literal_fails 1 'config connection.password is not a'
+
+# Without PyYAML (-S hides every installed package) the guard says so and exits 2: it never passes unread. (check-skill
+# probes for PyYAML first and skips the check, as it does its other PyYAML checks.)
 deployment > "$D/deployment.yaml" <<'YAML'
 - {name: DB_PASSWORD, value: x}
 YAML
 out=$(python3 -I -S "$GUARD" "$D" 2>&1); rc=$?
 rm -rf "$D"; mkdir -p "$D"
-if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q '^PyYAML is not installed'; then echo "ok   no_pyyaml_fails_clearly"
-else echo "FAIL no_pyyaml_fails_clearly: exit $rc: $out"; FAILS=$((FAILS + 1)); fi
+if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q '^PyYAML is not installed'; then echo "ok   no_pyyaml_exits_2"
+else echo "FAIL no_pyyaml_exits_2: exit $rc: $out"; FAILS=$((FAILS + 1)); fi
 
 [ $FAILS -eq 0 ]

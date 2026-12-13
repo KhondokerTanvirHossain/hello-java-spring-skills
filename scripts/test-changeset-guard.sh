@@ -40,7 +40,8 @@ SQL
 # expect <case> <exit code> [<text the output must hold>]: runs the guard on svc/ and checks the verdict.
 expect() {
   local out rc
-  out=$(cd "$R" && python3 -I "$GUARD" svc 2>&1); rc=$?
+  # The caller's CHANGELOG_BASE_REF names a ref of the real repository, not of this one.
+  out=$(cd "$R" && env -u CHANGELOG_BASE_REF python3 -I "$GUARD" svc 2>&1); rc=$?
   if [ "$rc" != "$2" ]; then echo "FAIL $1: exit $rc, wanted $2: $out"; FAILS=$((FAILS + 1)); return; fi
   if [ -n "${3:-}" ] && ! printf '%s\n' "$out" | grep -qF -- "$3"; then
     echo "FAIL $1: output lacks '$3': $out"; FAILS=$((FAILS + 1)); return
@@ -99,6 +100,22 @@ fresh; g branch -q -m main trunk
 out=$(cd "$R" && env -u CHANGELOG_BASE_REF python3 -I "$GUARD" svc 2>&1); rc=$?
 if [ "$rc" = 3 ] && printf '%s\n' "$out" | grep -q '^note: no base ref'; then echo "ok   no_base_ref_notes"
 else echo "FAIL no_base_ref_notes: exit $rc: $out"; FAILS=$((FAILS + 1)); fi
+
+# A runOnChange:true changeset may change (Liquibase runs it again); one that only gains the attribute may not.
+fresh; g checkout -q main
+printf -- '--liquibase formatted sql\n\n--changeset elioo:2026-01-03-grant runAlways:true runOnChange:true\nGRANT SELECT ON app.thing TO app;\n' \
+  > "$R/$CL/grant.sql"; g add -A; g commit -qm grant; g checkout -q feature; g merge -q --ff-only main
+python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace("GRANT SELECT", "GRANT SELECT, INSERT"))' "$R/$CL/grant.sql"
+expect run_on_change_edit_passes 0
+fresh; edit '--changeset elioo:2026-01-01-create-thing-table' '--changeset elioo:2026-01-01-create-thing-table runOnChange:true'
+edit 'NOT NULL);' 'NOT NULL, name text);'
+expect run_on_change_added_with_edit_fails 1 'elioo:2026-01-01-create-thing-table was applied and its text changed'
+
+# An explicit base ref that names no commit fails; only the default ref may be missing.
+fresh
+out=$(cd "$R" && CHANGELOG_BASE_REF=no-such-ref python3 -I "$GUARD" svc 2>&1); rc=$?
+if [ "$rc" = 1 ] && printf '%s\n' "$out" | grep -qF 'the base ref no-such-ref'; then echo "ok   explicit_bad_base_ref_fails"
+else echo "FAIL explicit_bad_base_ref_fails: exit $rc: $out"; FAILS=$((FAILS + 1)); fi
 
 # CHANGELOG_BASE_REF overrides the default.
 fresh; g branch -q base-here; edit 'NOT NULL);' 'NOT NULL, name text);'; g commit -qam edit; g branch -q -f base-here HEAD

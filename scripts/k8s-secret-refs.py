@@ -2,8 +2,8 @@
 """Secrets by reference only, in the skill's Kubernetes manifests (AG-N-74 a).
 
 Usage: python3 scripts/k8s-secret-refs.py <dir or file> [...]
-  Reads every *.yaml, *.yml and *.json under each argument (every document of a file) with PyYAML, so quoted names and
-  flow style are read like any other entry. Exit 0 clean; 1 with one "<file>: <kind>/<name>: <what>" line per failure;
+  Reads every *.yaml and *.yml under each argument (every document of a file) with PyYAML, so quoted names and flow
+  style are read like any other entry, and every *.json with the json module. Exit 0 clean; 1 with one "<file>: <kind>/<name>: <what>" line per failure;
   2 when PyYAML is missing or a file does not parse.
 
 A secret-like name has a part (split at anything not a letter or digit, and at camelCase; digits at a part's ends
@@ -14,9 +14,10 @@ KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG. KEYCLOAK_URL and PASSTHROUGH are n
 Rules:
   1. A container env entry (any `env:` list of a workload or a Strimzi template) with a secret-like name takes its value
      from valueFrom.secretKeyRef. A literal value, configMapKeyRef, fieldRef or resourceFieldRef fails.
-  2. A ConfigMap entry with a secret-like key and a literal value fails. A file body in a ConfigMap (a key ending in
-     .yaml, .yml, .properties or .env, or a value of several lines) is read too: YAML by key path, properties and env
-     files by line; a secret-like key whose value is a literal fails. Not literal: an empty value, a ${NAME} or ${NAME:}
+  2. A ConfigMap entry with a secret-like key and a literal value fails, whatever its number of lines (tls.key holding
+     a PEM key fails). A file body, an entry whose key is a file name ending in .yaml, .yml, .json, .properties, .env or
+     .conf, is read instead: YAML and JSON by key path, the others by line; a secret-like key in it whose value is a
+     literal fails. A value of several lines under any other key is not read as a file. Not literal: an empty value, a ${NAME} or ${NAME:}
      placeholder, or a config provider reference (${secrets:...}, ${file:...}, ${env:...}, ${directory:...}). A
      placeholder with a default, ${NAME:value}, is a literal in disguise and fails. This covers what envFrom loads.
   3. An envFrom configMapRef names a ConfigMap of the same directory, which rule 2 reads; one it cannot find there is
@@ -50,7 +51,7 @@ ALLOW = {
 PROVIDER = re.compile(r"^\$\{(secrets|file|env|directory):[^}]+\}$")
 PLACEHOLDER = re.compile(r"^\$\{[A-Za-z0-9_.\-]+:?\}$")
 SPLIT = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
-FILE_BODY = (".yaml", ".yml", ".properties", ".env")
+FILE_BODY = (".yaml", ".yml", ".json", ".properties", ".env", ".conf")
 CONNECTOR_SECRET = re.compile(r"(password|secret|jaas\.config|hmac\.key)", re.IGNORECASE)
 
 
@@ -159,7 +160,8 @@ def check_configmap(doc, out):
         return
     for k, v in data.items():
         k = str(k)
-        if isinstance(v, str) and (k.endswith(FILE_BODY) or k.endswith(".json") or "\n" in v.strip()):
+        # Only a key named like a file is read as one; any other key, of one line or several, is a value.
+        if isinstance(v, str) and k.endswith(FILE_BODY):
             check_body(k, v, out)
         elif secret_like(k) and literal(v):
             out.append(f"data.{k} holds a literal; a secret goes in a Secret")
@@ -209,8 +211,12 @@ def main(argv):
         for path in files_of(arg):
             try:
                 with open(path, encoding="utf-8") as fh:
-                    docs = [d for d in yaml.safe_load_all(fh) if isinstance(d, dict)]
-            except yaml.YAMLError as e:
+                    if path.endswith(".json"):
+                        docs = [json.load(fh)]  # JSON by the json module: YAML refuses valid JSON indented with tabs
+                    else:
+                        docs = list(yaml.safe_load_all(fh))
+                docs = [d for d in docs if isinstance(d, dict)]
+            except (yaml.YAMLError, ValueError) as e:
                 print(f"{path}: does not parse ({str(e).splitlines()[0]})")
                 broken = True
                 continue

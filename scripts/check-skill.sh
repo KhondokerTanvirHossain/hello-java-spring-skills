@@ -7,7 +7,7 @@
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 # A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
-# "skipped <part>" instead of "ok". The k8s secret-reference check is the exception: it needs PyYAML and fails without it. A skip does not fail the run unless --strict (or CHECK_SKILL_STRICT=1) is given; run
+# "skipped <part>" instead of "ok". A skip does not fail the run unless --strict (or CHECK_SKILL_STRICT=1) is given; run
 # strict wherever "green" must mean every check ran.
 #
 # BSD/macOS compatible (grep, awk, find); no GNU-only flags.
@@ -1760,11 +1760,13 @@ check_platform_auth() {
 # valueFrom.secretKeyRef only (not a value, configMapKeyRef or fieldRef); a ConfigMap, and the YAML, properties and env
 # files it holds, gives a secret-like key no literal; an envFrom ConfigMap is one of the same directory; a connector's
 # credentials are ${secrets:...}/${file:...} references; a CloudNativePG login has a passwordSecret. Without PyYAML it
-# fails (the check it replaced ran everywhere).
+# is skipped, like the other PyYAML checks.
 check_k8s_secret_refs() {
   local part=$1 out line
   shift
   command -v python3 >/dev/null 2>&1 || { fail "$part" "python3 not found: k8s secret references are not checked"; return; }
+  python3 -I -c 'import yaml' >/dev/null 2>&1 \
+    || { skip "$part" "the k8s secret-reference check needs python3 with PyYAML ($*)"; return; }
   out=$(python3 -I scripts/k8s-secret-refs.py "$@" 2>&1) && return
   while IFS= read -r line; do [ -n "$line" ] && fail "$part" "k8s secret reference: $line"; done <<< "$out"
 }
@@ -1889,7 +1891,7 @@ check_platform_gateway() {
     grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
   fi
   # Secrets by reference only (AG-N-74 a): scripts/k8s-secret-refs.py.
-  check_k8s_secret_refs platform "$g/k8s"
+  check_k8s_secret_refs platform_gateway "$g/k8s"
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
@@ -1977,7 +1979,7 @@ check_platform_tenant_registry() {
     grep -q 'REGISTRY_DB_MIGRATION_PASSWORD' "$p/k8s/migrate-job.yaml" || fail platform "tenant-registry migrate-job.yaml: the owner's password is not set"
   fi
   # Secrets by reference only (AG-N-74 a): scripts/k8s-secret-refs.py.
-  check_k8s_secret_refs platform "$p/k8s"
+  check_k8s_secret_refs platform_tenant_registry "$p/k8s"
   # The README names what the other plans and the operators look for.
   if [ -f "$p/README.md" ]; then
     for phrase in platform-admin tenant_provisioner platform.tenant.v1 platform.tenant-command.v1; do
@@ -2268,6 +2270,10 @@ check_changesets() {
 check_selftest() {
   local before=$FAILS t out line
   for t in scripts/test-changeset-guard.sh scripts/test-junit-results-guard.sh scripts/test-k8s-secret-refs.sh; do
+    # The k8s secret-reference test needs PyYAML, as the check it proves does: skipped without it.
+    if [ "$t" = scripts/test-k8s-secret-refs.sh ] && ! python3 -I -c 'import yaml' >/dev/null 2>&1; then
+      skip selftest "$t needs python3 with PyYAML"; continue
+    fi
     out=$(bash "$t" 2>&1) && continue
     while IFS= read -r line; do
       case $line in FAIL*) fail selftest "$t: ${line#FAIL }" ;; esac

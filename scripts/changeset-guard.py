@@ -21,6 +21,9 @@ Rules, per changeset (split on `--changeset <author>:<id>`):
   - a changeset at the base that is gone fails, and so does a changelog file that is gone (or moved: Liquibase's id
     includes the file path, so a moved changeset runs again).
   - new changesets and new files pass.
+  - a changeset whose `--changeset` line says `runOnChange:true`, at the base and now, may change: Liquibase runs it
+    again when its checksum changes, by design. One that gains the attribute with the edit is still refused (it was
+    applied as a run-once changeset, and its new text would run on a database that already holds the old).
   - an XML, YAML or JSON changelog under db/changelog/ that declares a changeSet fails: this guard reads formatted SQL
     only, and P13 makes every changeset formatted SQL (the YAML files are include lists, where appending is the edit).
 
@@ -28,8 +31,9 @@ Not guarded: files outside src/main/resources/ (the test changelogs under src/*T
 database) and the skill's templates/ (a template is rendered once into a new service and changes no applied
 changeset; the caller simply does not pass that dir).
 
-Output: one line per failure, `<file>: changeset <author:id> <what>`. Exit 0 clean, 1 on a failure, 3 when the base
-ref or the merge base cannot be found (a shallow clone): one `note:` line, nothing compared.
+Output: one line per failure, `<file>: changeset <author:id> <what>`. Exit 0 clean, 1 on a failure, 3 when the default
+base ref (origin/main, main) or the merge base cannot be found (a shallow clone): one `note:` line, nothing compared.
+A base ref given explicitly ($CHANGELOG_BASE_REF or --base) that names no commit is a failure (exit 1), not a skip.
 """
 import argparse
 import os
@@ -39,6 +43,7 @@ import sys
 
 CHANGESET = re.compile(r"^--\s*changeset\s+(\S+?:\S+)", re.IGNORECASE)
 VALID_CHECKSUM = re.compile(r"^--\s*validCheckSum\b", re.IGNORECASE)
+RUN_ON_CHANGE = re.compile(r"\srunOnChange:\s*true\b", re.IGNORECASE)
 FORMATTED = re.compile(r"^--\s*liquibase\s+formatted\s+sql", re.IGNORECASE)
 DECLARES_CHANGESET = re.compile(r"changeSet\b")
 
@@ -50,11 +55,13 @@ def git(repo, *args, check=True):
     return r.stdout
 
 
+def resolves(repo, ref):
+    return git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}") is not None
+
+
 def base_ref(repo):
-    env = os.environ.get("CHANGELOG_BASE_REF")
-    candidates = [env] if env else ["origin/main", "main"]
-    for ref in candidates:
-        if git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}") is not None:
+    for ref in ("origin/main", "main"):
+        if resolves(repo, ref):
             return ref
     return None
 
@@ -64,7 +71,7 @@ def guarded(path):
 
 
 def changesets(text):
-    """Returns {author:id: (header_has_valid_checksum, normalised body)} and the ids in order."""
+    """Returns {author:id: (header_has_valid_checksum, run_on_change, normalised body)} and the ids in order."""
     out, order, cur, lines = {}, [], None, []
 
     def close():
@@ -81,7 +88,7 @@ def changesets(text):
         while key in out:  # a repeated id: keep both, in order
             key = f"{cur}#{n}"
             n += 1
-        out[key] = (header_valid, norm)
+        out[key] = (header_valid, bool(RUN_ON_CHANGE.search(lines[0])), norm)
         order.append(key)
 
     for line in text.splitlines():
@@ -108,7 +115,14 @@ def main():
     args = ap.parse_args()
     repo = args.repo
 
-    ref = args.base or base_ref(repo)
+    explicit = args.base or os.environ.get("CHANGELOG_BASE_REF")
+    if explicit:
+        if not resolves(repo, explicit):
+            print(f"the base ref {explicit} (--base or CHANGELOG_BASE_REF) names no commit")
+            return 1
+        ref = explicit
+    else:
+        ref = base_ref(repo)
     if ref is None:
         print("note: no base ref (CHANGELOG_BASE_REF, origin/main or main); applied changesets not compared")
         return 3
@@ -147,8 +161,10 @@ def main():
             if cid not in new_sets:
                 failures.append(f"{path}: changeset {cid} was applied and is gone")
                 continue
-            valid, body = new_sets[cid]
-            if body != old_sets[cid][1] and not valid:
+            valid, run_on_change, body = new_sets[cid]
+            if run_on_change and old_sets[cid][1]:
+                continue  # runOnChange:true then and now: Liquibase runs the new text again, by design
+            if body != old_sets[cid][2] and not valid:
                 failures.append(f"{path}: changeset {cid} was applied and its text changed"
                                 " (add a new changeset, or a --validCheckSum: line in its header)")
 
