@@ -21,6 +21,8 @@ import com.elioo.audit.store.ActivityQueries;
 import com.elioo.audit.store.ActivityStore;
 import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.AuditQueries;
+import com.elioo.audit.store.JdbcKnownTenants;
+import com.elioo.audit.store.KnownTenants;
 import com.elioo.audit.store.QuarantineStore;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -51,6 +53,12 @@ public class AuditConfig {
     public ConsoleAuditor consoleAuditor(AuditEventStore auditEventStore, JsonMapper jsonMapper, Clock clock,
             @Value("${management.opentelemetry.resource-attributes.service.version:unknown}") String serviceVersion) {
         return new ConsoleAuditor(auditEventStore, jsonMapper, clock, serviceVersion);
+    }
+
+    /** The tenants the service has seen, which the platform-auditor's pick of a tenant must be one of (R8). */
+    @Bean
+    public KnownTenants knownTenants(JdbcClient jdbcClient) {
+        return new JdbcKnownTenants(jdbcClient);
     }
 
     @Bean

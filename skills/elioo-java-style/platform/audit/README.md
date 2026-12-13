@@ -124,23 +124,32 @@ service and its console are exactly what they were.
     optional scope of the audit console's client. `AUDIT_TENANT_ORGANIZATION_SCOPE=false` keeps the scope `openid` (only
     for a platform realm without organizations, where Keycloak would refuse it); tenancy off is `openid` whatever it says.
   - The realm role `platform-auditor` (the platform's realm, no `tenant_id`) reads one tenant at a time: the
-    `tenant` field is required, a slug, or `-` for the rows with no tenant.
+    `tenant` field is required, a slug, or `-` for the rows with no tenant. On search, export and an entity's verify
+    alike. The slug must be a tenant the service has seen (a stream of its own, an activity record, or a removal):
+    the service holds no list of tenants, and a slug it has never seen (a typo) is 400 with no row written, so it
+    starts no `<slug>/console` that no removal would ever take away.
   - An `auditor` without a `tenant_id` reads the rows with no tenant only. A `tenant_id` claim that is present but is
     not a tenant slug (blank, a list, `-`) is refused, never read as no tenant.
   - The platform-auditor role is read from the sign-in's mapped authorities (`realm_access.roles`), and is admitted
     only with tenancy on; with it off the console admits `auditor` alone, as before.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
-    (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
+    (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only; the
+    platform-auditor's verify of every stream covers them all.
 - **The console's own rows about a tenant are the tenant's.** A tenant user's sign-in, refused sign-in, search, export,
-  verify and `ACCESS_REFUSED`, and the platform-auditor's search or export of one tenant, are rows of that tenant's
+  verify and `ACCESS_REFUSED`, and the platform-auditor's search, export or entity verify of one tenant, are rows of that tenant's
   stream `<slug>/console`, with `tenant_id` set: the tenant's auditor sees who read their data, an auditor of no tenant
   or of another tenant never does, and the rows go with the tenant's other streams at removal and are in its export.
   `console` keeps the platform's own rows: the platform-auditor's sign-in and every-stream verify, an auditor's of no
   tenant (and a read of `-`), a refusal for an unusable `tenant_id` claim, the digests, the run modes, the registry's
-  export and `TENANT_STREAMS_REMOVED`. An action about a removed tenant is refused: a page answers 403 with the refused
+  export and `TENANT_STREAMS_REMOVED`. The export run mode's row is the platform's too, with the subject, entity or
+  actor it exported: the run reads every tenant's rows, and the row is the only record of what left the system;
+  `console` is read by the platform realm's auditors only. An action about a removed tenant is refused: a page answers 403 with the refused
   page, a sign-in fails (`tenant_removed`), nothing of the tenant is written or read, and one refusal row
   (`ACCESS_REFUSED`, or `SIGN_IN_REFUSED` for a sign-in) goes to `console`, naming the tenant, the action and the reason
-  only. Console rows written before this rule are in `console` and stay there: a chain is never rewritten.
+  only. Console rows written before this rule are in `console` and stay there: a chain is never rewritten. A console
+  write waits at most 5 s for the tenant's lock, which a removal holds through its whole delete: past that the page
+  answers 503 (try again), rather than hold a pool connection the ingest shares until the removal ends. The ingest
+  waits as long as it takes.
 - **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole, `<slug>/console` among them, and
   records each stream's last head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
   `TENANT_STREAMS_REMOVED` row to the `console` stream in the same transaction (actor `db:<the database login>`, type

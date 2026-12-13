@@ -17,6 +17,10 @@
             <label>Entity type <input type="text" name="entityType" required></label>
             <label>Entity id <input type="text" name="entityId" required></label>
         </p>
+        <p th:if="${tenantPicker}">
+            <label>Tenant (a slug, or - for the rows with no tenant)
+                <input type="text" name="tenant" required></label>
+        </p>
         <button type="submit">Verify the streams holding rows about this entity</button>
     </form>
     <p th:if="${error}" role="alert" th:text="${error}">error</p>

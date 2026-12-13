@@ -2,6 +2,7 @@ package com.elioo.audit.store;
 
 import java.sql.Types;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -66,6 +67,28 @@ public class AuditEventStore {
      */
     @Transactional
     public Outcome append(String stream, String tenantId, IncomingAuditEvent event) {
+        return store(stream, tenantId, event);
+    }
+
+    /**
+     * As {@link #append(String, String, IncomingAuditEvent)}, with every lock wait of the transaction cut at
+     * {@code lockWait} ({@code SET LOCAL lock_timeout}): the tenant's lock, which a removal holds through its whole
+     * delete, and the stream's head. For a caller that must answer a person in time (the console); the ingest waits.
+     *
+     * @param lockWait at least a millisecond
+     * @throws org.springframework.dao.DataAccessException a lock was not had within {@code lockWait} (Postgres's
+     *                                                     {@code lock_timeout}); nothing is written
+     */
+    @Transactional
+    public Outcome append(String stream, String tenantId, IncomingAuditEvent event, Duration lockWait) {
+        if (lockWait.toMillis() < 1) {
+            throw new IllegalArgumentException("a lock wait is at least a millisecond");
+        }
+        db.sql("SET LOCAL lock_timeout = '" + lockWait.toMillis() + "ms'").update();
+        return store(stream, tenantId, event);
+    }
+
+    private Outcome store(String stream, String tenantId, IncomingAuditEvent event) {
         if (tenantId != null && !stream.startsWith(tenantId + "/")) {
             throw new IllegalArgumentException("a tenant's stream starts with its slug");
         }

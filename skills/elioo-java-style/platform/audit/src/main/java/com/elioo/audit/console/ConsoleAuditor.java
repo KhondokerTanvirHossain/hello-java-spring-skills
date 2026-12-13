@@ -1,6 +1,7 @@
 package com.elioo.audit.console;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,6 +36,10 @@ import tools.jackson.databind.node.ObjectNode;
  * a tenant that was removed is not done: one refusal row goes to {@code console} in its place, naming the tenant, the
  * action and the reason only, and {@link RemovedTenantException} is thrown.
  *
+ * <p>A write waits at most {@link #LOCK_WAIT} for a lock: a tenant's removal holds the tenant's lock through its whole
+ * delete, and a console request about that tenant answers 503 (try again) in seconds instead of holding a pool
+ * connection, which the ingest shares, until the removal ends. The ingest's appends wait as before.
+ *
  * <p>Not transactional on purpose. Each try is {@link AuditEventStore#append}'s own transaction, called
  * through its proxy: a forked stream rolls that transaction back, and the next try starts a new one that reads
  * the new head. A transaction around the loop would keep the failed one open. A bean in every run mode: the
@@ -60,6 +65,12 @@ public class ConsoleAuditor {
     static final String ACTOR_TYPE = "AUDITOR";
     /** Tries on a forked stream: two writers on the console stream at once is rare, three in a row is not expected. */
     static final int TRIES = 3;
+    /**
+     * The longest a write waits for a lock. An ingest append holds a tenant's lock for milliseconds, so this never cuts
+     * a normal wait; a removal holds it for minutes, and a person at a browser gets the unavailable page in 5 seconds,
+     * as on any other database failure. Shorter than retention's 10 s, which waits on a table's readers.
+     */
+    static final Duration LOCK_WAIT = Duration.ofSeconds(5);
 
     private final AuditEventStore store;
     private final JsonMapper mapper;
@@ -130,7 +141,8 @@ public class ConsoleAuditor {
     private AuditEventStore.Outcome append(String tenant, IncomingAuditEvent event) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return tenant == null ? store.append(STREAM, event) : store.append(tenant + "/" + STREAM, tenant, event);
+                return tenant == null ? store.append(STREAM, null, event, LOCK_WAIT)
+                        : store.append(tenant + "/" + STREAM, tenant, event, LOCK_WAIT);
             } catch (StreamForkedException forked) {
                 if (attempt == TRIES) {
                     log.error("Console audit write lost the stream head {} times, action {}", TRIES, event.action());

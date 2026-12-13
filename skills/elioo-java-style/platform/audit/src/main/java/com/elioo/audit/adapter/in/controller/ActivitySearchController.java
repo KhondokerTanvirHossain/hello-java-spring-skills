@@ -22,6 +22,7 @@ import com.elioo.audit.console.ConsoleScope;
 import com.elioo.audit.console.InvalidSearchException;
 import com.elioo.audit.store.ActivityQueries;
 import com.elioo.audit.store.ActivityRow;
+import com.elioo.audit.store.KnownTenants;
 
 /**
  * The console's activity tab (GUIDE §17): who used the system, from where, and what they did, by user,
@@ -38,19 +39,24 @@ public class ActivitySearchController {
     private final Clock clock;
 
     private final boolean tenancy;
+    private final KnownTenants known;
 
     public ActivitySearchController(ConsoleAuditor auditor, ActivityQueries queries, Clock clock) {
-        this(auditor, queries, clock, false);
+        this(auditor, queries, clock, false, KnownTenants.any());
     }
 
-    /** @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope}) */
+    /**
+     * @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope})
+     * @param known   the tenants the platform-auditor may pick: one the service has never seen is an invalid field
+     */
     @Autowired
     public ActivitySearchController(ConsoleAuditor auditor, ActivityQueries queries, Clock clock,
-            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy, KnownTenants known) {
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.queries = Objects.requireNonNull(queries, "queries");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.tenancy = tenancy;
+        this.known = Objects.requireNonNull(known, "known");
     }
 
     @GetMapping(PAGE)
@@ -59,7 +65,7 @@ public class ActivitySearchController {
         ActivitySearch search;
         try {
             search = ActivitySearch.of(params, clock)
-                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant"), known));
         } catch (InvalidSearchException e) {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());

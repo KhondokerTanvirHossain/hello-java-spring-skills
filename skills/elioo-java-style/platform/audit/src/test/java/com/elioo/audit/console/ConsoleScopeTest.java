@@ -18,6 +18,8 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUserAuthority;
 
+import com.elioo.audit.store.KnownTenants;
+
 /** Whose rows a signed-in user may read (R8). */
 @DisplayName("ConsoleScope")
 class ConsoleScopeTest {
@@ -98,6 +100,25 @@ class ConsoleScopeTest {
                 .hasMessageContaining("tenant");
         assertThatThrownBy(() -> scope.effectiveTenant("  ")).isInstanceOf(InvalidSearchException.class);
         assertThatThrownBy(() -> scope.effectiveTenant("Not A Slug")).isInstanceOf(InvalidSearchException.class);
+    }
+
+    @Test
+    @DisplayName("the platform-auditor's pick must be a tenant the service knows; - and a tenant user's own are not asked,"
+            + " and with tenancy off nothing is")
+    void platformAuditorsPickMustBeKnown() {
+        Authentication platform = auth("ROLE_PLATFORM-AUDITOR", Map.of());
+        Authentication tenantUser = auth("ROLE_AUDITOR", Map.of("tenant_id", "acme"));
+        KnownTenants onlyAcme = "acme"::equals;
+        KnownTenants none = slug -> {
+            throw new AssertionError("not asked: " + slug);
+        };
+
+        assertThat(ConsoleScope.tenantFor(platform, true, "acme", onlyAcme)).isEqualTo("acme");
+        assertThatThrownBy(() -> ConsoleScope.tenantFor(platform, true, "acme-typo", onlyAcme))
+                .isInstanceOf(InvalidSearchException.class).hasMessage("Invalid fields: tenant");
+        assertThat(ConsoleScope.tenantFor(platform, true, "-", none)).isEqualTo("-");
+        assertThat(ConsoleScope.tenantFor(tenantUser, true, null, none)).isEqualTo("acme");
+        assertThat(ConsoleScope.tenantFor(platform, false, "acme-typo", none)).isNull();
     }
 
     @Test

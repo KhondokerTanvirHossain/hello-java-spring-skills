@@ -23,6 +23,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -48,6 +53,10 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.AuditDatabase;
+import com.elioo.audit.chain.ChainHash;
+import com.elioo.audit.chain.ChainVerifier;
+import com.elioo.audit.chain.VerificationReport;
+import com.elioo.audit.chain.VerificationReport.StreamResult;
 import com.elioo.audit.ingest.ActivityRecord;
 import com.elioo.audit.ingest.IncomingAuditEvent;
 import com.elioo.audit.store.ActivityStore;
@@ -104,7 +113,8 @@ class TenantConsoleIntegrationTest {
         try (Connection owner = AuditDatabase.asOwner(); java.sql.Statement statement = owner.createStatement()) {
             statement.executeUpdate("DELETE FROM audit.audit_event WHERE stream LIKE 'tcon-%'");
             statement.executeUpdate("DELETE FROM audit.stream_head WHERE stream LIKE 'tcon-%'");
-            statement.executeUpdate("DELETE FROM audit.activity_record WHERE user_id IN ('acme-user', 'beta-user', 'plain-user')");
+            statement.executeUpdate("DELETE FROM audit.activity_record"
+                    + " WHERE user_id IN ('acme-user', 'beta-user', 'plain-user', 'quiet-user')");
         }
     }
 
@@ -481,6 +491,130 @@ class TenantConsoleIntegrationTest {
         OAuth2AccessToken accessToken = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "access",
                 Instant.now(), Instant.now().plusSeconds(300));
         return new OidcUserRequest(registration, accessToken, idToken);
+    }
+
+    @Test
+    @DisplayName("the platform-auditor's verify of an entity reads the tenant they pick and is that tenant's row, with the"
+            + " entity; without a pick it is refused with no row; - reads the rows of no tenant, a row of console")
+    void platformAuditorsEntityVerifyIsThePickedTenants() throws Exception {
+        UUID acmeEntity = UUID.randomUUID();
+        tenancy.getBean(AuditEventStore.class).append(ACME + "/appointment.audit.v1:0", ACME,
+                new IncomingAuditEvent(UUID.randomUUID(), "appointment", "1.4.0", "AcmeVerified", acmeEntity,
+                        UUID.randomUUID(), "UPDATED", "user-1", "USER", List.of("patient"), Instant.now(), null, null,
+                        JSON.readTree("{}"), null));
+        String platform = "pv-" + UUID.randomUUID();
+
+        MvcResult picked = verifyEntity(platform, ACME, acmeEntity);
+        MvcResult none = verifyEntity(platform, null, acmeEntity);
+        MvcResult untenanted = verifyEntity(platform, "-", acmeEntity);
+
+        assertThat(picked.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(picked)).contains(ACME + "/appointment.audit.v1:0");
+        assertThat(none.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(none)).contains("Invalid fields: tenant").doesNotContain(ACME + "/");
+        assertThat(body(untenanted)).contains("NO ROWS FOUND");
+        assertThat(consoleStreams(platform, "VERIFY")).containsExactly(ACME + "/console|" + ACME, "console|");
+        assertThat(consoleQueries(platform, "VERIFY").getFirst()).contains("\"scope\": \"entity\"")
+                .contains("\"tenant\": \"" + ACME + "\"").contains("\"entityId\": \"" + acmeEntity + "\"");
+        assertThat(body(fetch(tenancyMvc, "/verify", PLATFORM_AUDITOR, null))).contains("name=\"tenant\"");
+        assertThat(body(fetch(tenancyMvc, "/verify", AUDITOR, ACME))).doesNotContain("name=\"tenant\"");
+    }
+
+    private static MvcResult verifyEntity(String subject, String tenant, UUID entityId) throws Exception {
+        MockHttpServletRequestBuilder request = post("/verify").with(csrf()).param("entityType", "AcmeVerified")
+                .param("entityId", entityId.toString());
+        if (tenant != null) {
+            request.param("tenant", tenant);
+        }
+        return tenancyMvc.perform(as(request, subject, PLATFORM_AUDITOR, null)).andReturn();
+    }
+
+    @Test
+    @DisplayName("a tenant the service has never seen is refused to the platform-auditor before anything is written: 400"
+            + " on search, activity, export and verify, no row and no <slug>/console stream; a tenant known by its"
+            + " activity alone is read")
+    void platformAuditorsUnknownTenantIsRefused() throws Exception {
+        String platform = "typo-" + UUID.randomUUID();
+        String typo = ACME + "-typo";
+        for (String path : List.of("/audit", "/activity", "/audit/export.csv")) {
+            MvcResult refused = fetchAs(tenancyMvc, path, platform, PLATFORM_AUDITOR, null, "tenant", typo);
+            assertThat(refused.getResponse().getStatus()).as(path).isEqualTo(400);
+        }
+        MvcResult verify = tenancyMvc.perform(as(post("/verify").with(csrf()).param("entityType", ACME_ENTITY)
+                .param("entityId", UUID.randomUUID().toString()).param("tenant", typo), platform, PLATFORM_AUDITOR, null))
+                .andReturn();
+
+        assertThat(verify.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(verify)).contains("Invalid fields: tenant");
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE actor = ?", platform)).isZero();
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream LIKE ?", typo + "/%")).isZero();
+
+        tenancy.getBean(ActivityStore.class).insertAll(List.of(activity("quiet-user")), List.of(ACME + "-quiet"));
+        MvcResult quiet = fetch(tenancyMvc, "/activity", PLATFORM_AUDITOR, null, "tenant", ACME + "-quiet");
+        assertThat(quiet.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(quiet)).contains("quiet-user");
+    }
+
+    @Test
+    @DisplayName("two console writers on one tenant's console stream at once keep one unforked chain: seqs 1..n, each row"
+            + " chained to the one before, the head at the last, and the tenant's verify intact")
+    void concurrentConsoleWritesKeepOneChain() throws Exception {
+        String race = "tcon-race";
+        int each = 20;
+        ConsoleAuditor auditor = tenancy.getBean(ConsoleAuditor.class);
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService writers = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<?>> done = new ArrayList<>();
+            for (String actor : List.of("racer-a", "racer-b")) {
+                done.add(writers.submit(() -> {
+                    start.await(30, TimeUnit.SECONDS);
+                    for (int i = 0; i < each; i++) {
+                        auditor.record(ConsoleAuditor.Action.SEARCH, race, actor, List.of("auditor"), null,
+                                Map.of("i", String.valueOf(i)));
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> writer : done) {
+                writer.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            writers.shutdownNow();
+        }
+
+        List<String> chain = new ArrayList<>();
+        try (Connection connection = AuditDatabase.asRuntime();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT seq, prev_hash, hash FROM audit.audit_event WHERE stream = ? ORDER BY seq")) {
+            statement.setString(1, race + "/console");
+            try (ResultSet rs = statement.executeQuery()) {
+                String previous = ChainHash.GENESIS;
+                while (rs.next()) {
+                    assertThat(rs.getLong("seq")).isEqualTo(chain.size() + 1L);
+                    assertThat(rs.getString("prev_hash")).as("seq %d", rs.getLong("seq")).isEqualTo(previous);
+                    previous = rs.getString("hash");
+                    chain.add(previous);
+                }
+            }
+        }
+        assertThat(chain).hasSize(2 * each);
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream = ? AND last_seq = " + 2 * each
+                + " AND last_hash = '" + chain.getLast() + "'", race + "/console")).isEqualTo(1);
+        VerificationReport report = tenancy.getBean(ChainVerifier.class).verifyTenant(race);
+        assertThat(report.intact()).as(report.toString()).isTrue();
+        assertThat(report.streams()).containsExactly(new StreamResult(race + "/console", 2 * each, null, null));
+    }
+
+    private static long count(String sql, String parameter) throws SQLException {
+        try (Connection connection = AuditDatabase.asRuntime();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, parameter);
+            try (ResultSet rs = statement.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
     }
 
     private static String queryOfExportBy(String actor) throws SQLException {

@@ -784,10 +784,21 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   (`system:tenant-registry`) stays in `console`, the platform's record of a hand-over, as `TENANT_STREAMS_REMOVED` does;
   an action about a removed tenant is refused (403, or a failed sign-in `tenant_removed`), nothing of the tenant is
   written, and one `ACCESS_REFUSED` (or `SIGN_IN_REFUSED`) row goes to `console` holding only the tenant, the action and
-  the reason. Rows written before stay in `console`. Tests: `TenantConsoleIntegrationTest.consoleRowsAboutATenantAreThatTenants`,
-  `signInRefusalAndVerifyFollowTheUsersTenant`, `TenantRemovalIntegrationTest.tenantConsoleStreamLeavesWithTheTenant`,
-  `consoleActionAboutARemovedTenantIsRefused`, `TenantExportIntegrationTest.tenantsConsoleStreamIsExported`,
-  `ConsoleAuditorTest.removedTenantIsRefusedAndRecordedInConsole`.
+  the reason. Rows written before stay in `console`. After review (2026-12-13): the platform-auditor's verify of
+  an entity picks a tenant, as a search does, and is that tenant's row with the entity; the export run mode reads
+  every tenant, so its row stays in `console` with the subject, entity or actor it exported, the only record of what
+  left (read by the platform realm's auditors only); the platform-auditor's pick must be a tenant the service has
+  seen (a stream, an activity record or a removal marker; it holds no list of tenants), else 400 with no row, so a
+  typo starts no `<slug>/console`; a console write waits at most 5 s for a lock (`ConsoleAuditor.LOCK_WAIT`, a
+  constant as retention's 10 s is), so a request about a tenant being removed answers 503 instead of holding a pool
+  connection for the whole delete; the ingest still waits. Tests:
+  `TenantConsoleIntegrationTest.consoleRowsAboutATenantAreThatTenants`, `signInRefusalAndVerifyFollowTheUsersTenant`, `platformAuditorsEntityVerifyIsThePickedTenants`,
+  `platformAuditorsUnknownTenantIsRefused`, `concurrentConsoleWritesKeepOneChain`,
+  `TenantRemovalIntegrationTest.tenantConsoleStreamLeavesWithTheTenant`, `consoleActionAboutARemovedTenantIsRefused`,
+  `mismatchedSignInOnARemovedTenantsRealmIsRefused`, `removedTenantsUserIsRefusedAPlatformPage`,
+  `removedTenantsUserWithoutTheAuditorRoleIsRefused`, `consoleWaitOnATenantsLockIsBounded`,
+  `TenantExportIntegrationTest.tenantsConsoleStreamIsExported`, `ConsoleAuditorTest.removedTenantIsRefusedAndRecordedInConsole`,
+  `ConsoleScopeTest.platformAuditorsPickMustBeKnown`.
 - F93 2026-12-13 (AG-N-55): the audit service bound `elioo.activity.retention` as a `Duration` (`6m` was six minutes,
   `180` 180 ms) and neither retention had a floor (`AUDIT_RETENTION=7` was 7 days), so one retention run could drop
   every past month. Both are periods now, and the start is refused, naming the property, below a year (audit) or

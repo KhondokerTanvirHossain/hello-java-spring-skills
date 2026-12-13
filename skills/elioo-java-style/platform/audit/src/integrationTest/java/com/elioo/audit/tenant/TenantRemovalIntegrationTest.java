@@ -50,11 +50,16 @@ import org.springframework.security.authentication.event.AuthenticationSuccessEv
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.kafka.KafkaContainer;
@@ -68,6 +73,7 @@ import com.elioo.audit.chain.VerificationReport.Problem;
 import com.elioo.audit.chain.VerificationReport.Removal;
 import com.elioo.audit.chain.VerificationReport.StreamResult;
 import com.elioo.audit.console.ConsoleAuditor;
+import com.elioo.audit.console.TenantSignInCheck;
 import com.elioo.audit.core.messaging.ResultSender;
 import com.elioo.audit.digest.DigestJob;
 import com.elioo.audit.store.QuarantineStore;
@@ -309,8 +315,7 @@ class TenantRemovalIntegrationTest {
             + " action and the reason, never the query; verifyAll stays intact")
     void consoleActionAboutARemovedTenantIsRefused() throws Exception {
         awaitResult(command("remove-audit", "acme"));
-        MockMvc mvc = MockMvcBuilders.webAppContextSetup((WebApplicationContext) context).apply(springSecurity())
-                .build();
+        MockMvc mvc = mvc();
         String auditor = "late-" + UUID.randomUUID();
         UUID subject = UUID.randomUUID();
 
@@ -327,18 +332,131 @@ class TenantRemovalIntegrationTest {
         assertThat(search.getResponse().getStatus()).isEqualTo(403);
         assertThat(search.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("You are signed in")
                 .contains("has been recorded");
+        assertNothingOfAcme();
+        assertThat(consoleRefusals(auditor)).isEqualTo("ACCESS_REFUSED|-|acme|SEARCH|a removed tenant|3,"
+                + "SIGN_IN_REFUSED|-|acme|SIGN_IN|a removed tenant|3");
+        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
+        assertThat(report.intact()).as(report.toString()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a sign-in on a removed tenant's realm whose ID token names another tenant fails as tenant_mismatch,"
+            + " never reaches the user service, writes nothing for the tenant, and is one refusal row in console")
+    void mismatchedSignInOnARemovedTenantsRealmIsRefused() throws Exception {
+        awaitResult(command("remove-audit", "acme"));
+        String subject = "late-" + UUID.randomUUID();
+        TenantSignInCheck check = new TenantSignInCheck(request -> {
+            throw new AssertionError("a refused sign-in never reaches the user service");
+        }, context.getBean(ConsoleAuditor.class));
+
+        assertThatThrownBy(() -> check.loadUser(signIn("tenant-acme", subject, "beta")))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                        e -> assertThat(e.getError().getErrorCode()).isEqualTo("tenant_mismatch"));
+
+        assertNothingOfAcme();
+        assertThat(consoleRefusals(subject)).isEqualTo("SIGN_IN_REFUSED|-|acme|SIGN_IN_REFUSED|a removed tenant|3");
+    }
+
+    @Test
+    @DisplayName("a removed tenant's auditor refused a platform page gets 403 and the refused page; nothing is written for"
+            + " the tenant, and the refusal is one row in console")
+    void removedTenantsUserIsRefusedAPlatformPage() throws Exception {
+        awaitResult(command("remove-audit", "acme"));
+        String auditor = "late-" + UUID.randomUUID();
+
+        MvcResult digests = mvc().perform(get("/digests").with(acmeLogin(auditor, "ROLE_AUDITOR"))).andReturn();
+
+        assertThat(digests.getResponse().getStatus()).isEqualTo(403);
+        assertThat(digests.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("you may not read these rows").contains("has been recorded");
+        assertNothingOfAcme();
+        assertThat(consoleRefusals(auditor)).isEqualTo("ACCESS_REFUSED|-|acme|ACCESS_REFUSED|a removed tenant|3");
+    }
+
+    @Test
+    @DisplayName("a removed tenant's user without the auditor role gets 403 and the not-an-auditor page; nothing is"
+            + " written for the tenant, and the refusal is one row in console")
+    void removedTenantsUserWithoutTheAuditorRoleIsRefused() throws Exception {
+        awaitResult(command("remove-audit", "acme"));
+        String user = "late-" + UUID.randomUUID();
+
+        MvcResult audit = mvc().perform(get("/audit").with(acmeLogin(user, "ROLE_USER"))).andReturn();
+
+        assertThat(audit.getResponse().getStatus()).isEqualTo(403);
+        assertThat(audit.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("not an auditor")
+                .contains("has been recorded");
+        assertNothingOfAcme();
+        assertThat(consoleRefusals(user)).isEqualTo("SIGN_IN_REFUSED|-|acme|SIGN_IN_REFUSED|a removed tenant|3");
+    }
+
+    @Test
+    @DisplayName("a console request about a tenant whose lock is held (as by a long removal) waits at most 5 s, then"
+            + " answers 503 with nothing written; the tenant's ingest waits for the lock as long as it is held")
+    void consoleWaitOnATenantsLockIsBounded() throws Exception {
+        String auditor = "wait-" + UUID.randomUUID();
+        MvcResult search;
+        Duration waited;
+        try (Connection holder = AuditDatabase.asRuntime()) {
+            holder.setAutoCommit(false);
+            try (Statement statement = holder.createStatement()) {
+                statement.execute("SELECT pg_advisory_xact_lock(hashtext('audit-tenant:acme'))");
+            }
+            send(APPOINTMENT, "acme", event());
+            long started = System.nanoTime();
+            search = mvc().perform(get("/audit").with(acmeLogin(auditor, "ROLE_AUDITOR"))).andReturn();
+            waited = Duration.ofNanos(System.nanoTime() - started);
+            assertThat(count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'")).isEqualTo(3);
+            holder.rollback();
+        }
+
+        assertThat(search.getResponse().getStatus()).isEqualTo(503);
+        assertThat(search.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("unavailable");
+        assertThat(waited).isBetween(Duration.ofMillis(4500), Duration.ofSeconds(30));
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE actor = '" + auditor + "'")).isZero();
+        // The ingest's append waited the whole time, past the console's 5 s, and is stored once the lock is free.
+        await().atMost(WAIT).until(() -> count("SELECT count(*) FROM audit.audit_event WHERE tenant_id = 'acme'") == 4);
+    }
+
+    private static MockMvc mvc() {
+        return MockMvcBuilders.webAppContextSetup((WebApplicationContext) context).apply(springSecurity()).build();
+    }
+
+    /** A user of acme's realm, signed in with {@code role}. */
+    private static RequestPostProcessor acmeLogin(String subject, String role) {
+        return oidcLogin().idToken(token -> token.subject(subject).claim("tenant_id", "acme"))
+                .authorities(new SimpleGrantedAuthority(role));
+    }
+
+    /** A sign-in on {@code registrationId} whose ID token names {@code tenantClaim}. */
+    private static OidcUserRequest signIn(String registrationId, String subject, String tenantClaim) {
+        ClientRegistration registration = ClientRegistration.withRegistrationId(registrationId)
+                .clientId("audit").authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri("http://localhost/login/oauth2/code/" + registrationId)
+                .authorizationUri("http://idp.invalid/auth").tokenUri("http://idp.invalid/token").build();
+        OidcIdToken idToken = new OidcIdToken("id-token", Instant.now(), Instant.now().plusSeconds(300),
+                Map.of("sub", subject, "tenant_id", tenantClaim));
+        OAuth2AccessToken accessToken = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "access",
+                Instant.now(), Instant.now().plusSeconds(300));
+        return new OidcUserRequest(registration, accessToken, idToken);
+    }
+
+    /** No row, stream or head of acme is left anywhere: what a refused action about the removed tenant writes. */
+    private static void assertNothingOfAcme() throws SQLException {
         assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream LIKE 'acme/%' OR tenant_id = 'acme'"))
                 .isZero();
         assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream LIKE 'acme/%'")).isZero();
-        assertThat(text("SELECT string_agg(action || '|' || coalesce(subject_id::text, '-') || '|'"
+    }
+
+    /**
+     * {@code action|subject|tenant|refused action|reason|key count} of each of {@code actor}'s rows in {@code console},
+     * in order: a refusal about a removed tenant names those three keys only.
+     */
+    private static String consoleRefusals(String actor) throws SQLException {
+        return text("SELECT string_agg(action || '|' || coalesce(subject_id::text, '-') || '|'"
                 + " || (changes->'query'->'after'->>'tenant') || '|' || (changes->'query'->'after'->>'action') || '|'"
                 + " || (changes->'query'->'after'->>'reason') || '|' || (SELECT count(*) FROM jsonb_object_keys("
                 + "changes->'query'->'after')), ',' ORDER BY seq) FROM audit.audit_event"
-                + " WHERE stream = 'console' AND actor = '" + auditor + "'"))
-                .isEqualTo("ACCESS_REFUSED|-|acme|SEARCH|a removed tenant|3,"
-                        + "SIGN_IN_REFUSED|-|acme|SIGN_IN|a removed tenant|3");
-        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
-        assertThat(report.intact()).as(report.toString()).isTrue();
+                + " WHERE stream = 'console' AND actor = '" + actor + "'");
     }
 
     @Test

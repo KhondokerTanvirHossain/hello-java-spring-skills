@@ -38,6 +38,7 @@ import com.elioo.audit.console.CsvExport;
 import com.elioo.audit.console.InvalidSearchException;
 import com.elioo.audit.store.AuditQueries;
 import com.elioo.audit.store.AuditRow;
+import com.elioo.audit.store.KnownTenants;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -77,19 +78,24 @@ public class AuditSearchController {
     private final Semaphore exports = new Semaphore(EXPORTS);
 
     private final boolean tenancy;
+    private final KnownTenants known;
 
     public AuditSearchController(ConsoleAuditor auditor, AuditQueries queries, Clock clock) {
-        this(auditor, queries, clock, false);
+        this(auditor, queries, clock, false, KnownTenants.any());
     }
 
-    /** @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope}) */
+    /**
+     * @param tenancy {@code elioo.audit.tenancy.enabled}: every search is scoped to the user's tenant ({@link ConsoleScope})
+     * @param known   the tenants the platform-auditor may pick: one the service has never seen is an invalid field
+     */
     @Autowired
     public AuditSearchController(ConsoleAuditor auditor, AuditQueries queries, Clock clock,
-            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy) {
+            @Value("${elioo.audit.tenancy.enabled:false}") boolean tenancy, KnownTenants known) {
         this.auditor = Objects.requireNonNull(auditor, "auditor");
         this.queries = Objects.requireNonNull(queries, "queries");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.tenancy = tenancy;
+        this.known = Objects.requireNonNull(known, "known");
     }
 
     @GetMapping("/")
@@ -103,7 +109,7 @@ public class AuditSearchController {
         AuditSearch search;
         try {
             search = AuditSearch.of(params, clock)
-                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant"), known));
         } catch (InvalidSearchException e) {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());
@@ -131,7 +137,7 @@ public class AuditSearchController {
         AuditSearch search;
         try {
             search = AuditSearch.of(params, clock).withPage(0)
-                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant")));
+                    .withTenant(ConsoleScope.tenantFor(authentication, tenancy, params.get("tenant"), known));
         } catch (InvalidSearchException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.describe(), e);
         }

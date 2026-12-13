@@ -4,12 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -36,6 +39,8 @@ import tools.jackson.databind.json.JsonMapper;
 class ConsoleAuditorTest {
 
     private static final Instant NOW = Instant.parse("2026-12-06T10:00:00Z");
+    /** Every console write waits at most this for a lock: what each stub and check below expects. */
+    private static final Duration LOCK_WAIT = ConsoleAuditor.LOCK_WAIT;
 
     private final AuditEventStore store = mock(AuditEventStore.class);
     private final JsonMapper mapper = JsonMapper.builder().build();
@@ -63,7 +68,7 @@ class ConsoleAuditorTest {
         auditor.record(ConsoleAuditor.Action.SEARCH, "auditor-1", List.of("auditor"), subject, query);
 
         ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store).append(eq("console"), captured.capture());
+        verify(store).append(eq("console"), isNull(), captured.capture(), eq(LOCK_WAIT));
         IncomingAuditEvent event = captured.getValue();
         assertThat(event.service()).isEqualTo("audit");
         assertThat(event.serviceVersion()).isEqualTo("1.2.3");
@@ -87,7 +92,7 @@ class ConsoleAuditorTest {
         auditor.record(ConsoleAuditor.Action.SIGN_IN, "auditor-1", List.of("auditor"), null, null);
 
         ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store).append(eq("console"), captured.capture());
+        verify(store).append(eq("console"), isNull(), captured.capture(), eq(LOCK_WAIT));
         assertThat(captured.getValue().subjectId()).isNull();
         assertThat(captured.getValue().changes().get("query").get("after").isObject()).isTrue();
         assertThat(captured.getValue().changes().get("query").get("after").size()).isZero();
@@ -100,7 +105,7 @@ class ConsoleAuditorTest {
         auditor.record(ConsoleAuditor.Action.SIGN_IN, "a", List.of(), null, Map.of());
 
         ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store, times(2)).append(eq("console"), captured.capture());
+        verify(store, times(2)).append(eq("console"), isNull(), captured.capture(), eq(LOCK_WAIT));
         List<IncomingAuditEvent> events = captured.getAllValues();
         assertThat(events.get(0).auditId()).isNotEqualTo(events.get(1).auditId());
         assertThat(events.get(0).auditId().version()).isEqualTo(7);
@@ -109,7 +114,7 @@ class ConsoleAuditorTest {
     @Test
     @DisplayName("a forked stream is retried, up to three tries, with the same audit id")
     void retriesAForkedStream() {
-        when(store.append(eq("console"), any()))
+        when(store.append(eq("console"), isNull(), any(), eq(LOCK_WAIT)))
                 .thenThrow(new StreamForkedException("console"))
                 .thenThrow(new StreamForkedException("console"))
                 .thenReturn(AuditEventStore.Outcome.STORED);
@@ -117,7 +122,7 @@ class ConsoleAuditorTest {
         auditor.record(ConsoleAuditor.Action.EXPORT, "a", List.of("auditor"), null, Map.of());
 
         ArgumentCaptor<IncomingAuditEvent> captured = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store, times(3)).append(eq("console"), captured.capture());
+        verify(store, times(3)).append(eq("console"), isNull(), captured.capture(), eq(LOCK_WAIT));
         assertThat(captured.getAllValues().stream().map(IncomingAuditEvent::auditId).distinct())
                 .as("one id, one row: a rolled-back try left nothing behind")
                 .hasSize(1);
@@ -126,37 +131,40 @@ class ConsoleAuditorTest {
     @Test
     @DisplayName("after three forked tries the action fails")
     void givesUpAfterThree() {
-        when(store.append(eq("console"), any())).thenThrow(new StreamForkedException("console"));
+        when(store.append(eq("console"), isNull(), any(), eq(LOCK_WAIT)))
+                .thenThrow(new StreamForkedException("console"));
 
         assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.VERIFY, "a", List.of(), null, Map.of()))
                 .isInstanceOf(StreamForkedException.class);
-        verify(store, times(3)).append(eq("console"), any());
+        verify(store, times(3)).append(eq("console"), isNull(), any(), eq(LOCK_WAIT));
     }
 
     @Test
     @DisplayName("any other failed write fails the action at once, with no retry")
     void failedWriteFailsTheAction() {
-        when(store.append(eq("console"), any())).thenThrow(new IllegalStateException("database down"));
+        when(store.append(eq("console"), isNull(), any(), eq(LOCK_WAIT)))
+                .thenThrow(new IllegalStateException("database down"));
 
         assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "a", List.of(), null, Map.of()))
                 .isInstanceOf(IllegalStateException.class);
-        verify(store, times(1)).append(eq("console"), any());
+        verify(store, times(1)).append(eq("console"), isNull(), any(), eq(LOCK_WAIT));
     }
 
     @Test
     @DisplayName("an action about a tenant is a row of <slug>/console with the tenant; the platform's own is a row of console")
     void tenantRowGoesToTheTenantsConsoleStream() {
-        when(store.append(eq("acme/console"), eq("acme"), any())).thenReturn(AuditEventStore.Outcome.STORED);
+        when(store.append(eq("acme/console"), eq("acme"), any(), eq(LOCK_WAIT)))
+                .thenReturn(AuditEventStore.Outcome.STORED);
 
         auditor.record(ConsoleAuditor.Action.SEARCH, "acme", "auditor-1", List.of("auditor"), null, Map.of("q", "x"));
         auditor.record(ConsoleAuditor.Action.SEARCH, null, "auditor-2", List.of("auditor"), null, Map.of("q", "y"));
 
         ArgumentCaptor<IncomingAuditEvent> tenant = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store).append(eq("acme/console"), eq("acme"), tenant.capture());
+        verify(store).append(eq("acme/console"), eq("acme"), tenant.capture(), eq(LOCK_WAIT));
         assertThat(tenant.getValue().actor()).isEqualTo("auditor-1");
         assertThat(tenant.getValue().entityType()).isEqualTo("console");
         ArgumentCaptor<IncomingAuditEvent> platform = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store).append(eq("console"), platform.capture());
+        verify(store).append(eq("console"), isNull(), platform.capture(), eq(LOCK_WAIT));
         assertThat(platform.getValue().actor()).isEqualTo("auditor-2");
     }
 
@@ -164,7 +172,8 @@ class ConsoleAuditorTest {
     @DisplayName("an action about a removed tenant is refused: one refusal row in console naming the tenant, the action and"
             + " the reason, never the query's values or the subject, then RemovedTenantException")
     void removedTenantIsRefusedAndRecordedInConsole() {
-        when(store.append(eq("gone/console"), eq("gone"), any())).thenReturn(AuditEventStore.Outcome.TENANT_REMOVED);
+        when(store.append(eq("gone/console"), eq("gone"), any(), eq(LOCK_WAIT)))
+                .thenReturn(AuditEventStore.Outcome.TENANT_REMOVED);
         UUID subject = UUID.randomUUID();
 
         assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "gone", "auditor-1", List.of("auditor"),
@@ -175,7 +184,7 @@ class ConsoleAuditorTest {
                 .isInstanceOf(RemovedTenantException.class);
 
         ArgumentCaptor<IncomingAuditEvent> refusals = ArgumentCaptor.forClass(IncomingAuditEvent.class);
-        verify(store, times(2)).append(eq("console"), refusals.capture());
+        verify(store, times(2)).append(eq("console"), isNull(), refusals.capture(), eq(LOCK_WAIT));
         IncomingAuditEvent search = refusals.getAllValues().get(0);
         assertThat(search.action()).isEqualTo("ACCESS_REFUSED");
         assertThat(search.subjectId()).isNull();
@@ -194,6 +203,6 @@ class ConsoleAuditorTest {
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);
         }
-        verify(store, times(0)).append(any(), any());
+        verifyNoInteractions(store);
     }
 }
