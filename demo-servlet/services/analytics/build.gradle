@@ -120,6 +120,10 @@ apply from: rootProject.file('gradle/messaging.gradle')
 
 apply from: rootProject.file('gradle/tenancy.gradle')
 
+// isolation=rls: there are no tenant schemas to migrate, and the service has no MigrateScaleIntegrationTest, so the
+// kit's migrateScale would fail on "no tests found" and stop a bare `./gradlew migrateScale` before the other services.
+tasks.named('migrateScale') { enabled = false }
+
 // The demo's analytics service carries the tenancy layer off by default (ELIOO_TENANCY_ENABLED, as appointment and
 // reporting do). Its integration tests are the kit's tenancy-mode ones (identity only, isolation=rls), so they run with
 // the layer and the mode on, as the kit's --tenancy render runs them.
