@@ -18,7 +18,10 @@ Kafka UI `ghcr.io/kafbat/kafka-ui:v1.5.1`, `mikefarah/yq:4.54.3` (the Docker Hub
 | Compose | one KRaft node (plain text, no authentication), the topics created from `strimzi/topics/`, the UI, Kafka Connect | `compose.yml`, `compose/`, `connect/` |
 | Kubernetes, Connect | the `KafkaConnect` `elioo-connect` (2 replicas, 1 on one node), its login and ACLs, its storage topics, the RBAC for its secrets | `strimzi/connect/`, `strimzi/users/kafka-connect.yaml`, `strimzi/topics/connect.*` |
 
-Compose: `docker compose -f compose.yml up -d`. Services reach Kafka at `kafka:9092` inside the network
+Compose: build the Connect image first (`bash scripts/build-connect-image.sh` from the repository root,
+below: `kafka-connect` runs `elioo-kafka-connect:local` and compose cannot build it), then
+`docker compose -f compose.yml up -d`; for Kafka without Connect,
+`docker compose -f compose.yml up -d kafka kafka-topics kafka-ui`. Services reach Kafka at `kafka:9092` inside the network
 and at `localhost:${KAFKA_PORT:-9094}` from the host; the UI is at `localhost:${KAFKA_UI_PORT:-8085}`.
 `kafka-topics-render` (yq) turns every file in `strimzi/topics/` into one line `name partitions
 key=value,...` with `min.insync.replicas` set to 1, and `kafka-topics` creates them with one replica,
@@ -33,12 +36,20 @@ so the topic settings have one source. `check-manifests.sh` renders both kustomi
 | `reporting.dlt.appointment.appointment.v1` | reporting | dead letter | 6 | 14 d | the failed record unchanged, plus the error class header |
 | `analytics.dlt.platform.tenant.v1` | analytics (with tenancy) | dead letter | 6 | 14 d | the failed tenant record unchanged, plus the error class header |
 | `appointment.reminder-due.v1` | appointment | domain event (example only) | 6 | 7 d | none defined; copy it for a real event, delete it when no service publishes it |
+| `appointment.audit.v1` | appointment | audit | 3 | 7 d | the audit event of GUIDE §17, keyed `entityType:entityId` |
+| `gateway.activity.v1` | gateway | activity | 6 | 3 d | one record per request (GUIDE §7): `time`, `userId`, `method`, `route`, `status`, `durationMs`, `traceId`, `clientIp`, `appVersion`, `platform`, `gatewayInstance` (and `tenantId` with tenancy). No bodies, query strings or headers |
+| `platform.tenant.v1` | tenant-registry | data, compacted | 6 | latest per key; every record kept at least 7 d before compaction; never tombstoned | the tenant record (GUIDE §18): `id`, `name`, `modes`, `identity`, `hosts`, `placements`, `status`, `plan`, `offboarding`, `limits`, `updatedAt` |
+| `platform.tenant-migration.v1` | each tenancy service's migrator | domain event | 6 | 7 d | one migration report per tenant schema (GUIDE §18), key `<slug>:<service>` |
+| `platform.tenant-command.v1` | tenant-registry | domain event | 6 | 7 d | a command to the services holding a tenant (`export`, `remove-audit`, GUIDE §18), key slug |
+| `platform.tenant-command-result.v1` | each service that answers a command | domain event | 6 | 7 d | the answer to a command (GUIDE §18), key `<slug>:<service>` |
 
 Data topics: `cleanup.policy=compact`, 3 replicas, `min.insync.replicas=2`,
 `delete.retention.ms=604800000`, `min.compaction.lag.ms=604800000` (so a consumer away up to 7 days
 still reads a key's `DELETED`, not only its tombstone). Domain events: `delete`,
 `retention.ms=604800000`. Dead letters: `delete`, `retention.ms=1209600000`, named
-`<consumer>.dlt.<source topic>`, same partition count as the source. A listed health-data field would
+`<consumer>.dlt.<source topic>`, same partition count as the source. Audit (`<service>.audit.v1`, 3
+partitions) and activity (`gateway.activity.v1`, 6 partitions, `retention.ms=259200000`): `delete`,
+3 replicas, `min.insync.replicas=2`. A listed health-data field would
 have to be named in this column; today none exists.
 
 ## Kafka Connect (analytics, P52)
@@ -48,20 +59,23 @@ Kafka base `quay.io/strimzi/kafka:1.3.1-kafka-4.2.2` (the brokers' Kafka version
 `3.7.1.Final` Postgres source and JDBC sink plugins (SHA-256 checked, `connect/Dockerfile`) and the
 platform's SMT jar. Build it with `bash scripts/build-connect-image.sh [--test] [--image TAG]` from the
 repository root: it tests and packs `platform/analytics/smt/` in a scratch copy, then builds the image
-(about 800 MB; it refuses under 5 GB free). `scripts/build-demo-images.sh` builds it with the other
+(about 800 MB; it refuses under 5 GB free). It needs Java 25, Docker, rsync and a Gradle 9
+distribution in `~/.gradle/wrapper/dists`. `scripts/build-demo-images.sh` builds it with the other
 platform images.
 
 - Compose: the `kafka-connect` service reads `connect/connect-distributed.properties` and serves the
   REST API on `localhost:${CONNECT_PORT:-8083}`. `connect/register-connectors.sh <dir>` PUTs every
   rendered `*.json` (from `platform/analytics/render-connector.sh`) and waits until each connector and
-  task is `RUNNING` (`CONNECT_URL` overrides the address). Secrets are files in `connect/secrets/`
+  task is `RUNNING` (`CONNECT_URL` overrides the address; `CONNECT_WAIT_SECONDS`, default 180, bounds
+  the wait); it needs curl and jq. Secrets are files in `connect/secrets/`
   (git-ignored, or the directory `CONNECT_SECRETS_DIR` names; mounted at `/opt/kafka/external-configuration/analytics/`; `../analytics/compose/secrets/` holds the local `system.properties` and `sink.properties`), read by the `file` config
   provider: `<service>.properties` (`cdc.password`), `system.properties` (`hmac.key`) and
   `sink.properties` (`sink.password`).
 - Kubernetes: `strimzi/connect/kafka-connect.yaml`. The worker logs in as KafkaUser `kafka-connect`,
   trusts the cluster CA and reads secrets with the `secrets` config provider
   (`${secrets:<namespace>/<secret>:<key>}`); `strimzi/connect/rbac.yaml` lets `elioo-connect-connect`
-  `get` exactly those Secrets. Connectors are `KafkaConnector` resources
+  `get` exactly those Secrets, its own login Secret `kafka-connect` and the cluster CA
+  `elioo-kafka-cluster-ca-cert`. Connectors are `KafkaConnector` resources
   (`render-connector.sh --format strimzi`).
 - Topics: `connect.configs` (1 partition), `connect.offsets` (25), `connect.status` (5), all compacted;
   the `cdc.*` topics of each service are declared with that service's allowlist.
@@ -100,6 +114,8 @@ this way. If the topic was lost or its `data` changed, the owner republishes fir
 `dlt-replay.sh <dead-letter-topic> [--key <id>] [--yes] [--bootstrap <host:port>]` copies dead letters
 back to the source topic once the cause is fixed. It needs the Kafka command-line tools
 (`KAFKA_BIN`, default `/opt/kafka/bin`) and, on a secured cluster, `KAFKA_CLIENT_PROPERTIES`.
+`--bootstrap` defaults to `localhost:9092`, the address inside the `kafka` container; from the host
+against compose pass `--bootstrap localhost:9094`.
 
 - Domain-event topics (not compacted): replay is fine.
 - Compacted data topics: a replayed old record becomes the newest offset of its key, and a later
