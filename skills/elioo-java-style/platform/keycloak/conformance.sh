@@ -9,7 +9,8 @@
 #   discovery, key-set, roles-exist, audience-scope, audience-scope-default-gateway,
 #   audience-scope-default-mobile, realm-default-scopes, gateway-client, mobile-client,
 #   token-lifespan, refresh-rotation, brute-force.
-#   With AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL both set: audit-role, audit-client.
+#   With AUDIT_CONSOLE_CLIENT_ID and AUDIT_CONSOLE_BASE_URL both set: audit-role, audit-client (in a
+#   tenant realm audit-client also wants the redirect URI <AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<TENANT_ID>).
 #   With TENANCY=tenant-realm (TENANT_ID, KC_REALM = TENANT_REALM_PREFIX + TENANT_ID): tenant-scope,
 #   tenant-mode-clients. With TENANCY=shared-realm: organizations-enabled, organization-tenant-mapper.
 #   With --api-client SLUG (and API_CLIENT_ROLES): api-client (the mappers, the service account and its
@@ -420,6 +421,8 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
     check audit-role 1 "the realm role auditor is missing"
   fi
   audit=$(admin_get "/clients?clientId=$AUDIT_CONSOLE_CLIENT_ID") || audit='[]'
+  # In a tenant realm the console's registration is tenant-<TENANT_ID>, so its redirect URI ends in that.
+  audit_tenant_uri="${AUDIT_CONSOLE_BASE_URL%/}/login/oauth2/code/tenant-${TENANT_ID:-}"
   if jq_ok "$audit" '.[0] | (.publicClient == false and .standardFlowEnabled == true
       and .directAccessGrantsEnabled == false and .implicitFlowEnabled == false and .serviceAccountsEnabled == false
       and .attributes["pkce.code.challenge.method"] == "S256"
@@ -429,6 +432,9 @@ if [ "$AUDIT_CONSOLE" = 1 ]; then
       || admin_get "/clients/$(printf '%s' "$audit" | jq -r '.[0].id')/optional-client-scopes" \
         | jq -e --arg n "$AUD_SCOPE" 'any(.[]; .name == $n)' >/dev/null 2>&1; then
       check audit-client 1 "$AUD_SCOPE must not be a default or optional scope of $AUDIT_CONSOLE_CLIENT_ID (its tokens reach no service)"
+    elif [ "$TENANCY" = tenant-realm ] && ! printf '%s' "$audit" | jq -e --arg u "$audit_tenant_uri" \
+      '.[0].redirectUris // [] | index($u) != null' >/dev/null 2>&1; then
+      check audit-client 1 "$AUDIT_CONSOLE_CLIENT_ID lacks the redirect URI $audit_tenant_uri (the console signs this tenant's auditors in through tenant-$TENANT_ID; run the overlay on the realm)"
     else
       check audit-client 0 ""
     fi
