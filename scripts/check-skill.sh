@@ -3,7 +3,7 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh [--strict] <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest | platform_gateway | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 # A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
@@ -2237,6 +2237,39 @@ check_platform_quoted_roles() {
   [ $FAILS -eq $before ] && ok platform_quoted_roles
 }
 
+# --- changesets --------------------------------------------------------------
+# An applied changeset is never edited in place (GUIDE §10, AG-N-64): its checksum would fail every database that applied
+# the old text. scripts/changeset-guard.py compares each formatted SQL changeset under src/main/resources/ of the kit,
+# the platform services and the demos with the merge base of HEAD and $CHANGELOG_BASE_REF (default origin/main, else
+# main); a changed or deleted one fails unless its header carries --validCheckSum:. New changesets and files pass.
+# templates/ is not guarded: a template is rendered once into a new service and changes no applied changeset. Without
+# a base ref (a shallow clone) the comparison is skipped.
+check_changesets() {
+  local before=$FAILS out rc line
+  command -v python3 >/dev/null 2>&1 || { fail changesets "python3 not found: applied changesets are not compared"; return; }
+  out=$(python3 -I scripts/changeset-guard.py "$S/kit" "$S/platform" demo demo-servlet 2>&1); rc=$?
+  case $rc in
+    0) ;;
+    3) skip changesets "${out#note: }" ;;
+    *) while IFS= read -r line; do [ -n "$line" ] && fail changesets "$line"; done <<< "$out" ;;
+  esac
+  [ $FAILS -eq $before ] && ok changesets
+}
+
+# --- selftest ----------------------------------------------------------------
+# The guards above that a clean tree cannot prove: each test script builds fixtures that must fail and must pass.
+check_selftest() {
+  local before=$FAILS t out line
+  for t in scripts/test-changeset-guard.sh; do
+    out=$(bash "$t" 2>&1) && continue
+    while IFS= read -r line; do
+      case $line in FAIL*) fail selftest "$t: ${line#FAIL }" ;; esac
+    done <<< "$out"
+    [ $FAILS -eq $before ] && fail selftest "$t failed: $(printf '%s\n' "$out" | tail -1)"
+  done
+  [ $FAILS -eq $before ] && ok selftest
+}
+
 check_platform() {
   local before=$FAILS
   check_demo_kit_copies
@@ -2256,11 +2289,11 @@ check_platform() {
 
 # --- dispatch ----------------------------------------------------------------
 [ "${1:-}" = --strict ] && { STRICT=1; shift; }
-[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
-    all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
+    all) for p in names decisions guide templates kit skill hygiene platform changesets selftest; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done

@@ -82,7 +82,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 ## Check the content
 
 ```bash
-bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
+bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest
                                          # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics)
 bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (CHECK_SKILL_STRICT=1 does the same)
 ```
