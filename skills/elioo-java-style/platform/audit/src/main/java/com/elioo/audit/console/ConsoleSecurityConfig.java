@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.client.ReactorClientHttpRequestFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
@@ -31,9 +32,11 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -41,6 +44,7 @@ import org.springframework.security.web.access.intercept.RequestAuthorizationCon
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.View;
 import org.springframework.web.util.WebUtils;
@@ -60,7 +64,9 @@ import lombok.extern.slf4j.Slf4j;
  * {@code refused.html} and, once per session, a {@code SIGN_IN_REFUSED} row. CSRF is on. The session cookie
  * is {@code HttpOnly}, {@code Secure} by setting and {@code SameSite=Lax} (the redirect back from the
  * identity provider is cross-site), and ends after the idle time: all in {@code application.properties}.
- * Pages are denied framing, sniffing and every script and style that is not the service's own file.
+ * Pages are denied framing, sniffing and every script and style that is not the service's own file. The sign-in's calls
+ * to the identity provider (token, key set, userinfo) go through the kit's outbound pool and its timeouts
+ * ({@link ConsoleOidcClients}).
  *
  * <p>Off: no sign-in exists, and every path but the health endpoint is 404.
  *
@@ -97,8 +103,10 @@ public class ConsoleSecurityConfig {
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
         SecurityFilterChain consoleChain(HttpSecurity http, ClientRegistrationRepository registrations,
                 ConsoleAuditor auditor, ThymeleafViewResolver views, Environment environment, AuditServiceProperties audit,
-                Clock clock) throws Exception {
+                Clock clock, ReactorClientHttpRequestFactory httpClientRequestFactory, RestClient.Builder restClientBuilder)
+                throws Exception {
             boolean tenancy = tenancy(environment);
+            DefaultOAuth2UserService userInfo = ConsoleOidcClients.userInfoService(httpClientRequestFactory);
             OidcClientInitiatedLogoutSuccessHandler logout = new OidcClientInitiatedLogoutSuccessHandler(registrations);
             logout.setPostLogoutRedirectUri("{baseUrl}/");
             http.authorizeHttpRequests(requests -> requests
@@ -106,8 +114,11 @@ public class ConsoleSecurityConfig {
                             .anyRequest().access(auditors(tenancy)))
                     .oauth2Login(login -> login
                             .loginPage(LOGIN_PATH)
-                            .userInfoEndpoint(userInfo -> userInfo
-                                    .oidcUserService(new TenantSignInCheck(new OidcUserService(), auditor))
+                            .tokenEndpoint(token -> token
+                                    .accessTokenResponseClient(ConsoleOidcClients.tokenResponseClient(restClientBuilder)))
+                            .userInfoEndpoint(endpoint -> endpoint
+                                    .userService(userInfo)
+                                    .oidcUserService(new TenantSignInCheck(ConsoleOidcClients.oidcUserService(userInfo), auditor))
                                     .userAuthoritiesMapper(new RealmRolesMapper()))
                             .failureHandler(Web::signInFailed))
                     .logout(out -> out.logoutSuccessHandler(logout))
@@ -122,6 +133,16 @@ public class ConsoleSecurityConfig {
                             .contentSecurityPolicy(csp -> csp.policyDirectives(CONTENT_SECURITY_POLICY))
                             .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)));
             return http.build();
+        }
+
+        /**
+         * The ID token's decoder, its key set fetched on the kit's pool ({@link ConsoleOidcClients}): {@code oauth2Login}
+         * has no setting for it, and takes the one bean of this type.
+         */
+        @Bean
+        @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
+        JwtDecoderFactory<ClientRegistration> consoleIdTokenDecoders(ReactorClientHttpRequestFactory httpClientRequestFactory) {
+            return ConsoleOidcClients.idTokenDecoders(httpClientRequestFactory);
         }
 
         @Bean

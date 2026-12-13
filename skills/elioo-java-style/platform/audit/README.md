@@ -19,7 +19,9 @@ shared with nothing.
 - **Readers.** Auditors (support for disputes, the regulator's liaison) through the console, signed in
   with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify, digest download and
   refused read (`ACCESS_REFUSED`: another tenant's rows, a platform page) is itself an audit row, written before
-  the result is returned. Nobody else reads it; no service calls it.
+  the result is returned. Nobody else reads it; no service calls it. A verify of every stream runs one at a time and an
+  entity's verify two at a time (each reads every digest and walks whole streams on a pooled connection); one more is
+  asked to wait (409) and is not recorded.
 
 It is internal only and **never routed by the gateway**.
 
@@ -63,7 +65,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT` | `10`, `3000` | the pool |
-| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default; the service makes no downstream calls today) |
+| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default). Its only calls are the console's sign-in calls to the identity provider (token, ID-token key set, userinfo), bounded by these timeouts; discovery keeps Spring Security's own 30 s bounds |
 | `SHUTDOWN_PHASE_TIMEOUT` | `50s` | each shutdown phase; keep `terminationGracePeriodSeconds` above twice this |
 | `TRACING_SAMPLING` | `1.0` | share of root traces kept |
 | `APP_LOG_LEVEL` | `INFO` | log level of `com.elioo.audit` |

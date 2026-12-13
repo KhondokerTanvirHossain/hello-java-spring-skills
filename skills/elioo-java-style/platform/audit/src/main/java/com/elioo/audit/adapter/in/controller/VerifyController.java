@@ -35,7 +35,10 @@ import lombok.extern.slf4j.Slf4j;
  * digests, or the streams that hold rows about one entity. Synchronous: the answer is the verifier's own
  * result, and the request is held open for that work and nothing more. A verification of every stream reads
  * every row and every digest ever written, so only one runs at a time; a second asks the auditor to wait,
- * rather than take a second share of the connection pool. The attempt is recorded before the verifier runs.
+ * rather than take a second share of the connection pool. An entity's verification reads every digest too, and
+ * every stream holding a row about it whole, so {@value #ENTITY_VERIFIES} run at a time, and one more is asked to wait
+ * the same way: together at most three of the pool's connections. The attempt is recorded before the verifier runs;
+ * a verification asked to wait is not recorded.
  *
  * <p>With tenancy on, an entity's verification reads one tenant's rows, as a search does: a tenant user's own, or the one
  * the platform-auditor picks (a tenant the service knows, or {@code -} for the rows of none), and its row is that
@@ -47,10 +50,13 @@ import lombok.extern.slf4j.Slf4j;
 public class VerifyController {
 
     private static final Pattern TYPE_NAME = Pattern.compile("[A-Za-z0-9_.:-]{1,80}");
+    /** Entity verifications that may run at once, each holding a pooled connection for as long as a stream's walk. */
+    static final int ENTITY_VERIFIES = 2;
 
     private final ConsoleAuditor auditor;
     private final ChainVerifier verifier;
     private final Semaphore everyStream = new Semaphore(1);
+    private final Semaphore entities = new Semaphore(ENTITY_VERIFIES);
     private final boolean tenancy;
     private final KnownTenants known;
 
@@ -144,6 +150,10 @@ public class VerifyController {
             return refused(page, HttpStatus.CONFLICT,
                     "A verification of every stream is already running. Wait for it to finish, then try again.");
         }
+        if (!all && !entities.tryAcquire()) {
+            return refused(page, HttpStatus.CONFLICT, "Entity verifications are already running. Wait for one to"
+                    + " finish, then try again.");
+        }
         try {
             Map<String, String> query = new LinkedHashMap<>();
             // A tenant's or an untenanted auditor's verify covers their own streams only, and the row says which.
@@ -170,9 +180,7 @@ public class VerifyController {
             return page.addObject("outcome",
                     new Outcome(report.intact(), found, report.checkedAt(), report.streams(), rows, millis));
         } finally {
-            if (all) {
-                everyStream.release();
-            }
+            (all ? everyStream : entities).release();
         }
     }
 
