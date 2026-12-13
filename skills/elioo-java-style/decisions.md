@@ -869,6 +869,44 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   and an unreadable group after it; the client's response timeout is `TIMEOUT`; first load), `*FlagRegistrationTest`
   (the call order with the query), `FlagRefreshMetricsTest`, `tests/flags-server/up.sh` (`?service=` on the running
   server).
+- F97 2026-12-14 (AG-N-67): in a tenant realm the overlay gave the audit console's client only
+  `<base>/login/oauth2/code/keycloak`, but the console signs a tenant's auditors in through its registration
+  `tenant-<slug>`, so Keycloak refused every auditor of every realm-mode tenant (the audit GO-LIVE's manual step was
+  never run for a tenant the registry made later). With `TENANCY=tenant-realm` the overlay now registers
+  `<AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<TENANT_ID>` (both copies, `platform/keycloak/` and
+  `tenant-registry/overlay/`), so the registry's identity step sets it in every realm it makes, and `conformance.sh`'s
+  `audit-client` wants it in a tenant realm. Rulings: in a tenant realm the client gets the tenant URI only, as the
+  gateway client does (the platform registration `keycloak` never targets a tenant realm); merge only adds, so a realm
+  made before keeps its `.../keycloak` URI and is repaired by one overlay run on it, which `conformance.sh
+  --each-tenant-realm` points to (`FAIL audit-client`); the manual step is gone from the audit GO-LIVE. Tests:
+  `build-keycloak-overlay.sh` (step `tenant-realm-audit-redirect`: the URI on a new realm, the old realm fails
+  `audit-client`, a re-run adds it and passes), `IdentityIntegrationTest.auditConsoleClientHasTheTenantRedirect`.
+- F98 2026-12-14 (AG-N-68): the analytics GO-LIVE erased a removed tenant's Kafka records "at once" by stopping the
+  sink and deleting records to the end offset. The `cdc.<context>.<table>` topics hold every tenant's records (the
+  router merges the tenant schemas, and own-database sources write the same topics), so that deleted the other
+  tenants' unwritten changes too, and the sink resumed after them with no error: `raw` drifted silently. Docs only,
+  within P52: the runbook says the topics are shared and cannot be erased per tenant; the default is the §19 7-day
+  tail, after the tenant's writes stop and the sink is drained past them before `removed`. Erasure at once, when
+  required, stops every source of the service, waits for sink lag 0, deletes only up to the sink group's committed
+  offsets (`kafka-consumer-groups.sh --describe` into `kafka-delete-records.sh --offset-json-file`), then resumes the
+  sink and the sources; it removes every tenant's already-written records, which `raw` keeps. GUIDE §19 says the same.
+  No test (a runbook; the offsets file's `awk` was checked against a sample `--describe` output).
+- F99 2026-12-14 (AG-N-70): `render-connector.sh --database <alias>` used `CDC_DB_HOST` and `CDC_DB_NAME`, which
+  default to the main database, so a tenant's own-database source rendered with the main environment streamed the
+  main database a second time and never the alias's, with nothing failing. It now exits 2 unless both are set for an
+  alias other than `main`. Ruling: they are not derived from the alias, because an alias's database is whatever its
+  `elioo.tenancy.databases.<alias>.jdbc-url` says. The default `database.dbname` is `db_id(service)` (`health-record`
+  is `health_record`, as its login, slot and publication are named); the service (`[a-z][a-z0-9-]{0,58}`, not
+  `platform` or `tenant`), the context (`[a-z][a-z0-9_]{0,24}`) and the alias (`[a-z][a-z0-9-]{0,30}`) follow the
+  registry's rules, so nothing else reaches the heartbeat SQL, a slot name or `metadata.name`. The variables are in the
+  analytics README ("Rendering the connectors"); `check-skill.sh` renders the demos' own-database source with
+  `CDC_DB_NAME=appointment` (the committed files are unchanged). Test: `tests/render-test.sh`
+  (`dbname_defaults_to_the_underscore_form`, `own_db_needs_host_and_name`, `own_db_needs_name`, the `refuses_*` cases;
+  the own-database golden now has its own host).
+- F100 2026-12-14 (AG-R-7): the analytics GO-LIVE named the Debezium streaming metrics in mixed case
+  (`..._MilliSecondsBehindSource`), but `connect-metrics.yaml` sets `lowercaseOutputName`, so no such series exists and
+  an alert on it never fires. The GO-LIVE names them in lower case, and the rule says so in a comment. Docs only; no
+  test.
 
 ## Amendments
 

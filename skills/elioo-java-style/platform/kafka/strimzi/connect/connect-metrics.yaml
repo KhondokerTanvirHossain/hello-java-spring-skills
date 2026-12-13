@@ -55,6 +55,8 @@ data:
           task: "$2"
       # A tenant's own-database source carries custom.metric.tags database=<alias> (render-connector.sh --database);
       # this rule comes first, so the next one sees only the main source of a service (label database="main").
+      # lowercaseOutputName applies after the substitution: the series are debezium_postgres_streaming_millisecondsbehindsource,
+      # _connected and _totalnumberofeventsseen.
       - pattern: debezium.postgres<type=connector-metrics, context=streaming, server=([^,]+), database=([^,]+)><>(MilliSecondsBehindSource|Connected|TotalNumberOfEventsSeen)
         name: debezium_postgres_streaming_$3
         type: GAUGE

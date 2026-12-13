@@ -2174,16 +2174,16 @@ check_platform_analytics() {
       tmp=$(mktemp -d)
       mkdir -p "$tmp/plain" "$tmp/tenancy"
       # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
-      # except the one the own-database source deliberately sets.
+      # except the two the own-database source must set (its database's host and name).
       "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
         && "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
-        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
+        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres CDC_DB_NAME=appointment "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
           --database "${own:-appointment-hosp}" --out "$tmp/tenancy" >/dev/null 2>&1 \
         || fail platform_analytics "render-connector.sh failed on $rel"
       diff -r "$tmp/plain" "$d/analytics/connectors" >/dev/null 2>&1 \
         || fail platform_analytics "$d/analytics/connectors is not a fresh render of $rel (render-connector.sh $rel appointment appointment)"
       diff -r "$tmp/tenancy" "$d/analytics/connectors-tenancy" >/dev/null 2>&1 \
-        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
+        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres CDC_DB_NAME=appointment)"
       rm -rf "$tmp"
     else
       skip platform_analytics "the re-render of $d's connector files needs python3 with PyYAML"

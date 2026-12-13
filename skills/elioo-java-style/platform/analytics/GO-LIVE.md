@@ -53,16 +53,20 @@ incremental snapshot of that table.
 - [ ] **The topics** of the service's allowlist (`cdc.<context>.<table>`, `cdc.<context>.cdc_heartbeat`,
       `cdc.signal.<service>`, `cdc.heartbeat.<service>`) are applied. Connect never creates a topic.
 - [ ] **The connectors:** `render-connector.sh <allowlist> <service> <context> --format strimzi --out <dir>` (with
-      `CDC_DB_HOST`, `ANALYTICS_DB_HOST`, `K8S_NAMESPACE` set, `CDC_SLOT_FAILOVER=true` on CloudNativePG or a managed
-      database that supports failover slots, `--tenancy` for a tenancy service), apply, and check each `KafkaConnector`
-      is `Ready`. The first start takes the initial snapshot (`snapshot.mode=when_needed`).
+      `CDC_DB_HOST`, `ANALYTICS_DB_HOST`, `K8S_NAMESPACE` set, `CDC_DB_NAME` when the database is not named as the
+      service with each `-` as `_`, `CDC_SLOT_FAILOVER=true` on CloudNativePG or a managed database that supports
+      failover slots, `--tenancy` for a tenancy service; README, "Rendering the connectors"), apply, and check each
+      `KafkaConnector` is `Ready`. The first start takes the initial snapshot (`snapshot.mode=when_needed`). A tenant's
+      own database gets one more source: render again with `--database <alias>` and that database's `CDC_DB_HOST` and
+      `CDC_DB_NAME` (the renderer refuses the alias without them, because the defaults are the main database's).
 - [ ] **The alerts:** `kubectl apply -f k8s/prometheus-rules.yaml`. Check Prometheus reads `kafka_connect_connector_state`,
       `kafka_connect_task_state`, `pg_replication_slots_pg_wal_lsn_diff` (postgres_exporter) or
       `cnpg_pg_replication_slots_pg_wal_lsn_diff` (CloudNativePG; the alert matches both), `kafka_consumergroup_lag`,
       `elioo_analytics_raw_lag_seconds` and `elioo_analytics_report_refresh_failures_total`; an alert on a metric that does not
       exist never fires. The Connect exporter (`platform/kafka/strimzi/connect/connect-metrics.yaml`) also exports Debezium's
-      streaming metrics `debezium_postgres_streaming_MilliSecondsBehindSource`, `debezium_postgres_streaming_Connected` and
-      `debezium_postgres_streaming_TotalNumberOfEventsSeen` (labels `server`, the topic prefix, which is the service, and
+      streaming metrics `debezium_postgres_streaming_millisecondsbehindsource`, `debezium_postgres_streaming_connected` and
+      `debezium_postgres_streaming_totalnumberofeventsseen` (all lower case: the exporter sets `lowercaseOutputName`, and
+      Prometheus names are case-sensitive; labels `server`, the topic prefix, which is the service, and
       `database`: `main`, or the alias of a tenant's own-database source): check they are scraped, one series per
       source connector, as the way to see how far behind the source a connector streams.
 - [ ] **A first check:** insert a row in a source table, and see it in `raw.<context>_<table>` within a minute;
@@ -164,8 +168,13 @@ Then rebuild: the planned path is *Rebuild raw* from its step 1 for that service
 
 ### Remove a tenant from analytics
 
-With tenancy, on the registry's `removed` event the analytics service deletes that tenant's rows in `raw` and `report`. Before
-the event (§19, tenant removal):
+With tenancy, on the registry's `removed` event the analytics service deletes that tenant's rows in `raw` and `report`.
+The topics `cdc.<context>.<table>` are **shared by every tenant of the context**: the source's router merges every tenant
+schema into one topic per table, and a tenant's own-database source writes to the same topics. A tenant's records sit in
+every partition, between the other tenants' records. The topics are not compacted, and Kafka cannot delete one tenant's
+records from them: `kafka-delete-records.sh` cuts a whole partition below an offset, every tenant's records with it.
+
+Before the event (§19, tenant removal):
 
 1. A tenant in the shared database: nothing to stop for the connector, which is one per database; stop writes for the tenant
    first, because a late change would write a raw row again after the delete, and the compacted `platform.tenant.v1`
@@ -173,17 +182,52 @@ the event (§19, tenant removal):
 2. A tenant with a database of its own: stop and delete its source connector `analytics-source-<service>-<alias>`
    (`DELETE $CONNECT/connectors/...`; on Kubernetes delete the `KafkaConnector`), then drop its slot
    `analytics_<service>_<alias>` (*Drop and re-create a slot*, step 2). Without the drop the slot retains WAL for ever.
-3. The tenant's rows stay in Kafka for the topics' retention, **7 days** (`retention.ms: 604800000` on the `cdc.<context>.<table>` topics).
-   The sink writes only what its connector still reads, so after the delete a restart of the sink or a lagging consumer group
-   can write old records of the removed tenant into `raw` again. Offboarding that must erase the tenant's data at once either
-   waits seven days, or stops the sink, deletes the tenant's records from the topics (`kafka-delete-records.sh` per
-   partition, to the end offset), and then resumes. The topics are not compacted, so a record is gone only by that or by
-   retention.
-4. After the 7 days (or the delete-records), check: `SELECT count(*) FROM raw.<context>_<table> WHERE tenant_id = '<slug>'`
-   is 0 for every table. With tenancy the raw tables force row-level security and only `app_analytics` and
-   `sink_analytics` have policies, so the migrator always counts 0 and proves nothing: run the check as `app_analytics`
-   in a transaction that first runs `SET LOCAL app.tenant = '<slug>'`. Without tenancy there is no row-level security and
-   the migrator is fine.
+3. Drain the sink, so every record of the tenant is in `raw` before the delete. Once the tenant's writes have stopped,
+   note `LOG-END-OFFSET` of each `cdc.<context>.*` partition, then wait until the sink's `CURRENT-OFFSET` has reached it
+   on every one (the other tenants keep writing, so `LAG` itself may never be 0):
+
+   ```bash
+   kafka-consumer-groups.sh --bootstrap-server <bootstrap> --describe --group connect-analytics-sink-<service>
+   ```
+
+   Only then may the registry emit `removed`. On a secured cluster add `--command-config <client.properties>`.
+
+The tenant's records then stay in the topics for their retention, **7 days** (`retention.ms: 604800000`), and age out.
+That is the default, and it is safe: the sink read them before the delete and never reads a record twice, unless its
+group's offsets are reset (do not reset them in those 7 days; *Rebuild raw* resets the source's offsets, not the sink's).
+
+**Erasure at once**, only when the tenant's records must leave Kafka before the 7 days. It removes **every tenant's**
+records from the topics, but only those the sink has already written, so nothing is lost: `raw` keeps them and *Rebuild
+raw* re-snapshots, it never replays the topics. Never delete to the end offset: past the sink's offset are other tenants'
+changes that `raw` has not seen, and the sink would resume after them without an error or an alert.
+
+1. Stop every source connector of the service, the writers of `cdc.<context>.*`: `analytics-source-<service>` and each
+   `analytics-source-<service>-<alias>` (on Kubernetes `spec.state: stopped` on each `KafkaConnector`; in compose
+   `curl -X PUT $CONNECT/connectors/<name>/stop`). They lose nothing: their changes wait in the slots' WAL (watch
+   `AnalyticsSlotWalRetained`).
+2. Wait until the sink has read everything: the `--describe` above shows `LAG` 0 on every `cdc.<context>.*` partition.
+3. Stop the sink `analytics-sink-<service>` the same way. Build the offsets file from the sink group's committed offsets
+   (`CURRENT-OFFSET`, the fourth column), check that it lists every partition of every `cdc.<context>.*` topic, then
+   delete:
+
+   ```bash
+   kafka-consumer-groups.sh --bootstrap-server <bootstrap> --describe --group connect-analytics-sink-<service> \
+     | awk '$2 ~ /^cdc\.<context>\./ && $4 ~ /^[0-9]+$/ {
+         printf "%s{\"topic\":\"%s\",\"partition\":%s,\"offset\":%s}", (n++ ? "," : ""), $2, $3, $4 }
+         BEGIN { printf "{\"version\":1,\"partitions\":[" } END { print "]}" }' > delete-offsets.json
+   kafka-delete-records.sh --bootstrap-server <bootstrap> --offset-json-file delete-offsets.json
+   ```
+
+   On a secured cluster add `--command-config <client.properties>` to both.
+4. Resume the sink, then the sources (`spec.state: running`; in compose `curl -X PUT $CONNECT/connectors/<name>/resume`).
+   The sink's committed offsets are the new start of each partition, so it goes on where it was, and the sources stream
+   what waited in the WAL.
+
+After the event (and the 7 days, or the erasure), check: `SELECT count(*) FROM raw.<context>_<table> WHERE tenant_id = '<slug>'`
+is 0 for every table. With tenancy the raw tables force row-level security and only `app_analytics` and
+`sink_analytics` have policies, so the migrator always counts 0 and proves nothing: run the check as `app_analytics`
+in a transaction that first runs `SET LOCAL app.tenant = '<slug>'`. Without tenancy there is no row-level security and
+the migrator is fine.
 
 ### Remove a service from analytics
 
