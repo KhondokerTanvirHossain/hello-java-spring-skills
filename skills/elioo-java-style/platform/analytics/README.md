@@ -44,6 +44,27 @@ A rendered connector holds references, never values. In compose the `file` confi
 The HMAC system key is base64 of at least 32 bytes; with tenancy a tenant's key is `HMAC-SHA256(systemKey, tenantId)`
 and a value hashes to the lowercase hex `HMAC-SHA256(key, text)`.
 
+## Rendering the connectors
+
+`render-connector.sh <allowlist> <service> <context> [--tenancy] [--database <alias>] [--format json|strimzi] [--out <dir>]`
+takes the connection values from the environment:
+
+| Variable | Default | What |
+|---|---|---|
+| `CDC_DB_HOST` | `postgres` | the source database's host |
+| `CDC_DB_PORT` | `5432` | its port |
+| `CDC_DB_NAME` | the service's name with each `-` as `_` (`health-record` is `health_record`) | the source database's name |
+| `ANALYTICS_DB_HOST` | `analytics-postgres` | the analytics database's host (the sink) |
+| `KAFKA_BOOTSTRAP` | `kafka:9092`, or `elioo-kafka-kafka-bootstrap:9093` with `--format strimzi` | the signal consumer's brokers |
+| `K8S_NAMESPACE` | `kafka` | where the Secrets are (`--format strimzi`) |
+| `CDC_SLOT_FAILOVER` | `false` | `true` on CloudNativePG or a managed database with failover slots |
+
+With `--database <alias>` (a tenant's own database; not `main`) `CDC_DB_HOST` and `CDC_DB_NAME` are required: the host
+and database of `elioo.tenancy.databases.<alias>.jdbc-url`. The defaults are the main database's, and a source rendered
+with them would stream the main database a second time and never the alias's, so the renderer exits 2 without them. It
+also exits 2 for a name outside the platform's rules: the service `[a-z][a-z0-9-]{0,58}` and not `platform` or `tenant`,
+the context `[a-z][a-z0-9_]{0,24}`, the alias `[a-z][a-z0-9-]{0,30}`.
+
 ## Deploy order for a change (A§6a)
 
 1. The source service's migrator updates the publication (and the grants).

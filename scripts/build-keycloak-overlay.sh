@@ -636,6 +636,26 @@ printf '%s' "$claims" | jq -e '.tenant_id == "acme" and .tenant_mode == "realm"'
   || fail "tenant-realm-token: the claims are not tenant_id=acme, tenant_mode=realm (see $LOGS/tenant-realm-claims.json)"
 pass tenant-realm-token "tenant_id=acme tenant_mode=realm, 25 checks"
 
+# --- step: tenant-realm-audit-redirect ----------------------------------------------------------
+# The audit console signs a tenant's auditors in through its registration tenant-<slug>, so the console's client in a
+# tenant realm has that redirect URI. A realm made before the overlay set it (only .../code/keycloak) fails
+# audit-client, and a re-run of the overlay adds the URI.
+expect_admin "/admin/realms/t-acme/clients?clientId=demo-audit" \
+  '.[0].redirectUris == ["http://localhost:18090/login/oauth2/code/tenant-acme"]' \
+  "t-acme demo-audit does not have exactly the tenant redirect URI"
+uuid=$(admin_api GET "/admin/realms/t-acme/clients?clientId=demo-audit" | jq -r '.[0].id')
+admin_api GET "/admin/realms/t-acme/clients/$uuid" \
+  | jq 'del(.secret) | .redirectUris = ["http://localhost:18090/login/oauth2/code/keycloak"]' > "$LOGS/audit-redirect-old.json" \
+  || fail "tenant-realm-audit-redirect: cannot read t-acme demo-audit"
+admin_do PUT "/admin/realms/t-acme/clients/$uuid" "$LOGS/audit-redirect-old.json"
+run_conformance tenant-realm-audit-old 1 "${TR_CONF[@]}" -- --env "$LOGS/tenant-realm.env"
+expect_line tenant-realm-audit-old '^FAIL audit-client: demo-audit lacks the redirect URI http://localhost:18090/login/oauth2/code/tenant-acme '
+run_overlay tenant-realm-audit-repair 0 $(tenant_vars acme "$ONE_ORIGIN") -- --env "$LOGS/tenant-realm.env" --create-realm --test-client
+expect_line tenant-realm-audit-repair '^added client demo-audit: redirectUris http://localhost:18090/login/oauth2/code/tenant-acme$'
+run_conformance tenant-realm-audit-repaired 0 "${TR_CONF[@]}" -- --env "$LOGS/tenant-realm.env"
+expect_line tenant-realm-audit-repaired '^ok   audit-client$'
+pass tenant-realm-audit-redirect "the tenant redirect URI, missing in an old realm: audit-client failed, re-run added it"
+
 # --- step: tenant-realm-api-client --------------------------------------------------------------
 API_VARS=(API_CLIENT_ROLES=doctor)
 run_overlay tenant-realm-api-client 0 $(tenant_vars acme "$ONE_ORIGIN") "${API_VARS[@]}" -- --env "$LOGS/tenant-realm.env" --api-client acme

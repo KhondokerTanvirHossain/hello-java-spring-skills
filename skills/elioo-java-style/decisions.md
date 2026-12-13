@@ -813,6 +813,100 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   `check-skill.sh platform` (`check_platform_audit`).
 - F94 2026-12-13 (AG-N-60): the audit GO-LIVE said the retention CronJob holds the digest destination and key, and the
   Dockerfile named `--elioo.audit.export=<file>` (the file is `--elioo.audit.out`). Docs only; no test.
+- F95 2026-12-13 (AG-N-64): F81 quoted `${runtimeUser}` by editing two flags-server changesets that were already
+  applied (`create-schema.sql`, `grant-runtime-user.sql`), so a database migrated before F81 failed Liquibase's checksum
+  validation and the server did not start. Both now carry `--validCheckSum: ANY`, with a comment. Ruling: `ANY`, not
+  the earlier checksum: Liquibase fills a changelog parameter in before it computes a formatted-SQL checksum (read in
+  Liquibase 5.0.4's parser and checked with its own code), so the earlier checksum differs per runtime user and no one
+  value could be listed; for a name that applied unquoted, the quoted grant is the same grant. The same range widened
+  the demo analytics services' `raw.appointment_doctor.specialty` from 64 to 80 by editing its applied create
+  changeset: the demos' copies carry its earlier checksum (`9:1134fc19a51701dee2c02fa21c57375c`, computed by Liquibase
+  5.0.4; the text holds no parameter), and a new changeset, `widen-raw-appointment-doctor-specialty.sql`, widens a
+  database that applied the 64 (on one made at 80 it changes nothing). The analytics template has the new changeset
+  too, so a rendered service and the demos stay alike (on a service rendered since, it changes nothing), and
+  `check-skill.sh` compares a demo changeset with the template without its versioned `--validCheckSum` lines (a demo's
+  `ANY` would still differ). The demos' copy of the new changeset is dated `2026-11-21`, the date the check renders
+  the template with, not the day it was written: an id only has to be unique, so neither copy is to be "fixed". GUIDE
+  §10 says how an applied file that was edited anyway stays valid. Tests: `ChangelogUpgradeIntegrationTest` (the
+  changelog from before F81, then today's, on one database), the demos' `AnalyticsChangelogUpgradeIntegrationTest`
+  (the changelog from before the widening, whose stored checksum must be the listed one, then today's, which validates
+  and widens the column), the demos' `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back),
+  `check-skill.sh platform` (`check_demo_analytics_drift`). Both edits came in f6736485 (#8). A sweep of every
+  changelog file modified in place since c4a6fbd8 (#6) found one more of the same class: F18 (11416c6a, #7) quoted
+  `"app_{{service}}"` by editing the tenancy kit's two applied platform changesets (`create-outbox-event-table.sql`,
+  `create-idempotency-key-table.sql`) and every demo copy. They now carry `ANY`, with a comment: the kit renders the
+  date and the service's name into their text, so the earlier checksum differs per service (the demos' three
+  services have three each, computed by Liquibase 5.0.4) and a kit file cannot list one; for a login that applied
+  unquoted the policy and grant are the same. Test: the tenancy layer's `PlatformChangelogUpgradeIntegrationTest`
+  (the c4a6fbd8 platform changelog, `platform-before-f18/`, then today's shared migration on one database: the two
+  keep their first rows and are not run again). Every other modified changelog file in the range is a master or
+  include list that only gained includes or comments, a template (new renders only), or a bootstrap script that is
+  not a changeset.
+- F96 2026-12-13 (AG-N-63): every service's refresher read the whole property store (`GET
+  /ff4j/propertyStore/properties`: every service's switches and every tenant's overrides) and filtered it in the
+  service, so the answer grew with tenants × overrides until it passed the 1 MB cap; then the refresh failed for good,
+  the group with it, and only one WARN said so. The flags server now takes `?service=<name>` and answers only that
+  service's switches and the tenant overrides of its group's features, in one query (`ServiceProperties`); without
+  `service` (or with a blank one) it answers as before. Its group read runs in one read-only transaction, so ff4j's 1
+  + 3 per feature queries share one connection. The kit (both stacks) asks with `?service=<spring.application.name>`
+  and still filters (`FlagDocument.forService`). Ruling, read from the refreshers: the properties call came first and
+  its failure ended the fetch before the group was asked; now a failed properties call does not stop the group, and
+  the features the group switched off apply with the last good properties (`FlagSnapshotUpdater.switchOffsOnly`),
+  still reported as a failure. Only switch-offs (review of this fix): a feature switched on, added or removed may come
+  with tenant overrides that narrow it, and those are in the properties that failed, so applying it could widen a
+  feature for a tenant; a kill switch is what must not wait. Limits: before any properties have loaded nothing loads;
+  a group 404 after a failed properties call is a failure, not "no feature left" (a wrong base URL answers 404 to
+  both); when the group fails too, or answers what does not parse, the properties' failure is the one reported. A
+  timeout is `TIMEOUT` whichever fired (the call's deadline, Reactor Netty's response timeout, a socket's), so the
+  meter's `error` tag is stable; the reactive pool's pending wait is a call deadline, not the connect timeout, so the
+  group's call outwaits the close of a properties call cut off at its deadline. New meters (`FlagRefreshMetrics`, only
+  when enabled and a `MeterRegistry` is there): `elioo.flags.refresh.failures{error}` and `elioo.flags.refresh.age`,
+  the seconds since the last whole refresh. The kit ships no Prometheus rules for flags, so GUIDE §15 names the alerts
+  instead. Tests: `ReadContractIntegrationTest` (`?service=` answers exactly the share `forService` keeps of the whole
+  answer, for meds and for another service; no or a blank `service`, every property), the stacks' `*FlagRefresherTest`
+  (the request carries the service; a failed properties call counts, warns once, keeps the properties, lands a
+  switch-off and never a switch-on; the switch-off lands after a properties timeout and after a 1 MB answer; group 404
+  and an unreadable group after it; the client's response timeout is `TIMEOUT`; first load), `*FlagRegistrationTest`
+  (the call order with the query), `FlagRefreshMetricsTest`, `tests/flags-server/up.sh` (`?service=` on the running
+  server).
+- F97 2026-12-14 (AG-N-67): in a tenant realm the overlay gave the audit console's client only
+  `<base>/login/oauth2/code/keycloak`, but the console signs a tenant's auditors in through its registration
+  `tenant-<slug>`, so Keycloak refused every auditor of every realm-mode tenant (the audit GO-LIVE's manual step was
+  never run for a tenant the registry made later). With `TENANCY=tenant-realm` the overlay now registers
+  `<AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<TENANT_ID>` (both copies, `platform/keycloak/` and
+  `tenant-registry/overlay/`), so the registry's identity step sets it in every realm it makes, and `conformance.sh`'s
+  `audit-client` wants it in a tenant realm. Rulings: in a tenant realm the client gets the tenant URI only, as the
+  gateway client does (the platform registration `keycloak` never targets a tenant realm); merge only adds, so a realm
+  made before keeps its `.../keycloak` URI and is repaired by one overlay run on it, which `conformance.sh
+  --each-tenant-realm` points to (`FAIL audit-client`); the manual step is gone from the audit GO-LIVE. Tests:
+  `build-keycloak-overlay.sh` (step `tenant-realm-audit-redirect`: the URI on a new realm, the old realm fails
+  `audit-client`, a re-run adds it and passes), `IdentityIntegrationTest.auditConsoleClientHasTheTenantRedirect`.
+- F98 2026-12-14 (AG-N-68): the analytics GO-LIVE erased a removed tenant's Kafka records "at once" by stopping the
+  sink and deleting records to the end offset. The `cdc.<context>.<table>` topics hold every tenant's records (the
+  router merges the tenant schemas, and own-database sources write the same topics), so that deleted the other
+  tenants' unwritten changes too, and the sink resumed after them with no error: `raw` drifted silently. Docs only,
+  within P52: the runbook says the topics are shared and cannot be erased per tenant; the default is the §19 7-day
+  tail, after the tenant's writes stop and the sink is drained past them before `removed`. Erasure at once, when
+  required, stops every source of the service, waits for sink lag 0, deletes only up to the sink group's committed
+  offsets (`kafka-consumer-groups.sh --describe` into `kafka-delete-records.sh --offset-json-file`), then resumes the
+  sink and the sources; it removes every tenant's already-written records, which `raw` keeps. GUIDE §19 says the same.
+  No test (a runbook; the offsets file's `awk` was checked against a sample `--describe` output).
+- F99 2026-12-14 (AG-N-70): `render-connector.sh --database <alias>` used `CDC_DB_HOST` and `CDC_DB_NAME`, which
+  default to the main database, so a tenant's own-database source rendered with the main environment streamed the
+  main database a second time and never the alias's, with nothing failing. It now exits 2 unless both are set for an
+  alias other than `main`. Ruling: they are not derived from the alias, because an alias's database is whatever its
+  `elioo.tenancy.databases.<alias>.jdbc-url` says. The default `database.dbname` is `db_id(service)` (`health-record`
+  is `health_record`, as its login, slot and publication are named); the service (`[a-z][a-z0-9-]{0,58}`, not
+  `platform` or `tenant`), the context (`[a-z][a-z0-9_]{0,24}`) and the alias (`[a-z][a-z0-9-]{0,30}`) follow the
+  registry's rules, so nothing else reaches the heartbeat SQL, a slot name or `metadata.name`. The variables are in the
+  analytics README ("Rendering the connectors"); `check-skill.sh` renders the demos' own-database source with
+  `CDC_DB_NAME=appointment` (the committed files are unchanged). Test: `tests/render-test.sh`
+  (`dbname_defaults_to_the_underscore_form`, `own_db_needs_host_and_name`, `own_db_needs_name`, the `refuses_*` cases;
+  the own-database golden now has its own host).
+- F100 2026-12-14 (AG-R-7): the analytics GO-LIVE named the Debezium streaming metrics in mixed case
+  (`..._MilliSecondsBehindSource`), but `connect-metrics.yaml` sets `lowercaseOutputName`, so no such series exists and
+  an alert on it never fires. The GO-LIVE names them in lower case, and the rule says so in a comment. Docs only; no
+  test.
 
 ## Amendments
 

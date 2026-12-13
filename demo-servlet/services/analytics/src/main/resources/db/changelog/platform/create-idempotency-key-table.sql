@@ -1,11 +1,15 @@
 --liquibase formatted sql
 
 --changeset elioo:2026-11-21-create-platform-idempotency-key-table
+--validCheckSum: ANY
 --comment: Claimed Idempotency-Keys and the result each one produced, of every tenant in this database (P44, P51), so a retried write replays instead of running twice.
 -- A stated exception to the table rules (GUIDE §10): no id, no audit columns and no soft delete; the key holds the
 -- tenant (R10). A key is written once in a tenant's transaction, completed in it, and deleted when it expires.
 -- tenant_id is never named by a writer: it is the transaction's app.tenant. With no app.tenant the default raises; in a
 -- session that has already run SET LOCAL app.tenant it is '' (the setting stays defined), which the CHECK refuses.
+-- Edited once after it was applied (F18 quoted the app login), so it accepts ANY checksum (F95, GUIDE §10): the kit
+-- renders the date and the service's name into this text, so the earlier checksum differs per service and no single
+-- value could be listed here. For a login that applied unquoted the policy and grant are the same. Never edit it again.
 CREATE TABLE platform.idempotency_key (
     tenant_id    text        NOT NULL DEFAULT current_setting('app.tenant') CHECK (tenant_id <> ''),
     scope        text        NOT NULL,

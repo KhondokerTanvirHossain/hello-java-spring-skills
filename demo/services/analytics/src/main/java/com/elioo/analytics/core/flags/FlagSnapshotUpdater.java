@@ -23,6 +23,15 @@ import lombok.extern.slf4j.Slf4j;
  *       error code (an HTTP status, {@code TIMEOUT}, {@code BODY_TOO_LARGE}, or the failure's
  *       class), never a URL, a message or a body; one INFO when it recovers; no line per failed
  *       attempt.</li>
+ *   <li>A fetch whose properties failed but whose group answered ({@link #switchOffsOnly}) applies
+ *       only the features the group switched off, with the last properties: a properties answer the
+ *       server cannot give (over the cap, too slow) never also freezes a kill switch. Nothing is
+ *       switched on, added or removed: a feature switched on may come with tenant overrides that
+ *       keep it off for a tenant, and those are in the properties that failed. It is still a
+ *       failure (the WARN, the counter). Before any properties have loaded it is a plain failure:
+ *       the group alone is never the first snapshot.</li>
+ *   <li>With {@link FlagRefreshMetrics}, every failure counts on {@code elioo.flags.refresh.failures}
+ *       and only a whole fetch resets {@code elioo.flags.refresh.age} (F96).</li>
  *   <li>A changed flag logs one INFO line: name, old value, new value. A feature's value is
  *       {@code on} or {@code off}, with its strategy's class when it has one; a change to the
  *       strategy's parameters or the feature's permissions shows as a marker
@@ -44,34 +53,63 @@ public class FlagSnapshotUpdater {
     private static final String NONE = "none";
 
     private final FlagEngine engine;
+    private final FlagRefreshMetrics metrics;
     private Map<String, FeatureValue> lastFeatures;
     private Map<String, String> lastProperties;
+    private FlagDocument lastDocument;
     private boolean failing;
     private boolean groupAbsent;
 
+    /** An updater without meters: the disabled mode's, which never fetches. */
     public FlagSnapshotUpdater(FlagEngine engine) {
+        this(engine, null);
+    }
+
+    /**
+     * @param engine  the snapshot it replaces
+     * @param metrics the refresh meters; null for none
+     */
+    public FlagSnapshotUpdater(FlagEngine engine, FlagRefreshMetrics metrics) {
         this.engine = engine;
+        this.metrics = metrics;
     }
 
     /** A fetch answered: {@code document} becomes the snapshot, whatever it holds. */
     public synchronized void succeeded(FlagDocument document) {
-        Map<String, FeatureValue> features = new LinkedHashMap<>();
-        document.features().values().forEach(feature -> features.put(feature.getUid(), FeatureValue.of(feature)));
-        Map<String, String> properties = new LinkedHashMap<>();
-        document.properties().forEach((name, value) -> properties.put(name, String.valueOf(value)));
         engine.replace(document);
         if (failing) {
             failing = false;
-            log.info("Flag refresh recovered: features={}, properties={}", features.size(), properties.size());
+            log.info("Flag refresh recovered: features={}, properties={}", document.features().size(),
+                    document.properties().size());
         }
-        if (lastFeatures == null) {
-            log.info("Flags loaded: features={}, properties={}", features.size(), properties.size());
-        } else {
-            logFeatureChanges(lastFeatures, features);
-            logPropertyChanges(lastProperties, properties);
+        remember(document);
+        if (metrics != null) {
+            metrics.succeeded();
         }
-        lastFeatures = features;
-        lastProperties = properties;
+    }
+
+    /**
+     * The properties call failed with {@code propertiesError}, the group answered {@code fetched}
+     * (its properties are ignored): of the group's features, only those switched off replace the
+     * snapshot's (a kill switch lands); the rest of the snapshot, the properties included, stays.
+     * Nothing is switched on, added or removed with old properties: a tenant override that narrows
+     * a newly enabled feature would be missing. The failure is reported as {@link #failed} reports
+     * it. Before any properties have loaded, it is only that failure. Never call it for the group's
+     * 404: with the properties failing too, a 404 is as likely a wrong base URL as an empty group.
+     */
+    public synchronized void switchOffsOnly(FlagDocument fetched, Throwable propertiesError) {
+        if (lastDocument != null) {
+            Map<String, Feature> features = new LinkedHashMap<>(lastDocument.features());
+            fetched.features().forEach((uid, feature) -> {
+                if (!feature.isEnable() && features.containsKey(uid)) {
+                    features.put(uid, feature);
+                }
+            });
+            FlagDocument document = new FlagDocument(features, lastDocument.properties());
+            engine.replace(document);
+            remember(document);
+        }
+        report(propertiesError);
     }
 
     /**
@@ -88,7 +126,32 @@ public class FlagSnapshotUpdater {
 
     /** A fetch failed: the snapshot stays; only the first failure of a run logs. */
     public synchronized void failed(Throwable error) {
+        report(error);
+    }
+
+    /** Logs the snapshot's changes against the last one and keeps it as the last. */
+    private void remember(FlagDocument document) {
+        Map<String, FeatureValue> features = new LinkedHashMap<>();
+        document.features().values().forEach(feature -> features.put(feature.getUid(), FeatureValue.of(feature)));
+        Map<String, String> properties = new LinkedHashMap<>();
+        document.properties().forEach((name, value) -> properties.put(name, String.valueOf(value)));
+        if (lastFeatures == null) {
+            log.info("Flags loaded: features={}, properties={}", features.size(), properties.size());
+        } else {
+            logFeatureChanges(lastFeatures, features);
+            logPropertyChanges(lastProperties, properties);
+        }
+        lastFeatures = features;
+        lastProperties = properties;
+        lastDocument = document;
+    }
+
+    /** Counts a failure and logs the first of a run. */
+    private void report(Throwable error) {
         String code = errorCode(error);
+        if (metrics != null) {
+            metrics.failed(code);
+        }
         if (failing) {
             log.debug("Flag refresh still failing, keeping the last flags: error={}", code);
             return;

@@ -273,6 +273,17 @@ class IdentityIntegrationTest {
     }
 
     @Test
+    @Order(3)
+    @DisplayName("auditConsoleClientHasTheTenantRedirect")
+    void auditConsoleClientHasTheTenantRedirect() {
+        // The audit console signs the tenant's auditors in through its registration tenant-<slug>.
+        JsonNode client = KeycloakProbe.client(realmOf(acme), "health-audit");
+        List<String> redirects = new ArrayList<>();
+        client.get("redirectUris").forEach(uri -> redirects.add(uri.asString()));
+        assertThat(redirects).containsExactly("https://audit.example.org/login/oauth2/code/tenant-" + acme);
+    }
+
+    @Test
     @Order(4)
     @DisplayName("introspectionCarriesTenantClaims")
     void introspectionCarriesTenantClaims() {

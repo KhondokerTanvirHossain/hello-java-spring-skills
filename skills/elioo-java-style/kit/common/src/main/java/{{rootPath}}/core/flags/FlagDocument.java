@@ -35,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       written by {@code Feature#toJson}, nulls written out;</li>
  *   <li>{@code GET /ff4j/propertyStore/properties} ({@code PropertyStoreResource#readProperties}):
  *       an array of {@code PropertyApiBean}: {@code name}, {@code description}, {@code type},
- *       {@code value} (always a string) and {@code fixedValues}.</li>
+ *       {@code value} (always a string) and {@code fixedValues}; the flags server's
+ *       {@code ?service=<name>} answers the same shape, one service's share (F96).</li>
  * </ul>
  * Strategies, as {@link FlagEngine} then treats them:
  * <ul>
@@ -61,17 +62,32 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
 
     /**
      * ff4j-webapi 3.0.0's property store; properties have no group, so {@link #forService} keeps the service's prefix
-     * and the tenant overrides of the service's features.
+     * and the tenant overrides of the service's features. Without a filter it answers every property of every
+     * service, tenant overrides included.
      */
     public static final String PROPERTIES_PATH = "/ff4j/propertyStore/properties";
+
+    /**
+     * What a refresher asks for (F96): the property store filtered by the flags server to one service's share, its
+     * {@code <service>.*} switches and the tenant overrides of its group's features, so the answer grows with the
+     * service's own flags, not with every service's and every tenant's. {@link #forService} still filters it: a
+     * server without the filter answers everything, and the service keeps only its share.
+     */
+    public static final String SERVICE_PROPERTIES_PATH = PROPERTIES_PATH + "?service={service}";
 
     /** The group endpoint's answer when the group has no feature: an empty array. */
     public static final String NO_FEATURES = "[]";
 
+    /** No properties: what a refresher parses the group with when the properties call failed (F96). */
+    public static final String NO_PROPERTIES = "[]";
+
     /**
      * 1 MB, the largest answer a refresher reads, on both stacks: one service's flags are a few KB
      * (the fixtures' nine features are 2 KB), so this is hundreds of times that, and it bounds what
-     * a misbehaving server or proxy can make the service hold. A larger answer fails the fetch.
+     * a misbehaving server or proxy can make the service hold. A larger answer fails the call. The
+     * properties answer is the one that can grow: unfiltered it holds every service's switches and
+     * every tenant's overrides, which is why a refresher asks for {@link #SERVICE_PROPERTIES_PATH}
+     * (F96).
      */
     public static final int MAX_BODY_BYTES = 1024 * 1024;
 
@@ -121,10 +137,12 @@ public record FlagDocument(Map<String, Feature> features, Map<String, String> pr
 
     /**
      * One service's flags, as its refresher fetched them: the features of its group
-     * ({@link #GROUP_PATH}) and, of the shared property store ({@link #PROPERTIES_PATH}), only the
+     * ({@link #GROUP_PATH}) and, of the shared property store ({@link #SERVICE_PROPERTIES_PATH}), only the
      * properties named {@code <service>.*}, the switches it reads, and the tenant overrides
      * ({@link TenantFlagProperty}, {@code tenant.<slug>.<feature>}) of the features of its group.
-     * Same failure contract as {@link #parse}.
+     * The flags server already answers only those; the filter here keeps a server without the
+     * {@code service} filter from handing the service another's flags. Same failure contract as
+     * {@link #parse}.
      */
     public static FlagDocument forService(String service, String groupJson, String propertiesJson) {
         FlagDocument all = parse(groupJson, propertiesJson);

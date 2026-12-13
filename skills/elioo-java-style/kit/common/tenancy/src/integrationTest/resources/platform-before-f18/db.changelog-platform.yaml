@@ -1,0 +1,9 @@
+# The platform changelog as a database migrated before F18 applied it (PlatformChangelogUpgradeIntegrationTest): the
+# same two changesets in the same order, their text from before F18 quoted the app login, with only a logicalFilePath
+# added to the --changeset line, so Liquibase records them under the kit's own paths, as that database did. The
+# --changeset line is not part of a changeset's checksum.
+databaseChangeLog:
+  - include:
+      file: platform-before-f18/create-outbox-event-table.sql
+  - include:
+      file: platform-before-f18/create-idempotency-key-table.sql

@@ -22,6 +22,9 @@ system's alone.
   neither). Put the console client's secret in the audit service's secret store as
   `AUDIT_CONSOLE_CLIENT_SECRET`. Ask the Keycloak team to give the realm role `auditor` to the
   support staff and the regulator's liaison who may read the audit trail, and to nobody else.
+  With a realm per tenant, the client in each tenant realm has the redirect URI
+  `<AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<slug>`; run `conformance.sh --each-tenant-realm`, and run
+  the overlay once on each realm it names with `FAIL audit-client` (README, "Tenancy").
 - [ ] **3b. Service role.** Ask the Keycloak team to create the realm role `internal-service` and give
   it to the service-account clients that call other services; their calls then keep the user's
   `userId` baggage (P42). No overlay change.

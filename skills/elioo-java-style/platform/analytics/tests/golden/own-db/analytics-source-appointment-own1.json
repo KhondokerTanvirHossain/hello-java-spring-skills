@@ -4,7 +4,7 @@
     "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
     "custom.metric.tags": "database=own1",
     "database.dbname": "appointment",
-    "database.hostname": "postgres",
+    "database.hostname": "own1-postgres",
     "database.password": "${file:/opt/kafka/external-configuration/analytics/appointment.properties:cdc.password}",
     "database.port": "5432",
     "database.user": "cdc_appointment",

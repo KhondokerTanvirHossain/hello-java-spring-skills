@@ -68,3 +68,48 @@ tasks.named('jacocoTestReport') {
 tasks.named('jacocoTestCoverageVerification') {
     dependsOn tasks.named('tenancyIntegrationTest')
 }
+
+// Kit tests that need a caller with a tenant are gated @EnabledIf(TestTenancy#servesTenants) and sit in
+// src/integrationTest, as in the kit, where the demo's TestTenancy is inert: integrationTest skips them, and this suite
+// does not scan integrationTest's classes. This task runs just those methods, from integrationTest's classes on this
+// suite's classpath, whose TestTenancy (its own classes come first) serves tenants: as a kit --tenancy render runs them.
+// The rest of each class already runs in integrationTest. A filter that matches no test fails the task (a renamed or
+// moved method); a matched test that is skipped fails it too, since a skip here is the gap this task closes.
+def tenantGatedTests = [
+    '*.integration.flags.FeatureGateIntegrationTest.routeFlagOffForOneTenantOnly'
+]
+def tenantGatedIntegrationTest = tasks.register('tenantGatedIntegrationTest', Test) {
+    group = 'verification'
+    description = 'Runs the integrationTest methods gated on TestTenancy#servesTenants with the tenancy layer on'
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.tenancyIntegrationTest.runtimeClasspath
+    useJUnitPlatform()
+    tenantGatedTests.each { filter.includeTestsMatching(it) }
+    systemProperty 'ELIOO_TENANCY_ENABLED', 'true'
+    shouldRunAfter(tasks.named('tenancyIntegrationTest'))
+    afterSuite { suite, result ->
+        if (suite.parent == null && result.skippedTestCount > 0) {
+            throw new GradleException("${result.skippedTestCount} tenant-gated test(s) skipped: TestTenancy#servesTenants "
+                    + 'is false on the tenancy classpath')
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tenantGatedIntegrationTest
+}
+tasks.named('jacocoTestReport') {
+    mustRunAfter tenantGatedIntegrationTest
+}
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn tenantGatedIntegrationTest
+}
+
+// gradle/tenancy.gradle (held to the kit) points migrateScale at integrationTest, where a render keeps the scale test.
+// The demo keeps it in this suite (the tenancy layer's tests land here), so the task runs from here, with tenancy on:
+//     ./gradlew :services:<service>:migrateScale -Pschemas=300 -Pparallelism=1,4,8,16
+tasks.named('migrateScale') {
+    testClassesDirs = sourceSets.tenancyIntegrationTest.output.classesDirs
+    classpath = sourceSets.tenancyIntegrationTest.runtimeClasspath
+    systemProperty 'ELIOO_TENANCY_ENABLED', 'true'
+}

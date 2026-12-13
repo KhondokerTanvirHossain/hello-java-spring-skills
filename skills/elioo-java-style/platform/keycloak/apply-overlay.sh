@@ -18,7 +18,8 @@
 # With TENANCY set (see "Tenancy" in README.md) it also ensures what a tenant needs: in a tenant realm
 # (TENANCY=tenant-realm, realm <TENANT_REALM_PREFIX><TENANT_ID>) the client scope
 # <SYSTEM_AUDIENCE>-tenant with a hardcoded tenant_id claim, a hardcoded tenant_mode=realm claim on
-# the gateway, mobile, audit console and test clients, and the gateway's per-tenant redirect URIs; in a
+# the gateway, mobile, audit console and test clients, the gateway's per-tenant redirect URIs and the
+# audit console's redirect URI <AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<TENANT_ID>; in a
 # shared realm (TENANCY=shared-realm) organizations, the client scope organization with the tenant_id,
 # tenant_mode and organization mappers, and that scope as an optional scope of the gateway, mobile and
 # audit console clients. With REGISTRY_CONSOLE_CLIENT_ID and REGISTRY_CONSOLE_BASE_URL both set: the realm role
@@ -665,6 +666,11 @@ ensure_console_client() {
     "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
     "attributes": {"pkce.code.challenge.method": "S256"}}'
   uris=$(jq -cn --arg u "$base/login/oauth2/code/keycloak" '[$u]')
+  # In a tenant realm the audit console signs the tenant's auditors in through its registration tenant-<TENANT_ID>.
+  # Added, never removed: a re-run puts it into a tenant realm made before the overlay set it.
+  if [ "$role" = auditor ] && [ "$TENANCY" = tenant-realm ]; then
+    uris=$(jq -cn --arg u "$base/login/oauth2/code/tenant-$TENANT_ID" '[$u]')
+  fi
   post=$(jq -cn --arg u "$base/" '[$u]')
   # The registry console (any role but auditor) signs out to {baseUrl}/tenants, its own start page.
   if [ "$role" != auditor ]; then
