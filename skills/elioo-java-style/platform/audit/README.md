@@ -134,7 +134,9 @@ service and its console are exactly what they were.
     only with tenancy on; with it off the console admits `auditor` alone, as before.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
     (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only; the
-    platform-auditor's verify of every stream covers them all.
+    platform-auditor's verify of every stream covers them all. Every verify, whatever its scope, also lists each
+    digest file that does not parse or whose signature fails, by its file name, as `DIGEST_SIGNATURE_INVALID`, and is
+    then not intact: such a file may have named a stream in scope.
 - **The console's own rows about a tenant are the tenant's.** A tenant user's sign-in, refused sign-in, search, export,
   verify and `ACCESS_REFUSED`, and the platform-auditor's search, export or entity verify of one tenant, are rows of that tenant's
   stream `<slug>/console`, with `tenant_id` set: the tenant's auditor sees who read their data, an auditor of no tenant
@@ -178,7 +180,9 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 
 The chains are verified first and each stream's audit rows are read only up to the seq its verification saw, so
 `verification.json` certifies the `audit-events.csv` it ships with; the unchained activity records are read as they are.
-A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. Each export is
+A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. A digest file
+that does not parse or whose signature fails is listed in `streams` by its file name, as `DIGEST_SIGNATURE_INVALID`,
+and the export is then not intact. Each export is
 an `EXPORT` row of the `console` stream, written first. Without the registry, `--elioo.audit.tenant-export=<slug>`
 writes the same zip to `--elioo.audit.out` (default `./audit-tenant-<slug>-<time>.zip`; an existing file is never
 replaced), for the operator named by the required `--elioo.audit.operator`; it needs no tenancy settings.

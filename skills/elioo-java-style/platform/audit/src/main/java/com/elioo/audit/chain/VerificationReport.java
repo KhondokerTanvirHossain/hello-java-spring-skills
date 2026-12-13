@@ -11,9 +11,9 @@ import java.util.UUID;
  *
  * @param intact    true when no stream has a problem (a removed stream is none)
  * @param checkedAt when the verification ran
- * @param streams   one result per stream checked; from {@code verifyAll}, also every digest rejected (its
- *                  signature fails, or it is not a digest at all), under its own name, with
- *                  {@link Problem#DIGEST_SIGNATURE_INVALID}
+ * @param streams   one result per stream checked; then, from every verification (all, entity, untenanted, tenant),
+ *                  every digest rejected (its signature fails, or it is not a digest at all), under its own name,
+ *                  with {@link Problem#DIGEST_SIGNATURE_INVALID}: it may have named a stream in scope
  */
 public record VerificationReport(boolean intact, Instant checkedAt, List<StreamResult> streams) {
 
