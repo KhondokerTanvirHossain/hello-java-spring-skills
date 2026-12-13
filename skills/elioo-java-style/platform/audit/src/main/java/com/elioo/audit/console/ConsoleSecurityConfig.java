@@ -14,13 +14,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.ReactorClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
@@ -32,6 +33,8 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -52,6 +55,7 @@ import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 
 import com.elioo.audit.config.AuditServiceProperties;
 
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -65,7 +69,7 @@ import lombok.extern.slf4j.Slf4j;
  * is {@code HttpOnly}, {@code Secure} by setting and {@code SameSite=Lax} (the redirect back from the
  * identity provider is cross-site), and ends after the idle time: all in {@code application.properties}.
  * Pages are denied framing, sniffing and every script and style that is not the service's own file. The sign-in's calls
- * to the identity provider (token, key set, userinfo) go through the kit's outbound pool and its timeouts
+ * to the identity provider (token, key set, userinfo) go through the kit's outbound pool and its timeouts, observed
  * ({@link ConsoleOidcClients}).
  *
  * <p>Off: no sign-in exists, and every path but the health endpoint is 404.
@@ -103,10 +107,9 @@ public class ConsoleSecurityConfig {
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
         SecurityFilterChain consoleChain(HttpSecurity http, ClientRegistrationRepository registrations,
                 ConsoleAuditor auditor, ThymeleafViewResolver views, Environment environment, AuditServiceProperties audit,
-                Clock clock, ReactorClientHttpRequestFactory httpClientRequestFactory, RestClient.Builder restClientBuilder)
-                throws Exception {
+                Clock clock, OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> consoleTokenResponseClient,
+                DefaultOAuth2UserService consoleUserInfoService) throws Exception {
             boolean tenancy = tenancy(environment);
-            DefaultOAuth2UserService userInfo = ConsoleOidcClients.userInfoService(httpClientRequestFactory);
             OidcClientInitiatedLogoutSuccessHandler logout = new OidcClientInitiatedLogoutSuccessHandler(registrations);
             logout.setPostLogoutRedirectUri("{baseUrl}/");
             http.authorizeHttpRequests(requests -> requests
@@ -115,10 +118,11 @@ public class ConsoleSecurityConfig {
                     .oauth2Login(login -> login
                             .loginPage(LOGIN_PATH)
                             .tokenEndpoint(token -> token
-                                    .accessTokenResponseClient(ConsoleOidcClients.tokenResponseClient(restClientBuilder)))
+                                    .accessTokenResponseClient(consoleTokenResponseClient))
                             .userInfoEndpoint(endpoint -> endpoint
-                                    .userService(userInfo)
-                                    .oidcUserService(new TenantSignInCheck(ConsoleOidcClients.oidcUserService(userInfo), auditor))
+                                    .userService(consoleUserInfoService)
+                                    .oidcUserService(new TenantSignInCheck(
+                                            ConsoleOidcClients.oidcUserService(consoleUserInfoService), auditor))
                                     .userAuthoritiesMapper(new RealmRolesMapper()))
                             .failureHandler(Web::signInFailed))
                     .logout(out -> out.logoutSuccessHandler(logout))
@@ -135,14 +139,33 @@ public class ConsoleSecurityConfig {
             return http.build();
         }
 
+        /** The code's exchange for the token, on the kit's {@code RestClient.Builder} ({@link ConsoleOidcClients}). */
+        @Bean
+        @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
+        OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> consoleTokenResponseClient(
+                RestClient.Builder restClientBuilder) {
+            return ConsoleOidcClients.tokenResponseClient(restClientBuilder);
+        }
+
+        /** The userinfo call, on the kit's request factory and observed ({@link ConsoleOidcClients}). */
+        @Bean
+        @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
+        DefaultOAuth2UserService consoleUserInfoService(ClientHttpRequestFactory httpClientRequestFactory,
+                ObjectProvider<ObservationRegistry> observations) {
+            return ConsoleOidcClients.userInfoService(httpClientRequestFactory,
+                    observations.getIfAvailable(() -> ObservationRegistry.NOOP));
+        }
+
         /**
-         * The ID token's decoder, its key set fetched on the kit's pool ({@link ConsoleOidcClients}): {@code oauth2Login}
-         * has no setting for it, and takes the one bean of this type.
+         * The ID token's decoder, its key set fetched on the kit's request factory and observed
+         * ({@link ConsoleOidcClients}): {@code oauth2Login} has no setting for it, and takes the one bean of this type.
          */
         @Bean
         @ConditionalOnProperty(name = "elioo.audit.console.enabled", havingValue = "true", matchIfMissing = true)
-        JwtDecoderFactory<ClientRegistration> consoleIdTokenDecoders(ReactorClientHttpRequestFactory httpClientRequestFactory) {
-            return ConsoleOidcClients.idTokenDecoders(httpClientRequestFactory);
+        JwtDecoderFactory<ClientRegistration> consoleIdTokenDecoders(ClientHttpRequestFactory httpClientRequestFactory,
+                ObjectProvider<ObservationRegistry> observations) {
+            return ConsoleOidcClients.idTokenDecoders(httpClientRequestFactory,
+                    observations.getIfAvailable(() -> ObservationRegistry.NOOP));
         }
 
         @Bean

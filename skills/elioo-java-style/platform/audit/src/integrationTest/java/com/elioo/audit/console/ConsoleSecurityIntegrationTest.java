@@ -34,21 +34,33 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.client.oidc.authentication.OidcAuthorizationCodeAuthenticationProvider;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
+import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
+import org.springframework.security.oauth2.client.web.OAuth2LoginAuthenticationFilter;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.elioo.audit.AuditApplication;
 import com.elioo.audit.AuditDatabase;
 import com.elioo.audit.store.AuditEventStore;
 import com.elioo.audit.store.StreamForkedException;
+
+import io.micrometer.observation.ObservationRegistry;
 
 /**
  * The console's security as the service runs it (GUIDE §17, §6): the real entry point, the real chain,
@@ -314,6 +326,58 @@ class ConsoleSecurityIntegrationTest {
 
         verify(forkingOnce, times(2)).append(any(), isNull(), any(), any());
         assertThat(rowsOf(subject)).containsExactly("SEARCH|AUDITOR|auditor");
+    }
+
+    /**
+     * The chain's OIDC sign-in uses the console's clients ({@link ConsoleOidcClients}), not Spring Security's own: a
+     * dropped {@code tokenEndpoint} or {@code oidcUserService}, or a second decoder-factory bean that makes Spring fall
+     * back to its own, would leave the sign-in's calls unbounded and every other test green.
+     */
+    @Test
+    @DisplayName("the sign-in's token, key-set and userinfo clients are the console's: on the kit's pool, and observed")
+    void signInUsesTheConsoleClients() {
+        OidcAuthorizationCodeAuthenticationProvider oidc =
+                oidcProvider(context.getBean("consoleChain", SecurityFilterChain.class));
+        ClientHttpRequestFactory pool = context.getBean(ClientHttpRequestFactory.class);
+        ObservationRegistry observations = context.getBean(ObservationRegistry.class);
+        Object tokenClient = context.getBean("consoleTokenResponseClient");
+        DefaultOAuth2UserService userInfo = context.getBean("consoleUserInfoService", DefaultOAuth2UserService.class);
+
+        assertThat(ReflectionTestUtils.getField(oidc, "accessTokenResponseClient")).isSameAs(tokenClient);
+        assertThat(ReflectionTestUtils.getField(oidc, "jwtDecoderFactory"))
+                .isSameAs(context.getBean("consoleIdTokenDecoders"))
+                .isSameAs(context.getBean(JwtDecoderFactory.class));
+        Object signInCheck = ReflectionTestUtils.getField(oidc, "userService");
+        assertThat(signInCheck).isInstanceOf(TenantSignInCheck.class);
+        Object oidcUsers = ReflectionTestUtils.getField(signInCheck, "delegate");
+        assertThat(oidcUsers).isInstanceOf(OidcUserService.class);
+        assertThat(ReflectionTestUtils.getField(oidcUsers, "oauth2UserService")).isSameAs(userInfo);
+
+        Object tokenCalls = ReflectionTestUtils.getField(tokenClient, "restClient");
+        assertThat(ReflectionTestUtils.getField(tokenCalls, "clientRequestFactory")).isSameAs(pool);
+        assertThat(ReflectionTestUtils.getField(tokenCalls, "observationRegistry")).isSameAs(observations);
+        Object userInfoCalls = ReflectionTestUtils.getField(userInfo, "restOperations");
+        assertThat(userInfoCalls).isInstanceOf(RestTemplate.class);
+        assertThat(((RestTemplate) userInfoCalls).getRequestFactory()).isSameAs(pool);
+        assertThat(((RestTemplate) userInfoCalls).getObservationRegistry()).isSameAs(observations);
+    }
+
+    /** The OIDC provider of the chain's sign-in filter, under the authentication observation if there is one. */
+    private static OidcAuthorizationCodeAuthenticationProvider oidcProvider(SecurityFilterChain chain) {
+        OAuth2LoginAuthenticationFilter login = chain.getFilters().stream()
+                .filter(OAuth2LoginAuthenticationFilter.class::isInstance)
+                .map(OAuth2LoginAuthenticationFilter.class::cast)
+                .findFirst()
+                .orElseThrow();
+        Object manager = ReflectionTestUtils.getField(login, "authenticationManager");
+        while (!(manager instanceof ProviderManager)) {
+            manager = ReflectionTestUtils.getField(manager, "delegate");
+        }
+        return ((ProviderManager) manager).getProviders().stream()
+                .filter(OidcAuthorizationCodeAuthenticationProvider.class::isInstance)
+                .map(OidcAuthorizationCodeAuthenticationProvider.class::cast)
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test

@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.assertj.core.api.AbstractThrowableAssert;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -19,7 +21,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.http.client.ReactorClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.observation.ClientRequestObservationContext;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
@@ -37,13 +40,17 @@ import com.elioo.audit.core.config.HttpClientConfig;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
 import io.netty.handler.timeout.ReadTimeoutException;
 
 /**
  * The console's sign-in calls to the identity provider (token, key set, userinfo) run on the kit's pool, so an identity
  * provider that stays silent fails the call at {@code elioo.http-client.response-timeout} (1 s here), not after its own
  * delay (5 s) or never. Spring Security's own clients would wait the whole delay: the userinfo and token clients have no
- * response timeout, the key set's has 30 s.
+ * response timeout, the key set's has 30 s. The userinfo and key-set calls are observed on the registry given, as the
+ * builder's calls are.
  */
 @DisplayName("Console OIDC clients")
 class ConsoleOidcClientsTest {
@@ -81,30 +88,38 @@ class ConsoleOidcClientsTest {
     }
 
     @Test
-    @DisplayName("a silent userinfo endpoint fails the call at the response timeout; one that answers gives the user")
+    @DisplayName("a silent userinfo endpoint fails the call at the response timeout; one that answers gives the user;"
+            + " both calls are observed")
     void userInfoIsBounded() {
         runner.run(context -> {
-            ReactorClientHttpRequestFactory factory = context.getBean(ReactorClientHttpRequestFactory.class);
+            ClientHttpRequestFactory factory = context.getBean(ClientHttpRequestFactory.class);
+            ClientObservations observations = new ClientObservations();
 
-            assertBounded(() -> ConsoleOidcClients.userInfoService(factory).loadUser(userRequest("/silent")))
+            assertBounded(() -> ConsoleOidcClients.userInfoService(factory, observations.registry())
+                    .loadUser(userRequest("/silent")))
                     .isInstanceOf(OAuth2AuthenticationException.class)
                     .hasRootCauseInstanceOf(ReadTimeoutException.class);
-            assertThat(ConsoleOidcClients.userInfoService(factory).loadUser(userRequest("/quick")).getName())
+            assertThat(ConsoleOidcClients.userInfoService(factory, observations.registry())
+                    .loadUser(userRequest("/quick")).getName())
                     .isEqualTo("auditor-1");
+            assertThat(observations.paths).containsExactly("/silent/userinfo", "/quick/userinfo");
         });
     }
 
     @Test
-    @DisplayName("a silent key-set endpoint fails the ID token's check at the response timeout")
+    @DisplayName("a silent key-set endpoint fails the ID token's check at the response timeout; the fetch is observed")
     void keySetIsBounded() {
         runner.run(context -> {
-            ReactorClientHttpRequestFactory factory = context.getBean(ReactorClientHttpRequestFactory.class);
+            ClientHttpRequestFactory factory = context.getBean(ClientHttpRequestFactory.class);
+            ClientObservations observations = new ClientObservations();
             String idToken = part("{\"alg\":\"RS256\",\"kid\":\"key-1\"}") + "." + part("{\"sub\":\"auditor-1\"}") + "."
                     + part("not-a-signature");
 
-            assertBounded(() -> ConsoleOidcClients.idTokenDecoders(factory).createDecoder(registration("/silent"))
+            assertBounded(() -> ConsoleOidcClients.idTokenDecoders(factory, observations.registry())
+                    .createDecoder(registration("/silent"))
                     .decode(idToken))
                     .isInstanceOf(JwtException.class);
+            assertThat(observations.paths).containsOnly("/silent/certs");
         });
     }
 
@@ -167,6 +182,28 @@ class ConsoleOidcClientsTest {
                 .state("state-1")
                 .build();
         return new OAuth2AuthorizationCodeGrantRequest(registration, new OAuth2AuthorizationExchange(request, response));
+    }
+
+    /** Records the path of every client call observed on its registry. */
+    private static final class ClientObservations implements ObservationHandler<ClientRequestObservationContext> {
+
+        private final List<String> paths = new CopyOnWriteArrayList<>();
+
+        ObservationRegistry registry() {
+            ObservationRegistry registry = ObservationRegistry.create();
+            registry.observationConfig().observationHandler(this);
+            return registry;
+        }
+
+        @Override
+        public boolean supportsContext(Observation.Context context) {
+            return context instanceof ClientRequestObservationContext;
+        }
+
+        @Override
+        public void onStart(ClientRequestObservationContext context) {
+            paths.add(context.getCarrier().getURI().getPath());
+        }
     }
 
     private static String part(String text) {

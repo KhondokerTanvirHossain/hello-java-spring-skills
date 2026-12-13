@@ -81,8 +81,10 @@ public class VerifyController {
     /**
      * What the page shows of one verification.
      *
-     * @param found false when an entity's verification found no stream holding a row about it: nothing was
-     *              checked, so nothing is reported intact
+     * @param found false when an entity's verification found nothing to report: no stream holding a row about it and no
+     *              rejected digest. Nothing was checked, so nothing is reported intact. A rejected digest is a finding of
+     *              its own (a stream of no rows with {@code DIGEST_SIGNATURE_INVALID}), so an entity no row is about
+     *              shows BROKEN while a digest file is rejected
      */
     public record Outcome(boolean intact, boolean found, Instant checkedAt, List<VerificationReport.StreamResult> streams,
             long rowsChecked, long millis) {

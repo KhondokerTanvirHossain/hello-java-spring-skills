@@ -71,7 +71,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT` | `10`, `3000` | the pool |
-| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default). Its only calls are the console's sign-in calls to the identity provider (token, ID-token key set, userinfo), bounded by these timeouts; discovery keeps Spring Security's own 30 s bounds |
+| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default). Its only calls are the console's sign-in calls to the identity provider (token, ID-token key set, userinfo), bounded by these timeouts and observed (span, `http.client.requests`); discovery keeps Spring Security's own 30 s bounds. The token call is built from the kit's `RestClient.Builder`; Spring Security takes only a `RestOperations` for the key set and userinfo, so those two are `RestTemplate`s on the kit's request factory with the application's `ObservationRegistry` |
 | `SHUTDOWN_PHASE_TIMEOUT` | `50s` | each shutdown phase; keep `terminationGracePeriodSeconds` above twice this |
 | `TRACING_SAMPLING` | `1.0` | share of root traces kept |
 | `APP_LOG_LEVEL` | `INFO` | log level of `com.elioo.audit` |
