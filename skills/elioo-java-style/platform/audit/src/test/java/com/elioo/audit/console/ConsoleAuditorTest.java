@@ -144,6 +144,47 @@ class ConsoleAuditorTest {
     }
 
     @Test
+    @DisplayName("an action about a tenant is a row of <slug>/console with the tenant; the platform's own is a row of console")
+    void tenantRowGoesToTheTenantsConsoleStream() {
+        when(store.append(eq("acme/console"), eq("acme"), any())).thenReturn(AuditEventStore.Outcome.STORED);
+
+        auditor.record(ConsoleAuditor.Action.SEARCH, "acme", "auditor-1", List.of("auditor"), null, Map.of("q", "x"));
+        auditor.record(ConsoleAuditor.Action.SEARCH, null, "auditor-2", List.of("auditor"), null, Map.of("q", "y"));
+
+        ArgumentCaptor<IncomingAuditEvent> tenant = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store).append(eq("acme/console"), eq("acme"), tenant.capture());
+        assertThat(tenant.getValue().actor()).isEqualTo("auditor-1");
+        assertThat(tenant.getValue().entityType()).isEqualTo("console");
+        ArgumentCaptor<IncomingAuditEvent> platform = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store).append(eq("console"), platform.capture());
+        assertThat(platform.getValue().actor()).isEqualTo("auditor-2");
+    }
+
+    @Test
+    @DisplayName("an action about a removed tenant is refused: one refusal row in console naming the tenant, the action and"
+            + " the reason, never the query's values or the subject, then RemovedTenantException")
+    void removedTenantIsRefusedAndRecordedInConsole() {
+        when(store.append(eq("gone/console"), eq("gone"), any())).thenReturn(AuditEventStore.Outcome.TENANT_REMOVED);
+        UUID subject = UUID.randomUUID();
+
+        assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SEARCH, "gone", "auditor-1", List.of("auditor"),
+                subject, Map.of("subjectId", subject.toString())))
+                .isInstanceOf(RemovedTenantException.class);
+        assertThatThrownBy(() -> auditor.record(ConsoleAuditor.Action.SIGN_IN, "gone", "auditor-1", List.of("auditor"),
+                null, Map.of()))
+                .isInstanceOf(RemovedTenantException.class);
+
+        ArgumentCaptor<IncomingAuditEvent> refusals = ArgumentCaptor.forClass(IncomingAuditEvent.class);
+        verify(store, times(2)).append(eq("console"), refusals.capture());
+        IncomingAuditEvent search = refusals.getAllValues().get(0);
+        assertThat(search.action()).isEqualTo("ACCESS_REFUSED");
+        assertThat(search.subjectId()).isNull();
+        assertThat(search.changes().get("query").get("after").toString())
+                .isEqualTo("{\"tenant\":\"gone\",\"action\":\"SEARCH\",\"reason\":\"a removed tenant\"}");
+        assertThat(refusals.getAllValues().get(1).action()).isEqualTo("SIGN_IN_REFUSED");
+    }
+
+    @Test
     @DisplayName("inside a transaction it refuses, so a retry can never share a failed try's transaction")
     void refusesInsideATransaction() {
         TransactionSynchronizationManager.setActualTransactionActive(true);

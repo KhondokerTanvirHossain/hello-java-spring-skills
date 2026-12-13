@@ -3,6 +3,9 @@ package com.elioo.audit.tenant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,6 +46,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.kafka.KafkaContainer;
 
 import com.elioo.audit.AuditApplication;
@@ -253,6 +267,78 @@ class TenantRemovalIntegrationTest {
         VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
         assertThat(report.intact()).as(report.toString()).isTrue();
         assertThat(report.streams()).contains(new StreamResult("console", 3, null, null));
+    }
+
+    @Test
+    @DisplayName("a tenant's console stream leaves with the tenant: remove-audit deletes <slug>/console whole and records"
+            + " its head; verifyAll is intact with several tenants' console streams, before the removal and after it")
+    void tenantConsoleStreamLeavesWithTheTenant() throws Exception {
+        ConsoleAuditor auditor = context.getBean(ConsoleAuditor.class);
+        auditor.record(ConsoleAuditor.Action.SEARCH, "acme", "acme-auditor", List.of("auditor"), UUID.randomUUID(),
+                Map.of("clientIp", "203.0.113.7"));
+        auditor.record(ConsoleAuditor.Action.VERIFY, "acme", "acme-auditor", List.of("auditor"), null,
+                Map.of("scope", "tenant"));
+        auditor.record(ConsoleAuditor.Action.SEARCH, "beta", "beta-auditor", List.of("auditor"), null, Map.of());
+        auditor.record(ConsoleAuditor.Action.VERIFY, "platform-auditor", List.of(), null, Map.of("scope", "all"));
+        ChainVerifier verifier = context.getBean(ChainVerifier.class);
+        VerificationReport before = verifier.verifyAll();
+        assertThat(before.intact()).as(before.toString()).isTrue();
+        assertThat(before.streams()).contains(new StreamResult("acme/console", 2, null, null),
+                new StreamResult("beta/console", 1, null, null), new StreamResult("console", 1, null, null));
+        String head = text("SELECT last_seq || ':' || last_hash FROM audit.stream_head WHERE stream = 'acme/console'");
+
+        awaitResult(command("remove-audit", "acme"));
+
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = 'acme/console'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream = 'acme/console'")).isZero();
+        assertThat(text("SELECT last_seq || ':' || last_hash FROM audit.tenant_removal WHERE stream = 'acme/console'"))
+                .isEqualTo(head);
+        assertThat(text("SELECT changes->'query'->'after'->>'head:acme/console' FROM audit.audit_event"
+                + " WHERE stream = 'console' AND action = 'TENANT_STREAMS_REMOVED'")).isEqualTo(head);
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE changes::text LIKE '%203.0.113.7%'")).isZero();
+        VerificationReport after = verifier.verifyAll();
+        assertThat(after.intact()).as(after.toString()).isTrue();
+        assertThat(after.streams()).contains(new StreamResult("beta/console", 1, null, null),
+                new StreamResult("console", 2, null, null));
+        assertThat(after.streams()).anyMatch(stream -> stream.stream().equals("acme/console") && stream.removed());
+    }
+
+    @Test
+    @DisplayName("a console action about a removed tenant is refused: a search is 403 with the refused page, a sign-in"
+            + " fails, nothing is written for the tenant, and each refusal is one row in console naming the tenant, the"
+            + " action and the reason, never the query; verifyAll stays intact")
+    void consoleActionAboutARemovedTenantIsRefused() throws Exception {
+        awaitResult(command("remove-audit", "acme"));
+        MockMvc mvc = MockMvcBuilders.webAppContextSetup((WebApplicationContext) context).apply(springSecurity())
+                .build();
+        String auditor = "late-" + UUID.randomUUID();
+        UUID subject = UUID.randomUUID();
+
+        MvcResult search = mvc.perform(get("/audit").param("subjectId", subject.toString())
+                .with(oidcLogin().idToken(token -> token.subject(auditor).claim("tenant_id", "acme"))
+                        .authorities(new SimpleGrantedAuthority("ROLE_AUDITOR")))).andReturn();
+        OidcIdToken idToken = OidcIdToken.withTokenValue("token").subject(auditor).claim("tenant_id", "acme").build();
+        GrantedAuthority role = new SimpleGrantedAuthority("ROLE_AUDITOR");
+        assertThatThrownBy(() -> context.publishEvent(new AuthenticationSuccessEvent(new OAuth2AuthenticationToken(
+                new DefaultOidcUser(List.of(role), idToken), List.of(role), "keycloak"))))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                        e -> assertThat(e.getError().getErrorCode()).isEqualTo("tenant_removed"));
+
+        assertThat(search.getResponse().getStatus()).isEqualTo(403);
+        assertThat(search.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("You are signed in")
+                .contains("has been recorded");
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream LIKE 'acme/%' OR tenant_id = 'acme'"))
+                .isZero();
+        assertThat(count("SELECT count(*) FROM audit.stream_head WHERE stream LIKE 'acme/%'")).isZero();
+        assertThat(text("SELECT string_agg(action || '|' || coalesce(subject_id::text, '-') || '|'"
+                + " || (changes->'query'->'after'->>'tenant') || '|' || (changes->'query'->'after'->>'action') || '|'"
+                + " || (changes->'query'->'after'->>'reason') || '|' || (SELECT count(*) FROM jsonb_object_keys("
+                + "changes->'query'->'after')), ',' ORDER BY seq) FROM audit.audit_event"
+                + " WHERE stream = 'console' AND actor = '" + auditor + "'"))
+                .isEqualTo("ACCESS_REFUSED|-|acme|SEARCH|a removed tenant|3,"
+                        + "SIGN_IN_REFUSED|-|acme|SIGN_IN|a removed tenant|3");
+        VerificationReport report = context.getBean(ChainVerifier.class).verifyAll();
+        assertThat(report.intact()).as(report.toString()).isTrue();
     }
 
     @Test

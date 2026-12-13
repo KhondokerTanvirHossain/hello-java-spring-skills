@@ -136,7 +136,8 @@ public class VerifyController {
                 query.put("entityType", entityType.strip());
                 query.put("entityId", id.toString());
             }
-            auditor.record(ConsoleAuditor.Action.VERIFY, ConsoleActors.actor(authentication),
+            // A tenant user's verify is in their tenant's console stream; the platform's and the untenanted in console.
+            auditor.record(ConsoleAuditor.Action.VERIFY, ConsoleScope.rowTenant(own), ConsoleActors.actor(authentication),
                     ConsoleActors.roles(authentication), null, query);
             long started = System.nanoTime();
             VerificationReport report = report(all, own, entityType, id);

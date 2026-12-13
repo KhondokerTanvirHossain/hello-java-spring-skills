@@ -49,6 +49,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>With tenancy on, a search and an export read the user's tenant only ({@link ConsoleScope}); a user who asks for
  * another tenant's rows with the {@code tenant} parameter gets 403, and the tenant is in the self-audit row's query.
+ * The row of a tenant's search or export is in that tenant's console stream ({@link ConsoleScope#rowTenant(String)}).
  *
  * <p>An export holds a pooled connection for as long as it streams (up to {@code AUDIT_EXPORT_TIMEOUT}), and the
  * pool is shared with ingest, so at most {@value #EXPORTS} stream at once; another is refused with 409, before
@@ -107,8 +108,9 @@ public class AuditSearchController {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());
         }
-        auditor.record(ConsoleAuditor.Action.SEARCH, ConsoleActors.actor(authentication),
-                ConsoleActors.roles(authentication), search.subjectId(), search.asQuery());
+        auditor.record(ConsoleAuditor.Action.SEARCH, ConsoleScope.rowTenant(search.tenant()),
+                ConsoleActors.actor(authentication), ConsoleActors.roles(authentication), search.subjectId(),
+                search.asQuery());
         List<AuditRow> rows = queries.search(search);
         log.debug("Console audit search: {} rows, page {}", rows.size(), search.page());
         page.addObject("rows", rows)
@@ -145,8 +147,8 @@ public class AuditSearchController {
             }
         };
         try {
-            auditor.record(ConsoleAuditor.Action.EXPORT, ConsoleActors.actor(authentication),
-                    ConsoleActors.roles(authentication), search.subjectId(), query);
+            auditor.record(ConsoleAuditor.Action.EXPORT, ConsoleScope.rowTenant(search.tenant()),
+                    ConsoleActors.actor(authentication), ConsoleActors.roles(authentication), search.subjectId(), query);
         } catch (RuntimeException e) {
             release.run();
             throw e;

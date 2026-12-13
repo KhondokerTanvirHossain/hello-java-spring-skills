@@ -64,6 +64,7 @@ class TenantExportIntegrationTest {
     private static final String BETA = "texp-beta";
     private static final String BROKEN = "texp-broken";
     private static final String SNAP = "texp-snap";
+    private static final String WATCHED = "texp-watched";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private static ConfigurableApplicationContext context;
@@ -289,6 +290,27 @@ class TenantExportIntegrationTest {
         assertThat(verification.get("intact").booleanValue()).isTrue();
         assertThat(csvRows).isEqualTo(verifiedRows).isEqualTo(2);
         assertThat(new String(zip.get("audit-events.csv"), StandardCharsets.UTF_8)).doesNotContain("OF-late-99");
+    }
+
+    @Test
+    @DisplayName("the tenant's console stream is part of its export: who read the tenant's data is in the events CSV and"
+            + " verified; the registry's own EXPORT row is not, it is the platform's")
+    void tenantsConsoleStreamIsExported() throws Exception {
+        seed(WATCHED, 1, 0);
+        context.getBean(ConsoleAuditor.class).record(ConsoleAuditor.Action.SEARCH, WATCHED, "watched-auditor",
+                List.of("auditor"), null, Map.of("tenant", WATCHED));
+        UUID command = UUID.randomUUID();
+
+        export(WATCHED, command);
+
+        Map<String, byte[]> zip = entries(zipOf(WATCHED, command));
+        String events = new String(zip.get("audit-events.csv"), StandardCharsets.UTF_8);
+        assertThat(events).contains(WATCHED + "/console").contains("watched-auditor").doesNotContain("system:tenant-registry");
+        JsonNode verification = JSON.readTree(zip.get("verification.json"));
+        assertThat(verification.get("intact").booleanValue()).isTrue();
+        List<String> streams = new ArrayList<>();
+        verification.get("streams").forEach(stream -> streams.add(stream.get("stream").stringValue()));
+        assertThat(streams).containsExactlyInAnyOrder(WATCHED + "/appointment.audit.v1:0", WATCHED + "/console");
     }
 
     private static void appendTo(String tenant, int n) {

@@ -126,8 +126,18 @@ service and its console are exactly what they were.
     only with tenancy on; with it off the console admits `auditor` alone, as before.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
     (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
-- **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
-  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
+- **The console's own rows about a tenant are the tenant's.** A tenant user's sign-in, refused sign-in, search, export,
+  verify and `ACCESS_REFUSED`, and the platform-auditor's search or export of one tenant, are rows of that tenant's
+  stream `<slug>/console`, with `tenant_id` set: the tenant's auditor sees who read their data, an auditor of no tenant
+  or of another tenant never does, and the rows go with the tenant's other streams at removal and are in its export.
+  `console` keeps the platform's own rows: the platform-auditor's sign-in and every-stream verify, an auditor's of no
+  tenant (and a read of `-`), a refusal for an unusable `tenant_id` claim, the digests, the run modes, the registry's
+  export and `TENANT_STREAMS_REMOVED`. An action about a removed tenant is refused: a page answers 403 with the refused
+  page, a sign-in fails (`tenant_removed`), nothing of the tenant is written or read, and one refusal row
+  (`ACCESS_REFUSED`, or `SIGN_IN_REFUSED` for a sign-in) goes to `console`, naming the tenant, the action and the reason
+  only. Console rows written before this rule are in `console` and stay there: a chain is never rewritten.
+- **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole, `<slug>/console` among them, and
+  records each stream's last head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
   `TENANT_STREAMS_REMOVED` row to the `console` stream in the same transaction (actor `db:<the database login>`, type
   `SYSTEM`; the tenant, the command id and each removed head as `head:<stream>` = `<seq>:<hash>`), so no removal exists
   without its row, whoever called it. Verify then names each removed stream `removed by command <id> at <time>`, never
@@ -147,7 +157,7 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 
 | File | What |
 | --- | --- |
-| `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns |
+| `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns; with them the tenant's console rows (`<slug>/console`) |
 | `activity-records.csv` | every activity record of the tenant, oldest first |
 | `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem", "removal"}], "verifiedAt"}`; `removal` is `{"commandId", "removedAt"}` for a stream removed with its tenant, else null |
 | `manifest.json` | `{"tenantId", "service", "context", "commandId", "createdAt", "files": [{"name", "rows", "sha256"}]}` |

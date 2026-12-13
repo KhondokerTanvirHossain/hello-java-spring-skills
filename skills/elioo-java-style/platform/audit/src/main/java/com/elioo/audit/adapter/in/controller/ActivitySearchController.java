@@ -64,8 +64,8 @@ public class ActivitySearchController {
             page.setStatus(HttpStatus.BAD_REQUEST);
             return page.addObject("error", e.describe());
         }
-        auditor.record(ConsoleAuditor.Action.SEARCH, ConsoleActors.actor(authentication),
-                ConsoleActors.roles(authentication), null, search.asQuery());
+        auditor.record(ConsoleAuditor.Action.SEARCH, ConsoleScope.rowTenant(search.tenant()),
+                ConsoleActors.actor(authentication), ConsoleActors.roles(authentication), null, search.asQuery());
         List<ActivityRow> rows = queries.search(search);
         page.addObject("rows", rows);
         if (search.page() > 0) {

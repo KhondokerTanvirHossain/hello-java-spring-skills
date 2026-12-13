@@ -88,6 +88,27 @@ public record ConsoleScope(String tenantId, boolean platform) {
     }
 
     /**
+     * The tenant whose console stream records a request that read {@code tenant} ({@link ConsoleAuditor}): the slug,
+     * or null, the platform's {@code console}, for {@value AuditSearch#NO_TENANT} and for none (tenancy off).
+     */
+    public static String rowTenant(String tenant) {
+        return tenant == null || AuditSearch.NO_TENANT.equals(tenant) ? null : tenant;
+    }
+
+    /**
+     * The tenant whose console stream records what a signed-in user did when no tenant was read (a sign-in, a refusal):
+     * in tenancy mode the {@code tenant_id} claim when it is a slug; else null, the platform's {@code console}. Never
+     * refuses: an unusable claim is recorded in {@code console}, where its refusal is read.
+     */
+    public static String rowTenant(Authentication authentication, boolean tenancy) {
+        if (tenancy && authentication != null && authentication.getPrincipal() instanceof OidcUser user
+                && user.getClaims().get(TENANT_CLAIM) instanceof String claim && SLUG.matcher(claim).matches()) {
+            return claim;
+        }
+        return null;
+    }
+
+    /**
      * The platform's own pages (digests, quarantine): with tenancy on, only the platform-auditor reads them, for they
      * hold every tenant's heads and records. With it off nothing is asked.
      *

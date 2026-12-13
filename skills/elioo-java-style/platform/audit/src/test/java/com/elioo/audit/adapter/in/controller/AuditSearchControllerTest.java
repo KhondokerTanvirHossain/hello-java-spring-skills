@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -50,7 +51,7 @@ class AuditSearchControllerTest {
         assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest()))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
-        verify(auditor, times(2)).record(eq(ConsoleAuditor.Action.EXPORT), eq("auditor-1"), any(), any(), any());
+        verify(auditor, times(2)).record(eq(ConsoleAuditor.Action.EXPORT), isNull(), eq("auditor-1"), any(), any(), any());
 
         first.getBody().writeTo(new ByteArrayOutputStream());
 
@@ -61,7 +62,7 @@ class AuditSearchControllerTest {
     @DisplayName("an export whose console row cannot be written gives its permit back")
     void failedRecordReleasesThePermit() {
         doThrow(new IllegalStateException("console row refused")).when(auditor)
-                .record(any(), any(), any(), any(), any());
+                .record(any(), any(), any(), any(), any(), any());
         for (int i = 0; i < 3; i++) {
             assertThatThrownBy(() -> controller.export(QUERY, AUDITOR, new MockHttpServletRequest())).isInstanceOf(IllegalStateException.class);
         }

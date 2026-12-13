@@ -147,7 +147,9 @@ A service that serves tenants (§18, accepted: P51) records each event in its te
   writes in its own transaction, whoever calls it. Verify names each removed stream as removed by that
   command, never as intact.
 - **Roles.** The console's `auditor` role is per tenant: it searches within its own tenant.
-  `platform-auditor` spans tenants, for operations.
+  `platform-auditor` spans tenants, for operations. The console's own row about a tenant (a sign-in,
+  search, export, verify or refusal of its users, and a `platform-auditor` read of it) is in that
+  tenant's `<slug>/console` stream, so it is read in the tenant's scope and leaves with the tenant.
 - **Activity records** carry the tenant, set at the gateway; services still emit none.
 
 ### Activity records
@@ -165,8 +167,8 @@ Postgres database that no other service shares, on the internal network only and
 gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.v1`.
 
 - **Stores** each audit event in `audit_event` (monthly partitions on `occurred_at`) and chains the
-  rows of one stream (a topic partition, plus `console` for its own rows) by `hash = SHA-256(prev_hash
-  ‖ canonical JSON)`. A record that cannot be stored for a reason other than a transient one goes to
+  rows of one stream (a topic partition, plus `console` for its own rows, and `<slug>/console` for a
+  tenant's) by `hash = SHA-256(prev_hash ‖ canonical JSON)`. A record that cannot be stored for a reason other than a transient one goes to
   `audit_quarantine`, never to a dead-letter topic, except a record of a removed tenant, which is
   dropped and counted (`audit.removed-tenant.dropped`); a poison activity record is dropped and counted.
   The runtime database user cannot update or delete an audit row. With tenancy on it can remove one
