@@ -86,6 +86,8 @@
 #                    down, and the Liquibase context defaults to tenancy.
 # common/ is laid down first, then <stack>/; a path in both is an error, not an override.
 # Logs: build/sample-logs/<stack>-<mode>[-<rule>][-messaging[-audit]][-tenancy|-tenancy-rls][-analytics].log.
+# A green build is read once more (AG-N-75): every suite ran a test, and each skipped test is one EXPECTED_SKIPS (below)
+# expects of the render; the ok line carries tests=<n> skipped=<m>. --violation and --up are not read.
 # Exit 0 on success; otherwise "FAIL sample: <reason>" and the log path, exit 1; usage errors exit 2.
 #
 # BSD/macOS compatible; needs Java 25, Docker, perl and a Gradle 9 distribution under
@@ -737,6 +739,53 @@ if [ "$MODE" != kit-only ] && [ "$TENANCY" = 1 ] && [ "$ISOLATION" = schema ]; t
   }
 fi
 
+# --- the tests a green build may skip (AG-N-75) ----------------------------------------------
+# After ./gradlew build, scripts/junit-results-guard.py reads services/*/build/test-results: each suite (test,
+# integrationTest) must run a test, and a skipped test must be one this table expects of the render. A row:
+#   <when>|<kind>|<test class after the root package>|<why>
+#   when  the render's tenancy (none, schema, rls) and layers (messaging, audit, analytics); '+' all of, ',' any of
+#   kind  all: may be skipped whole; some: some of its tests may be skipped, never all; run: must report, skip nothing
+# The gates are the kit's own (TestTenancy#servesTenants and #placesTenants, read from the kit sources) and the two the
+# sample adds (tests/sample/audit/apply.sh, the allowlist lock writer). A --violation run is not read (it must fail).
+EXPECTED_SKIPS='
+# Without tenancy: the tests about a tenant claim are @EnabledIf servesTenants on one method.
+none|some|integration\.flags\.FeatureGateIntegrationTest|routeFlagOffForOneTenantOnly needs a tenant
+none|some|integration\.audit\.AuditOutboxIntegrationTest|auditRowCarriesTenantUnderTenancy needs a tenant
+# With tenancy (either isolation): the tests of a one-schema service are @DisabledIf servesTenants.
+schema,rls|all|integration\.security\.TrustGatewayModeIntegrationTest|one schema only
+schema,rls|all|integration\.migrate\.MigrateDeployIntegrationTest|one schema only
+schema,rls|all|integration\.messaging\.MessagingTracingIntegrationTest|one schema only
+schema,rls|all|integration\.messaging\.KafkaOutageIntegrationTest|one schema only
+schema,rls|all|integration\.analytics\.MigrateAnalyticsIntegrationTest|one schema only
+# Schema isolation places tenants: every placesTenants suite must run (the AG-N-75 failure: a render that lost the
+# tenancy seam would skip them all and stay green); only the rls deploy test is @DisabledIf placesTenants.
+schema|some|integration\.tenancy\.RlsIsolationIntegrationTest|rlsDeployAppliesTheMasterChangelog is rls only
+schema|run|integration\.tenancy\.MigrateTenantsIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.MigrateWatchIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.PlatformRlsIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantExportIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantIdempotencyIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantMessagingIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantPoolsIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantTransactionIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.TenantDirectoryCatchUpIntegrationTest|one method placesTenants
+schema|run|integration\.tenancy\.TenantAdmissionIntegrationTest|one method placesTenants
+schema+analytics|run|integration\.tenancy\.MigrateAnalyticsTenancyIntegrationTest|placesTenants
+schema+analytics|run|integration\.tenancy\.MigrateAnalyticsNewColumnTenancyIntegrationTest|placesTenants
+# Identity-only tenancy (R20) keeps the base seam: the placesTenants suites are skipped on purpose.
+rls|all|integration\.tenancy\.(MigrateTenants|MigrateWatch|PlatformRls|TenantExport|TenantIdempotency|TenantMessaging|TenantPools|TenantTransaction)IntegrationTest|placesTenants
+rls|some|integration\.tenancy\.(TenantDirectoryCatchUp|TenantAdmission)IntegrationTest|one method placesTenants
+# The audited sample disables the kit test of a service with messaging off (tests/sample/audit/apply.sh).
+audit|all|integration\.messaging\.RepublishIntegrationTest\$MessagingOff|an audited service refuses messaging off (P46)
+# The allowlist lock writer runs only on request (-Danalytics.lock.write=true).
+analytics|some|core\.analytics\.AnalyticsAllowlistTest|writeLock is @EnabledIfSystemProperty
+'
+SKIP_TAGS=none
+[ "$TENANCY" = 1 ] && SKIP_TAGS=$ISOLATION
+[ "$MESSAGING" = 1 ] && SKIP_TAGS=$SKIP_TAGS,messaging
+[ "$AUDIT" = 1 ] && SKIP_TAGS=$SKIP_TAGS,audit
+[ "$ANALYTICS" = 1 ] && SKIP_TAGS=$SKIP_TAGS,analytics
+
 # --- wrapper -----------------------------------------------------------------------------
 if [ ! -x "$WRAPPER_CACHE/gradlew" ]; then
   G=$(ls -d "$HOME"/.gradle/wrapper/dists/gradle-9*/*/gradle-9*/bin/gradle 2>/dev/null | tail -1)
@@ -813,7 +862,12 @@ PYEOF
     # an exclusion matched the build/ directory the sample lives in).
     checked=$(grep -ho '<file name=' services/*/build/reports/checkstyle/main.xml 2>/dev/null | wc -l | tr -d ' ')
     [ "${checked:-0}" -gt 0 ] || fail "Checkstyle checked no source file ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX})"
+    # A green build whose suites ran nothing, or skipped what this render must run, is green for the wrong reason.
+    counts=$(python3 -I "$REPO/scripts/junit-results-guard.py" --tags "$SKIP_TAGS" --rules "$EXPECTED_SKIPS" "$OUT" 2>&1) || {
+      printf '%s\n' "$counts" | head -15
+      fail "the test results do not match this render's expected skips ($MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX}; EXPECTED_SKIPS in build-sample.sh)"
+    }
     grep -E 'tests completed|BUILD SUCCESSFUL' "$LOG" | tail -3
-    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (Checkstyle checked $checked files)"
+    echo "ok   sample $MODE${MSG_SUFFIX:++$MSG_SUFFIX}${TEN_SUFFIX:++$TEN_SUFFIX}${ANA_SUFFIX:++$ANA_SUFFIX} (Checkstyle checked $checked files, $counts)"
     ;;
 esac

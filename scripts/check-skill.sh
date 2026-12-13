@@ -2260,7 +2260,7 @@ check_changesets() {
 # The guards above that a clean tree cannot prove: each test script builds fixtures that must fail and must pass.
 check_selftest() {
   local before=$FAILS t out line
-  for t in scripts/test-changeset-guard.sh; do
+  for t in scripts/test-changeset-guard.sh scripts/test-junit-results-guard.sh; do
     out=$(bash "$t" 2>&1) && continue
     while IFS= read -r line; do
       case $line in FAIL*) fail selftest "$t: ${line#FAIL }" ;; esac
