@@ -1,8 +1,8 @@
 # The demo platform (reactive)
 
-The appointment and reporting services of this demo with the whole platform around them, from one
-`docker compose up`: the gateway in front (P49), Keycloak behind its auth host, Redis, Kafka with its topics, the flags
-server (P47), the audit service and its console (P46) and the telemetry stack (P43). The services publish no port: every
+The appointment, reporting and analytics services of this demo with the whole platform around them, from one
+`docker compose up`: the gateway in front (P49), Keycloak behind its auth host, Redis, Kafka with its topics and Kafka
+Connect, the flags server (P47), the audit service and its console (P46) and the telemetry stack (P43). The services publish no port: every
 call goes through the gateway, which checks the token on every request, and the service checks the role.
 `demo-servlet/` is the same platform around the servlet stack's services.
 
@@ -18,12 +18,14 @@ this machine and treats it as a secure context (Chrome, Edge or Firefox; Keycloa
 bash scripts/build-demo-images.sh demo    # once, from the repository root: the images compose cannot build
 cd demo
 docker compose up -d                      # everything; no profiles
-docker compose ps -a                      # overlay and seed: "Exited (0)"; the rest running
+docker compose ps -a                      # the one-shots "Exited (0)": overlay, seed, kafka-topics-render, kafka-topics,
+                                          # connect-register and the three *-migrate; the rest running
 ```
 
-The images: the gateway, the flags server and the audit service build from a copy with the Gradle wrapper, so the script
-builds them (`build-gateway.sh --image`, `build-flags-server.sh --image`, `build-audit.sh --image`), and the two services'
-images and the Keycloak one-shots' image through compose. Run it again after a change to any of them.
+The images: the gateway, the flags server, the audit service and Kafka Connect build from a copy with the Gradle wrapper,
+so the script builds them (`build-gateway.sh --image`, `build-flags-server.sh --image`, `build-audit.sh --image`,
+`build-connect-image.sh --image`), and the three services' images (appointment, reporting, analytics) and the Keycloak
+one-shots' image through compose. Run it again after a change to any of them.
 
 Two one-shots get Keycloak ready before the gateway and the audit service start: `overlay` runs
 `platform/keycloak/apply-overlay.sh` with `platform/keycloak/demo.env` (the audience, the roles, the gateway, mobile, audit
@@ -103,8 +105,8 @@ curl -s -X POST "$API/patient/appointments" -H "Authorization: Bearer $(token pa
 The answer is 201 with the appointment and a `Trace-Id` header; send the same request again with the same key and the
 service replays the first answer instead of booking twice. The token's `aud` holds `demo-api` (the system) and
 `demo-gateway` (the gateway, which introspects it); `GATEWAY_CLIENT_ID` in `docker-compose.yml` must equal the overlay's
-gateway client, or introspection refuses the gateway and every user gets 401. `rest.http` in each service holds the same
-requests for an IDE.
+gateway client, or introspection refuses the gateway and every user gets 401. `rest.http` in appointment and reporting holds the
+same requests for an IDE.
 
 ### 3. The event in reporting
 
@@ -172,5 +174,5 @@ From the repository root, `bash scripts/build-gateway.sh --up` runs this cycle e
 
 `application-local.properties` points a service at this Keycloak (the issuer `http://auth.localhost:8080/realms/demo`,
 the keys on `localhost:18080`). Stop the container first (`docker compose stop appointment`) and run it with
-`SPRING_PROFILES_ACTIVE=local`; it listens on 8082 (reporting 8084, analytics 8087: Kafka Connect holds 8083), beside the
-gateway, which then cannot reach it.
+`SPRING_PROFILES_ACTIVE=local` and `DB_R2DBC_URL`, `DB_JDBC_URL`, `DB_USERNAME`, `DB_PASSWORD` for its database; it
+listens on 8082 (reporting 8084, analytics 8087: Kafka Connect holds 8083), beside the gateway, which then cannot reach it.
