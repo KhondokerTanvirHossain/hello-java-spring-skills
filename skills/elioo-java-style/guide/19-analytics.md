@@ -39,11 +39,12 @@ tables:
 ```
 
 - **Default is nothing.** A table or column not listed never leaves the service. Each listed table and
-  column exists in the service's changelogs, and the primary key is listed (R1). The outbox, idempotency,
+  column exists in the service's changelogs, and the table has a primary key, which is listed (R1). The outbox, idempotency,
   `ref`, `platform` and the kit's other infrastructure tables are refused (R9).
 - **Identifying columns.** `kit/common/analytics/identifying-columns.txt` lists names that identify a
-  person (`full_name`, `name`, `username`, `email`, `phone`, `mobile`, `address`, `notes`,
-  `date_of_birth`, ids of people such as `created_by` and `patient_id`, and more; `*` globs). Such a column leaves only **hashed**, or in clear with a
+  person (`full_name`, `given_name`, `family_name`, `surname`, `name`, `username`, `email`, `phone`, `mobile`,
+  `address`, `notes`, `date_of_birth`, ids of people such as `created_by`, any `*_by` and `patient_id`, and more;
+  `*` globs). Such a column leaves only **hashed**, or in clear with a
   written entry under `reason-identifying`. A blank reason is refused. A new name on the list is a
   change to the kit, not to a service.
 - **Hashing.** Each column under `hash` is replaced in the source connector, before Kafka, by
@@ -151,7 +152,10 @@ A service with tenancy (§18) publishes the same way:
 - `platform.cdc_heartbeat` has row-level security, plus a policy for `cdc_<service>`.
 - **A tenant with a database of its own** (§18, moving a tenant) gets its own source connector
   `analytics-source-<service>-<alias>` and slot `analytics_<service>_<alias>`, because slot names are
-  cluster-wide (R8); the publication keeps its name, and its heartbeat row is the alias.
+  cluster-wide (R8); the publication keeps its name, and its heartbeat row is the alias. It keeps the
+  service's `topic.prefix`, so a signal on `cdc.signal.<service>` reaches every source of the service; it
+  gets `custom.metric.tags=database=<alias>` (its own JMX beans and metric series) and its own signal group
+  `cdc-signal-<service>-<alias>`.
 - Adding a tenant needs no connector change. Removing one needs the connector for that tenant's data
   stopped or drained before the registry emits `removed` (below).
 
@@ -160,6 +164,14 @@ A service with tenancy (§18) publishes the same way:
 A service kind, written per system from `templates/{common,<stack>}/analytics/`: reports are business
 specific. It is a normal hexagonal service (§4–§6), with a report as its use case.
 
+- **`analytics.properties`** (the template's) goes **last** on the one `spring.config.import` line of
+  `application.properties`: `spring.config.import=classpath:messaging.properties,classpath:tenancy.properties,classpath:analytics.properties`
+  with tenancy, `classpath:analytics.properties` alone without. A later import outranks an earlier one,
+  and this file overrides two of theirs: it switches the outbox relay off (`elioo.messaging.relay.enabled`;
+  the service publishes nothing and its login has no grant on the outbox table) and splits the routes
+  (`elioo.tenancy.tenant-routes` the viewer's, `elioo.tenancy.platform-routes` the admin's). Put it
+  before `tenancy.properties` and `/analytics-admin/**` becomes a tenant route under `/api/**`; before
+  `messaging.properties`, and the relay starts and fails every round.
 - **`analytics/sources.yaml`** names each source's `context` (the raw prefix), the allowlist versions it
   `accepts`, its `copy` and, when the build can reach it, the source's `published` file. `reports`
   list the columns each reads and whether it is `sensitive`. `SourcesTest` fails the build when a copy
@@ -167,7 +179,9 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   lacks, or reads an identifying column without `sensitive`.
 - **`raw` and `report`** are schemas of the `analytics` database, built by the service's own
   changelog: `raw.<context>_<table>` one per copied table plus the heartbeat, each with `__ingested_at`
-  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. `report` tables are **ordinary tables
+  (set by the trigger `raw.touch_ingested_at()`) and `__deleted`. Each raw column holds what its source
+  column holds (the type in the source's `allowlist.lock`, a `character varying` at least as long; a hashed
+  column `character(64)`): a value the raw column refuses stops the sink task, and every table it writes. `report` tables are **ordinary tables
   kept by a job**, not materialized views: Postgres cannot apply row-level security to a view.
 - **The roles** (R11, `platform/analytics/compose/init-analytics.sql`): `migrator_analytics` owns the
   database (a migrate deploy works only on a database its migrator owns), `raw`, `report` and the report
@@ -175,7 +189,13 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   owns nothing and holds `SELECT`/`DELETE` on raw, `SELECT`/`INSERT`/`UPDATE`/`DELETE` on report.
   Changesets run in the Liquibase contexts `single` (default) and `tenancy`, chosen by `ANALYTICS_MODE`
   before the first deploy: with tenancy, every raw and report table has `tenant_id NOT NULL`. Switching an
-  existing single-tenant analytics database to tenancy needs a rebuild of `raw` and `report`.
+  existing single-tenant analytics database to tenancy needs a rebuild of `raw` and `report`. The service
+  gets `ELIOO_TENANCY_ENABLED=true` exactly when `ANALYTICS_MODE=tenancy`: `AnalyticsModeCheck` refuses to
+  start when they disagree (tenancy off over forced row-level security would serve every report empty, with
+  a 200), from the settings alone, so a start-up with the database down is unchanged; a migrate run, which has
+  no tenancy layer, takes `ANALYTICS_MODE` only. `tenancy` also needs the tenancy layer (`core/tenancy`), the
+  code that sets the tenant before a query; in a service built without it, `single` starts with the switch on,
+  which then only names the caller's tenant.
 - **The refresh** (R12) runs every `elioo.analytics.refresh-interval` (`PT1M`) at READ COMMITTED: it
   re-reads the rows ingested since the watermark minus two minutes, so a late row is counted; a
   `<report>_src` table remembers where each source row was counted, so a reschedule moves the count;
@@ -209,7 +229,8 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
   column is `sensitive`, needs that column's `reason-identifying` at the source, and audits each read
   (§17, P46).
 - **The analytics database down** answers 503 `DOWNSTREAM_UNAVAILABLE` (R14), as a dependency would;
-  any other database failure stays 500 `DATABASE_ERROR` (§8). A report refresh that fails keeps the last
+  any other database failure stays 500 `DATABASE_ERROR` (§8). Down is no connection, or a driver error
+  whose SQLSTATE says the server or connection is gone (none, class 08, 53, or 57P), on both stacks. A report refresh that fails keeps the last
   good table and counts a failure.
 - **Reactive:** the refresh job waits for its run with `block(Duration)` in `adapter/in/schedule/*Job.java`,
   the one `block(Duration)` the kit's Checkstyle allows outside a messaging listener (§5). **Servlet:** it calls the use case directly.
@@ -270,12 +291,14 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
 
 ### Rules
 
-- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, the primary key is listed, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
+- **Enforced (kit)** Only allowlisted tables and columns leave a service; each exists in the changelogs, each table has a primary key and lists it, and infrastructure, ref and platform tables never are (`AnalyticsAllowlistTest`). (accepted: P52)
 - **Enforced (kit)** An identifying column leaves only hashed or with a written `reason-identifying` (`identifyingColumnsNeedAReason`).
 - **Enforced (kit)** Renaming, dropping or un-hashing an allowlisted column raises the allowlist version in the same change (`renamedOrDroppedColumnNeedsVersionBump`, `unhashingAColumnNeedsAVersionBump`).
 - **Enforced (kit)** A changelog never drops, renames or retypes a column the committed lock still publishes: release 1 removes it from the allowlist and raises the version, release 2 drops or retypes it (`changelogDroppingAPublishedColumnNeedsTwoReleases`, `changelogRetypingAPublishedColumnNeedsTwoReleases`).
 - **Enforced (kit)** The migrator keeps the publication `analytics_<service>` equal to the allowlist, with column lists; nobody edits it by hand.
 - **Convention** Connector configs come only from `render-connector.sh`; no key or password in a rendered config.
-- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column (`SourcesTest`, `rawCoversEveryCopiedColumn`).
+- **Enforced** The analytics service accepts each source version it reads and its raw tables cover every copied column, each with a type that holds the source's (`SourcesTest`, `rawCoversEveryCopiedColumn`, `rawTypesHoldTheSourceTypes`).
 - **Enforced** [tenancy] Every raw and report table has forced row-level security and the service's login owns none (`everyTableHasForcedRowLevelSecurity`, `appLoginOwnsNothing`).
+- **Enforced** The analytics service starts only when `ANALYTICS_MODE` and `ELIOO_TENANCY_ENABLED` agree, both `tenancy`/`true` (with the tenancy layer) or both `single`/`false`; without the tenancy layer, `single` with the switch on starts and `tenancy` never does (`AnalyticsModeCheck`, `AnalyticsModeCheckTest`).
 - **Convention** Reports return aggregates or hashed ids; a report reading an identifying column is `sensitive` and audits each read (P46).
+- **Convention** The analytics service's `analytics.properties` is last on the one `spring.config.import` line, after `messaging.properties` and `tenancy.properties`, so its relay switch and route split win. (accepted: P52)

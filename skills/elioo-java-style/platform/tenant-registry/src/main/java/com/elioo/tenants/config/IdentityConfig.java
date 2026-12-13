@@ -54,8 +54,9 @@ class IdentityConfig {
     }
 
     @Bean
-    RealmHostsSync realmHostsSync(OverlayRunner overlayRunner, TenantHistory tenantHistory, RegistryProperties settings) {
-        return new RealmHostsSync(overlayRunner, tenantHistory, settings);
+    RealmHostsSync realmHostsSync(OverlayRunner overlayRunner, KeycloakAdmin keycloakAdmin, TenantHistory tenantHistory,
+            RegistryProperties settings) {
+        return new RealmHostsSync(overlayRunner, keycloakAdmin, tenantHistory, settings);
     }
 
     @Bean

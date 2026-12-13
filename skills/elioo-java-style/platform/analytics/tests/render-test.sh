@@ -104,5 +104,23 @@ PY
 }
 check_after "strimzi" strimzi_format_validates strimzi_valid
 
+# A tenant's own-database source shares the service's topic.prefix, so it needs its own JMX name (custom.metric.tags) and
+# its own signal group; the main source has neither tag nor alias in its group (R3-N-44).
+own_db_distinct() {
+  python3 -I - "$WORK" <<'PY'
+import json, sys
+w = sys.argv[1]
+own = json.load(open(w + "/own/analytics-source-appointment-own1.json"))["config"]
+main = json.load(open(w + "/tenancy/analytics-source-appointment.json"))["config"]
+ok = (own.get("custom.metric.tags") == "database=own1"
+      and own.get("signal.kafka.groupId") == "cdc-signal-appointment-own1"
+      and "custom.metric.tags" not in main
+      and main.get("signal.kafka.groupId") == "cdc-signal-appointment"
+      and own["topic.prefix"] == main["topic.prefix"] == "appointment")
+sys.exit(0 if ok else 1)
+PY
+}
+check_after "own tenancy" own_db_source_has_own_metrics_and_signal_group own_db_distinct
+
 check_after "tenancy again" rerender_is_identical same_dir_nonempty "$WORK/tenancy" "$WORK/again"
 exit $rc

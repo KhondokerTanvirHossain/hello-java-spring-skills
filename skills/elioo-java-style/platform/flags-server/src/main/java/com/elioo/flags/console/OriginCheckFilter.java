@@ -19,18 +19,30 @@ import com.elioo.flags.core.validation.ErrorCode;
 
 /**
  * The console's guard against cross-site requests (§6.4). ff4j's pages carry no CSRF token, so
- * CSRF is off under {@code /ff4j-console/**} and this filter takes its place: a request that
- * changes something (it has the parameter {@code op}, or its method is not GET) and names where it
- * came from ({@code Origin}, else {@code Referer}) is refused with 403 {@code AUTH_FORBIDDEN}
- * unless that place is this server. {@code Origin: null} names a place, and not this one.
+ * CSRF is off under {@code /ff4j-console/**} and this filter takes its place, for a request that
+ * changes something (it has the parameter {@code op}, or its method is not GET). ff4j changes state
+ * on GET too: {@code op=enable}/{@code disable}, a permission's or a property's removal, ff4j's own
+ * audit switch.
+ *
+ * <ol>
+ *   <li>{@code Sec-Fetch-Site}, which a browser sets itself and a page cannot: only {@code same-origin} and
+ *       {@code none} (a typed address, a bookmark) pass; {@code same-site}, {@code cross-site} and any other
+ *       value are refused. A top-level GET or an image from another page carries no {@code Origin} and may
+ *       carry no {@code Referer}, so without this a cross-site GET could still change a flag.</li>
+ *   <li>Then the place the request names ({@code Origin}, else {@code Referer}) must be this server.
+ *       {@code Origin: null} names a place, and not this one.</li>
+ * </ol>
+ * A refusal is 403 {@code AUTH_FORBIDDEN}.
  *
  * <p>"This server" is the scheme, host and port of the request as the container reports them,
  * which, behind the proxy, are the forwarded ones ({@code server.forward-headers-strategy}).
- * A request that names no origin passes: a browser always names one on a cross-site change, and a
- * non-browser has no session cookie to abuse.
+ * A request with no {@code Sec-Fetch-Site} that names no origin passes: that is an old browser or a
+ * non-browser, and a non-browser has no session cookie to abuse.
  */
 public final class OriginCheckFilter extends OncePerRequestFilter {
 
+    /** The fetch metadata header a browser sets on every request (Fetch standard), out of a page's reach. */
+    static final String SEC_FETCH_SITE = "Sec-Fetch-Site";
     private static final int HTTP_PORT = 80;
     private static final int HTTPS_PORT = 443;
 
@@ -53,12 +65,23 @@ public final class OriginCheckFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        String site = request.getHeader(SEC_FETCH_SITE);
+        if (site != null && !sameOriginOrTyped(site)) {
+            errors.write(request, response, ErrorCode.AUTH_FORBIDDEN);
+            return;
+        }
         String named = named(request);
         if (named != null && !named.equals(own(request))) {
             errors.write(request, response, ErrorCode.AUTH_FORBIDDEN);
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /** {@code same-origin}, or {@code none}: a request the user started from no page. */
+    private static boolean sameOriginOrTyped(String site) {
+        String value = site.strip().toLowerCase(Locale.ROOT);
+        return value.equals("same-origin") || value.equals("none");
     }
 
     /** The origin the request names: its {@code Origin}, else its {@code Referer}'s; null when it names none. */

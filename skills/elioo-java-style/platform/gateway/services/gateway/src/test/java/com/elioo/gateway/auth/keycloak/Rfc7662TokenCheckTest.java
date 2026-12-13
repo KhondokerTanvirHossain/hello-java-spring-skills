@@ -7,6 +7,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
@@ -22,6 +24,7 @@ import com.elioo.gateway.auth.AuthProperties;
 import com.elioo.gateway.auth.TokenClaims;
 import com.elioo.gateway.auth.TokenVerdict;
 import com.elioo.gateway.support.FakeKeycloak;
+import com.elioo.gateway.support.HeldPort;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
@@ -130,25 +133,26 @@ class Rfc7662TokenCheckTest {
         assertThat(verdict()).isInstanceOf(TokenVerdict.Inactive.class);
     }
 
+    /** A 4xx is the auth server refusing the gateway itself: unavailable, and marked so the breaker skips it. */
     @Test
     void unavailableOn401() {
         introspects(401, "{\"error\":\"unauthorized_client\"}");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
     }
 
     @Test
     void unavailableOn403() {
         introspects(403, "{}");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
     }
 
     @Test
     void unavailableOn500() {
         introspects(500, "boom");
 
-        assertThat(verdict()).isInstanceOf(TokenVerdict.Unavailable.class);
+        assertThat(verdict()).isEqualTo(new TokenVerdict.Unavailable("introspection"));
     }
 
     @Test
@@ -164,18 +168,21 @@ class Rfc7662TokenCheckTest {
     }
 
     @Test
-    void unavailableOnConnectionRefused() {
-        // A closed port: the key set is fetched from the live server, the introspection from a dead one.
-        URI dead = URI.create("http://localhost:1");
-        KeycloakEndpoints live = KeycloakEndpoints.of(URI.create("https://auth.example/realms/demo"),
-                URI.create(server.baseUrl()));
-        KeycloakEndpoints refused = KeycloakEndpoints.of(URI.create("https://auth.example/realms/demo"), dead);
-        var client = KeycloakAuthConfig.introspectionClient(new AuthProperties.Introspection(
-                Duration.ofMillis(300), Duration.ofSeconds(1), 200, Duration.ofMillis(500), 1000));
-        Rfc7662TokenCheck broken = new Rfc7662TokenCheck(client, refused, "demo-gateway", "s3cret",
-                KeycloakAuthConfig.preCheck(live, client));
+    void unavailableOnConnectionRefused() throws IOException {
+        // A held port that never listens: the key set is fetched from the live server, the introspection from a dead one.
+        try (Socket held = HeldPort.hold()) {
+            URI dead = URI.create("http://" + HeldPort.address(held));
+            KeycloakEndpoints live = KeycloakEndpoints.of(URI.create("https://auth.example/realms/demo"),
+                    URI.create(server.baseUrl()));
+            KeycloakEndpoints refused = KeycloakEndpoints.of(URI.create("https://auth.example/realms/demo"), dead);
+            var client = KeycloakAuthConfig.introspectionClient(new AuthProperties.Introspection(
+                    Duration.ofMillis(300), Duration.ofSeconds(1), 200, Duration.ofMillis(500), 1000));
+            Rfc7662TokenCheck broken = new Rfc7662TokenCheck(client, refused, "demo-gateway", "s3cret",
+                    KeycloakAuthConfig.preCheck(live, client));
 
-        assertThat(broken.check(token).block(Duration.ofSeconds(5))).isInstanceOf(TokenVerdict.Unavailable.class);
+            assertThat(broken.check(token).block(Duration.ofSeconds(5)))
+                    .isEqualTo(new TokenVerdict.Unavailable("introspection"));
+        }
     }
 
     @Test

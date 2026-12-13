@@ -44,6 +44,19 @@ class GuardedTokenCheckTest {
                 .isEqualTo(11.0);
     }
 
+    /** A refusal (the auth server's 4xx to the gateway) is still unavailable, but the auth server is up: no opening. */
+    @Test
+    void refusedDoesNotOpen() {
+        answer.set(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
+        GuardedTokenCheck guarded = guarded(Duration.ofSeconds(10));
+        for (int i = 0; i < 30; i++) {
+            assertThat(check(guarded)).isEqualTo(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
+        }
+
+        assertThat(calls).hasValue(30);
+        assertThat(meters.get("gateway.tokencheck").tag("verdict", "unavailable").counter().count()).isEqualTo(30.0);
+    }
+
     @Test
     void inactiveDoesNotOpen() {
         answer.set(new TokenVerdict.Inactive("expired"));

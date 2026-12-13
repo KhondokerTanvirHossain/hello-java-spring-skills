@@ -34,7 +34,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 
 /**
- * The digests and the verifier (GUIDE §17), in every run but migrate: the destination
+ * The digests and the verifier (GUIDE §17), in every run but migrate and retention, which use neither: the destination
  * ({@code elioo.audit.digest-destination}), the signer ({@code elioo.audit.digest-key}) and the
  * {@link ChainVerifier}. Both settings are required there: an empty one, a destination of neither
  * {@code s3://bucket/prefix} nor {@code file:/dir} form, or a key under 32 bytes refuses the start, since
@@ -46,7 +46,7 @@ import software.amazon.awssdk.services.s3.S3ClientBuilder;
  * default chain (environment, web identity, instance or task role): never a property of this service.
  */
 @Configuration(proxyBeanMethods = false)
-@Conditional(DigestConfig.NotMigrate.class)
+@Conditional(DigestConfig.UsesDigests.class)
 public class DigestConfig {
 
     private static final String DESTINATION = "elioo.audit.digest-destination (AUDIT_DIGEST_DESTINATION)";
@@ -165,12 +165,16 @@ public class DigestConfig {
                 .getProperty(AuditApplication.RUN_MODE_PROPERTY, RunMode.SERVICE.name()));
     }
 
-    /** Every run but migrate, which only changes the schema. */
-    static final class NotMigrate implements Condition {
+    /**
+     * Every run but migrate, which only changes the schema, and retention, which drops and prunes as the owner: neither
+     * signs nor checks a digest, so neither holds the key beside the owner's password.
+     */
+    static final class UsesDigests implements Condition {
 
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            return mode(context) != RunMode.MIGRATE;
+            RunMode mode = mode(context);
+            return mode != RunMode.MIGRATE && mode != RunMode.RETENTION;
         }
     }
 

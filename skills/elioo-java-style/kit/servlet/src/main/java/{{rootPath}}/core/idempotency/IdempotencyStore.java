@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,7 +35,8 @@ import lombok.extern.slf4j.Slf4j;
  *       until that transaction ends. A second request with the same key waits on that lock, at most
  *       {@value #LOCK_TIMEOUT}: when the first commits, it replays the first's result; when the first
  *       rolls back, its own insert wins and it runs. Past the wait it is
- *       {@code IDEMPOTENCY_IN_PROGRESS}.</li>
+ *       {@code IDEMPOTENCY_IN_PROGRESS}. A key the purge deletes between the insert and its read is
+ *       free: the insert is tried again, at most {@value #CLAIM_ATTEMPTS} times.</li>
  *   <li>A claimed key must be completed before its transaction commits: the commit is refused
  *       otherwise, so a key is never stored without its result. {@link #complete} takes only a key
  *       this transaction claimed, so a stored result is never overwritten, and a key is claimed once
@@ -50,6 +52,8 @@ public class IdempotencyStore implements IdempotencyPort {
 
     static final String LOCK_TIMEOUT = "5s";
     static final int PURGE_BATCH = 1000;
+    /** How many times a claim inserts a key the purge deleted between its insert and its read. */
+    static final int CLAIM_ATTEMPTS = 3;
     /** PostgreSQL's lock_not_available: the lock timeout ran out. */
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final Object CLAIMED_KEYS = new Object();
@@ -104,10 +108,30 @@ public class IdempotencyStore implements IdempotencyPort {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("IdempotencyPort.claim needs the use case's transaction");
         }
-        boolean inserted;
+        // The insert that met a row takes no lock on it: the purge may delete an expired one before the
+        // select reads it. The key is then free, and the insert is tried again.
+        for (int attempt = 1; ; attempt++) {
+            if (inserted(key)) {
+                ClaimedKeys.current().claimed(key);
+                return new Claim.Claimed();
+            }
+            Optional<Claim> stored = stored(key);
+            if (stored.isPresent()) {
+                return stored.get();
+            }
+            if (attempt == CLAIM_ATTEMPTS) {
+                throw new IllegalStateException("IdempotencyPort.claim met a key deleted before it could be read, "
+                        + CLAIM_ATTEMPTS + " times");
+            }
+            log.debug("Idempotency-Key purged between its insert and its read: claiming it again");
+        }
+    }
+
+    /** Whether this request's insert took the key; a lock wait past {@value #LOCK_TIMEOUT} is {@code IDEMPOTENCY_IN_PROGRESS}. */
+    private boolean inserted(IdempotencyKey key) {
         try {
             jdbcClient.sql("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT + "'").update();
-            inserted = !jdbcClient.sql(insert)
+            boolean inserted = !jdbcClient.sql(insert)
                     .param("scope", key.scope())
                     .param("key", key.key())
                     .param("fingerprint", key.fingerprint())
@@ -115,17 +139,13 @@ public class IdempotencyStore implements IdempotencyPort {
                     .list()
                     .isEmpty();
             jdbcClient.sql("SET LOCAL lock_timeout TO DEFAULT").update();
+            return inserted;
         } catch (DataAccessException e) {
             if (lockTimedOut(e)) {
                 throw new AppException(ErrorCode.IDEMPOTENCY_IN_PROGRESS);
             }
             throw e;
         }
-        if (inserted) {
-            ClaimedKeys.current().claimed(key);
-            return new Claim.Claimed();
-        }
-        return stored(key);
     }
 
     @Override
@@ -217,17 +237,22 @@ public class IdempotencyStore implements IdempotencyPort {
     }
 
     /**
-     * The row for a key whose insert met an existing one: its replay, or another request's key. A row
-     * without a result is this transaction's own claim, not yet completed (another transaction's
-     * claim is waited for, and commits only with its result): claiming it again is refused.
+     * The row for a key whose insert met an existing one: its replay, or another request's key; empty
+     * when the purge deleted it in between. A row without a result is this transaction's own claim,
+     * not yet completed (another transaction's claim is waited for, and commits only with its
+     * result): claiming it again is refused.
      */
-    private Claim stored(IdempotencyKey key) {
-        StoredKey stored = jdbcClient.sql(select)
+    private Optional<Claim> stored(IdempotencyKey key) {
+        return jdbcClient.sql(select)
                 .param("scope", key.scope())
                 .param("key", key.key())
                 .query((rs, row) -> new StoredKey(rs.getString("fingerprint"), rs.getString("result_type"),
                         rs.getObject("result_id", UUID.class), rs.getObject("status_code", Integer.class)))
-                .single();
+                .optional()
+                .map(stored -> replay(stored, key));
+    }
+
+    private static Claim replay(StoredKey stored, IdempotencyKey key) {
         if (stored.resultType() == null || stored.statusCode() == null) {
             throw new IllegalStateException("IdempotencyPort.claim met this transaction's own key, not yet completed:"
                     + " claim a key once per transaction");

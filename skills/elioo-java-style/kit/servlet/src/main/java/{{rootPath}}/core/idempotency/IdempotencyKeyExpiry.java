@@ -66,14 +66,14 @@ public final class IdempotencyKeyExpiry implements SmartLifecycle {
     }
 
     /**
-     * One run. Never throws: an exception would end the schedule without a word, and keys would
-     * pile up for good.
+     * One run. Never throws, not even an {@link Error}: anything thrown would end the schedule without
+     * a word, and keys would pile up for good.
      */
     void purgeOnce() {
         try {
             int deleted = store.purgeExpired();
             log.debug("Expired Idempotency-Keys deleted: {}", deleted);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             log.warn("Deleting expired Idempotency-Keys failed: {}; the next run tries again", ErrorCodes.of(e), e);
         }
     }

@@ -5,9 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPairGenerator;
-import java.security.interfaces.RSAPrivateKey;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
@@ -64,7 +63,7 @@ class TenantIssuerResolverTest {
     /** A public issuer base no test can reach: keys found from it would fail. */
     private static final String PUBLIC_BASE = "http://public.invalid/realms/";
 
-    private final TenantDirectory directory = new TenantDirectory();
+    private final TenantDirectory directory = caughtUp(new TenantDirectory());
     private final List<String> built = new ArrayList<>();
     private final ReactiveJwtDecoderFactory<String> factory = issuer -> {
         built.add(issuer);
@@ -73,6 +72,12 @@ class TenantIssuerResolverTest {
     private final TenantIssuerResolver resolver = new TenantIssuerResolver(
             new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED),
             factory, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+
+    /** A directory its source has read to the end of the topic, as a running service's is. */
+    private static TenantDirectory caughtUp(TenantDirectory directory) {
+        directory.markCaughtUp();
+        return directory;
+    }
 
     private void realm(String id, String status, String realm) {
         directory.apply(id, """
@@ -115,6 +120,35 @@ class TenantIssuerResolverTest {
     }
 
     @Test
+    @DisplayName("before the directory has caught up, a realm it holds is TENANT_NOT_READY and no decoder is built; the shared issuer is verified")
+    void beforeCatchUpARealmIsNotReady() {
+        TenantDirectory reading = new TenantDirectory();
+        reading.apply("alpha", """
+                {"id": "alpha", "status": "active", "modes": ["realm"],
+                 "identity": {"realm": "t-alpha", "organizationId": null, "clientIds": []},
+                 "hosts": [], "placements": {"meds": {"database": "shared-1", "schema": "t_alpha"}},
+                 "offboarding": {"exportRequired": false, "graceDays": 0, "dataRetentionDays": 0, "auditRetention": "with-data"},
+                 "plan": "standard", "limits": {"requestsPerSecond": 10}, "updatedAt": "2026-12-08T09:00:00Z"}
+                """);
+        TenantIssuerResolver whileReading = new TenantIssuerResolver(new TenantIssuers(reading,
+                new TenancyProperties(true, "meds", null, null, null, null, BASE, null, null, null, null), SHARED),
+                factory, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+        String realmToken = new PlainJWT(new JWTClaimsSet.Builder().issuer(BASE + "t-alpha").subject("user-a").build())
+                .serialize();
+
+        assertThatThrownBy(() -> authenticate(whileReading, realmToken))
+                .isInstanceOfSatisfying(CodedAuthenticationException.class,
+                        refused -> assertThat(refused.errorCode()).isEqualTo(ErrorCode.TENANT_NOT_READY));
+        assertThat(built).as("no decoder before the directory has caught up").isEmpty();
+        assertThat(authenticate(whileReading, new PlainJWT(new JWTClaimsSet.Builder().issuer(SHARED).subject("user-a")
+                .build()).serialize())).isInstanceOf(JwtAuthenticationToken.class);
+
+        reading.markCaughtUp();
+        assertThat(authenticate(whileReading, realmToken)).isInstanceOf(JwtAuthenticationToken.class);
+        assertThat(built).containsExactly(SHARED, BASE + "t-alpha");
+    }
+
+    @Test
     @DisplayName("a removed realm, an issuer outside the base and a token with no issuer are invalid, and no decoder is built")
     void otherIssuersAreInvalid() {
         realm("gone", "removed", "t-gone");
@@ -143,23 +177,28 @@ class TenantIssuerResolverTest {
     }
 
     @Test
-    @DisplayName("an issuer that cannot be reached is a service error (503), and the next request tries again")
+    @DisplayName("an issuer that cannot be reached is a service error (503), and the next request tries again: once the issuer answers, the token is accepted")
     void unreachableIssuerIsServiceError() throws Exception {
         realm("alpha", "active", "t-alpha");
+        RSAKey key = new RSAKeyGenerator(2048).keyID("realm-key").generate();
         List<String> asked = new ArrayList<>();
-        ReactiveJwtDecoderFactory<String> unreachable = issuer -> {
+        ReactiveJwtDecoderFactory<String> lazy = issuer -> {
             asked.add(issuer);
             return NimbusReactiveJwtDecoder.withIssuerLocation(issuer).build();
         };
-        TenantIssuerResolver real = new TenantIssuerResolver(
-                new TenantIssuers(directory, new TenancyProperties(true, "meds", null, null, null, null, "http://127.0.0.1:1/realms/", null, null, null, null), SHARED),
-                unreachable, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
-        String token = signedToken("http://127.0.0.1:1/realms/t-alpha");
+        try (LateRealm realm = new LateRealm(key)) {
+            TenantIssuerResolver real = new TenantIssuerResolver(
+                    new TenantIssuers(directory, properties(realm.base(), null), SHARED),
+                    lazy, new KitJwtConverter(new SecurityProperties(null, null, "roles", null, null, null), true));
+            String token = audienceToken(key, realm.base() + "t-alpha", "elioo-test");
 
-        assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
-        assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
+            assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
+            assertThatThrownBy(() -> authenticate(real, token)).isInstanceOf(AuthenticationServiceException.class);
+            realm.up();
 
-        assertThat(asked).as("no broken decoder is kept").hasSize(1);
+            assertThat(authenticate(real, token)).isInstanceOf(JwtAuthenticationToken.class);
+        }
+        assertThat(asked).as("the lazy decoder is built once and kept; it retries the issuer itself").hasSize(1);
     }
 
     @Test
@@ -287,6 +326,47 @@ class TenantIssuerResolverTest {
                 .hasMessageNotContaining("XS999");
     }
 
+    /**
+     * A realm issuer on a loopback port held, never listening (GUIDE §11), until {@link #up()} serves its discovery
+     * document and keys there.
+     */
+    private static final class LateRealm implements AutoCloseable {
+
+        private final RSAKey key;
+        private final Socket held = new Socket();
+        private final int port;
+        private HttpServer server;
+
+        LateRealm(RSAKey key) throws Exception {
+            this.key = key;
+            held.bind(new InetSocketAddress("127.0.0.1", 0));
+            this.port = held.getLocalPort();
+        }
+
+        String base() {
+            return "http://127.0.0.1:" + port + "/realms/";
+        }
+
+        /** The port is let go and taken at once by the realm's server, which serves from then on. */
+        void up() throws Exception {
+            held.close();
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+            String issuer = base() + "t-alpha";
+            serve(server, "/realms/t-alpha/.well-known/openid-configuration",
+                    "{\"issuer\": \"" + issuer + "\", \"jwks_uri\": \"" + issuer + "/jwks\"}");
+            serve(server, "/realms/t-alpha/jwks", new JWKSet(key.toPublicJWK()).toString());
+            server.start();
+        }
+
+        @Override
+        public void close() throws Exception {
+            held.close();
+            if (server != null) {
+                server.stop(0);
+            }
+        }
+    }
+
     /** Tenancy settings with the issuer base and, when not null, the internal issuer base. */
     private static TenancyProperties properties(String issuerBase, String internalIssuerBase) {
         return new TenancyProperties(true, "meds", null, null, null, null, issuerBase, internalIssuerBase, null, null, null);
@@ -325,15 +405,6 @@ class TenantIssuerResolverTest {
                 new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").audience(audience)
                         .expirationTime(Date.from(Instant.now().plusSeconds(300))).build());
         jwt.sign(new RSASSASigner(key));
-        return jwt.serialize();
-    }
-
-    private static String signedToken(String issuer) throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256),
-                new JWTClaimsSet.Builder().issuer(issuer).subject("user-a").build());
-        jwt.sign(new RSASSASigner((RSAPrivateKey) generator.generateKeyPair().getPrivate()));
         return jwt.serialize();
     }
 }

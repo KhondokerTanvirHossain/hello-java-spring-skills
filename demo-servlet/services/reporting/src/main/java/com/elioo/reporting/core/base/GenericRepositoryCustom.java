@@ -18,6 +18,13 @@ public interface GenericRepositoryCustom<T> {
     Optional<T> findLiveById(UUID id);
 
     /**
+     * The live row with this id, read after locking it ({@code SELECT … FOR UPDATE}); the lock holds
+     * until the transaction ends, so a second writer waits and then reads this writer's values.
+     * Refuses to run outside a transaction ({@code IllegalStateException}), where there is no lock to hold.
+     */
+    Optional<T> findByIdForUpdate(UUID id);
+
+    /**
      * Live rows matching the criteria, one page, sorted by the pageable. A sort property the
      * entity does not map fails with {@code FIELD_INVALID}, before any SQL is built.
      */

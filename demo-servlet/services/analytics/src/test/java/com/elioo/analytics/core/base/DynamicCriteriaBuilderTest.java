@@ -6,13 +6,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.jdbc.core.JdbcAggregateTemplate;
@@ -47,6 +51,12 @@ class DynamicCriteriaBuilderTest {
         private Integer level;
 
         private Instant measuredAt;
+
+        private Boolean active;
+
+        private UUID patientId;
+
+        private LocalDate measuredOn;
 
         @Transient
         private String note;
@@ -101,6 +111,56 @@ class DynamicCriteriaBuilderTest {
                         assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID);
                         assertThat(e.getDetails()).isEqualTo("level");
                     });
+        }
+
+        @Test
+        @DisplayName("a UUID and a LocalDate property take their own types, never a refusal")
+        void uuidAndLocalDateAreConverted() {
+            Criteria patient = DynamicCriteriaBuilder.buildSingleValueCriteria(template, Reading.class,
+                    Map.of("patientId", "0190a000-0000-7000-8000-000000000001"), Set.of("patientId"));
+            Criteria days = DynamicCriteriaBuilder.buildListValueCriteria(template, Reading.class,
+                    Map.of("measuredOn", List.of("2026-11-21", "2026-11-22")), Set.of("measuredOn"));
+
+            assertThat(patient.getValue()).isEqualTo(UUID.fromString("0190a000-0000-7000-8000-000000000001"));
+            assertThat(days.getValue()).isEqualTo(List.of(LocalDate.of(2026, 11, 21), LocalDate.of(2026, 11, 22)));
+        }
+
+        @Test
+        @DisplayName("a UUID or a LocalDate that does not parse is FIELD_INVALID naming the property")
+        void unparsableUuidOrLocalDateIsRefused() {
+            assertThatThrownBy(() -> DynamicCriteriaBuilder.buildSingleValueCriteria(
+                    template, Reading.class, Map.of("patientId", "not-a-uuid"), Set.of("patientId")))
+                    .isInstanceOfSatisfying(AppException.class, e -> assertThat(e.getDetails()).isEqualTo("patientId"));
+            assertThatThrownBy(() -> DynamicCriteriaBuilder.buildSingleValueCriteria(
+                    template, Reading.class, Map.of("measuredOn", "21/11/2026"), Set.of("measuredOn")))
+                    .isInstanceOfSatisfying(AppException.class, e -> assertThat(e.getDetails()).isEqualTo("measuredOn"));
+        }
+
+        @Test
+        @DisplayName("a boolean is true or false, in any letter case")
+        void booleanIsTrueOrFalse() {
+            Criteria yes = DynamicCriteriaBuilder.buildSingleValueCriteria(
+                    template, Reading.class, Map.of("active", "TRUE"), Set.of("active"));
+            Criteria no = DynamicCriteriaBuilder.buildSingleValueCriteria(
+                    template, Reading.class, Map.of("active", "false"), Set.of("active"));
+
+            assertThat(yes.getValue()).isEqualTo(true);
+            assertThat(no.getValue()).isEqualTo(false);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"yes", "1", "", "ture"})
+        @DisplayName("any other boolean value is FIELD_INVALID naming the property, never read as false")
+        void otherBooleanValueIsRefused(String value) {
+            assertThatThrownBy(() -> DynamicCriteriaBuilder.buildSingleValueCriteria(
+                    template, Reading.class, Map.of("active", value), Set.of("active")))
+                    .isInstanceOfSatisfying(AppException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID);
+                        assertThat(e.getDetails()).isEqualTo("active");
+                    });
+            assertThatThrownBy(() -> DynamicCriteriaBuilder.buildListValueCriteria(
+                    template, Reading.class, Map.of("active", List.of("true", value)), Set.of("active")))
+                    .isInstanceOf(AppException.class);
         }
 
         @Test

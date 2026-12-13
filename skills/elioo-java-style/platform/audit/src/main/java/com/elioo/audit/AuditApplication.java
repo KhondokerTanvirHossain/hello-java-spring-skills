@@ -27,6 +27,8 @@ public class AuditApplication {
     public static final String RUN_MODE_PROPERTY = "elioo.audit.run-mode";
     /** Where logback writes ({@code logback-spring.xml}): stdout for the service, stderr for a one-shot run. */
     public static final String LOG_TARGET_PROPERTY = "elioo.audit.log-target";
+    /** The tenancy switch; off in the owner's runs, whatever the environment says ({@link RunModeSettings}). */
+    static final String TENANCY_PROPERTY = "elioo.audit.tenancy.enabled";
     /** The exit code for arguments that are not a run mode, or a run mode's own usage error. */
     public static final int USAGE_ERROR = 2;
     /** What {@link #launch} returns when the service is running. */
@@ -84,7 +86,10 @@ public class AuditApplication {
      * The settings the mode decides, as the first property source: above the command line, the environment and
      * every properties file, so nothing a deployment sets can change them. The mode itself (read by the beans
      * that exist in one mode only), no Kafka listener and no Liquibase outside the mode that needs it, and, in a
-     * one-shot run, logs on stderr: stdout is the run's result (a verify report), nothing else.
+     * one-shot run, logs on stderr: stdout is the run's result (a verify report), nothing else. The owner's runs
+     * (migrate, retention) make no tenancy beans: they answer no command and need none of the tenancy settings. The
+     * migrate still reads {@code AUDIT_TENANCY_ENABLED} itself, as a Liquibase parameter, to grant or revoke the
+     * tenant removal.
      */
     private record RunModeSettings(RunMode mode) implements ApplicationListener<ApplicationEnvironmentPreparedEvent>, Ordered {
 
@@ -98,6 +103,9 @@ public class AuditApplication {
                 settings.put(LOG_TARGET_PROPERTY, "System.err");
                 // The local profile shows the banner, on stdout: a verify report must be the only thing there.
                 settings.put("spring.main.banner-mode", "off");
+            }
+            if (mode.asOwner()) {
+                settings.put(TENANCY_PROPERTY, "false");
             }
             event.getEnvironment().getPropertySources().addFirst(new MapPropertySource("auditRunMode", settings));
         }

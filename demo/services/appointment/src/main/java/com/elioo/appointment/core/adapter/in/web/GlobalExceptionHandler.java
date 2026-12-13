@@ -7,15 +7,22 @@ import java.util.stream.Collectors;
 import jakarta.validation.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.DefaultParameterNameDiscoverer;
+import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebInputException;
 
@@ -68,6 +75,20 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + fields, request);
     }
 
+    /**
+     * Bean Validation on a handler parameter ({@code @RequestParam @Min(1) int count}): the detail lists
+     * the parameters as the client sent them, never their values.
+     */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public Mono<ResponseEntity<ApiResponse<Void>>> handleMethodValidation(HandlerMethodValidationException ex,
+                                                                          ServerHttpRequest request) {
+        String names = ex.getParameterValidationResults().stream()
+            .map(result -> requestName(result.getMethodParameter()))
+            .distinct()
+            .collect(Collectors.joining(", "));
+        return respond(ErrorCode.FIELD_INVALID, "Invalid fields: " + names, request);
+    }
+
     @ExceptionHandler(ConstraintViolationException.class)
     public Mono<ResponseEntity<ApiResponse<Void>>> handleConstraintViolation(ConstraintViolationException ex,
                                                                             ServerHttpRequest request) {
@@ -92,7 +113,7 @@ public class GlobalExceptionHandler {
         log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /** Unreadable body, wrong parameter type, missing header. */
@@ -122,7 +143,7 @@ public class GlobalExceptionHandler {
             .build();
         // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
         HttpHeaders responseHeaders = ex.getHeaders();
-        return Mono.just(ResponseEntity.status(status).headers(responseHeaders).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(status).headers(responseHeaders), problem);
     }
 
     /**
@@ -134,7 +155,27 @@ public class GlobalExceptionHandler {
         log.error("Unhandled error at {}: {}", request.getPath().value(), ex.getClass().getSimpleName(), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
+    }
+
+    /** The name the client sent: the annotation's, or the Java parameter's when it gives none. */
+    private static String requestName(MethodParameter parameter) {
+        String name = "";
+        RequestParam param = parameter.getParameterAnnotation(RequestParam.class);
+        PathVariable path = parameter.getParameterAnnotation(PathVariable.class);
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        if (param != null) {
+            name = param.name().isEmpty() ? param.value() : param.name();
+        } else if (path != null) {
+            name = path.name().isEmpty() ? path.value() : path.name();
+        } else if (header != null) {
+            name = header.name().isEmpty() ? header.value() : header.name();
+        }
+        if (name.isEmpty()) {
+            parameter.initParameterNameDiscovery(new DefaultParameterNameDiscoverer());
+            name = String.valueOf(parameter.getParameterName());
+        }
+        return name;
     }
 
     private Mono<ResponseEntity<ApiResponse<Void>>> respond(ErrorCode errorCode, String detail,
@@ -151,6 +192,15 @@ public class GlobalExceptionHandler {
         if (errorCode.getRetryAfterSeconds() > 0) {
             response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
         }
-        return Mono.just(response.body(ApiResponse.error(problem)));
+        return json(response, problem);
+    }
+
+    /**
+     * The envelope is JSON whatever the request's {@code Accept} says, as on the servlet stack. Without
+     * the content type set here, a client asking for HTML gets no body Spring can write: the answer
+     * becomes 406, and the real status, {@code Retry-After} and {@code Allow} are lost.
+     */
+    private static Mono<ResponseEntity<ApiResponse<Void>>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+        return Mono.just(response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem)));
     }
 }

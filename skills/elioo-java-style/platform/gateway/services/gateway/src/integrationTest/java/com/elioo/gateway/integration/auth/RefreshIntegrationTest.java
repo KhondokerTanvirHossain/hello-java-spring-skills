@@ -430,4 +430,45 @@ class RefreshIntegrationTest extends AbstractGatewayIntegrationTest {
                 .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "10")
                 .expectBody().jsonPath("$.error.code").isEqualTo("DOWNSTREAM_UNAVAILABLE");
     }
+
+    /**
+     * A sign-in whose code exchange succeeds, then {@code breakKeycloak} breaks one of the callback's other calls:
+     * the callback must answer 503 with Retry-After, like the code exchange, never 401 or a bare 500.
+     */
+    private void assertCallbackIs503When(Runnable breakKeycloak) {
+        EntityExchangeResult<byte[]> start = client.get().uri(uri(port, "/oauth2/authorization/keycloak")).exchange()
+                .expectStatus().isFound().expectBody().returnResult();
+        Map<String, String> query = UriComponentsBuilder.fromUri(start.getResponseHeaders().getLocation()).build()
+                .getQueryParams().toSingleValueMap();
+        String nonce = URLDecoder.decode(query.get("nonce"), StandardCharsets.UTF_8);
+        fakeKeycloak.stubSignIn(activeToken("u1"), "refresh-" + UUID.randomUUID(), fakeKeycloak.signIdToken(nonce, "u1"), "u1");
+        breakKeycloak.run();
+
+        browser().get().uri(uri(port, "/login/oauth2/code/keycloak?code=c&state=" + query.get("state")))
+                .cookie("SESSION", cookie(start, "SESSION").getValue()).exchange()
+                .expectStatus().isEqualTo(503)
+                .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "10")
+                .expectBody().jsonPath("$.error.code").isEqualTo("DOWNSTREAM_UNAVAILABLE");
+    }
+
+    /** Userinfo is on the token endpoint's budget: Keycloak failing there is 503, not the 401 of a refused sign-in. */
+    @Test
+    void signInCallbackWithUserInfoDownIs503() {
+        assertCallbackIs503When(() -> keycloak.stubFor(com.github.tomakehurst.wiremock.client.WireMock
+                .get(urlEqualTo(FakeKeycloak.USERINFO_PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER))));
+    }
+
+    @Test
+    void signInCallbackWithUserInfo5xxIs503() {
+        assertCallbackIs503When(() -> keycloak.stubFor(com.github.tomakehurst.wiremock.client.WireMock
+                .get(urlEqualTo(FakeKeycloak.USERINFO_PATH)).willReturn(aResponse().withStatus(503))));
+    }
+
+    /** The ID token's key set is on the token endpoint's budget too: a hang is cut and answered 503. */
+    @Test
+    void signInCallbackWithKeySetHangingIs503() {
+        assertCallbackIs503When(() -> keycloak.stubFor(com.github.tomakehurst.wiremock.client.WireMock
+                .get(urlEqualTo(FakeKeycloak.CERTS_PATH)).willReturn(aResponse().withFixedDelay(8000)
+                        .withHeader("Content-Type", "application/json").withBody(fakeKeycloak.keySetJson()))));
+    }
 }

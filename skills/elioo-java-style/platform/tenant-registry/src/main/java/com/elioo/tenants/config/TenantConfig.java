@@ -55,9 +55,9 @@ class TenantConfig {
     }
 
     @Bean
-    TenantCommands tenantCommands(OutboxWriter outboxWriter, JsonMapper jsonMapper, Clock clock,
-            TraceContextCodec traceContextCodec, @Value("${spring.application.name}") String serviceName) {
-        return new TenantCommands(outboxWriter, jsonMapper, clock, traceContextCodec, serviceName);
+    TenantCommands tenantCommands(OutboxWriter outboxWriter, CommandResultStore commandResultStore, JsonMapper jsonMapper,
+            Clock clock, TraceContextCodec traceContextCodec, @Value("${spring.application.name}") String serviceName) {
+        return new TenantCommands(outboxWriter, commandResultStore, jsonMapper, clock, traceContextCodec, serviceName);
     }
 
     @Bean

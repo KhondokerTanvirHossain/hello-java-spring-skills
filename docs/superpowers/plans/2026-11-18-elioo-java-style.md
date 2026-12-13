@@ -14,12 +14,12 @@
 
 - Work only inside `~/Documents/projects/github/hello-java-spring-skills`. Never write in elioo-health, any office repo, or `~/.claude/skills`. Office repos are read-only sources.
 - Naming: packages `com.elioo.<service>` (shared: `com.elioo.shared.<module>`), Gradle group `com.elioo`, properties `elioo.*`, domain `eliooo.org`, GitHub Actions, GHCR, GitHub Packages.
-- Forbidden anywhere under `skills/` and in `README.md` (case-insensitive): `niramoy`, `keycloak`, `role_permission`, `gitlab`, `com.pfh`, `usermanagement`.
+- Forbidden anywhere under `skills/` and in `README.md` (case-insensitive): the employer's platform and package names, `keycloak`, the employer's permission-table name, its code host's name and the reference service's name.
 - Stack: Java 21, Spring Boot 3.4, WebFlux + R2DBC, PostgreSQL, Lombok, Liquibase, Testcontainers, JUnit 5, Mockito, StepVerifier, AssertJ, ArchUnit.
 - Every guide rule is labelled `Enforced`, `Enforced (kit)` or `Convention`; kit and templates are stated to be unverified until `elioo-java-template` exists.
 - The repo's written rules win; the guide fills what they do not cover.
 - Never apply an unaccepted improvement; never re-propose a rejected one (P8).
-- Source checkouts (read-only): `~/Documents/000_office/umr/gitlab/user-management`, `~/Documents/000_office/umr/gitlab/pin-service`, `~/Documents/000_office/pfh/gitlab_com/program-management`.
+- Source checkouts (read-only): local clones of the reference service, `pin-service` and `program-management` (client projects; local paths left out).
 - Branch: work on `feat/elioo-java-style` (repo has no commits yet). Stage explicit paths only, never `git add -A` / `git add .`.
 
 ## Review Focus
@@ -46,7 +46,7 @@ Run: `git checkout -b feat/elioo-java-style`
 Expected: `Switched to a new branch 'feat/elioo-java-style'`
 
 - [ ] **Step 2: Write `scripts/check-skill.sh`** (bash, `set -u`, BSD-compatible; `S=skills/elioo-java-style`). Checks per part:
-  - `names`: `grep -rniE 'niramoy|keycloak|role_permission|gitlab|com\.pfh|usermanagement' skills README.md` prints nothing.
+  - `names`: a case-insensitive grep for the forbidden names (see Constraints) over `skills README.md` prints nothing.
   - `decisions`: `$S/decisions.md` exists; contains headings `## P1 ` … `## P13 ` (each once); each entry has a `Status:` line with one of `accepted|rejected|proposed`; P8 is `rejected`, P13 is `proposed`, the other eleven `accepted`.
   - `guide`: `$S/GUIDE.md` has exactly these headings, in order: `## 0. How to use this guide`, `## 1. Repository shape`, `## 2. Gradle`, `## 3. Shared modules`, `## 4. Package layout, file by file`, `## 5. Naming and dependency direction`, `## 6. Inbound: controllers and functional repos`, `## 7. Logging`, `## 8. Errors and responses`, `## 9. Persistence`, `## 10. Liquibase`, `## 11. Tests`, `## 12. Build and ship`, `## 13. Adding a slice`, `## 14. Decisions`. Sections 1–13 each contain `### Rules` followed by ≥1 line matching `^- \*\*(Enforced|Enforced \(kit\)|Convention)\*\*`. Required phrases per section (fixed-string, all must appear inside that section):
     - §1 `shared/`, `services/`, `single module`
@@ -178,7 +178,7 @@ Shared rules for all five tasks:
 `src/integrationTest/java/{{rootPath}}/integration/{AbstractIntegrationTest,LiquibaseMigrationTest}.java`,
 `.github/workflows/ci-cd.yml`, `Dockerfile`.
 
-**Sources (read-only):** user-management `src/main/java/com/niramoy/usermanagement/core/**`, `config/checkstyle/checkstyle.xml`, `build.gradle` lines 125–140 (Spotless), `src/test/java/com/niramoy/usermanagement/{ArchitectureTest.java,integration/LiquibaseMigrationTest.java}`; page blocks `Logback`, `AppProps`, `WebFilterNew`, `Hooks`, `Handler`, `AbstractIT`, `ArchTest`, `Ci`, `Dockerfile`, `toml`, `root-build`, `svc-build`, `SuiteProposal`.
+**Sources (read-only):** the reference service's `core/**` package, `config/checkstyle/checkstyle.xml`, `build.gradle` lines 125–140 (Spotless), its `ArchitectureTest.java` and `integration/LiquibaseMigrationTest.java`; page blocks `Logback`, `AppProps`, `WebFilterNew`, `Hooks`, `Handler`, `AbstractIT`, `ArchTest`, `Ci`, `Dockerfile`, `toml`, `root-build`, `svc-build`, `SuiteProposal`.
 
 - [ ] **Step 1: Run** `bash scripts/check-skill.sh kit hygiene` — Expected: FAIL.
 - [ ] **Step 2: Write the kit**, package roots replaced by `{{root}}`, with these fixes against the office sources:
@@ -232,7 +232,7 @@ Shared rules for all five tasks:
 
 **Files:** Modify `docs/page/house-java-style.html`, `README.md`
 
-- [ ] **Step 1: Update the page**: add P13 (and P14 if Task 9 created it) to `PROPS`; turn accepted proposals' badges in the body into `Agreed`; replace the one "helloperson" mention with "program-management"; the Sources table says the guide lives in `hello-java-spring-skills/skills/elioo-java-style/GUIDE.md`.
+- [ ] **Step 1: Update the page**: add P13 (and P14 if Task 9 created it) to `PROPS`; turn accepted proposals' badges in the body into `Agreed`; replace the one mention of the client project's product name with "program-management"; the Sources table says the guide lives in `hello-java-spring-skills/skills/elioo-java-style/GUIDE.md`.
 - [ ] **Step 2: Publish** the edited file to the existing artifact (`url: https://claude.ai/artifact/9KxgLNvEkKF6bm1VpbY1q4`). Expected: same URL, new version.
 - [ ] **Step 3: Final README**: structure tree, activation command, check command, link to GUIDE.md, decisions.md, the page and the design.
 - [ ] **Step 4: Run** `bash scripts/check-skill.sh all` — Expected: exit 0.

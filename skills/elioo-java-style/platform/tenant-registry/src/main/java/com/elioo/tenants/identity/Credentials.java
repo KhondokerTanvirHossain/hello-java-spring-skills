@@ -91,13 +91,17 @@ public class Credentials {
         return password;
     }
 
-    /** The first admin's username, for the answer that carries the password. */
+    /**
+     * The first admin's username at the identity provider, for the answer that carries the password: the tenant's
+     * first-admin username, or another one when seed-admin matched an existing user by email.
+     */
     public String firstAdminUsername(String tenantId) {
         Tenant tenant = tenants.get(tenantId);
         if (tenant.firstAdmin() == null) {
             throw conflict(tenantId, "has no first admin");
         }
-        return tenant.firstAdmin().username();
+        StepRow seed = seedAdmin(tenantId);
+        return viaKeycloak(() -> admin.usernameOf(seed.detail().get("realm").asString(), seed.detail().get("userId").asString()));
     }
 
     private StepRow seedAdmin(String tenantId) {

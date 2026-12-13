@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import javax.sql.DataSource;
@@ -23,6 +24,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -39,6 +41,7 @@ class LifecycleRunnerIntegrationTest {
 
     private static final List<String> NAMES = List.of("one", "two", "three");
 
+    private static DataSource dataSource;
     private static JdbcClient jdbc;
     private static TenantStore tenants;
     private static StepStore steps;
@@ -47,7 +50,7 @@ class LifecycleRunnerIntegrationTest {
 
     @BeforeAll
     static void connect() {
-        DataSource dataSource = new DriverManagerDataSource(RegistryDatabase.POSTGRES.getJdbcUrl(), RegistryDatabase.RUNTIME,
+        dataSource = new DriverManagerDataSource(RegistryDatabase.POSTGRES.getJdbcUrl(), RegistryDatabase.RUNTIME,
                 RegistryDatabase.RUNTIME_PASSWORD);
         jdbc = JdbcClient.create(dataSource);
         TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -259,26 +262,65 @@ class LifecycleRunnerIntegrationTest {
     }
 
     @Test
-    @DisplayName("the first tick recovers a running row once, runs the step once, and later ticks leave a running row alone")
-    void firstTickRecoversOnlyOnce() {
+    @DisplayName("every tick recovers a running row, not only the first: each such step runs again once")
+    void everyTickRecoversARunningRow() {
         Fixture f = new Fixture();
         String id = f.newTenant();
-        // Not through runDue: it recovers too, and this test is about the first tick.
+        // Not through runDue: it recovers too, and this test is about the tick.
         steps.begin(id, Process.PROVISION, "one", CLOCK.instant());
         steps.finish(id, Process.PROVISION, "one", new StepResult.Done(null), CLOCK.instant());
         steps.begin(id, Process.PROVISION, "two", CLOCK.instant());
 
         f.runner.tick();
 
+        // The tick runs every due tenant in the shared database, other tests' too: only this tenant's calls count.
         assertThat(states(id)).containsExactly(StepState.DONE, StepState.DONE, StepState.PENDING);
-        assertThat(f.two.calls).containsExactly(id + "#2");
+        assertThat(f.two.calls).filteredOn(call -> call.startsWith(id)).containsExactly(id + "#2");
 
         String other = f.newTenant();
         steps.begin(other, Process.PROVISION, "one", CLOCK.instant());
         f.runner.tick();
 
-        assertThat(states(other)).containsExactly(StepState.RUNNING, StepState.PENDING, StepState.PENDING);
-        assertThat(f.one.calls).doesNotContain(other + "#1", other + "#2");
+        assertThat(states(other).get(0)).isEqualTo(StepState.DONE);
+        assertThat(f.one.calls).filteredOn(call -> call.startsWith(other)).containsExactly(other + "#2");
+    }
+
+    @Test
+    @DisplayName("a step whose outcome could not be written (finish and fail both throw) runs again at the next pass")
+    void stepWhoseOutcomeWasNotWrittenRunsAgain() {
+        String id = slug();
+        AtomicBoolean databaseAway = new AtomicBoolean();
+        // The database goes away after the step ran: its outcome and the failure that follows both fail to be written.
+        StepStore flaky = new StepStore(jdbc, new TransactionTemplate(new DataSourceTransactionManager(dataSource)), mapper) {
+            @Override
+            public void finish(String tenantId, Process process, String step, StepResult result, Instant now) {
+                if (tenantId.equals(id) && databaseAway.get()) {
+                    throw new DataAccessResourceFailureException("the database is away");
+                }
+                super.finish(tenantId, process, step, result, now);
+            }
+
+            @Override
+            public void fail(String tenantId, Process process, String step, String error, Instant now) {
+                if (tenantId.equals(id) && databaseAway.getAndSet(false)) {
+                    throw new DataAccessResourceFailureException("the database is still away");
+                }
+                super.fail(tenantId, process, step, error, now);
+            }
+        };
+        Scripted one = new Scripted("one");
+        LifecycleRunner runner = new LifecycleRunner(flaky, tenants, List.of(one, new Scripted("two"), new Scripted("three")), CLOCK);
+        tenants.insert(tenant(id));
+        flaky.start(id, Process.PROVISION, NAMES);
+        databaseAway.set(true);
+
+        runner.tick();
+        assertThat(states(id)).containsExactly(StepState.RUNNING, StepState.PENDING, StepState.PENDING);
+
+        runner.tick();
+
+        assertThat(states(id).get(0)).isEqualTo(StepState.DONE);
+        assertThat(one.calls).filteredOn(call -> call.startsWith(id)).containsExactly(id + "#1", id + "#2");
     }
 
     @Test
@@ -318,7 +360,7 @@ class LifecycleRunnerIntegrationTest {
     }
 
     @Test
-    @DisplayName("runDue recovers a running row first, as the first tick does")
+    @DisplayName("runDue recovers a running row first, as a tick does")
     void runDueRecoversBeforeItRuns() {
         Fixture f = new Fixture();
         String id = f.newTenant();

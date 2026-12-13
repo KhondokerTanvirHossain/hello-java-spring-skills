@@ -359,14 +359,23 @@ class RetentionIntegrationTest {
     }
 
     @Test
-    @DisplayName("the run mode, as the owner: an expired partition is dropped with its anchor, and it exits 0")
+    @DisplayName("the run mode, as the owner and without the digest key: an expired partition is dropped with its"
+            + " anchor, the run is a RETENTION row of the console stream naming it, and it exits 0")
     void retentionRunAsOwnerExitsZero() throws SQLException {
         createMonth(AUDIT_EVENT, YearMonth.of(2019, 4));
         append(STREAM, Instant.parse("2019-04-10T08:00:00Z"));
+        String[] withoutDigests = Arrays.stream(AuditDatabase.runArgs("--elioo.audit.retention-run"))
+                .filter(arg -> !arg.startsWith("--AUDIT_DIGEST_"))
+                .toArray(String[]::new);
 
-        int code = SpringApplication.exit(AuditApplication.start(AuditDatabase.runArgs("--elioo.audit.retention-run")));
+        int code = SpringApplication.exit(AuditApplication.start(withoutDigests));
 
         assertThat(code).isZero();
+        List<String> rows = strings("SELECT actor || '|' || (changes #>> '{query,after,outcome}') || '|'"
+                + " || (changes #>> '{query,after,partitionsDropped}') FROM audit.audit_event"
+                + " WHERE stream = 'console' AND action = 'RETENTION'");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst()).startsWith("system:retention|done|").contains("audit.audit_event_y2019m04");
         assertThat(partitionsOf(AUDIT_EVENT)).doesNotContain("audit.audit_event_y2019m04");
         assertThat(anchoredSeqs(STREAM)).containsExactly(1L);
         YearMonth current = YearMonth.now(ZoneOffset.UTC);
@@ -375,7 +384,8 @@ class RetentionIntegrationTest {
     }
 
     @Test
-    @DisplayName("the run mode, given the runtime user's credentials as the owner's: exits 1, and nothing is dropped")
+    @DisplayName("the run mode, given the runtime user's credentials as the owner's: exits 1, nothing is dropped, and"
+            + " the failed run is recorded")
     void runtimeUserCannotRunRetention() throws SQLException {
         createMonth(AUDIT_EVENT, YearMonth.of(2019, 4));
         append(STREAM, Instant.parse("2019-04-10T08:00:00Z"));
@@ -392,6 +402,10 @@ class RetentionIntegrationTest {
         assertThat(partitionsOf(AUDIT_EVENT)).contains("audit.audit_event_y2019m04");
         assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = '" + STREAM + "'")).isOne();
         assertThat(count("SELECT count(*) FROM audit.chain_anchor")).isZero();
+        // The failed run is recorded too, with nothing dropped: the runtime user may append a console row.
+        assertThat(strings("SELECT (changes #>> '{query,after,outcome}') || '|' || (changes #>> '{query,after,partitionsDropped}')"
+                + " FROM audit.audit_event WHERE stream = 'console' AND action = 'RETENTION'"))
+                .containsExactly("failed|");
     }
 
     private static void execute(Connection connection, String sql) {

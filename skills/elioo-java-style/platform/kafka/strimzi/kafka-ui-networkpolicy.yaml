@@ -1,0 +1,15 @@
+# The Kafka UI reads every topic, the audit trail included, so no pod reaches it: this policy selects the UI pod and
+# admits no ingress at all. The only way in is `kubectl port-forward` (it enters through the kubelet, not the pod
+# network), so who may open the UI is who holds `pods/portforward` in the Kafka namespace, plus the UI's login.
+# Never add an Ingress or a gateway route; a system that must reach the UI from a pod adds one rule here naming that
+# namespace and pod, as platform/audit/k8s/networkpolicy.yaml does for the audit console.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-ui
+spec:
+  podSelector:
+    matchLabels:
+      app: kafka-ui
+  policyTypes: [Ingress]
+  ingress: []

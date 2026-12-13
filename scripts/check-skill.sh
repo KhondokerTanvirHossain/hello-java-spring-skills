@@ -2,10 +2,13 @@
 # Content check for the elioo-java-style skill. Acts as the test suite for a
 # repository that holds text, not a program.
 #
-# Usage: bash scripts/check-skill.sh <part> [<part> ...]
+# Usage: bash scripts/check-skill.sh [--strict] <part> [<part> ...]
 #   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
+# A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
+# "skipped <part>" instead of "ok". A skip does not fail the run unless --strict (or CHECK_SKILL_STRICT=1) is given; run
+# strict wherever "green" must mean every check ran.
 #
 # BSD/macOS compatible (grep, awk, find); no GNU-only flags.
 
@@ -14,21 +17,83 @@ cd "$(dirname "$0")/.." || exit 2
 
 S=skills/elioo-java-style
 FAILS=0
+SKIPS=0
+SKIPPED=()
+STRICT=${CHECK_SKILL_STRICT:-0}
 
 fail() { echo "FAIL $1: $2"; FAILS=$((FAILS + 1)); }
-ok()   { echo "ok   $1"; }
+# skip <part> <what>: a check that could not run. Strict mode counts it as a failure.
+skip() {
+  SKIPS=$((SKIPS + 1)); SKIPPED+=("$1")
+  if [ "$STRICT" = 1 ]; then fail "$1" "skipped (strict): $2"; else echo "skip $1: $2"; fi
+}
+# ok <part>: "ok", or "skipped" when a check of the part (or of a sub-part "<part>_...") did not run.
+ok() {
+  local p
+  for p in ${SKIPPED[@]+"${SKIPPED[@]}"}; do
+    case $p in "$1"|"$1"_*) echo "skipped $1 (some checks did not run; see the skip lines)"; return ;; esac
+  done
+  echo "ok   $1"
+}
 # copy_fault <copy path> <original>: "differs from <original>", or "is missing" when the copy is not there at all.
 copy_fault() { if [ -e "$1" ]; then echo "differs from $2"; else echo "is missing (a copy of $2)"; fi; }
 
 # --- names -----------------------------------------------------------------
-# Employer/platform names never appear in the skill, the README or the page.
+# Employer, client and platform names never appear in the repository. The names are kept here only as SHA-256 hashes
+# of the lower-cased word, so this file does not spell them. Every file git tracks or would add (tracked, plus untracked
+# files that .gitignore does not exclude) is scanned, binaries skipped. A word is a run of [A-Za-z0-9._-]; each part of
+# it split at '.', '_', '-' and camelCase, and each pair of neighbouring parts with their separator, is hashed, so the
+# check also finds a name inside a package, path or identifier. A hit prints the path and line only.
+# To add a name: printf %s '<name in lower case>' | shasum -a 256
+NAME_HASHES='
+aeda5e0ad332115d3e9c245099fb76439ddd34e45682b7fb1b431efeff4759ca
+32fc91ae4937f80906bfa2df1f38a109e0bf074a732ff08d2530a865f1927714
+b9aeb46c5d515708882081050fd1c38ce58c2b064bad170b173882dc42325864
+9b3f4a4c42b58da7dba3bb10f66f980dd78a25b6556d4614e474a09efef74ceb
+9d96d9d5b1addd7e7e6119a23b1e5b5f68545312bfecb21d1cdc6af22b8628b8
+bce3b2cf287a844205c63fe22b2c30172d87044589311404eddd27e2caa4282c
+9b42b868bac24ab40d4d65010e96adf4582407fda2141bb615f4199778ac4452
+f18711d7c220c3d94866e2a5ed0439a084d9c65db49dd55a1a8763b5e2d73e98
+'
 check_names() {
-  local before=$FAILS targets=() hits
-  for t in "$S" README.md docs/page; do [ -e "$t" ] && targets+=("$t"); done
-  [ ${#targets[@]} -eq 0 ] && { ok names; return; }
-  hits=$(grep -rniE 'niramoy|role_permission|gitlab|com\.pfh|usermanagement|user-management' "${targets[@]}" 2>/dev/null)
+  local before=$FAILS hits rc
+  hits=$(
+    { git ls-files -z --cached --others --exclude-standard 2>/dev/null \
+        || find . -path ./.git -prune -o -type f -print0; } |
+    python3 -I -c '
+import hashlib, re, sys
+wanted = set(sys.argv[1].split())
+word = re.compile(r"[A-Za-z0-9._-]+")
+part = re.compile(r"[._-]+|(?<=[a-z0-9])(?=[A-Z])")
+cache = {}
+def named(w):
+    if w not in cache:
+        cands = set()
+        pieces = part.split(w)
+        seps = [m.group(0) for m in part.finditer(w)]
+        for i, p in enumerate(pieces):
+            cands.add(p.lower())
+            if i + 1 < len(pieces):
+                cands.add((p + seps[i] + pieces[i + 1]).lower())
+        cands.add(w.lower())
+        cache[w] = any(hashlib.sha256(c.encode()).hexdigest() in wanted for c in cands if c)
+    return cache[w]
+paths = [p for p in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0") if p]
+for path in sorted(set(paths)):
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    if b"\0" in data[:8000]:
+        continue
+    for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        if any(named(w) for w in word.findall(line)):
+            print("%s:%d" % (path.removeprefix("./"), n))
+' "$NAME_HASHES"
+  ); rc=$?
+  [ $rc -eq 0 ] || fail names "the scan did not run (python3 exit $rc)"
   if [ -n "$hits" ]; then
-    while IFS= read -r line; do fail names "forbidden name: $line"; done <<< "$hits"
+    while IFS= read -r line; do fail names "forbidden name at $line"; done <<< "$hits"
   fi
   [ $FAILS -eq $before ] && ok names
 }
@@ -325,7 +390,9 @@ resources/db/changelog/analytics/enable-row-level-security.sql
 main/domain/AppointmentsPerDoctorDay.java
 main/domain/ReportRange.java
 main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
+main/config/AnalyticsModeCheck.java
 test/analytics/SourcesTest.java
+test/config/AnalyticsModeCheckTest.java
 test/domain/ReportRangeTest.java
 test-resources/analytics/init-analytics.sql
 integrationTest/AnalyticsSchemaIntegrationTest.java'
@@ -400,6 +467,15 @@ check_templates() {
   while IFS= read -r key; do
     grep -q "^$key=" tests/sample/values.env tests/sample/analytics/service.env || fail templates "placeholder {{$key}} has no value in tests/sample/values.env or tests/sample/analytics/service.env"
   done < <(grep -rhoE '\{\{[A-Za-z_-]+\}\}' "$d" 2>/dev/null | tr -d '{}' | sort -u)
+  # Every placeholder a template carries, in its path or its text, is in templates/README.md's placeholder
+  # table: an agent fills the templates from that table, not from values.env.
+  local placeholder_table
+  placeholder_table=$(awk '/^## Placeholders$/{f=1;next} /^## /{f=0} f' "$d/README.md" 2>/dev/null)
+  while IFS= read -r key; do
+    printf '%s\n' "$placeholder_table" | grep -qF "\`{{$key}}\`" \
+      || fail templates "placeholder {{$key}} is not in templates/README.md's placeholder table"
+  done < <({ find "$d" -type f ! -path "$d/README.md" | sed "s|^$d/||"; find "$d" -type f ! -path "$d/README.md" -exec cat {} +; } 2>/dev/null \
+             | grep -oE '\{\{[A-Za-z_-]+\}\}' | tr -d '{}' | sort -u)
   # Audit is opt-in (plan ruling, A3): no plain or messaging template holds an Audit class (the
   # Auditing integration test is the audit columns', not the trail's).
   hits=$(find "$d" -name '*Audit[A-Z]*' ! -path '*/audit/*' 2>/dev/null)
@@ -476,11 +552,13 @@ src/main/java/{{rootPath}}/core/migrate/MigrateConfig.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusal.java
 src/main/java/{{rootPath}}/core/migrate/ExportRefusalConfig.java
 src/main/java/{{rootPath}}/core/migrate/NotMigrating.java
+src/main/java/{{rootPath}}/core/migrate/RunMode.java
 src/main/resources/META-INF/spring.factories
 src/test/java/{{rootPath}}/core/migrate/MigrateModeTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateModeEnvironmentTest.java
 src/test/java/{{rootPath}}/core/migrate/MigrateRunnerTest.java
 src/test/java/{{rootPath}}/core/migrate/MigratePropertiesTest.java
+src/test/java/{{rootPath}}/core/migrate/RunModeTest.java
 src/test/java/{{rootPath}}/core/idempotency/IdempotencyPropertiesTest.java
 src/test/java/{{rootPath}}/core/config/TenancyFileTest.java
 src/test/java/{{rootPath}}/core/config/ServiceNamesTest.java
@@ -767,6 +845,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -793,6 +872,7 @@ src/main/java/{{rootPath}}/core/messaging/OutboxRelay.java
 src/main/java/{{rootPath}}/core/messaging/Republisher.java
 src/main/java/{{rootPath}}/core/messaging/RepublishRunner.java
 src/test/java/{{rootPath}}/core/messaging/RepublishRunnerTest.java
+src/test/java/{{rootPath}}/core/messaging/RelayLockTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/AbstractMessagingIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxWriterIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/messaging/OutboxStoreIntegrationTest.java
@@ -869,6 +949,7 @@ src/integrationTest/resources/db/changelog/tenant-test/db.changelog-tenant-test.
 src/integrationTest/resources/db/changelog/tenant-test/create-migrate-probe-table.sql
 src/integrationTest/resources/tenancy/test-tenants.json
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenancySql.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/main/resources/db/tenancy/bootstrap.sql
 src/test/resources/tenancy/provision-tenant.sql
 src/test/java/{{rootPath}}/core/tenancy/TenantEventSchemasTest.java
@@ -914,6 +995,7 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantDirectoryCatchUpIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -940,12 +1022,12 @@ src/integrationTest/java/{{rootPath}}/integration/tenancy/RealmIssuerIntegration
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateTenantsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateWatchIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateRun.java
-src/integrationTest/java/{{rootPath}}/integration/tenancy/MigrateScaleIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantExportIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/PlatformRlsIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantIdempotencyScopeIntegrationTest.java
 src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantMessagingIntegrationTest.java
+src/integrationTest/java/{{rootPath}}/integration/tenancy/TenantDirectoryCatchUpIntegrationTest.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionFilter.java
 src/main/java/{{rootPath}}/core/tenancy/TenantAdmissionConfig.java
 src/main/java/{{rootPath}}/core/tenancy/TenantIssuerResolver.java
@@ -1243,6 +1325,7 @@ src/main/java/com/elioo/flags/account/AccountService.java
 src/main/java/com/elioo/flags/account/AccountStateFilter.java
 src/main/java/com/elioo/flags/account/AdminUsersController.java
 src/main/java/com/elioo/flags/account/BootstrapAdmin.java
+src/main/java/com/elioo/flags/account/ConsolePrincipal.java
 src/main/java/com/elioo/flags/account/ConsoleUser.java
 src/main/java/com/elioo/flags/account/ConsoleUserDetailsService.java
 src/main/java/com/elioo/flags/account/ConsoleUserMdcFilter.java
@@ -1276,7 +1359,9 @@ src/main/java/com/elioo/flags/store/FeatureState.java
 src/main/java/com/elioo/flags/store/PropertyState.java
 src/main/java/com/elioo/flags/store/RegisteredFlags.java
 src/main/resources/application-local.properties
+src/main/resources/db/changelog/add-console-user-credentials-version.sql
 src/main/resources/db/changelog/constrain-console-user-username.sql
+src/main/resources/db/changelog/revoke-runtime-flag-registration-delete.sql
 src/main/resources/static/img/db/db-audited.png
 src/main/resources/templates/audit.html
 src/main/resources/templates/layout.html
@@ -1366,7 +1451,7 @@ check_platform_flags_server() {
 # one-line log calls, so a call split over lines cannot slip past. The only
 # allowed form is errorCode.getMessage(): the catalogue's fixed default text.
 check_hygiene() {
-  local before=$FAILS dirs=() hits
+  local before=$FAILS dirs=() hits imports
   for t in "$S/templates" "$S/kit" "$S/platform"; do [ -d "$t" ] && dirs+=("$t"); done
   [ ${#dirs[@]} -eq 0 ] && { ok hygiene; return; }
   # ErrorCodes.java is the one reader: constraintName() parses the constraint's name out of a
@@ -1384,6 +1469,7 @@ check_hygiene() {
   [ -z "$hits" ] || while IFS= read -r h; do fail hygiene "findById(: $h"; done <<< "$hits"
   # Spotless import order: java, javax, jakarta, org, com, others; sorted inside a group; a blank
   # line only between groups. {{root}} is read as com.elioo. Static imports are skipped.
+  imports=$(mktemp)
   while IFS= read -r j; do
     # The analytics templates render with feature=appointmentsperdoctorday (it sorts before core); the others read as vitalsign.
     feat=vitalsign; case $j in */templates/*/analytics/*) feat=appointmentsperdoctorday ;; esac
@@ -1402,10 +1488,43 @@ check_hygiene() {
       /^$/ { blank = 1; next }
       /^(public |final |abstract |class |interface |enum |@)/ { exit }
     ' "$j"
-  done < <(find "${dirs[@]}" -name '*.java') > /tmp/.check-imports.$$
-  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < /tmp/.check-imports.$$
-  rm -f /tmp/.check-imports.$$
+  done < <(find "${dirs[@]}" -name '*.java') > "$imports"
+  while IFS= read -r line; do fail hygiene "${line#FAIL hygiene: }"; done < "$imports"
+  rm -f "$imports"
+  check_compose_ports
   [ $FAILS -eq $before ] && ok hygiene
+}
+
+# Every port a compose file publishes binds 127.0.0.1, never every interface: the files hold local passwords and the
+# kit's mock issuer mints a token with any role for any caller (GUIDE §12, R3-N-35). Read: every tracked file named
+# *compose*.yml/.yaml, and the ```yaml blocks of every tracked Markdown file (the guide's compose sample). A short
+# mapping must start "127.0.0.1:"; a long-syntax or flow-style ports list is refused too.
+check_compose_ports() {
+  local files=() f hits
+  while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(git ls-files -- ':!tests/behaviour/**' 2>/dev/null \
+    | grep -E '(^|/)[^/]*compose[^/]*\.ya?ml$|\.md$')
+  [ ${#files[@]} -gt 0 ] || { fail hygiene "no compose file or Markdown found for the port check (not a git checkout?)"; return; }
+  hits=$(awk '
+    FNR == 1 { md = (FILENAME ~ /\.md$/); fence = 0; inports = 0 }
+    md && /^```/ { fence = !fence && /^```ya?ml/; inports = 0; next }
+    md && !fence { next }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      match($0, /^ */); ind = RLENGTH
+      if (inports) {
+        if (ind > pind && $0 ~ /^ *- /) {
+          e = $0; sub(/^ *- */, "", e); sub(/[[:space:]]+#.*$/, "", e); gsub(/["\047]/, "", e)
+          if (e !~ /^127\.0\.0\.1:/) print FILENAME ":" FNR ": " e
+          next
+        }
+        if (ind > pind) next
+        inports = 0
+      }
+      if ($0 ~ /^ *ports:[[:space:]]*$/) { inports = 1; pind = ind }
+      else if ($0 ~ /^ *ports:[[:space:]]*\[/) print FILENAME ":" FNR ": flow-style ports list"
+    }
+  ' "${files[@]}")
+  [ -z "$hits" ] || while IFS= read -r f; do fail hygiene "compose port not bound to 127.0.0.1: $f"; done <<< "$hits"
 }
 
 # --- platform ----------------------------------------------------------------
@@ -1416,7 +1535,7 @@ check_platform_kafka() {
              strimzi/topics/appointment.appointment.v1.yaml strimzi/topics/reporting.dlt.appointment.appointment.v1.yaml \
              strimzi/topics/appointment.reminder-due.v1.yaml strimzi/topics/appointment.audit.v1.yaml \
              strimzi/topics/gateway.activity.v1.yaml strimzi/users/appointment.yaml strimzi/users/reporting.yaml \
-             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
+             strimzi/users/audit.yaml strimzi/users/gateway.yaml strimzi/users/analytics.yaml strimzi/topics/analytics.dlt.platform.tenant.v1.yaml strimzi/users/kafka-ui.yaml strimzi/kafka-ui.yaml strimzi/kafka-ui-networkpolicy.yaml strimzi/kustomization.yaml strimzi/one-node/kustomization.yaml \
              strimzi/connect/kafka-connect.yaml strimzi/connect/rbac.yaml strimzi/connect/connect-metrics.yaml strimzi/users/kafka-connect.yaml \
              strimzi/topics/connect.configs.yaml strimzi/topics/connect.offsets.yaml strimzi/topics/connect.status.yaml \
              connect/Dockerfile connect/connect-distributed.properties connect/register-connectors.sh \
@@ -1542,6 +1661,41 @@ check_platform_kafka() {
     awk '/compact/ {seen=1} seen && /exit 2/ {found=1} END {exit !found}' "$k/dlt-replay.sh" \
       || fail platform "dlt_replay_refuses_compacted_without_key: dlt-replay.sh has no exit 2 after a compact test"
   fi
+  # The Kafka UI reads every topic (R3-N-45): it asks for a login whose account comes from a Secret, and a NetworkPolicy
+  # that admits no pod selects it, listed in both kustomizations.
+  if [ -f "$k/strimzi/kafka-ui.yaml" ]; then
+    grep -qE '^  AUTH_TYPE: (LOGIN_FORM|OAUTH2|LDAP)$' "$k/strimzi/kafka-ui.yaml" \
+      || fail platform "strimzi/kafka-ui.yaml: no AUTH_TYPE (kafbat's default is DISABLED: every request is let in)"
+    for t in SPRING_SECURITY_USER_NAME SPRING_SECURITY_USER_PASSWORD; do
+      awk -v n="$t" '$0 ~ "- name: " n "$" {f=NR} f && NR==f+1 {ok = /valueFrom:/} END {exit !ok}' "$k/strimzi/kafka-ui.yaml" \
+        || fail platform "strimzi/kafka-ui.yaml: $t must come from a Secret (valueFrom.secretKeyRef)"
+    done
+  fi
+  if [ -f "$k/strimzi/kafka-ui-networkpolicy.yaml" ]; then
+    f=$k/strimzi/kafka-ui-networkpolicy.yaml
+    grep -q '^kind: NetworkPolicy$' "$f" && grep -qE '^      app: kafka-ui$' "$f" && grep -qE '^  policyTypes: \[Ingress\]$' "$f" \
+      && grep -qE '^  ingress: \[\]$' "$f" \
+      || fail platform "strimzi/kafka-ui-networkpolicy.yaml: must be a NetworkPolicy selecting app: kafka-ui with policyTypes [Ingress] and ingress: []"
+    grep -qxF '  - kafka-ui-networkpolicy.yaml' "$k/strimzi/kustomization.yaml" \
+      || fail platform "strimzi/kustomization.yaml does not list kafka-ui-networkpolicy.yaml"
+    grep -qxF '  - ../kafka-ui-networkpolicy.yaml' "$k/strimzi/one-node/kustomization.yaml" \
+      || fail platform "strimzi/one-node/kustomization.yaml does not list kafka-ui-networkpolicy.yaml"
+  fi
+  # kubeconform looks a schema up as {{.ResourceKind}} in lower case; the converted Strimzi CRDs must be named so (R3-N-46).
+  if [ -f "$k/check-manifests.sh" ]; then
+    grep -qF "f\"{kind.lower()}_{v['name']}.json\"" "$k/check-manifests.sh" \
+      || fail platform "check-manifests.sh: the converted CRD schema file name must use kind.lower() (kubeconform's ResourceKind)"
+  fi
+}
+
+# A script that runs python3 -I probes PyYAML with python3 -I too: -I ignores PYTHONPATH and the user site, so a probe
+# without it can pass where the run then fails (R3-N-48).
+check_platform_python_probe() {
+  local f
+  while IFS= read -r f; do
+    grep -qF 'python3 -I' "$f" || continue
+    grep -qE "python3 -c ['\"]import yaml" "$f" && fail platform "$f: probes PyYAML without -I but runs python3 -I"
+  done < <(git ls-files -- '*.sh' ':!tests/behaviour/**' 2>/dev/null)
 }
 
 # platform/keycloak/ and platform/firebase/: the Keycloak overlay scripts and the Firebase role tool. Later tasks append
@@ -1582,7 +1736,7 @@ check_platform_auth() {
       if [ $lint -eq 1 ]; then shellcheck -x "$f" >/dev/null 2>&1 || fail platform "$f: shellcheck -x fails"; fi
     done
   fi
-  [ $lint -eq 1 ] || echo "note platform: shellcheck not on PATH; scripts not linted"
+  [ $lint -eq 1 ] || skip platform "shellcheck not on PATH; the platform scripts are not linted"
   local g=$S/guide/06-inbound.md t
   grep -qxF '### Auth providers: Keycloak or Firebase' "$g" || fail platform "guide/06-inbound.md: no '### Auth providers: Keycloak or Firebase'"
   for t in 'C13' 'platform/keycloak/README.md' 'platform/firebase/README.md' 'if a system cannot accept these, it uses Keycloak'; do
@@ -1610,17 +1764,26 @@ check_platform_audit() {
     grep -qE '^    type: Recreate$' "$a/k8s/deployment.yaml" || fail platform "audit deployment.yaml: needs 'type: Recreate'"
     grep -q 'AUDIT_DB_MIGRATION' "$a/k8s/deployment.yaml" && fail platform "audit deployment.yaml: the service never holds the owner's credentials"
   fi
-  # A22: every run mode but migrate needs a digest destination and key: the service and the retention run.
-  for f in deployment.yaml retention-cronjob.yaml; do
+  # A22: the service signs and checks digests, so it needs a digest destination and key; the owner's runs (migrate,
+  # retention) use neither and never hold the key beside the owner's password (R3-N-36).
+  if [ -f "$a/k8s/deployment.yaml" ]; then
+    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/deployment.yaml" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/deployment.yaml" \
+      || fail platform "audit deployment.yaml: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+  fi
+  for f in migrate-job.yaml retention-cronjob.yaml; do
     [ -f "$a/k8s/$f" ] || continue
-    grep -q 'AUDIT_DIGEST_DESTINATION' "$a/k8s/$f" && grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" \
-      || fail platform "audit $f: needs AUDIT_DIGEST_DESTINATION and AUDIT_DIGEST_KEY"
+    grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" && fail platform "audit $f: an owner's run holds no digest key"
   done
-  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  # The audit event's contract: the ingest's fixture is a byte copy of the kit's example, so producer and consumer never
+  # drift (R3-N-39).
+  cmp -s "$S/kit/common/messaging/src/test/resources/audit/audit-event-v1.json" \
+    "$a/src/test/resources/contract/audit-event-v1.json" \
+    || fail platform "platform/audit contract/audit-event-v1.json is not a copy of kit/common/messaging/src/test/resources/audit/audit-event-v1.json"
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
   for f in "$a"/k8s/*.yaml; do
     [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
   done
 }
 
@@ -1703,11 +1866,11 @@ check_platform_gateway() {
   if [ -f "$g/k8s/deployment.yaml" ]; then
     grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
   fi
-  # Secrets by reference only: every PASSWORD, SECRET or KEY variable carries a secretKeyRef, never a value.
+  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
   for f in "$g"/k8s/*.yaml; do
     [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET or KEY variable without valueFrom/secretKeyRef"
+    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
+      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
   done
   [ $FAILS -eq $before ] && ok platform_gateway
 }
@@ -1848,6 +2011,8 @@ check_platform_demo_tenancy() {
     done
     cmp -s "$S/platform/tenant-registry/docker/context-db-bootstrap.sql" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
       || fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql is not a copy of platform/tenant-registry/docker/context-db-bootstrap.sql"
+    grep -q "PASSWORD '" "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql" \
+      && fail platform "$d/tenancy/postgres-init/sql/context-db-bootstrap.sql writes a password: it takes it from -v PROVISIONER_PASSWORD"
     for f in "$d"/tenancy/seed-tenants.sh "$d"/tenancy/postgres-init/init-tenancy.sh; do
       [ -f "$f" ] || continue
       [ -x "$f" ] || fail platform "$f is not executable"
@@ -1859,6 +2024,8 @@ check_platform_demo_tenancy() {
         [ -f "$f" ] && { jq -e 'type == "object" and (.id | type == "string") and (.name | type == "string")' "$f" >/dev/null 2>&1 \
           || fail platform "$f is not a tenant create body (JSON with id and name)"; }
       done
+    else
+      skip platform "jq not installed; $d/tenancy/tenants/*.json not checked"
     fi
   done
   [ -f demo/docker-compose.tenancy.yml ] && [ -f demo-servlet/docker-compose.tenancy.yml ] || return
@@ -1944,7 +2111,7 @@ check_demo_analytics_drift() {
 }
 
 check_platform_analytics() {
-  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp
+  local before=$FAILS a=$S/platform/analytics f=$S/platform/analytics/k8s/prometheus-rules.yaml al expr rel c d own tmp rules
   for rel in README.md GO-LIVE.md render-connector.sh render_connector.py pull-allowlist.sh compose.yml \
              compose/init-analytics.sql compose/secrets/system.properties compose/secrets/sink.properties \
              k8s/analytics-cluster.yaml k8s/source-database-settings.yaml k8s/prometheus-rules.yaml \
@@ -1966,10 +2133,10 @@ check_platform_analytics() {
     bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"
   done < <(find "$a" "$S/platform/kafka/connect" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*' | sort)
   # The renderer against its golden files (needs Python 3 with PyYAML).
-  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' >/dev/null 2>&1; then
     [ ! -f "$a/tests/render-test.sh" ] || bash "$a/tests/render-test.sh" >/dev/null 2>&1 || fail platform_analytics "tests/render-test.sh fails"
   else
-    echo "skipped: render-test.sh needs python3 with PyYAML"
+    skip platform_analytics "render-test.sh needs python3 with PyYAML"
   fi
   # The demos' committed connector files equal a fresh render of their allowlist: the plain pair, the tenancy pair and the source of
   # the tenant's own database (tests/analytics/tenancy.env names its alias; its host is the demo's second Postgres).
@@ -1986,7 +2153,7 @@ check_platform_analytics() {
     cmp -s "$d/services/appointment/src/main/resources/db/analytics/bootstrap-analytics.sql" \
       "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql" \
       || fail platform_analytics "$d/tenancy/postgres-init/sql/analytics-bootstrap-appointment.sql is not a copy of services/appointment/.../db/analytics/bootstrap-analytics.sql"
-    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+    if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import yaml' >/dev/null 2>&1; then
       tmp=$(mktemp -d)
       mkdir -p "$tmp/plain" "$tmp/tenancy"
       # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
@@ -2002,14 +2169,14 @@ check_platform_analytics() {
         || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
       rm -rf "$tmp"
     else
-      echo "skipped: the demos' connector re-render needs python3 with PyYAML"
+      skip platform_analytics "the re-render of $d's connector files needs python3 with PyYAML"
     fi
   done
   check_demo_analytics_drift
   # The identifying-column list names the columns the guide promises (P52).
   al=$S/kit/common/analytics/identifying-columns.txt
   if [ -f "$al" ]; then
-    for c in full_name email phone mobile address notes date_of_birth; do
+    for c in full_name given_name family_name surname email phone mobile address notes date_of_birth; do
       grep -v '^#' "$al" | tr -s ' \t' '\n\n' | grep -qxF "$c" || fail platform_analytics "identifying-columns.txt lacks $c"
     done
   fi
@@ -2024,17 +2191,46 @@ check_platform_analytics() {
     || fail platform_analytics "AnalyticsSlotWalRetained: no cnpg_pg_replication_slots_pg_wal_lsn_diff"
   if command -v promtool >/dev/null 2>&1; then
     # the file is a PrometheusRule resource; promtool wants the bare rule groups
-    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
-    promtool check rules "${TMPDIR:-/tmp}/analytics-rules.$$.yaml" >/dev/null || fail platform_analytics "promtool check rules failed"
-    rm -f "${TMPDIR:-/tmp}/analytics-rules.$$.yaml"
+    rules=$(mktemp)
+    awk '/^spec:/{f=1;next} f' "$f" | sed 's/^  //' > "$rules"
+    promtool check rules "$rules" >/dev/null || fail platform_analytics "promtool check rules failed"
+    rm -f "$rules"
   else
-    echo "skipped: promtool not installed"
+    skip platform_analytics "promtool not installed; prometheus-rules.yaml not validated"
   fi
   [ $FAILS -eq $before ] && ok platform_analytics
 }
 
+# The demos' copies of kit files (R3-N-51): every kit file a demo service carries equals the kit, rendered for that
+# service, except the differences scripts/sync-demo-copies.py lists with a reason (its ALLOWLIST), and a kit file a
+# service lacks is listed there as absent. The script says what drifted; without --check it re-renders the copies.
+check_demo_kit_copies() {
+  local out line
+  command -v python3 >/dev/null 2>&1 || { fail platform "python3 not found: the demos' kit copies are not checked"; return; }
+  if out=$(python3 scripts/sync-demo-copies.py --check 2>&1); then
+    ok demo_kit_copies
+    return
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] && fail platform "demo kit copy: $line (fix: python3 scripts/sync-demo-copies.py)"
+  done <<< "$out"
+}
+
+# A platform changeset always quotes the role a changelog parameter names ("${runtimeUser}"), so a name with a
+# hyphen or capitals is taken exactly as written. Unquoted, a hyphen is a syntax error and capitals
+# fold to lower case.
+check_platform_quoted_roles() {
+  local before=$FAILS hits h
+  hits=$(find "$S/platform" -path '*/src/main/resources/db/changelog/*.sql' -exec grep -HnE '(TO|FROM)[[:space:]]+\$\{runtimeUser\}' {} + 2>/dev/null \
+    | grep -vE ':[0-9]+:[[:space:]]*--[[:space:]]')
+  [ -z "$hits" ] || while IFS= read -r h; do fail platform "unquoted \${runtimeUser} in a changeset: $h"; done <<< "$hits"
+  [ $FAILS -eq $before ] && ok platform_quoted_roles
+}
+
 check_platform() {
   local before=$FAILS
+  check_demo_kit_copies
+  check_platform_quoted_roles
   check_platform_error_codes
   check_platform_demo_tenancy
   check_platform_kafka
@@ -2044,11 +2240,13 @@ check_platform() {
   check_platform_gateway
   check_platform_analytics
   check_platform_tenant_registry
+  check_platform_python_probe
   [ $FAILS -eq $before ] && ok platform
 }
 
 # --- dispatch ----------------------------------------------------------------
-[ $# -ge 1 ] || { echo "usage: $0 names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
+[ "${1:-}" = --strict ] && { STRICT=1; shift; }
+[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
     names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
@@ -2056,4 +2254,5 @@ for part in "$@"; do
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done
+[ $SKIPS -eq 0 ] || [ "$STRICT" = 1 ] || echo "note: $SKIPS check(s) skipped; --strict (or CHECK_SKILL_STRICT=1) makes a skip fail"
 [ $FAILS -eq 0 ]

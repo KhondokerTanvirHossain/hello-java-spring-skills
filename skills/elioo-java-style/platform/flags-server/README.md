@@ -24,7 +24,7 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 | `GET /ff4j/propertyStore/properties` | a service | read token; the switches in `PropertyApiBean` shape |
 | `POST /flags/registrations` | a service | `Authorization: Bearer <register token>`; body at most 256 KB; answers 200 `{"created":n,"released":n,"unchanged":n}` |
 | `GET`, `PUT /flags/tenants/{slug}/overrides`, `DELETE /flags/tenants/{slug}` | the tenant registry | `Authorization: Bearer <tenant token>`; a tenant's route overrides (see Per-tenant switches) |
-| `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only |
+| `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only: a change (an `op` parameter, or any method but GET) is refused unless `Sec-Fetch-Site` is `same-origin` or `none` (when the browser sends it) and the `Origin`, else `Referer`, it names is this server |
 | `/login`, `/account/password` | a person | form sign-in; change your own password |
 | `/admin/users` | a person | accounts: create, disable, enable, reset a password |
 | `/flags/stale` | a person | flags no service has registered for `FLAGS_STALE_AFTER` |
@@ -63,8 +63,10 @@ Two users, so the application can never change its own schema or its audit trail
 
 - the **owner** (`FLAGS_DB_MIGRATION_USER`) owns the database and the `flags` schema; Liquibase runs
   as it and creates every table;
-- the **runtime user** (`FLAGS_DB_USER`) gets, from Liquibase's own changeset, read and write on the
-  ff4j, account and registration tables and only `INSERT, SELECT` on `audit_event`.
+- the **runtime user** (`FLAGS_DB_USER`) gets, from Liquibase's own changesets, read and write on the
+  ff4j tables, no `DELETE` on the account and registration tables, and only `INSERT, SELECT` on
+  `audit_event`. The changesets quote its name, so it is taken exactly as written (a hyphen or
+  capitals included).
 
 Provision them once, as a database administrator (replace the passwords):
 
@@ -79,10 +81,16 @@ GRANT CONNECT ON DATABASE flags TO flags_app;
 
 ## Run it locally
 
+This directory carries no Gradle wrapper (`gradlew` and its jar). In the skill repository,
+`scripts/build-flags-server.sh` copies the server to `build/flags-server/` and generates the wrapper
+there; run it from that copy:
+
 ```
-docker compose up -d                       # the database only (port 55436, FLAGS_DB_PORT)
+bash scripts/build-flags-server.sh --image   # in the skill repository: the copy, its wrapper, and the image elioo-flags-server:local
+cd build/flags-server
+docker compose up -d                         # the database only (port 55436, FLAGS_DB_PORT)
 SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
-docker compose --profile app up -d         # the whole stack (port 58086, FLAGS_APP_PORT)
+docker compose --profile app up -d           # the whole stack (port 58086, FLAGS_APP_PORT), on that image
 ```
 
 The `local` profile (`application-local.properties`) fills in the compose database, local tokens
@@ -98,6 +106,9 @@ characters, at most 72 bytes, not your account name) before anything else. Then 
 account per person at `/admin/users` (each gets a temporary password to change at first sign-in),
 and remove the bootstrap variables from the environment. Five failed sign-ins lock an account for
 15 minutes. An account is disabled, never deleted, and the last enabled account cannot be disabled.
+A password change, a reset or a disable signs the account out everywhere else: each of its other
+sessions goes to `/login` at its next request (enabling the account again does not bring them back);
+the session that changed its own password stays signed in.
 
 ## Rotating a token
 

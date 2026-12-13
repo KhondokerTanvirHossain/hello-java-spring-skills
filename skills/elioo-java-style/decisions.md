@@ -139,6 +139,10 @@ Change: truncate every base table in the schema found by query, and fail if the 
 none.
 Cost: `TRUNCATE … CASCADE` needs the test user to own the tables (it does in Testcontainers).
 Lean: accept.
+Note: 2026-12-13, the cleanup fails when a schema it cleans does not exist, no longer when the
+query finds no table: a new project's schema has none before its first slice. A misspelt schema
+still fails instead of sweeping nothing. With tenancy (P51) it cleans every tenant schema, as the
+container's superuser (§11).
 Guide section: 11
 
 ## P8 Keep a masking annotation (@Sensitive) as a second safety net
@@ -210,6 +214,8 @@ Lean: accept. Agreed in chat.
 Note: 2026-12-12, the handler's base-package property is dropped. The one handler covers every
 controller, with no package restriction, so routing errors with no handler (404, 405) reach it too
 (§8). Only the problem URL is a property: `elioo.web.problem-base-uri`.
+Note: 2026-12-13, the interface also has `default int getRetryAfterSeconds()` (0): the one handler
+sends `Retry-After` for a code that carries one, such as `TENANT_NOT_READY` (P51; §3, §8).
 Guide section: 3, 8
 
 ## P13 Liquibase files use formatted SQL headers
@@ -222,10 +228,12 @@ Liquibase then derives the changeset id and author from the file path, and nothi
 rollback.
 Today: no author, no explicit id, no rollback in the file.
 Change: every changeset file starts with `--liquibase formatted sql`, then
-`--changeset elioo:<yyyymmdd>-<slug>`, and ends each change with a `--rollback` line.
+`--changeset elioo:<yyyy-mm-dd>-<slug>`, and ends each change with a `--rollback` line.
 Cost: three header lines per file; existing files stay as they are (never edit an applied
 file).
 Lean: accept. The id and rollback live next to the SQL they describe.
+Note: 2026-12-13, the id's date is written yyyy-mm-dd, as every changeset and the `{{date}}`
+placeholder have it; this entry first wrote the date without hyphens.
 Guide section: 10
 
 ## P14 ArchitectureTest bans findById/findAll outside core.base
@@ -577,6 +585,197 @@ Defects fixed at once under D20, each with the test that failed on it first.
   (no `clean`) in a new project failed. It now filters by the request's trace id too; the reactive
   twin already asserted "not empty". Test: the same test on a second run without `clean`, red
   ("Expected size: 1 but was: 2").
+
+Review 1's fixes (2026-12-12, commit 11416c6a; `F-<n>` is the review's finding):
+
+- F16 2026-12-12 (F-41): `TenantRecordInterceptor` refused every `platform.*` record (no tenant, or a
+  removed one), so analytics' `TenantRemovedListener` never ran and a removed tenant's rows stayed.
+  Platform topics now pass unbound. Tests: `TenantRecordInterceptorTest`, `TenantRemovedIntegrationTest`
+  (real Kafka, both stacks), `tests/analytics/up.sh --tenancy`.
+- F17 2026-12-12 (F-40): `FlagDocument.forService` dropped every `tenant.<slug>.<feature>` override on
+  refresh, and `localFlags` read a local override as a feature, so per-tenant overrides did nothing.
+  Tests: `FlagDocumentTest`, `FlagsPropertiesTest`, `FeatureGateIntegrationTest.routeFlagOffForOneTenantOnly`
+  (both stacks, through the refresher's path).
+- F18 2026-12-12 (F-42): the tenancy SQL named `app_<service>` and `migrator_<service>` unquoted, so a
+  service named `health-record` could not be provisioned. Test:
+  `DatabaseRolesIntegrationTest.hyphenatedServiceProvisions` (both stacks).
+- F19 2026-12-12 (F-30): a tenant realm's keys came from the public issuer only, ignoring an internal
+  key source; now `elioo.tenancy.internal-issuer-base`, `iss` still checked against the public issuer.
+  Tests: `TenantIssuerResolverTest.realmKeysComeFromTheInternalBase`, `internalKeysStillCheckThePublicIssuer`.
+- F20 2026-12-12 (F-43): four settings records printed secrets in `toString()` (`CdcSettings`, the
+  gateway's `ActivityProperties`, `KeycloakProperties`, `TenancyProperties`). Tests: `CdcSettingsTest`,
+  `ActivityPropertiesTest`, `KeycloakPropertiesTest`, `TenancyPropertiesToStringTest`.
+- F21 2026-12-12 (F-47): the audit service quarantined a removed tenant's unreadable record after the
+  removal. Test: `TenantRemovalIntegrationTest.removedTenantsMalformedRecordIsDroppedNotQuarantined`,
+  `quarantineRefusesARemovedTenant`.
+- F22 2026-12-12 (F-45): the registry's republish skipped removed tenants, so a rebuilt
+  `platform.tenant.v1` forgot them. Test: `TenantApiIntegrationTest.republishIncludesRemovedTenants`.
+- F23 2026-12-12 (F-48): the flags server still wrote log files (against P43). Test:
+  `AccountsIntegrationTest` reads the stdout `Json` appender.
+- F24 2026-12-12 (F-37): `ReportRefreshJob` and `RawLagGauge` lacked `@NotMigrating`, so a migrate run
+  started them. Test: `AnalyticsMigrateDeployIntegrationTest` (no such bean in a migrate deploy).
+- F25 2026-12-12 (F-73): `AnalyticsRowLevelSecurityIntegrationTest.viewerOfTenantAGetsNoRowOfTenantB`
+  searched the whole body for tenant B's day, so it failed on that date (`meta.timestamp`); it reads
+  `$.data` now. Test: itself, red on 2026-12-11.
+- F26 2026-12-12 (F-74): the Connect metrics rule for Debezium streaming required a `task=` key Postgres
+  never registers, so no streaming metric was exported. Proof: Debezium 3.7.1's metric names; no test.
+- F27 2026-12-12: test listeners on the wildcard address could take a port another process held on
+  127.0.0.1, so requests reached that process (bare 401 or 404) and servlet `--analytics-service
+  --tenancy` failed at random. Every test listener binds 127.0.0.1 (§11). Test: the failing mode, red
+  with the server pinned to a held port, green twice after.
+- F28 2026-12-12: `CachedLookupTest.noTenantContextScopesByTheCallersTenant` (servlet) put three keys in
+  a cache of two, and `LogContextIntegrationTest` expected the service version another test context had
+  re-configured in Logback: both failed by order. Tests: themselves, red in the `--tenancy` and
+  `--tenancy-rls` matrix runs.
+- F29 2026-12-12 (F-55, F-60, F-62 to F-65): harness checks passed on input they never checked (two
+  empty hashes, a 000 or login redirect, "UP" anywhere in the body, skipped tests, empty `docker
+  stats`, a manifest kubectl rejected). Each now fails on it; proven by mutation, no committed test.
+
+Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two reviews' finding ids):
+
+- F30 2026-12-13 (AG-N-10): a tenant's Kafka record was applied before the tenant directory had caught up (under rls,
+  an unknown tenant's record reached the listener), and admission, realm issuers and tenant connections did not wait
+  either. Tests: `TenantDirectoryCatchUpIntegrationTest`, `RlsIsolationIntegrationTest`, `TenantRecordInterceptorTest`
+  (both stacks).
+- F31 2026-12-13 (AG-N-11): `elioo.migrate`, `elioo.export` and the issuer base went into SpEL raw, so a blank value
+  of spaces switched off every `@NotMigrating` bean and a quote failed the start. Tests: `RunModeTest`,
+  `TenantIssuersTest.issuerBaseSetIsReadAsAValue`.
+- F32 2026-12-13 (AG-N-18): `TenancyStartupCheck` built a property name from the platform database's alias, so
+  `shared1` passed for `shared-1` and `Shared_1` failed quoting the value. Test:
+  `TenancyStartupCheckTest.platformDatabaseMustBeAnAliasExactly`.
+- F33 2026-12-13 (AG-N-1): `tenant_use_cases_are_transactional` refused a `Republisher`'s `topic()` and
+  `republishAll()`, which cannot or must not open a transaction. Test: the demos' `TenancyArchitectureTest`
+  (appointment, both stacks).
+- F34 2026-12-13 (AG-N-28): the servlet relay lock opened its connection with no bound, so a server that accepted TCP
+  and never answered held the relay for good. Test: `RelayLockTest` (servlet; the reactive twin pins parity).
+- F35 2026-12-13 (AG-N-27): the tenant event schema's `auditRetention` pattern accepted a bare `P`. Test:
+  `TenantEventSchemasTest.auditRetentionIsAPeriodOrWithData`.
+- F36 2026-12-13 (AG-N-22, AG-N-23): the revocation check and `CallerContextFilter` ran in opposite orders on the two
+  stacks: a revoked token with a malformed `X-Subject-Ref` was 400 on servlet, and refusal lines lacked `userId` and
+  `tenantId`. Tests: `StrictModeIntegrationTest.revokedTokenIs401WhateverItsHeaders`,
+  `revokedRefusalCarriesUserIdAndTenantId`, `SubjectRefIntegrationTest.malformedSubjectRefIs400` (both stacks).
+- F37 2026-12-13 (AG-N-12): reactive error answers followed `Accept`, so a client asking for HTML got 406 without the
+  real status, `Retry-After` or `Allow`. Tests: `ErrorResponseIntegrationTest.unknownRouteAskedAsHtmlIs404`,
+  `wrongMethodAskedAsHtmlIs405WithAllow`, `applicationErrorAskedAsHtmlKeepsRetryAfter` (reactive).
+- F38 2026-12-13 (AG-N-19): the reactive `SecurityErrorWriter` threw on a status `HttpStatus` does not name (499).
+  Test: `ErrorResponseIntegrationTest.filterStatusErrorWithAnUnnamedStatusKeepsIt`.
+- F39 2026-12-13 (AG-N-13, R3-N-10): `DynamicCriteriaBuilder` could not convert a `UUID` or `LocalDate` filter value
+  and read any boolean but `true` as `false`. Tests: `DynamicCriteriaBuilderTest.uuidAndLocalDateAreConverted`,
+  `otherBooleanValueIsRefused` (both stacks).
+- F40 2026-12-13 (AG-N-25): `?size=+500` or non-ASCII digits passed the page-size rule and were clamped to 100. Tests:
+  `PageSizeRuleTest.signedOrNonAsciiDigitsAboveTheCapAreFieldInvalid`, `PageSizeIntegrationTest.nonAsciiDigitsAboveTheCapAre400`.
+- F41 2026-12-13 (AG-N-14): with `X-Subject-Ref`, the audit columns held the token's subject, not `ref:<value>`. Test:
+  `SubjectRefIntegrationTest.subjectRefIsTheAuditor` (both stacks).
+- F42 2026-12-13 (AG-N-17): the reactive `RouteRoleCheck` read only the first branch of an or-nested functional route.
+  Test: `RouteRoleCheckTest.everyOrBranchIsRead`.
+- F43 2026-12-13 (AG-N-21): an idempotency key purged between the claim's insert and its select gave a 500. Test:
+  `IdempotencyStoreTest.keyPurgedBetweenInsertAndReadIsClaimedAgain` (both stacks).
+- F44 2026-12-13 (R3-N-11): the servlet key expiry caught only `RuntimeException`, so an `Error` ended its schedule.
+  Test: `IdempotencyKeyExpiryTest`.
+- F45 2026-12-13 (R3-N-8): a tenant's flag override was evaluated in a store of the switched-off features only, all
+  on, so an expression read the wrong state of another feature. Test: `FlagEngineTest.TenantOverride`.
+- F46 2026-12-13 (R3-N-7): the identifying-columns list missed person-name spellings (`given_name`, `surname`, `*_by`).
+  Test: `AnalyticsAllowlistTest.personNameSpellingsAreIdentifying`.
+- F47 2026-12-13 (AG-N-26): `AnalyticsAllowlistTest` passed an allowlisted table with no primary key. Test:
+  `AnalyticsAllowlistTest.tableWithoutAPrimaryKeyIsRefused`.
+- F48 2026-12-13 (R3-N-23): the servlet analytics adapter called `54001`, `58030` and `57000` otherwise than the
+  reactive one ("database unavailable" or not). Test: `DatabaseFailuresTest.sqlStateDecides` (both stacks).
+- F49 2026-12-13 (R3-N-19): the functional handler answered other codes than the controller (missing or unknown type,
+  missing body; one field named for an invalid body). Tests: `{{Feature}}ApiIntegrationTest.missingTypeIs400`,
+  `unknownTypeIs400`, `missingBodyIs400`, `invalidBodyNamesEveryField` (`--functional`).
+- F50 2026-12-13 (R3-N-21): a value with more than two decimals passed the domain and the API and came back 409. Tests:
+  `{{Feature}}Test.refusesMoreDecimalsThanTheColumnKeeps`, `{{Feature}}ApiIntegrationTest.tooManyDecimalsIs400`.
+- F51 2026-12-13 (AG-N-34): the analytics `RemoveTenantDataService` passed a failure on without its DEBUG line. Test:
+  `RemoveTenantDataServiceTest.portFailurePassesThroughWithItsCode` (both stacks).
+- F52 2026-12-13 (AG-N-35): analytics' tenant removal deleted from views too, was refused, and the listener threw.
+  Test: `TenantRemovedIntegrationTest.aViewWithATenantColumnIsSkipped` (both stacks).
+- F53 2026-12-13 (R3-N-54): the raw copy of `doctor.specialty` was 64 wide for an 80-wide source. Test:
+  `AnalyticsSchemaIntegrationTest.rawTypesHoldTheSourceTypes`.
+- F54 2026-12-13 (R3-N-55): analytics started with `ANALYTICS_MODE` and `elioo.tenancy.enabled` disagreeing (empty
+  reports, or no tenant column). Test: `AnalyticsModeCheckTest` (both stacks).
+- F55 2026-12-13 (R3-N-24, AG-N-43): the registry's context-database bootstrap used a fixed password, an unguarded
+  `CREATE ROLE` and no `CONNECT` grant. Test: `ContextDbBootstrapIntegrationTest`.
+- F56 2026-12-13 (R3-N-25, AG-N-39): the registry's listeners ran on Spring Kafka's default handler (10 quick tries,
+  then skip), so a database outage lost a report. Tests: `ProvisioningFlowIntegrationTest.reportOutlastsADatabaseOutage`,
+  `poisonReportIsSkippedAfterThreeAttempts`.
+- F57 2026-12-13 (AG-N-40): the registry took a command result that named another tenant or kind than its command.
+  Tests: `OffboardingFlowIntegrationTest.answerIsBoundToItsCommandsTenantAndKind`,
+  `CommandResultStoreIntegrationTest.answersAreBoundToTheirCommand`.
+- F58 2026-12-13 (R3-N-26): a lifecycle step whose outcome could not be written stayed `running` until a restart.
+  Test: `LifecycleRunnerIntegrationTest.stepWhoseOutcomeWasNotWrittenRunsAgain`.
+- F59 2026-12-13 (R3-N-27, AG-N-42): the registry's context-database pools had no socket timeout or keep-alive. Test:
+  `ContextDatabasesTest`.
+- F60 2026-12-13 (R3-N-28): a migration report counted only if the migrator's clock was not behind the registry's.
+  Test: `ProvisioningFlowIntegrationTest.reportFromASlightlySlowClockCounts`.
+- F61 2026-12-13 (R3-N-29): a tenant read outside a transaction took a second pooled connection. Test:
+  `TenantStoreIntegrationTest.readsTakeOneConnection`.
+- F62 2026-12-13 (R3-N-30): a removed host stayed a post-logout redirect and web origin of the tenant's realm. Test:
+  `IdentityIntegrationTest.aChangeOfHostsReRunsTheOverlayWithTheNewOrigins`.
+- F63 2026-12-13 (AG-N-41): the registry matched a tenant's first admin by username, not e-mail, so one person could
+  get two users. Test: `IdentityIntegrationTest` (Order 13).
+- F64 2026-12-13 (AG-N-44): the registry's Keycloak client did not sign in again on a 401, kept a trailing `/` of
+  `keycloak.url`, and read `overlay.env` otherwise than the overlay. Tests: `KeycloakAdminTest`,
+  `RegistryPropertiesTest.keycloakUrlLosesItsTrailingSlash`, `OverlayEnvTest.systemValueReadAsTheOverlayReadsIt`.
+- F65 2026-12-13 (AG-N-45): the registry did not check `baseDomain` and `gatewayOrigin`, and read `exportRequired=yes`
+  as false. Tests: `RegistryPropertiesTest.baseDomainMustMakeAHostName`, `gatewayOriginMustBeAnOriginWithTheHost`,
+  `ConsoleIntegrationTest.createFormShowsViolationsPerField`.
+- F66 2026-12-13 (R3-N-32): the gateway did not count a route's response timeout as a breaker failure. Tests:
+  `UpstreamFailuresTest.timeoutsAreFoundIncludingTheOnesBehindA504`, `ResilienceIntegrationTest.opensOnTimeoutFailureRateBelowSlowRate`.
+- F67 2026-12-13 (R3-N-33, AG-N-47): `GATEWAY_CONNECT_TIMEOUT_MS` and `GATEWAY_RESPONSE_TIMEOUT` changed nothing.
+  Test: `UpstreamTimeoutSettingsIntegrationTest`.
+- F68 2026-12-13 (R3-N-34): one realm's 4xx opened the gateway's one auth-server breaker for every realm. Tests:
+  `RealmTokenCheckTest.oneRealmRefusingTheGatewayDoesNotOpenTheBreakerForTheOthers`,
+  `TenantGateIntegrationTest.oneRealmRefusingTheGatewayLeavesTheOtherRealmsWorking`.
+- F69 2026-12-13 (AG-N-48): the sign-in's key set and userinfo calls had no bound, and Keycloak down there was 401.
+  Tests: `RefreshIntegrationTest.signInCallbackWithUserInfoDownIs503`, `signInCallbackWithKeySetHangingIs503`.
+- F70 2026-12-13 (AG-N-49): the gateway's tenancy example matched partner paths without the service segment. Test:
+  `ShippedConfigMapTest.tenancyExampleUncommentedBindsAndReachesItsRoutes`.
+- F71 2026-12-13 (AG-N-50): baggage `userId` was form-encoded (a space became `+`). Tests:
+  `BaggageHeadersFilterTest.theServicesDecoderReadsBackTheExactSubject`, `TraceBoundaryIntegrationTest.aSubjectWithASpaceIsPercentEncoded`.
+- F72 2026-12-13 (AG-N-51): a route rate limit or a tenant rate large enough to overflow `int` gave a 500 at the first
+  request. Tests: `ShippedConfigMapTest.aRouteRateLimitTooLargeForItsBucketFailsValidation`,
+  `TenantRateLimitFilterTest.aRateWhoseDoubleOverflowsKeepsTheLargestBurst`.
+- F73 2026-12-13 (AG-N-52): the gateway's `FirebaseApp` was JVM-global under a fixed name and never deleted. Test:
+  `FirebaseAppLifecycleTest.twoContextsInOneJvmEachHaveTheirOwnAppDeletedWithIt`.
+- F74 2026-12-13 (R3-N-38): the audit runtime user could remove a tenant's streams with no console row, and verify
+  called them intact. Tests: `TenantRemovalIntegrationTest.directCallIsRecordedInTheConsoleStream`,
+  `GrantsIntegrationTest.tenantRemovalFollowsTheTenancySwitch`.
+- F75 2026-12-13 (R3-N-36): the audit retention run did not record itself. Test:
+  `RetentionIntegrationTest.retentionRunAsOwnerExitsZero`.
+- F76 2026-12-13 (R3-N-37): a refused cross-tenant read in the audit console said it was recorded, and nothing was.
+  Test: `TenantConsoleIntegrationTest` (the widen test).
+- F77 2026-12-13 (R3-N-39): the audit service's contract fixture was a stale copy of the kit's, and a tenant auditor's
+  `VERIFY` row did not name its scope. Tests: `check-skill.sh` (`cmp`), `TenantConsoleIntegrationTest` (the verify test).
+- F78 2026-12-13 (R3-N-40): an audit console session outlived the removal of its role while it stayed busy. Test:
+  `ConsoleSecurityIntegrationTest.sessionEndsAtItsMaximum`.
+- F79 2026-12-13 (R3-N-41): a same-site GET could change flags in the flags console. Tests: `OriginCheckFilterTest`,
+  `BrowserGuardsIntegrationTest.sameSiteGetToggleIsRefused`.
+- F80 2026-12-13 (R3-N-42): a flags console password change, reset or disable left the account's other sessions signed
+  in. Tests: `AccountsIntegrationTest.passwordChangeEndsTheOtherSessions`, `resetAndDisableEndTheSessions`.
+- F81 2026-12-13 (R3-N-43): the flags server's changesets named the runtime user unquoted (a hyphenated name failed)
+  and granted an unused `DELETE`. Test: `RuntimeUserNameIntegrationTest`.
+- F82 2026-12-13 (R3-N-45): Kafka UI served every topic with no login and no network policy. Test: `check-skill.sh
+  platform` (`check_platform_kafka`).
+- F83 2026-12-13 (R3-N-35): compose files published ports on every interface. Test: `check-skill.sh hygiene`
+  (`check_compose_ports`).
+- F84 2026-12-13 (R3-N-46): `check-manifests.sh` named the Strimzi schema files in the wrong case for kubeconform.
+  Test: `check-skill.sh platform`.
+- F85 2026-12-13 (R3-N-48): scripts probed PyYAML without `-I` and then ran `python3 -I`. Test: `check-skill.sh
+  platform` (`check_platform_python_probe`).
+- F86 2026-12-13 (R3-N-44): an own-database source connector shared the main one's JMX name and signal group. Test:
+  `render-test.sh` (`own_db_source_has_own_metrics_and_signal_group`).
+- F87 2026-12-13 (R3-N-47): Keycloak conformance checked less than the overlay sets and never the registry console's
+  client. Test: `build-keycloak-overlay.sh` (step `conformance-registry-drift`).
+- F88 2026-12-13 (R3-N-51): the demos' kit copies had drifted (no P37 or P39 behaviour, among others). Tests:
+  `check-skill.sh demo_kit_copies` (`sync-demo-copies.py --check`), the demos' `ErrorResponseIntegrationTest.constrainedParameterIsFieldInvalid`
+  and `PageSizeIntegrationTest.size101Is400FieldInvalidNamingSize`.
+- F89 2026-12-13 (R3-N-9, AG-N-15): the CI image name kept the owner's upper case, and the demos built and pushed only
+  their default service. Test: `sync-demo-copies.py --check` (its `CI` lines).
+- F90 2026-12-13 (R3-N-57): the reactive appointment demo's `LiquibaseMigrationTest` asserted no table (its FILL was
+  left). Test: itself (`appliesToAnEmptyDatabase`).
+- F91 2026-12-13 (R3-R-2): the demos' read adapters turned a passed-through `AppException` into `DATABASE_ERROR`.
+  Tests: `DoctorPersistenceAdapterTest.readBySubjectKeepsTheCode`, `PatientPersistenceAdapterTest.readBySubjectKeepsTheCode`,
+  `AppointmentViewPersistenceAdapterTest.countsKeepTheCode`.
 
 ## Amendments
 
@@ -1047,6 +1246,12 @@ removes only a copy already marked deleted, and keep the live copy for good. Cos
 history per data topic on disk. The relay's lock session sets TCP keepalives (30 s idle, 3 probes 5 s
 apart) and `tcp_user_timeout` 45 s, so the database ends a vanished leader's session in 45 s, not the
 kernel's two hours.
+Ruling (2026-12-13, R3-N-45): the Kafka UI in `strimzi/` asks for a login form (`AUTH_TYPE: LOGIN_FORM`, the
+user and password from the Secret `kafka-ui-login`) and sits behind a NetworkPolicy that admits no pod, so it is
+reached only by `kubectl port-forward`, given to named operators with `pods/portforward`; not a sign-in against the
+realm (OAUTH2). It works the same for Keycloak and Firebase systems and needs no overlay change. Cost: one shared UI
+login, no per-person sign-in or roles; moving to OAUTH2 later is a ConfigMap change plus a realm client, and
+`check-skill.sh` accepts LOGIN_FORM, OAUTH2 or LDAP.
 
 ## P51 Multi-tenancy: schema per tenant, three access modes
 
@@ -1107,6 +1312,13 @@ tenant export; R22 watch readiness. Build rulings that change that text:
   drops an inbound `tenantId` baggage entry as it drops `userId` (tenant baggage is never trusted).
 - Flags: the tenant override applies only to a feature the snapshot holds; `true` is evaluated as
   an enabled feature (permissions and strategy still narrow it).
+- Nothing is applied for a tenant before the service's tenant directory has caught up (2026-12-13, AG-N-10):
+  a tenant's Kafka record waits in place as `TENANT_NOT_READY` (transient, retried with the container paused),
+  under `isolation=rls` too, and admission, realm issuers and tenant connections answer 503 `TENANT_NOT_READY`;
+  a tenant the directory already holds as `removed` is dead-lettered at once, before or after catch-up.
+- R12's rule (every public method of an application service is `@Transactional` under tenancy) exempts a
+  `Republisher`'s `topic()` and `republishAll()` (2026-12-13, AG-N-1): the reactive `topic()` cannot run in a
+  transaction, and `republishAll()` opens one per page itself, inside the tenant the runner binds.
 Cost: a database role pair per tenant and context, a registry topic every service reads before it
 is ready, a migrator run per deploy, a tenant argument in every test, and the idempotency, outbox
 and cache tables keyed by tenant.

@@ -81,6 +81,16 @@ class LocalJwtPreCheckTest {
         assertThat(check(keycloak.signAccessToken("u1"))).contains(new TokenVerdict.Unavailable("keys"));
     }
 
+    /** The realm is gone (Keycloak answers 404): the auth server is up, so the breaker must not count it. */
+    @Test
+    void keySetRefusedIsUnavailableRefused() {
+        server.resetAll();
+        server.stubFor(get(urlEqualTo(FakeKeycloak.CERTS_PATH)).willReturn(aResponse().withStatus(404)));
+
+        assertThat(check(keycloak.signAccessToken("u1")))
+                .contains(new TokenVerdict.Unavailable(TokenVerdict.Unavailable.REFUSED));
+    }
+
     @Test
     void keyRotationRefetches() {
         assertThat(check(keycloak.signAccessToken("u1"))).isEmpty();

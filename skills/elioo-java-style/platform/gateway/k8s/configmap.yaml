@@ -60,7 +60,8 @@ data:
               "[POST /api/v2/appointment/patient/documents]": 10MB
           health-record:
             uri: http://health-record:8080
-        # tenancy: route groups, tried in this order; the first whose host side and path side both match decides.
+        # tenancy: route groups, tried in this order; the first whose host side and path side both match decides. A path is
+        # /api/v<n>/<service>/<role>/..., so a role's pattern names every segment before it: /api/*/*/partner/**.
         # tenancy:
         #   groups:
         #     - name: app                      # a tenant's own users, on the tenant's own host
@@ -74,4 +75,4 @@ data:
         #     - name: partners                 # machine callers with a client token
         #       mode: api-client
         #       hosts: ["api.example"]
-        #       paths: ["/api/*/partner/**"]
+        #       paths: ["/api/*/*/partner/**"]

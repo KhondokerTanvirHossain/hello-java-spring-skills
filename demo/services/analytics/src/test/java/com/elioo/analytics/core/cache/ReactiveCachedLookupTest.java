@@ -258,20 +258,29 @@ class ReactiveCachedLookupTest {
             assertThat(loads).hasValue(2);
         }
 
-        /** The lookup as a request of a caller of {@code tenant} (none when null) runs it, with no tenant bound. */
-        private Mono<String> asCaller(String tenant) {
-            return lookup.get("p1", ReactiveCachedLookupTest.this::load)
+        /** {@code cache} as a request of a caller of {@code tenant} (none when null) runs it, with no tenant bound. */
+        private Mono<String> asCaller(ReactiveCachedLookup<String, String> cache, String tenant) {
+            return cache.get("p1", ReactiveCachedLookupTest.this::load)
                     .contextWrite(Context.of(CallerContextFilter.CALLER_ATTRIBUTE, new Caller("user-a", Set.of(), tenant)));
         }
 
         @Test
         @DisplayName("with no tenant bound (a platform route, another thread), the key is the caller's tenant: alpha's entry is never beta's")
         void noTenantContextScopesByTheCallersTenant() {
-            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
-            StepVerifier.create(asCaller("alpha")).expectNext("p1#1").verifyComplete();
-            StepVerifier.create(asCaller("beta")).expectNext("p1#2").verifyComplete();
-            StepVerifier.create(asCaller(null)).expectNext("p1#3").verifyComplete();
-            StepVerifier.create(get("alpha")).expectNext("p1#1").verifyComplete();
+            // Three keys (alpha, beta, none) must all stay: with max-size 2 Caffeine may evict
+            // alpha's entry in the background, and the last read would load again.
+            ReactiveCachedLookup<String, String> roomy = new ReactiveCachedLookups(new MockEnvironment()
+                    .withProperty("elioo.cache.device-hub.max-size", "10")
+                    .withProperty("elioo.cache.device-hub.expire-after-write", "5m")
+                    .withProperty("elioo.cache.device-hub.serve-stale-for", "1h"), clock, new SimpleMeterRegistry())
+                    .create(NAME);
+
+            StepVerifier.create(asCaller(roomy, "alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller(roomy, "alpha")).expectNext("p1#1").verifyComplete();
+            StepVerifier.create(asCaller(roomy, "beta")).expectNext("p1#2").verifyComplete();
+            StepVerifier.create(asCaller(roomy, null)).expectNext("p1#3").verifyComplete();
+            StepVerifier.create(roomy.get("p1", ReactiveCachedLookupTest.this::load)
+                    .contextWrite(TenantContext.with("alpha"))).expectNext("p1#1").verifyComplete();
 
             assertThat(loads).hasValue(3);
         }

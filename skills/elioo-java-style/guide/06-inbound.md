@@ -49,8 +49,8 @@ public class VitalSignController {
 
     @Operation(
         summary = "Record a vital sign",
-        description = "Records a reading for the authenticated patient. Blood pressure needs both values; "
-            + "a wrong shape returns 400 with code VITAL_VALUE_SHAPE_INVALID.",
+        description = "Records a reading for the authenticated patient. A value its type does not allow "
+            + "returns 400 with code VITAL_SIGN_VALUE_INVALID.",
         parameters = @Parameter(in = ParameterIn.HEADER, name = "Idempotency-Key", required = true,
             description = "A UUID per user action; resend the same one on a retry")
     )
@@ -75,7 +75,7 @@ public class VitalSignController {
     @GetMapping
     public Mono<ResponseEntity<ApiResponse<List<VitalSignResponseDto>>>> listOwn(
             @Parameter(hidden = true) Caller caller,
-            @RequestParam("type") VitalType type) {
+            @RequestParam("type") VitalSignType type) {
 
         log.debug("GET /patient/vitals");
 
@@ -118,7 +118,8 @@ Three questions, all answered in every service (decided: D4, accepted: P20):
    dotted path such as `realm_access.roles`) holding `DOCTOR`, matched regardless of case.
    `/api/*/*/public/**` needs no token. **Everything else is denied** (403), so a route under a
    role nobody listed cannot be reached by accident; and `RouteRoleCheck` refuses to **start** a
-   service with such a route, naming it, so it never gets that far. A public route takes no
+   service with such a route, naming it, so it never gets that far (a functional route is read
+   with its nesting, every branch of a path `or` included). A public route takes no
    `Caller`: there is none.
 
 `core/security/SecurityConfig` builds the one chain from `elioo.security.mode`:
@@ -153,6 +154,14 @@ elioo.security.roles=patient,doctor      # every role segment the routes use; "p
   when the issuer or the revocation store cannot be reached (the token may be fine; a 401 would
   send a client into a re-login loop). Nothing in the security chain answers with Boot's own error
   body or logs the request's query string.
+- **One order after authentication, on both stacks.** `CallerContextFilter`, the chain's filter right
+  after authentication, runs: (1) the token's own `userId` and `tenantId` into the log context, so every
+  line after authentication carries them, a refusal's included; (2) in `strict` mode the
+  `TokenRevocationCheck`: a revoked token is 401 `AUTH_REQUIRED` whatever its other headers (a
+  malformed `X-Subject-Ref` included), the check failing is 503; (3) `X-Subject-Ref` (§18): a malformed
+  one is 400 `FIELD_INVALID`, logged with the client's own `userId`; (4) the rest of the chain, with the
+  recorded caller's `userId` (`ref:<value>` when the header applied); a layer's filters (the tenant
+  admission) come after it (`StrictModeIntegrationTest`, `SubjectRefIntegrationTest`).
 - Origin or CORS checks are not security for an API: browsers enforce them, Postman and scripts
   do not. mTLS proves the caller is one of our services, not who the user is; it is
   infrastructure (a service mesh), not application code.
@@ -370,7 +379,10 @@ controller:
   or the variable route captures them. Group checks go in `.before(…)`.
 - `adapter/in/handler/{{Feature}}Handler.java`: binds the request, validates through an
   injected `jakarta.validation.Validator`, calls the use case, wraps the result in
-  `ApiResponse`. No per-handler `onErrorResume`.
+  `ApiResponse`. No per-handler `onErrorResume`. A bad request gets the codes a controller's
+  binding gets (§8): a missing body, or a missing or unparsable parameter, is `REQUEST_INVALID`; a
+  body that breaks its constraints is `FIELD_INVALID` with `Invalid fields: …` naming every such
+  field, never its value.
 - Errors go through the same `GlobalExceptionHandler` as in a controller repo: the
   `@RestControllerAdvice` handles an error a handler *signals* in its `Mono` (seen on Boot 3.4
   and 4.1). An exception **thrown** before the `Mono` exists skips it, and Boot answers 500 with
@@ -390,7 +402,7 @@ returns `Mono<Boolean>`.
 
 | Activity | How | Needs a server? |
 |---|---|---|
-| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`) | no |
+| Controller tests | `@WebFluxTest` + `webTestClient.mutateWith(mockJwt().jwt(j -> j.subject("user-a")).authorities(new SimpleGrantedAuthority("ROLE_PATIENT")))` (`spring-boot-starter-security-test`). `@WebFluxTest` does not load the kit's security chain either: the test imports it, `@Import({SecurityConfig.class, SecurityErrorWriter.class, CallerWebConfig.class, GlobalExceptionHandler.class, ClockConfig.class, LoggingConfig.class})` (§11) | no |
 
 A controller taking `Pageable` gets the kit's `CappedPageableArgumentResolver` (registered by
 `PageableConfig`): a `size` above 100 is 400 `FIELD_INVALID`, and the resolver's own cap of 100 stays
@@ -422,11 +434,11 @@ as there. Where the servlet chain differs:
 
 - **Stateless.** `SessionCreationPolicy.STATELESS`: no session and no saved request; every request
   authenticates itself.
-- **Its own filters are not beans.** `CallerContextFilter` (§7) is added right after the
+- **Its own filter is not a bean.** `CallerContextFilter` (§7) is added right after the
   authentication filter (`BearerTokenAuthenticationFilter`, or trust-gateway's
-  `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and strict mode's revocation
-  check right after it, so the refusals' log lines carry `userId` too. As beans, the servlet
-  container would run them a second time, outside the chain. `CallerBaggageFilter` is the exception,
+  `AuthenticationFilter` over `TrustGatewayAuthenticationConverter`), and runs strict mode's
+  revocation check itself, in the order above. As a bean, the servlet container would run it a
+  second time, outside the chain. `CallerBaggageFilter` is the exception,
   on purpose: registered right after the chain, it opens the caller's `userId` baggage there (§7).
 - **An anonymous caller is no caller.** The servlet chain marks a request without a token as
   anonymous, and Spring counts that as authenticated. `CallerArgumentResolver`, a
@@ -484,7 +496,7 @@ public ResponseEntity<ApiResponse<VitalSignResponseDto>> recordOwn(
 @GetMapping
 public ResponseEntity<ApiResponse<List<VitalSignResponseDto>>> listOwn(
         @Parameter(hidden = true) Caller caller,
-        @RequestParam("type") VitalType type,
+        @RequestParam("type") VitalSignType type,
         @PageableDefault(size = 20, sort = "measuredAt", direction = Sort.Direction.DESC) Pageable pageable) {
 
     log.debug("GET /patient/vitals");
@@ -532,7 +544,7 @@ Kit: `kit/servlet/src/main/java/{{rootPath}}/core/security/`; the same tests, `W
 - **Convention** Controllers log at DEBUG only (entry, outcome, `ErrorCodes.of(e)` on failure) and hold no business rule.
 - **Enforced (kit)** [servlet] The security chain answers every refusal itself, in the envelope, with reactive's status and code: a path the firewall rejects is 400 `HTTP_400`, never a forward to `/error`; an unreachable issuer or revocation store is 503 `DOWNSTREAM_UNAVAILABLE`, never a rethrown 500; and an anonymous caller is 401 `AUTH_REQUIRED`, never a `Caller` (`SecurityIntegrationTest`, `IssuerDownIntegrationTest`, `StrictModeIntegrationTest`, `CallerArgumentResolverTest`). (decided: D4)
 - **Enforced (kit)** [servlet] No functional router: every route is an annotated controller method, the only kind `RouteRoleCheck` reads; a `RouterFunction` bean refuses the start (`RouteRoleCheckTest`; violation fixture `no_functional_router`).
-- **Enforced (kit)** A page `size` above 100 answers 400 `FIELD_INVALID` naming `size`, never a silent clamp; the resolver's own cap of 100 stays as a second net (`PageSizeIntegrationTest`). (accepted: P39)
+- **Enforced (kit)** A page `size` above 100 answers 400 `FIELD_INVALID` naming `size`, never a silent clamp, whatever form the resolver would read as that number (`+500`, digits of another script); the resolver's own cap of 100 stays as a second net (`PageSizeRuleTest`, `PageSizeIntegrationTest`). (accepted: P39)
 - **Convention** [reactive] A functional handler that reads `size` itself calls `PageSizeRule.check` before building its `Pageable`. (accepted: P39)
 - **Convention** [reactive] Functional repos: `adapter/in/router` + `adapter/in/handler`, `RouteNames` constants, literal paths before `{variable}` paths, group checks in `.before(…)`, an injected `Validator`, errors through `GlobalExceptionHandler` (signalled, never thrown), docs in `@RouterOperations`.
 - **Convention** The auth provider is chosen when a system starts: Keycloak, or Firebase only for a system that accepts its relaxations (C6, C7, C8, C11, C12); one that cannot uses Keycloak. (accepted: P48)

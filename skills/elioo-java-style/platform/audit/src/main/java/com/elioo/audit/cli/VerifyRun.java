@@ -82,14 +82,23 @@ class VerifyRun implements RunModeRunner {
         return report.intact() ? 0 : 1;
     }
 
-    /** {@code audit verification: INTACT at <instant>}, then {@code <stream>: ok, N rows} or {@code <stream>: BROKEN at seq K, PROBLEM}. */
+    /**
+     * {@code audit verification: INTACT at <instant>} ({@code NO PROBLEM, n REMOVED} when streams were removed with their
+     * tenant, {@code PROBLEM FOUND} when one is broken), then {@code <stream>: ok, N rows}, {@code <stream>: removed by
+     * command <id> at <instant>} (a stream removed with its tenant: no problem, and not intact) or
+     * {@code <stream>: BROKEN at seq K, PROBLEM}.
+     */
     static String text(VerificationReport report) {
-        StringBuilder text = new StringBuilder("audit verification: ").append(report.intact() ? "INTACT" : "PROBLEM FOUND")
+        long removed = report.streams().stream().filter(VerificationReport.StreamResult::removed).count();
+        String verdict = !report.intact() ? "PROBLEM FOUND" : removed == 0 ? "INTACT" : "NO PROBLEM, " + removed + " REMOVED";
+        StringBuilder text = new StringBuilder("audit verification: ").append(verdict)
                 .append(" at ").append(report.checkedAt()).append('\n');
         for (VerificationReport.StreamResult result : report.streams()) {
             text.append(result.stream()).append(": ");
             if (result.intact()) {
                 text.append("ok, ").append(result.rowsChecked()).append(" rows");
+            } else if (!result.broken()) {
+                text.append(result.verdict());
             } else {
                 text.append("BROKEN").append(result.firstBrokenSeq() == null ? "" : " at seq " + result.firstBrokenSeq())
                         .append(", ").append(result.problem());

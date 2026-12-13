@@ -64,6 +64,22 @@ class {{Feature}}Test {
         }
 
         @Test
+        @DisplayName("refuses a third decimal, which the column would round away")
+        void refusesMoreDecimalsThanTheColumnKeeps() {
+            assertThatThrownBy(() -> {{Feature}}.create(OWNER_ID, TYPE, new BigDecimal("120.456")))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.{{FEATURE}}_VALUE_INVALID);
+        }
+
+        @Test
+        @DisplayName("accepts trailing zeros past the second decimal: they change no stored digit")
+        void acceptsTrailingZeros() {
+            assertThat({{Feature}}.create(OWNER_ID, TYPE, new BigDecimal("120.500")).getValue())
+                    .isEqualByComparingTo("120.5");
+        }
+
+        @Test
         @DisplayName("refuses a missing value")
         void refusesMissingValue() {
             assertThatThrownBy(() -> {{Feature}}.create(OWNER_ID, TYPE, null))

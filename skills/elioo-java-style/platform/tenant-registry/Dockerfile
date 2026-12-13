@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# GUIDE §12, §17, §18 (decided: D14). The audit service's two stages: Gradle builds the jar; a layered copy runs on the
-# JRE as a non-root user. The run stage adds what the registry runs as subprocesses: bash and jq (the Keycloak overlay's
+# GUIDE §12, §17, §18 (decided: D14). The tenant registry's two stages: Gradle builds the jar; a layered copy runs on
+# the JRE as a non-root user. The run stage adds what the registry runs as subprocesses: bash and jq (the Keycloak overlay's
 # interpreter and its JSON tool), the overlay's two scripts, and Keycloak's own kcadm.sh with its client libraries,
 # copied from the same Keycloak image the overlay targets. Build context: this directory with the Gradle wrapper added
 # (gradlew and gradle/wrapper/ are not kept in the repository: scripts/build-tenant-registry.sh puts them into its copy

@@ -71,7 +71,8 @@ import tools.jackson.databind.JsonNode;
 @Import(ProbeViewListener.Wiring.class)
 @ExtendWith(OutputCaptureExtension.class)
 @DisabledIf(value = "com.elioo.analytics.integration.TestTenancy#servesTenants",
-        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9)")
+        disabledReason = "With tenancy the outbox is platform.outbox_event, written in a tenant transaction only (R9);"
+                + " TenantMessagingIntegrationTest.consumerRunsInTheRequestsTraceAndUser covers the tenant path")
 class MessagingTracingIntegrationTest extends AbstractMessagingIntegrationTest {
 
     private static final String TOPIC = ProbeViewListener.TOPIC;

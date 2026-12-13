@@ -15,7 +15,7 @@ dependencies {
 
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // Spring MVC on Tomcat; requests on virtual threads
     // reporting calls no other service, but core/ ships HttpClientConfig (§9): RestClient on Reactor Netty.
-    implementation 'org.springframework.boot:spring-boot-starter-restclient'
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // outbound HTTP adapters (§9)
     implementation 'io.projectreactor.netty:reactor-netty-http'               // the RestClient engine, never the JDK HttpClient (§9)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
@@ -23,13 +23,17 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'   // Spring Data JDBC, JdbcClient, HikariCP (§9)
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'   // runs on the app's DataSource
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'   // Micrometer Tracing on the OpenTelemetry bridge; OTLP export of traces and metrics (P43)
+    implementation 'com.github.ben-manes.caffeine:caffeine'   // in-process caches in outbound adapters (§9, P45)
     implementation libs.mapstruct
     annotationProcessor libs.mapstruct.processor
     annotationProcessor libs.lombok.mapstruct.binding   // Lombok's getters exist before MapStruct reads them
     testAnnotationProcessor libs.mapstruct.processor
     implementation libs.springdoc.webmvc
+    implementation libs.resilience4j.circuitbreaker
     implementation libs.logstash.encoder
     implementation libs.java.uuid.generator   // UUIDv7 ids (§9)
+    implementation libs.ff4j.core             // feature flags: local snapshot and rules (P41)
+    implementation libs.openfeature.sdk       // feature flags: the evaluation API (P41)
     // Messaging (GUIDE §16, accepted: P50): reporting consumes appointment.appointment.v1. The Boot starter,
     // not bare spring-kafka: Boot 4 keeps the Kafka auto-configuration (KafkaTemplate, the listener container
     // factory, spring.kafka.*) in the starter.
@@ -41,7 +45,7 @@ dependencies {
     testImplementation 'org.mockito:mockito-junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation libs.archunit
-    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9)
+    testImplementation libs.wiremock   // the kit's HTTP-client pool and timeout tests (§9), the flag refresher's (P41)
 }
 
 // MapStruct (GUIDE §9, decided: D9): a target field nobody maps fails the compile; mappers are beans.
@@ -93,7 +97,8 @@ def jacocoExcludes = [
     '**/*Application.class',
     '**/exception/**',
     '**/core/base/**',
-    '**/core/util/**',
+    '**/core/util/**'
+] + [
     // Kit code reporting carries but never runs (GUIDE §16): it only consumes, so the publishing side stays
     // off (relay disabled, no outbox_event table), and no route of its takes an Idempotency-Key (the store
     // ships in every service). The kit's tests and appointment's prove them. Each class by name, so a
@@ -113,6 +118,11 @@ def jacocoExcludes = [
     '**/core/messaging/Republisher.class',
     '**/core/messaging/TraceContextCodec.class',
     '**/core/messaging/TraceContextCodec$*.class',
+    // It audits nothing either (elioo.audit.enabled=false): the audit trail's writing side never runs here.
+    '**/core/audit/AuditOutbox.class',
+    '**/core/audit/AuditOutbox$*.class',
+    '**/core/audit/AuditJob.class',
+    '**/core/audit/AuditJob$*.class',
     '**/core/idempotency/**'
 ]
 

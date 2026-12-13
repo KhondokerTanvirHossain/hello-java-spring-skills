@@ -1,4 +1,6 @@
-# GUIDE §12. Every push: ./gradlew clean check. main: Sonar gate, then the image to GHCR.
+# GUIDE §12. Every push: ./gradlew clean check. main: Sonar gate, then one image per service to GHCR.
+# The kit's workflow, but the image job runs once per service: one Dockerfile builds them all, and
+# --build-arg SERVICE picks which (its default, appointment, would otherwise be the only image).
 name: ci-cd
 on:
   push:
@@ -36,6 +38,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      matrix:
+        service: [appointment, reporting, analytics]   # every services/<name>; a new service adds itself here
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -44,7 +49,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        # A registry image name is lower case only, and github.repository keeps the owner's case
+        # (My-Org/booking): ${GITHUB_REPOSITORY,,} lower-cases it (bash, the runner's shell).
+        env:
+          SERVICE: ${{ matrix.service }}
         run: |
-          IMAGE=ghcr.io/${{ github.repository }}:${{ github.sha }}
-          docker build -t "$IMAGE" .
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/${SERVICE}:${GITHUB_SHA}"
+          docker build --build-arg SERVICE="$SERVICE" -t "$IMAGE" .
           docker push "$IMAGE"

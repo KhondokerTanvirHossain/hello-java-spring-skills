@@ -277,10 +277,15 @@ Each check prints `ok   <check>` or `FAIL <check>: <detail>`, then
 refusal.
 
 - **Configuration** (12 checks, plus `audit-role` and `audit-client` when both audit console keys
-  are set; read-only): `discovery`, `key-set`, `roles-exist`,
+  are set, and `registry-role` and `registry-client` when both registry console keys are set;
+  read-only): `discovery`, `key-set`, `roles-exist`,
   `audience-scope`, `audience-scope-default-gateway`, `audience-scope-default-mobile`,
   `realm-default-scopes`, `gateway-client`, `mobile-client`, `token-lifespan`,
-  `refresh-rotation`, `brute-force`.
+  `refresh-rotation`, `brute-force`. The client checks read what the overlay sets: confidential or
+  public, PKCE `S256`, no direct grants, implicit flow or service accounts, and for a console its
+  realm-roles ID-token mapper (the audit console without the audience scope, the registry console
+  with it as a default scope). `token-lifespan` reads the realm's value and each managed client's
+  own `access.token.lifespan`, which overrides it (absent, or 1 to 300).
 - **Tokens** (7 more; needs `--test-client` first and `TEST_USER_PASSWORD`; runs only when
   `ENVIRONMENT` is `dev` or `staging`, and is refused before any call when the file or the
   environment says `prod` or the two disagree): the test user signs in through the test client.
@@ -296,7 +301,8 @@ With `TENANCY` set, the same script checks the tenancy configuration as well; th
 - `TENANCY=tenant-realm`: `tenant-scope` (the scope, its `tenant_id` mapper and its default-scope
   assignments), `tenant-mode-clients` (the `tenant_mode=realm` mapper on each managed client). With
   `--tokens`, `token-tenant-id` and `token-tenant-mode` read the test user's access token.
-- `TENANCY=shared-realm`: `organizations-enabled`, `organization-tenant-mapper`.
+- `TENANCY=shared-realm`: `organizations-enabled`, `organization-tenant-mapper` (the scope and its three
+  mappers, and the scope on the gateway, mobile and, when set, audit console clients).
 - `--api-client SLUG`: `api-client` (the mappers, the service account and its roles, no direct grants);
   with `--tokens`, `client-token-tenant` signs in with client credentials (the secret is read through the
   admin API and never printed) and checks `tenant_id`, `tenant_mode` and `aud`.

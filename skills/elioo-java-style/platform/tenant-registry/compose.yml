@@ -67,7 +67,8 @@ services:
       - -c
       - >-
         psql -v ON_ERROR_STOP=1 -h context-postgres -U postgres -d clinic -f /sql/bootstrap-appointment.sql &&
-        psql -v ON_ERROR_STOP=1 -h context-postgres -U postgres -d clinic -v DBNAME=clinic -f /sql/context-db-bootstrap.sql
+        psql -v ON_ERROR_STOP=1 -h context-postgres -U postgres -d clinic
+        -v PROVISIONER_PASSWORD=tenant_provisioner_local -f /sql/context-db-bootstrap.sql
 
   kafka:
     image: apache/kafka:4.2.2

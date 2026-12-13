@@ -149,6 +149,20 @@ class TenantEventSchemasTest {
     }
 
     @Test
+    @DisplayName("an audit retention is with-data or a period of years, months and days; P alone is no period and is refused")
+    void auditRetentionIsAPeriodOrWithData() {
+        String json = example("tenant-active");
+        assertThat(json).contains("\"auditRetention\": \"P7Y\"");
+
+        for (String period : new String[] {"P7Y", "P1Y6M", "P6M", "P30D", "P1Y2M3D", "with-data"}) {
+            assertThat(errors(TENANT, json.replace("\"P7Y\"", "\"" + period + "\""))).as(period).isEmpty();
+        }
+        for (String period : new String[] {"P", "PY", "P1W", "7Y", "P1.5Y"}) {
+            assertThat(errors(TENANT, json.replace("\"P7Y\"", "\"" + period + "\""))).as(period).isNotEmpty();
+        }
+    }
+
+    @Test
     @DisplayName("an empty name is refused")
     void emptyNameIsRefused() {
         String json = example("tenant-active").replaceFirst("\"name\": \"[^\"]*\"", "\"name\": \"\"");

@@ -60,6 +60,13 @@ import reactor.util.context.Context;
  * ({@link SubjectRef#WARNING}). A valid value is logged as the {@code userId}, like any subject (P30); a
  * malformed or ignored one is never logged.
  *
+ * <p>One order, as on the servlet stack (GUIDE §6): the token's own {@code userId} and {@code tenantId} go
+ * into the Reactor context first, so every line after authentication carries them, a refusal's included;
+ * then strict mode's {@link TokenRevocationCheck} (a revoked token is 401 {@code AUTH_REQUIRED} whatever
+ * its other headers, the check failing is 503); then {@code X-Subject-Ref}; then the chain, with the
+ * {@code userId} the recorded {@link Caller} names. The revocation check's own outbound call carries no
+ * {@code userId} baggage: the baggage is opened for the chain only.
+ *
  * <p>Why {@link ReactorBaggage} and not a baggage scope around {@code chain.filter}: a scope is a
  * thread-local, opened on the thread that subscribes and closed on the one that completes. When
  * they differ (the issuer's keys fetched on a client thread), the close is ignored and the first
@@ -83,10 +90,19 @@ public class CallerContextFilter implements WebFilter {
 
     private final String serviceAuthority;
     private final SecurityErrorWriter errorWriter;
+    private final TokenRevocationCheck revocationCheck;
 
+    /** Without a revocation check: modes standard and trust-gateway. */
     public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter) {
+        this(properties, errorWriter, null);
+    }
+
+    /** {@code revocationCheck} is strict mode's, or null for none. */
+    public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter,
+                               TokenRevocationCheck revocationCheck) {
         this.serviceAuthority = properties.serviceAuthority();
         this.errorWriter = errorWriter;
+        this.revocationCheck = revocationCheck;
     }
 
     @Override
@@ -95,49 +111,101 @@ public class CallerContextFilter implements WebFilter {
             .map(SecurityContext::getAuthentication)
             .filter(authentication -> authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken))
-            .flatMap(authentication -> {
-                Caller caller = CallerArgumentResolver.toCaller(authentication);
-                boolean service = isServiceToken(authentication);
-                if (service && caller.hasTenant()) {
-                    // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
-                    caller = new Caller(caller.userId(), caller.roles(), null);
-                }
-                // getOrEmpty keeps each header value raw: getValuesAsList splits on commas and drops empty tokens,
-                // so an empty or comma-only header would read as absent and let a malformed one through (R16)
-                List<String> subjectRefs = exchange.getRequest().getHeaders().getOrEmpty(HeaderNames.SUBJECT_REF);
-                boolean ignoredRef = false;
-                if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
-                    if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
-                        String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
-                        if (ref == null) {
-                            return errorWriter.write(exchange, ErrorCode.FIELD_INVALID, SubjectRef.INVALID).thenReturn(true);
-                        }
-                        caller = new Caller(ref, caller.roles(), caller.tenantId());
-                    } else {
-                        ignoredRef = true;
-                    }
-                }
-                Caller effective = caller;
-                exchange.getAttributes().put(CALLER_ATTRIBUTE, effective);
-                String subject = caller.userId();
-                Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
-                String userId = service ? claimed.orElse(subject) : subject;
-                String tenantId = caller.tenantId();
-                Map<String, String> baggage = tenantId == null
-                    ? Map.of(MDCKeys.USER_ID, userId)
-                    : Map.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId);
-                tagServerSpan(exchange, tenantId);
-                return warnIfSubjectRefIgnored(ignoredRef)
-                    .then(warnIfBaggageDiffers(claimed, subject, service))
-                    .then(chain.filter(exchange))
-                    .contextWrite(tenantId == null ? Context.of(MDCKeys.USER_ID, userId)
-                        : Context.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId))
-                    .contextWrite(Context.of(CALLER_ATTRIBUTE, effective))
-                    .contextWrite(ReactorBaggage.append(baggage))
-                    .thenReturn(true);
-            })
+            .flatMap(authentication -> authenticated(exchange, chain, authentication).thenReturn(true))
             .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
             .then();
+    }
+
+    /**
+     * An authenticated request, in one order (GUIDE §6), as on the servlet stack: the token's own
+     * {@code userId} and {@code tenantId} go into the Reactor context first, so every line after
+     * authentication carries them, a refusal's included; then strict mode's revocation check (a revoked
+     * token is 401 whatever its other headers); then {@code X-Subject-Ref}; then the chain, as the
+     * recorded caller.
+     */
+    private Mono<Void> authenticated(ServerWebExchange exchange, WebFilterChain chain, Authentication authentication) {
+        Caller token = CallerArgumentResolver.toCaller(authentication);
+        boolean service = isServiceToken(authentication);
+        if (service && token.hasTenant()) {
+            // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
+            token = new Caller(token.userId(), token.roles(), null);
+        }
+        Caller tokenCaller = token;
+        Optional<String> claimed = UserIdBaggage.fromHeader(exchange.getRequest().getHeaders().getFirst(HeaderNames.BAGGAGE));
+        return revocation(exchange, authentication)
+            .flatMap(revocation -> switch (revocation) {
+                case REVOKED -> errorWriter.write(exchange, ErrorCode.AUTH_REQUIRED);
+                case UNKNOWN -> errorWriter.write(exchange, ErrorCode.DOWNSTREAM_UNAVAILABLE);
+                case LIVE -> asRecordedCaller(exchange, chain, authentication, tokenCaller, service, claimed);
+            })
+            .contextWrite(logContext(service ? claimed.orElse(tokenCaller.userId()) : tokenCaller.userId(),
+                tokenCaller.tenantId()));
+    }
+
+    /**
+     * Strict mode's check, when this filter has one. A revoked token is 401; the check itself failing
+     * (its store down) is 503, decided here and logged once with its stack trace, so the error never
+     * leaves the filter for Boot's default handling.
+     */
+    private Mono<Revocation> revocation(ServerWebExchange exchange, Authentication authentication) {
+        if (revocationCheck == null || !(authentication instanceof JwtAuthenticationToken token)) {
+            return Mono.just(Revocation.LIVE);
+        }
+        return Mono.defer(() -> revocationCheck.isRevoked(token.getToken()))
+            .map(revoked -> revoked ? Revocation.REVOKED : Revocation.LIVE)
+            .defaultIfEmpty(Revocation.LIVE)
+            .onErrorResume(e -> {
+                log.error("Token revocation check failed at {}: {}", exchange.getRequest().getPath().value(),
+                    e.getClass().getSimpleName(), e);
+                return Mono.just(Revocation.UNKNOWN);
+            });
+    }
+
+    private enum Revocation { LIVE, REVOKED, UNKNOWN }
+
+    /**
+     * {@code X-Subject-Ref} applied (only with tenancy on): an {@code api-client} token's malformed header is
+     * 400, logged with the client's own {@code userId}; then the chain runs as the recorded caller.
+     */
+    private Mono<Void> asRecordedCaller(ServerWebExchange exchange, WebFilterChain chain, Authentication authentication,
+                                        Caller token, boolean service, Optional<String> claimed) {
+        Caller caller = token;
+        // getOrEmpty keeps each header value raw: getValuesAsList splits on commas and drops empty tokens,
+        // so an empty or comma-only header would read as absent and let a malformed one through (R16)
+        List<String> subjectRefs = exchange.getRequest().getHeaders().getOrEmpty(HeaderNames.SUBJECT_REF);
+        boolean ignoredRef = false;
+        if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
+            if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
+                String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
+                if (ref == null) {
+                    return errorWriter.write(exchange, ErrorCode.FIELD_INVALID, SubjectRef.INVALID);
+                }
+                caller = new Caller(ref, caller.roles(), caller.tenantId());
+            } else {
+                ignoredRef = true;
+            }
+        }
+        Caller effective = caller;
+        exchange.getAttributes().put(CALLER_ATTRIBUTE, effective);
+        String subject = caller.userId();
+        String userId = service ? claimed.orElse(subject) : subject;
+        String tenantId = caller.tenantId();
+        Map<String, String> baggage = tenantId == null
+            ? Map.of(MDCKeys.USER_ID, userId)
+            : Map.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId);
+        tagServerSpan(exchange, tenantId);
+        return warnIfSubjectRefIgnored(ignoredRef)
+            .then(warnIfBaggageDiffers(claimed, subject, service))
+            .then(Mono.defer(() -> chain.filter(exchange)))
+            .contextWrite(logContext(userId, tenantId))
+            .contextWrite(Context.of(CALLER_ATTRIBUTE, effective))
+            .contextWrite(ReactorBaggage.append(baggage));
+    }
+
+    /** The MDC keys this filter writes into the Reactor context: {@code userId}, and {@code tenantId} when there is one. */
+    private static Context logContext(String userId, String tenantId) {
+        return tenantId == null ? Context.of(MDCKeys.USER_ID, userId)
+            : Context.of(MDCKeys.USER_ID, userId, MDCKeys.TENANT_ID, tenantId);
     }
 
     /**

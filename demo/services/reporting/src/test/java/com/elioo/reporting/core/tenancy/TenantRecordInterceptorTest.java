@@ -12,12 +12,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.elioo.reporting.core.messaging.CloudEventHeaders;
+import com.elioo.reporting.core.util.exception.AppException;
+import com.elioo.reporting.core.validation.ErrorCode;
 
 /**
  * Which records the tenant interceptor binds, passes or refuses (P51, T§5.7). A record of a platform topic
  * ({@value TenantRecordInterceptor#PLATFORM_TOPIC_PREFIX}*) is about a tenant, not data inside one: it passes with no
- * tenant bound, whatever its header says and whatever the directory holds. A service topic's record keeps every check.
- * The tenant bound on the test's thread is read through {@code TenantContext}'s public reader ({@link BoundTenant}, one
+ * tenant bound, whatever its header says and whatever the directory holds. A service topic's record keeps every check,
+ * and is applied only once the directory has caught up and holds its tenant. The tenant bound on the test's thread is read through {@code TenantContext}'s public reader ({@link BoundTenant}, one
  * per stack: the stacks hand it out in different shapes).
  */
 @DisplayName("TenantRecordInterceptor")
@@ -26,16 +28,29 @@ class TenantRecordInterceptorTest {
     private static final String PLATFORM_TOPIC = "platform.tenant.v1";
     private static final String SERVICE_TOPIC = "appointment.appointment.v1";
 
-    private final TenantDirectory directory = new TenantDirectory();
+    private final TenantDirectory directory = caughtUp(new TenantDirectory());
     private final TenantRecordInterceptor interceptor = new TenantRecordInterceptor(() -> directory);
+    /** A directory still being read: its source has not reached the end of the topic. */
+    private final TenantDirectory reading = new TenantDirectory();
+    private final TenantRecordInterceptor whileReading = new TenantRecordInterceptor(() -> reading);
+
+    private static TenantDirectory caughtUp(TenantDirectory directory) {
+        directory.markCaughtUp();
+        return directory;
+    }
 
     /** Nothing a test bound stays on the test thread. */
     @AfterEach
     void unbind() {
         interceptor.clearThreadState(null);
+        whileReading.clearThreadState(null);
     }
 
     private void tenant(String id, String status) {
+        tenant(directory, id, status);
+    }
+
+    private static void tenant(TenantDirectory directory, String id, String status) {
         directory.apply(id, """
                 {"id": "%s", "name": "%s", "status": "%s", "modes": ["organization"],
                  "identity": {"realm": null, "organizationId": null, "clientIds": []},
@@ -104,6 +119,43 @@ class TenantRecordInterceptorTest {
         ConsumerRecord<String, String> platform = record(PLATFORM_TOPIC, "beta", "beta");
 
         assertThat(interceptor.intercept(platform, null)).isSameAs(platform);
+        assertThat(BoundTenant.onThisThread()).isNull();
+    }
+
+    @Test
+    @DisplayName("a service topic's record of a tenant the directory does not hold is refused as TENANT_NOT_READY, whatever the isolation")
+    void aServiceTopicRecordOfAnUnknownTenantIsNotReady() {
+        ConsumerRecord<String, String> record = record(SERVICE_TOPIC, "ghost:" + UUID.randomUUID(), "ghost");
+
+        assertThatThrownBy(() -> interceptor.intercept(record, null)).isInstanceOfSatisfying(AppException.class,
+                refused -> assertThat(refused.getErrorCode()).isEqualTo(ErrorCode.TENANT_NOT_READY));
+        assertThat(BoundTenant.onThisThread()).isNull();
+    }
+
+    @Test
+    @DisplayName("before the directory has caught up, a service topic's record of a tenant it holds as active is refused as TENANT_NOT_READY")
+    void beforeCatchUpAnActiveTenantsRecordIsNotReady() {
+        tenant(reading, "beta", "active");
+        ConsumerRecord<String, String> record = record(SERVICE_TOPIC, "beta:" + UUID.randomUUID(), "beta");
+
+        assertThatThrownBy(() -> whileReading.intercept(record, null)).isInstanceOfSatisfying(AppException.class,
+                refused -> assertThat(refused.getErrorCode()).isEqualTo(ErrorCode.TENANT_NOT_READY));
+        assertThat(BoundTenant.onThisThread()).isNull();
+
+        reading.markCaughtUp();
+        assertThat(whileReading.intercept(record, null)).as("once caught up").isSameAs(record);
+        assertThat(BoundTenant.onThisThread()).isEqualTo("beta");
+    }
+
+    @Test
+    @DisplayName("before the directory has caught up, a removed tenant's record is still refused as removed, and a platform topic's record still passes")
+    void beforeCatchUpRemovedIsRefusedAndPlatformPasses() {
+        tenant(reading, "beta", "removed");
+        ConsumerRecord<String, String> platform = record(PLATFORM_TOPIC, "beta", "beta");
+
+        assertThatThrownBy(() -> whileReading.intercept(record(SERVICE_TOPIC, "beta:" + UUID.randomUUID(), "beta"), null))
+                .isInstanceOf(RemovedTenantException.class);
+        assertThat(whileReading.intercept(platform, null)).isSameAs(platform);
         assertThat(BoundTenant.onThisThread()).isNull();
     }
 }

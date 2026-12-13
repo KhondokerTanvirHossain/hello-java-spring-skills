@@ -256,7 +256,7 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
       <div class="sec-head"><span class="eyebrow">00 · What the team decided on 21 November 2026, and since</span><h2>Team review: D1–D20</h2></div>
       <div class="prose">
         <p>The team of three reviewed the skill and decided twenty questions. The reasoning, options, pros and cons are on the <a href="https://claude.ai/artifact/H2MLMDaus3WJJjNVrz3Vy9">decision page</a>. The headline changes are below. <strong>This page is a view of the guide: where it differs from <code>RULES.md</code>, <code>guide/NN-*.md</code> or <code>decisions.md</code>, those files bind</strong> (accepted: P27). The guide is one file per section; <code>§7</code> is <code>guide/07-logging.md</code>.</p>
-        <p class="muted">The kit and templates are now compiled and run: <code>scripts/build-sample.sh</code> renders them into a sample service on Spring Boot 4.1.3 and runs unit, ArchUnit, integration (Postgres in Testcontainers), a compose smoke test with a real token, and one deliberate violation per Enforced rule that has a fixture, on both stacks.</p>
+        <p class="muted">The kit and templates are now compiled and run: <code>scripts/build-sample.sh</code> renders them into a sample service on Spring Boot 4.1.3 and runs unit, ArchUnit and integration tests (Postgres in Testcontainers), on both stacks; <code>--up</code> adds a compose smoke test with a token from the mock issuer, and <code>--violation &lt;rule&gt;</code> proves that one rule fails the build (<code>tests/sample/README.md</code> lists the rules that have a fixture).</p>
       </div>
       <div class="table-scroll">
         <table>
@@ -317,8 +317,8 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
   },
   "meta": { "timestamp": "2026-11-21T08:20:00Z", "requestId": "…", "version": "v1" }
 }</pre></div>
-        <div class="code"><div class="bar"><span class="path">one JSON log line (D17, D18, P43)</span></div><pre>{ "message": "Vital sign recorded: id=01a1fdf7-…, patientId=8d2c…",
-  "traceId": "4bf92f3577b34da6…", "Trace-Id": "local-9b2e",
+        <div class="code"><div class="bar"><span class="path">one JSON log line (D17, D18, P43)</span></div><pre>{ "message": "VitalSign created: id=01a1fdf7-…, patientId=8d2c…",
+  "traceId": "4bf92f3577b34da6…", "Trace-Id": "4bf92f3577b34da6…", "client-request-id": "local-9b2e",
   "userId": "7c1e…", "Method": "POST", "Uri": "/api/v2/health-record/patient/vitals",
   "thread_name": "boundedElastic-3" }
 
@@ -346,7 +346,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
       </div>
       <div class="callout"><h4>Where the guide lives</h4>
         <p class="muted">This page shows the guide; the source of truth is <code>hello-java-spring-skills/skills/elioo-java-style/RULES.md</code> (every rule, one line each) and <code>guide/NN-*.md</code> (one file per section), with verdicts in <code>decisions.md</code> beside them. The skill reads those files, never this page.</p>
-        <p class="muted"><b>Snapshot.</b> This page shows the guide as of 2026-12-12. The decisions behind it are in <code>decisions.md</code>, which binds (accepted: P27): among them owner-scoped repositories (P21), opaque ids in logs (P30, P32), the servlet stack (P35), the messaging, audit, tenancy and analytics layers (§16–§19), logs on stdout only (P43) and request idempotency (P44).</p>
+        <p class="muted"><b>Snapshot.</b> This page shows the guide as of 2026-12-13. The decisions behind it are in <code>decisions.md</code>, which binds (accepted: P27): among them owner-scoped repositories (P21), opaque ids in logs (P30, P32), the servlet stack (P35), the messaging, audit, tenancy and analytics layers (§16–§19), logs on stdout only (P43) and request idempotency (P44).</p>
       </div>
       <div class="callout"><h4>What changed from your older code</h4>
         <p class="muted">The guide is written for elioo: packages <code>com.elioo.*</code>, properties <code>elioo.*</code>, GitHub Actions and GitHub Packages. Gen 1 (pin-service, program-management) is no longer the default. These are retired: <code>BaseRouter</code>/<code>BaseHandler</code> (deleted as dead code), <code>ExceptionHandlerUtil(HttpStatus, msg)</code>, Gson <code>toString</code> with <code>@Sensitive</code>, logging whole objects at INFO, and <code>onErrorResume</code> for compensation. Their replacements are <code>@RestController</code>, <code>AppException(ErrorCode)</code>, <code>PiiMasker</code>, the levels table, and <code>Mono.usingWhen</code>.</p>
@@ -450,6 +450,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
           </tbody>
         </table>
       </div>
+      <div class="prose"><p>Use case methods say who acts on what. A slice made from the templates starts with <code>create</code>, <code>listOwn</code> and <code>getOwn</code> and the request record <code>Create{Feature}RequestDto</code>, as the explorer below shows. When the slice's story has a verb of its own for the act (a reading is recorded, an appointment booked), the method, its request record, the controller method and the tests take it together: the guide's worked slice has <code>recordOwn</code> and <code>RecordVitalSignRequestDto</code>. One name per act, never both. <span class="badge b-con">Convention</span></p></div>
       <div class="grid3">
         <div class="card"><h3>Never</h3><ul class="rules">
           <li><span class="badge b-con">Convention</span><span>A version suffix on a class (<code>…V2</code>). The package says what it is.</span></li>
@@ -531,10 +532,10 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
           <table>
             <thead><tr><th>Level</th><th>Use for</th><th>In the example</th></tr></thead>
             <tbody>
-              <tr><td><span class="lv lv-INFO">INFO</span></td><td>State changes and outcomes an operator would ask about</td><td>"Vital sign recorded: id=…, patientId=…, type=…"</td></tr>
+              <tr><td><span class="lv lv-INFO">INFO</span></td><td>State changes and outcomes an operator would ask about</td><td>"VitalSign created: id=…, patientId=…"</td></tr>
               <tr><td><span class="lv lv-WARN">WARN</span></td><td>A rejected or unresolvable request that is not a system fault</td><td>"Patient not found for the caller: userId=7c1e…"</td></tr>
               <tr><td><span class="lv lv-ERROR">ERROR</span></td><td>An unexpected failure. The exception goes last, so the stack trace is kept</td><td><code>log.error("… patientId={}", id, e)</code></td></tr>
-              <tr><td><span class="lv lv-DEBUG">DEBUG</span></td><td>Anything that fires per request or per row: entries, reads, cache hits</td><td>"Recording vital sign"</td></tr>
+              <tr><td><span class="lv lv-DEBUG">DEBUG</span></td><td>Anything that fires per request or per row: entries, reads, cache hits</td><td>"Creating vitalSign"</td></tr>
             </tbody>
           </table>
         </div>
@@ -594,8 +595,8 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
       <div class="sec-head"><span class="eyebrow">07 · One envelope, one catalogue, one handler</span><h2>Errors &amp; responses</h2></div>
       <div class="grid3">
         <div class="card"><h3>Throw</h3><p><code>new AppException(ErrorCode.X)</code>, or <code>(ErrorCode.X, detail)</code>, or <code>(ErrorCode.X, detail, cause)</code>. The code carries its own HTTP status.</p><span class="badge b-enf">Enforced</span></div>
-        <div class="card"><h3>Catalogue</h3><p>One enum, <code>core/validation/ErrorCode</code>, UPPER_SNAKE_CASE with a domain prefix: <code>VITAL_VALUE_SHAPE_INVALID(400, "…")</code>.</p><span class="badge b-enf">Enforced</span></div>
-        <div class="card"><h3>Handle</h3><p>One <code>GlobalExceptionHandler</code> for the whole root package, with Spring's own 404, 405 and 415 in the same envelope. Never add a second <code>@RestControllerAdvice</code>.</p><span class="badge b-con">Convention</span></div>
+        <div class="card"><h3>Catalogue</h3><p>One enum, <code>core/validation/ErrorCode</code>, UPPER_SNAKE_CASE with a domain prefix: <code>VITAL_SIGN_VALUE_INVALID(400, "…")</code>.</p><span class="badge b-enf">Enforced</span></div>
+        <div class="card"><h3>Handle</h3><p>One <code>GlobalExceptionHandler</code> for the whole root package, with Spring's own 404, 405 and 415 in the same envelope, always as JSON whatever the request's <code>Accept</code> says. Never add a second <code>@RestControllerAdvice</code>.</p><span class="badge b-con">Convention</span></div>
       </div>
       <div class="grid2">
         <div class="code"><div class="bar"><span class="path">201 · ApiResponse.created(…)</span><button class="copy" data-copy="json-ok">Copy</button></div><pre data-src="json-ok" data-lang="json"></pre></div>
@@ -636,7 +637,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
         </ul></div>
         <div class="card"><h3>Accepted</h3><ul class="rules">
           <li><span class="badge b-agr">P3</span><span><code>./gradlew test</code> is unit only and needs no Docker. Integration tests live in their own <code>integrationTest</code> suite, which <code>check</code> runs.</span></li>
-          <li><span class="badge b-agr">P7</span><span>Integration cleanup reads the table list from <code>information_schema</code> and fails if it finds none.</span></li>
+          <li><span class="badge b-agr">P7</span><span>Integration cleanup reads the table list from <code>information_schema</code> and fails if a schema it cleans does not exist; a schema with no tables yet has nothing to clean.</span></li>
         </ul></div>
       </div>
       <div class="tabs" role="tablist" data-group="tests"></div>
@@ -671,7 +672,7 @@ Caused by: io.r2dbc.postgresql…PostgresqlConnectionException</pre></div>
           <ol class="steps">
             <li>Create the package tree from section 03 of this page, leaving out folders the slice does not need.</li>
             <li>Write the domain class first, framework-free and always valid (<code>create</code>, <code>restore</code>, getters only), with its test at the rule's boundaries.</li>
-            <li>Add <code>{Feature}UseCase</code> in <code>port/in</code>, with the request and response DTOs beside it and the <code>*ResponseMapper</code>.</li>
+            <li>Add <code>{Feature}UseCase</code> in <code>port/in</code>, with the request and response DTOs beside it and the <code>*ResponseMapper</code>. The template's <code>create</code> and <code>Create{Feature}RequestDto</code> take the story's own verb when it has one (<code>recordOwn</code>), here and in every later step.</li>
             <li>Write failing tests for the service: both directions of every rule.</li>
             <li>Make <code>{Feature}Service</code> implement the use case, with logs per section 06 and errors per section 07 of this page.</li>
             <li>Add <code>{Feature}PersistencePort</code> in domain types.</li>
@@ -845,7 +846,7 @@ public class WebStarterAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public IWebFilter iWebFilter(Clock clock, RequestLogProperties properties) {
-        return new IWebFilter(clock, properties);
+        return new IWebFilter(clock, properties);   // servlet kit: new IWebFilter(clock, properties, tracer), an ObjectProvider<Tracer>
     }
 
     @Bean
@@ -856,8 +857,8 @@ public class WebStarterAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public GlobalExceptionHandler globalExceptionHandler(WebStarterProperties properties) {
-        return new GlobalExceptionHandler(properties);
+    public GlobalExceptionHandler globalExceptionHandler(Clock clock, WebStarterProperties properties) {
+        return new GlobalExceptionHandler(clock, properties.problemBaseUri());
     }
 }</script>
 
@@ -1079,6 +1080,9 @@ import lombok.Getter;
 @Getter
 public final class VitalSign implements BaseDomain {
 
+    /** The decimals the value's column keeps: {@code numeric(10, 2)}. */
+    private static final int VALUE_SCALE = 2;
+
     private final UUID id;
     private final UUID patientId;
     private final VitalSignType type;
@@ -1119,10 +1123,15 @@ public final class VitalSign implements BaseDomain {
         return new VitalSign(id, patientId, type, value, createdBy, createdAt, updatedBy, updatedAt, deletedAt);
     }
 
-    /** The rule: positive and at most the type's maximum. The table's CHECK mirrors it. */
+    /**
+     * The rule: positive, at most the type's maximum, and no more decimals than the
+     * column keeps ({@code numeric(10, 2)}: {@link #VALUE_SCALE}). The table's CHECK mirrors the sign; the
+     * scale is here because the column would round a third decimal away, not refuse it.
+     */
     private static boolean isAllowed(VitalSignType type, BigDecimal value) {
         return value != null
                 && value.signum() > 0
+                && value.stripTrailingZeros().scale() <= VALUE_SCALE
                 && value.compareTo(type.maxValue()) <= 0;
     }
 
@@ -1199,6 +1208,7 @@ public interface VitalSignUseCase {
 import java.math.BigDecimal;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 
 import com.elioo.healthrecord.vitalsign.domain.VitalSignType;
@@ -1207,7 +1217,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * The request to record a VitalSign (GUIDE §6). A record (decided: D5). Shape only: required,
- * format, range; the business rule is the domain's (VitalSign.create).
+ * format, range; the business rule is the domain's (VitalSign.create). A decimal carries its column's
+ * precision and scale ({@code @Digits}, here {@code numeric(10, 2)}): the database would round a third
+ * decimal away, or refuse what rounds to zero, so the client gets 400 for it instead.
  */
 public record CreateVitalSignRequestDto(
 
@@ -1218,6 +1230,7 @@ public record CreateVitalSignRequestDto(
         @Schema(description = "The reading, in the type's unit.", example = "120")
         @NotNull(message = "Value is required")
         @DecimalMin(value = "0", inclusive = false, message = "Value must be positive")
+        @Digits(integer = 8, fraction = 2, message = "Value has at most 8 integer digits and 2 decimals")
         BigDecimal value          // one component per field
 
 ) {
@@ -2541,6 +2554,11 @@ public interface ErrorCode {
     int getHttpStatus();
 
     String getMessage();
+
+    /** Seconds a client waits before it retries, sent as {@code Retry-After}; 0, the default, sends none. */
+    default int getRetryAfterSeconds() {
+        return 0;
+    }
 }
 
 // services/health-record: each service keeps its own enum
@@ -2550,7 +2568,8 @@ package com.elioo.healthrecord.core.validation;
 public enum HealthRecordErrorCode implements ErrorCode {
 
     PATIENT_NOT_FOUND(404, "Patient not found"),
-    VITAL_VALUE_SHAPE_INVALID(400, "Blood pressure needs two values; other readings need one"),
+    VITAL_SIGN_NOT_FOUND(404, "Vital sign not found"),
+    VITAL_SIGN_VALUE_INVALID(400, "Value must be positive and at most the type's maximum"),
     DATABASE_ERROR(500, "Database operation failed");
 
     private final int httpStatus;
@@ -2575,6 +2594,7 @@ import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -2676,7 +2696,7 @@ public class GlobalExceptionHandler {
         log.error("Database unavailable at {}: {}", path, ErrorCodes.of(ex), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.DATABASE_ERROR, null, path, problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /** Unreadable body, wrong parameter type, missing header. */
@@ -2706,7 +2726,7 @@ public class GlobalExceptionHandler {
             .build();
         // Spring's own response headers for this status (Allow, Accept), never the request's; never logged.
         HttpHeaders responseHeaders = ex.getHeaders();
-        return Mono.just(ResponseEntity.status(status).headers(responseHeaders).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(status).headers(responseHeaders), problem);
     }
 
     /**
@@ -2718,7 +2738,7 @@ public class GlobalExceptionHandler {
         log.error("Unhandled error at {}: {}", request.getPath().value(), ex.getClass().getSimpleName(), ex);
         ProblemDetail problem = ProblemDetail.of(ErrorCode.INTERNAL_ERROR, null, request.getPath().value(), problemBaseUri,
             Instant.now(clock));
-        return Mono.just(ResponseEntity.status(problem.getStatus()).body(ApiResponse.error(problem)));
+        return json(ResponseEntity.status(problem.getStatus()), problem);
     }
 
     /** The name the client sent: the annotation's, or the Java parameter's when it gives none. */
@@ -2755,7 +2775,16 @@ public class GlobalExceptionHandler {
         if (errorCode.getRetryAfterSeconds() > 0) {
             response.header(HttpHeaders.RETRY_AFTER, String.valueOf(errorCode.getRetryAfterSeconds()));
         }
-        return Mono.just(response.body(ApiResponse.error(problem)));
+        return json(response, problem);
+    }
+
+    /**
+     * The envelope is JSON whatever the request's {@code Accept} says, as on the servlet stack. Without
+     * the content type set here, a client asking for HTML gets no body Spring can write: the answer
+     * becomes 406, and the real status, {@code Retry-After} and {@code Allow} are lost.
+     */
+    private static Mono<ResponseEntity<ApiResponse<Void>>> json(ResponseEntity.BodyBuilder response, ProblemDetail problem) {
+        return Mono.just(response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error(problem)));
     }
 }</script>
 
@@ -2829,7 +2858,7 @@ public class ApiResponse<T> {
 <script type="text/plain" id="json-ok">{
   "success": true,
   "status": 201,
-  "message": "Vital sign recorded successfully",
+  "message": "VitalSign created successfully",
   "data": { "id": "3f9c1e0a-…", "patientId": "8d2c4f1e-…", "type": "PULSE", "value": 72, "unit": "bpm",
             "createdAt": "2026-11-18T10:42:07.151Z" },
   "meta": { "timestamp": "2026-11-18T10:42:07.156Z", "requestId": "4bf92f3577b34da6a3ce929d0e0e4736", "version": "v1" }
@@ -2892,6 +2921,7 @@ import com.elioo.healthrecord.vitalsign.application.port.out.VitalSignPersistenc
 import com.elioo.healthrecord.vitalsign.domain.VitalSign;
 import com.elioo.healthrecord.vitalsign.domain.VitalSignType;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -3068,6 +3098,41 @@ class VitalSignServiceTest {
     }
 
     @Nested
+    @DisplayName("listOwn()")
+    class ListOwn {
+
+        @Test
+        @DisplayName("reads the caller's patient's records of the type and maps each one, in the port's order")
+        void readsTheCallersRecords() {
+            stubPatientResolves();
+            VitalSign newer = VitalSign.create(OWNER_ID, VitalSignType.PULSE, new BigDecimal("80"));
+            when(vitalSignPersistencePort.findLiveByPatientIdAndType(OWNER_ID, VitalSignType.PULSE))
+                    .thenReturn(Flux.just(newer, stored(OWNER_ID)));
+
+            StepVerifier.create(service.listOwn(CALLER, VitalSignType.PULSE))
+                    .assertNext(response -> assertThat(response.id()).isEqualTo(newer.getId()))
+                    .assertNext(response -> {
+                        assertThat(response.id()).isEqualTo(RECORD_ID);
+                        assertThat(response.patientId()).isEqualTo(OWNER_ID);
+                    })
+                    .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("errors PATIENT_NOT_FOUND and never reads the port when the patient is unknown")
+        void unknownPatient() {
+            when(patientUseCase.findByIdentity(CALLER.userId())).thenReturn(Mono.empty());
+
+            StepVerifier.create(service.listOwn(CALLER, VitalSignType.PULSE))
+                    .expectErrorSatisfies(e -> assertThat(((AppException) e).getErrorCode())
+                            .isEqualTo(ErrorCode.PATIENT_NOT_FOUND))
+                    .verify();
+
+            verify(vitalSignPersistencePort, never()).findLiveByPatientIdAndType(any(), any());
+        }
+    }
+
+    @Nested
     @DisplayName("getOwn()")
     class GetOwn {
 
@@ -3138,6 +3203,7 @@ import com.elioo.healthrecord.vitalsign.application.port.in.dto.request.CreateVi
 import com.elioo.healthrecord.vitalsign.application.port.in.dto.response.VitalSignResponseDto;
 import com.elioo.healthrecord.vitalsign.domain.VitalSignType;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -3271,6 +3337,39 @@ class VitalSignControllerTest {
                     .expectStatus().isForbidden();
 
             verify(useCase, never()).create(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET")
+    class ListOwn {
+
+        @Test
+        @DisplayName("wraps the records of the type in a 200 envelope with meta.pagination, for the token's subject")
+        void returnsOwnRecords() {
+            when(useCase.listOwn(CALLER, VitalSignType.PULSE)).thenReturn(Flux.just(response(), response()));
+
+            asCaller().get().uri(URI + "?type=PULSE")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.success").isEqualTo(true)
+                    .jsonPath("$.data.length()").isEqualTo(2)
+                    .jsonPath("$.data[0].id").isEqualTo(RECORD_ID.toString())
+                    .jsonPath("$.meta.pagination.totalElements").isEqualTo(2)
+                    .jsonPath("$.meta.pagination.totalPages").isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("without its type it is 400 REQUEST_INVALID and the use case is never called")
+        void missingTypeIs400() {
+            asCaller().get().uri(URI)
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+
+            verify(useCase, never()).listOwn(any(), any());
         }
     }
 
@@ -3716,8 +3815,12 @@ class VitalSignApiIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
     }
 
+    // A bad request answers the same code in the controller style and the functional style (GUIDE §6, §8):
+    // a missing body or parameter, or one that does not bind, is REQUEST_INVALID; a body that breaks its
+    // constraints is FIELD_INVALID naming every such field.
+
     @Test
-    @DisplayName("a list request without its required type is 400, not 500")
+    @DisplayName("a list request without its required type is 400 REQUEST_INVALID, not 500")
     void missingTypeIs400() {
         givenPatient(IDENTITY);
 
@@ -3726,7 +3829,137 @@ class VitalSignApiIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.success").isEqualTo(false);
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a list request with a type that does not exist is 400 REQUEST_INVALID")
+    void unknownTypeIs400() {
+        givenPatient(IDENTITY);
+
+        webTestClient.get().uri(URI + "?type=NOT_A_TYPE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a create without a body is 400 REQUEST_INVALID, and nothing is stored")
+    void missingBodyIs400() {
+        UUID ownerId = givenPatient(IDENTITY);
+
+        webTestClient.post().uri(URI)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+
+        assertThat(countRows("SELECT count(*) AS n FROM health_record.vital_sign WHERE patient_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("a body with two invalid fields is 400 FIELD_INVALID naming both, never their values")
+    void invalidBodyNamesEveryField() {
+        givenPatient(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "value": -1 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").value(String.class, detail -> assertThat(detail)
+                        .startsWith("Invalid fields: ")
+                        .contains("type")
+                        .contains("value")
+                        .doesNotContain("-1"));
+    }
+
+    @Test
+    @DisplayName("a value with more decimals than the column keeps is 400 FIELD_INVALID, never rounded or a 409")
+    void tooManyDecimalsIs400() {
+        UUID ownerId = givenPatient(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "type": "PULSE", "value": 0.004 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid fields: value");
+
+        assertThat(countRows("SELECT count(*) AS n FROM health_record.vital_sign WHERE patient_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    // The list: the hand-written @Query of VitalSignR2dbcRepository, run through the route.
+
+    /**
+     * A row written straight to the table, as the database holds it, created {@code hoursAgo} hours ago and
+     * soft-deleted when {@code deleted}; returns its id.
+     */
+    private UUID givenStoredRecord(UUID ownerId, String type, int hoursAgo, boolean deleted) {
+        UUID id = UUID.randomUUID();
+        databaseClient.sql("""
+                        INSERT INTO health_record.vital_sign
+                            (id, patient_id, type, value, created_by, created_at, updated_by, updated_at, deleted_at)
+                        VALUES (:id, :o, :type, 120, 'test', now() - make_interval(hours => :h), 'test', now(),
+                                CASE WHEN :deleted THEN now() END)
+                        """)
+                .bind("id", id)
+                .bind("o", ownerId)
+                .bind("type", type)
+                .bind("h", hoursAgo)
+                .bind("deleted", deleted)
+                .then()
+                .block();
+        return id;
+    }
+
+    @Test
+    @DisplayName("a list answers the caller's own live records of the type only, newest first, with meta.pagination counting them")
+    void listsOwnLiveRecordsNewestFirst() {
+        UUID ownerId = givenPatient(IDENTITY);
+        UUID otherOwnerId = givenPatient(OTHER_IDENTITY);
+        UUID oldest = givenStoredRecord(ownerId, "PULSE", 3, false);
+        UUID newest = givenStoredRecord(ownerId, "PULSE", 1, false);
+        UUID middle = givenStoredRecord(ownerId, "PULSE", 2, false);
+        givenStoredRecord(ownerId, "PULSE", 0, true);            // soft-deleted
+        givenStoredRecord(otherOwnerId, "PULSE", 0, false);      // another caller's
+        givenStoredRecord(ownerId, "NOT_A_TYPE", 0, false);        // another type: listed, it would fail the mapping
+
+        webTestClient.get().uri(URI + "?type=PULSE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(true)
+                .jsonPath("$.data.length()").isEqualTo(3)
+                .jsonPath("$.data[0].id").isEqualTo(newest.toString())
+                .jsonPath("$.data[1].id").isEqualTo(middle.toString())
+                .jsonPath("$.data[2].id").isEqualTo(oldest.toString())
+                .jsonPath("$.meta.pagination.totalElements").isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("a stored row the code cannot read back (a type it no longer knows) is 500 DATABASE_ERROR, not INTERNAL_ERROR")
+    void unreadableRowIsDatabaseError() {
+        UUID ownerId = givenPatient(IDENTITY);
+        UUID id = givenStoredRecord(ownerId, "NOT_A_TYPE", 0, false);
+
+        webTestClient.get().uri(URI + "/" + id)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isEqualTo(500)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("DATABASE_ERROR");
     }
 
     // Idempotency-Key (GUIDE §6, §9, accepted: P44). The kit's IdempotencyIntegrationTest covers the
@@ -4343,8 +4576,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        # A registry image name is lower case only, and github.repository keeps the owner's case
+        # (My-Org/booking): ${GITHUB_REPOSITORY,,} lower-cases it (bash, the runner's shell).
         run: |
-          IMAGE=ghcr.io/${{ github.repository }}:${{ github.sha }}
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
           docker build -t "$IMAGE" .
           docker push "$IMAGE"</script>
 
@@ -4355,7 +4590,7 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=user-a&client_secret=any&role=PATIENT
 
-### Record a blood pressure reading
+### Record a pulse reading
 POST http://localhost:8080/api/v2/health-record/patient/vitals
 Content-Type: application/json
 Authorization: Bearer {{token.response.body.access_token}}
@@ -4511,7 +4746,7 @@ client-request-id: local-{{$uuid}}
       { n: ROOT + "/", d: "Root package. The application class, core/, then one package per feature slice. Sub-slices nest, e.g. persona/doctor/discovery.", r: [[E, "Package names are all lowercase with no separators (Checkstyle)."]], c: [
         { n: "HealthRecordApplication.java", d: "The @SpringBootApplication entry point. Nothing else lives here.", src: "App", lang: "java", r: [[C, "No @ComponentScan of other roots; shared modules auto-configure themselves."]] },
         { n: "core/", d: "Code every slice uses. Once a second service needs a piece of it, that piece moves to a shared/ starter (P5).", r: [[C, "core/ holds no feature logic."]], c: [
-          { n: "adapter/in/web/GlobalExceptionHandler.java", d: "The one @RestControllerAdvice for the whole root package. Maps AppException, validation errors and Spring's own 404/405/415 to an RFC 9457 problem inside ApiResponse; WARN for 4xx and ERROR for 5xx, status, code and path only.", src: "Handler", lang: "java", r: [[C, "Never add a second @RestControllerAdvice."], [A, "P9: the stack trace is logged once, where the error was caught; the handler logs status, code and path."]] },
+          { n: "adapter/in/web/GlobalExceptionHandler.java", d: "The one @RestControllerAdvice for the whole root package. Maps AppException, validation errors and Spring's own 404/405/415 to an RFC 9457 problem inside ApiResponse, always as JSON (a client asking for HTML still gets the real status, Retry-After and Allow); WARN for 4xx and ERROR for 5xx, status, code and path only.", src: "Handler", lang: "java", r: [[C, "Never add a second @RestControllerAdvice."], [A, "P9: the stack trace is logged once, where the error was caught; the handler logs status, code and path."]] },
           { n: "base/", d: "BaseDomain, BaseEntity, OwnedEntity; GenericRepository, GenericRepositoryCustom, BaseRepositoryCustomImpl (live-row reads, criteria, paging, update by id); OwnedRepository and its Custom and Impl (the same, always with the owner); DynamicCriteriaBuilder with an allow-list.", r: [[A, "An owned entity: OwnedRepository + {Name}Impl; no owner: GenericRepository + {Name}Impl. Reads via the criteria methods, never the inherited findAll() or findById(), which skip the deleted_at filter."], [A, "DynamicCriteriaBuilder takes the endpoint's allow-list of keys and rejects any other."], [A, "Never BaseService, BaseUseCase, BaseController or updateByFilter in a new slice. See §4 for the full table."], [A, "Target: SafeRepository<E> in shared/db-starter replaces all of this."]] },
           { n: "config/", d: "Spring wiring: ClockConfig (the one Clock), AuditingConfig, LoggingConfig, BaggageConfig, HttpClientConfig (the sized outbound pool), PoolSettingsCheck, DatabaseAliases, PageableConfig.", r: [[C, "@Transactional goes on application services (D8), never on config or adapters."], [E, "No free now(): the injected Clock (ArchUnit)."]] },
           { n: "filters/", d: "IWebFilter: puts Trace-Id, client-request-id, Method and Uri in the MDC, returns Trace-Id, logs one request line and one response line. TraceIds, MDCKeys, HeaderNames, RequestLogProperties.", src: "WebFilterNow", lang: "java", r: [[A, "P1: one request line and one response line, header names only, never values."]] },
@@ -4558,7 +4793,7 @@ client-request-id: local-{{$uuid}}
       { n: "src/test/java/com/elioo/healthrecord/", d: "Mirrors the main package tree. Unit tests next to their class's package.", c: [
         { n: "ArchitectureTest.java", d: "ArchUnit rules for layers, suffix placement and the kit's own rules.", src: "ArchTest", lang: "java", r: [[E, "Runs in every build."]] },
         { n: "vitalsign/application/service/VitalSignServiceTest.java", d: "Mockito unit test: one @Nested class per method, both directions of each rule, verify(port, never()) on rejections.", src: "ServiceTest", lang: "java", r: [[C, "StepVerifier for every Mono and Flux."]] },
-        { n: "vitalsign/adapter/in/controller/VitalSignControllerTest.java", d: "@WebFluxTest with the real security chain and error handler, a mock JWT and a mocked use case: status code, envelope, errors passed through untouched.", src: "ControllerTest", lang: "java", r: [[C, "// Given and // When & Then comments mark the parts."]] }
+        { n: "vitalsign/adapter/in/controller/VitalSignControllerTest.java", d: "@WebFluxTest with the real security chain and error handler, a mock JWT and a mocked use case: status code, envelope, errors passed through untouched.", src: "ControllerTest", lang: "java", r: [[C, "// Given and // When & Then comments mark the parts when a test has more than a few lines."]] }
       ] },
       { n: "src/integrationTest/java/com/elioo/healthrecord/integration/", d: "The integrationTest suite: real Postgres in Testcontainers. check runs it; test does not.", c: [
         { n: "AbstractIntegrationTest.java", d: "Singleton Postgres container, a server on loopback only, WebTestClient, DatabaseClient, test configs for the identity provider and other outside services.", src: "AbstractIT", lang: "java", r: [[A, "P7: clean the tables found in information_schema, not a hand-written list."]] },
@@ -4658,7 +4893,7 @@ client-request-id: local-{{$uuid}}
   const FLOW = [
     ["filter", "IWebFilter", [["INFO", "Request received (method, path, header names)"], ["INFO", "Response sent: status in ms"]]],
     ["adapter in", "VitalSignController", [["DEBUG", "entry: POST /patient/vitals"], ["DEBUG", "done: status"], ["DEBUG", "failed: error code (passing)"]]],
-    ["application", "VitalSignService", [["DEBUG", "entry: Recording vital sign"], ["WARN", "rejected here: code, ids"], ["INFO", "outcome: recorded id, patientId"], ["DEBUG", "failed: error code (passing)"]]],
+    ["application", "VitalSignService", [["DEBUG", "entry: Creating vitalSign"], ["WARN", "rejected here: code, ids"], ["INFO", "outcome: created id, patientId"], ["DEBUG", "failed: error code (passing)"]]],
     ["other slice", "PatientUseCase", [["DEBUG", "its own lines, same rule"]]],
     ["adapter out", "VitalSignPersistenceAdapter", [["DEBUG", "persisted / read: ids, counts"], ["ERROR", "origin: failed + exception"]]],
     ["database", "health_record.vital_sign", [["", "CHECK + FK + partial index"]]],
@@ -4723,7 +4958,7 @@ client-request-id: local-{{$uuid}}
       ["10:45:32.720", "INFO", "IWebFilter", "Response sent: 500 INTERNAL_SERVER_ERROR in 2020 ms"]
     ]
   };
-  const SCN_LABELS = [["success", "201 recorded"], ["notfound", "404 unknown patient"], ["shape", "400 wrong shape"], ["dbdown", "500 database down"]];
+  const SCN_LABELS = [["success", "201 recorded"], ["notfound", "404 unknown patient"], ["shape", "400 value not allowed"], ["dbdown", "500 database down"]];
   const LVL_LABELS = [["INFO", "Production · INFO"], ["DEBUG", "Debugging · DEBUG"]];
   let scn = "success", lvl = "INFO";
   const RANK = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
@@ -4788,7 +5023,7 @@ client-request-id: local-{{$uuid}}
       cost: "One dependency and a few lines per adapter.", lean: "Accept. It is already the platform standard on paper." },
     { id: "P7", title: "Integration cleanup reads tables from information_schema", where: "AbstractIntegrationTest.cleanupDatabase (hand-written DELETE list)",
       now: "A table added later is not cleaned unless someone remembers to add it.",
-      change: "Truncate every base table in the schema found by query, and fail if the query finds none.",
+      change: "Truncate every base table in the schema found by query, and fail if the query finds none. (2026-12-13: it fails when a schema it cleans does not exist; a new project's schema has no tables before its first slice.)",
       cost: "TRUNCATE … CASCADE needs the test user to own the tables (it does in Testcontainers).", lean: "Accept." },
     { id: "P8", title: "Keep @Sensitive as a second safety net", where: "Gen 1: SensitiveTypeAdapterFactory in program-management and the reference service (current)",
       now: "PiiMasker covers values you log deliberately. Nothing covers a whole DTO logged by accident.",

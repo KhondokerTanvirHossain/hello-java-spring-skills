@@ -90,6 +90,15 @@ class TraceBoundaryIntegrationTest extends AbstractGatewayIntegrationTest {
         assertThat(received().getHeaders().getHeader("baggage").values()).containsExactly("userId=u1");
     }
 
+    /** Percent-encoded as the services' W3C baggage decoder reads it: a space is %20, never the form encoding's +. */
+    @Test
+    void aSubjectWithASpaceIsPercentEncoded() {
+        client.get().uri(uri(PATH)).header(HttpHeaders.AUTHORIZATION, "Bearer " + activeToken("a b")).exchange()
+                .expectStatus().isOk();
+
+        assertThat(received().getHeaders().getHeader("baggage").values()).containsExactly("userId=a%20b");
+    }
+
     @Test
     void refusalRequestIdIsTheTraceId() {
         EntityExchangeResult<byte[]> result = client.get().uri(uri("/nothing/here"))

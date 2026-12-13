@@ -175,7 +175,10 @@ class ConsoleController {
         return page;
     }
 
-    /** The request the form describes; a number that is not one is a problem of its field, and the field is left out. */
+    /**
+     * The request the form describes; a number that is not one, or a yes/no that is neither, is a problem of its field, and
+     * the field is left out.
+     */
     private NewTenantRequest request(Map<String, String> values, List<String> modes, List<String> problems) {
         Map<String, String> placements = new LinkedHashMap<>();
         settings.contexts().keySet().forEach(context -> {
@@ -187,12 +190,11 @@ class ConsoleController {
         Integer rate = number(values, "requestsPerSecond", "requestsPerSecond", problems);
         Integer grace = number(values, "graceDays", "offboarding.graceDays", problems);
         Integer retention = number(values, "dataRetentionDays", "offboarding.dataRetentionDays", problems);
-        String exportRequired = text(values, "exportRequired");
+        Boolean exportRequired = yesOrNo(values, "exportRequired", "offboarding.exportRequired", problems);
         String auditRetention = text(values, "auditRetention");
         NewTenantRequest.Offboarding offboarding = exportRequired == null && grace == null && retention == null
                 && auditRetention == null ? null
-                : new NewTenantRequest.Offboarding(exportRequired == null ? null : Boolean.valueOf(exportRequired), grace, retention,
-                        auditRetention);
+                : new NewTenantRequest.Offboarding(exportRequired, grace, retention, auditRetention);
         String adminName = text(values, "firstAdminUsername");
         String adminEmail = text(values, "firstAdminEmail");
         String auth = text(values, "apiClientAuth");
@@ -219,6 +221,19 @@ class ConsoleController {
             problems.add(field + ": must be a whole number");
             return null;
         }
+    }
+
+    /** {@code true} or {@code false}; anything else is a problem of its field, never a silent "no". */
+    private static Boolean yesOrNo(Map<String, String> values, String name, String field, List<String> problems) {
+        String value = text(values, name);
+        if (value == null) {
+            return null;
+        }
+        if (!"true".equals(value) && !"false".equals(value)) {
+            problems.add(field + ": must be true or false");
+            return null;
+        }
+        return Boolean.valueOf(value);
     }
 
     private static List<String> hosts(String lines) {

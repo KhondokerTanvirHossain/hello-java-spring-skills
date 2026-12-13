@@ -183,8 +183,12 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .jsonPath("$.error.code").isEqualTo("AUTH_FORBIDDEN");
     }
 
+    // A bad request answers the same code in the controller style and the functional style (GUIDE §6, §8):
+    // a missing body or parameter, or one that does not bind, is REQUEST_INVALID; a body that breaks its
+    // constraints is FIELD_INVALID naming every such field.
+
     @Test
-    @DisplayName("a list request without its required type is 400, not 500")
+    @DisplayName("a list request without its required type is 400 REQUEST_INVALID, not 500")
     void missingTypeIs400() {
         given{{Owner}}(IDENTITY);
 
@@ -193,7 +197,137 @@ class {{Feature}}ApiIntegrationTest extends AbstractIntegrationTest {
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.success").isEqualTo(false);
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a list request with a type that does not exist is 400 REQUEST_INVALID")
+    void unknownTypeIs400() {
+        given{{Owner}}(IDENTITY);
+
+        webTestClient.get().uri(URI + "?type=NOT_A_TYPE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+    }
+
+    @Test
+    @DisplayName("a create without a body is 400 REQUEST_INVALID, and nothing is stored")
+    void missingBodyIs400() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+
+        webTestClient.post().uri(URI)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .header(KEY_HEADER, UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+
+        assertThat(countRows("SELECT count(*) AS n FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("a body with two invalid fields is 400 FIELD_INVALID naming both, never their values")
+    void invalidBodyNamesEveryField() {
+        given{{Owner}}(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "value": -1 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").value(String.class, detail -> assertThat(detail)
+                        .startsWith("Invalid fields: ")
+                        .contains("type")
+                        .contains("value")
+                        .doesNotContain("-1"));
+    }
+
+    @Test
+    @DisplayName("a value with more decimals than the column keeps is 400 FIELD_INVALID, never rounded or a 409")
+    void tooManyDecimalsIs400() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+
+        createWithKey(IDENTITY, UUID.randomUUID().toString(), """
+                        { "type": "EXAMPLE", "value": 0.004 }
+                        """)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("FIELD_INVALID")
+                .jsonPath("$.error.detail").isEqualTo("Invalid fields: value");
+
+        assertThat(countRows("SELECT count(*) AS n FROM {{schema}}.{{table}} WHERE {{owner_table}}_id = :o", "o", ownerId))
+                .isZero();
+    }
+
+    // The list: the hand-written @Query of {{Feature}}R2dbcRepository, run through the route.
+
+    /**
+     * A row written straight to the table, as the database holds it, created {@code hoursAgo} hours ago and
+     * soft-deleted when {@code deleted}; returns its id.
+     */
+    private UUID givenStoredRecord(UUID ownerId, String type, int hoursAgo, boolean deleted) {
+        UUID id = UUID.randomUUID();
+        databaseClient.sql("""
+                        INSERT INTO {{schema}}.{{table}}
+                            (id, {{owner_table}}_id, type, value, created_by, created_at, updated_by, updated_at, deleted_at)
+                        VALUES (:id, :o, :type, 120, 'test', now() - make_interval(hours => :h), 'test', now(),
+                                CASE WHEN :deleted THEN now() END)
+                        """)
+                .bind("id", id)
+                .bind("o", ownerId)
+                .bind("type", type)
+                .bind("h", hoursAgo)
+                .bind("deleted", deleted)
+                .then()
+                .block();
+        return id;
+    }
+
+    @Test
+    @DisplayName("a list answers the caller's own live records of the type only, newest first, with meta.pagination counting them")
+    void listsOwnLiveRecordsNewestFirst() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+        UUID otherOwnerId = given{{Owner}}(OTHER_IDENTITY);
+        UUID oldest = givenStoredRecord(ownerId, "EXAMPLE", 3, false);
+        UUID newest = givenStoredRecord(ownerId, "EXAMPLE", 1, false);
+        UUID middle = givenStoredRecord(ownerId, "EXAMPLE", 2, false);
+        givenStoredRecord(ownerId, "EXAMPLE", 0, true);            // soft-deleted
+        givenStoredRecord(otherOwnerId, "EXAMPLE", 0, false);      // another caller's
+        givenStoredRecord(ownerId, "NOT_A_TYPE", 0, false);        // another type: listed, it would fail the mapping
+
+        webTestClient.get().uri(URI + "?type=EXAMPLE")
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(true)
+                .jsonPath("$.data.length()").isEqualTo(3)
+                .jsonPath("$.data[0].id").isEqualTo(newest.toString())
+                .jsonPath("$.data[1].id").isEqualTo(middle.toString())
+                .jsonPath("$.data[2].id").isEqualTo(oldest.toString())
+                .jsonPath("$.meta.pagination.totalElements").isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("a stored row the code cannot read back (a type it no longer knows) is 500 DATABASE_ERROR, not INTERNAL_ERROR")
+    void unreadableRowIsDatabaseError() {
+        UUID ownerId = given{{Owner}}(IDENTITY);
+        UUID id = givenStoredRecord(ownerId, "NOT_A_TYPE", 0, false);
+
+        webTestClient.get().uri(URI + "/" + id)
+                .headers(headers -> headers.setBearerAuth(TestJwts.token(IDENTITY, ROLE)))
+                .exchange()
+                .expectStatus().isEqualTo(500)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo("DATABASE_ERROR");
     }
 
     // Idempotency-Key (GUIDE §6, §9, accepted: P44). The kit's IdempotencyIntegrationTest covers the

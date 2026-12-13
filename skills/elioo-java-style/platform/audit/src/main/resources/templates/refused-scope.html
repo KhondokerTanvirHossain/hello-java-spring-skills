@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: page(~{::title}, ~{::main})}">
+<head>
+    <title>Not allowed - Audit console</title>
+</head>
+<body>
+<main>
+    <h1>You are signed in, but you may not read these rows</h1>
+    <p>They are outside what your sign-in covers: another tenant's rows, or a page for the platform's auditors only.
+        This refusal has been recorded.</p>
+    <form method="post" th:action="@{/logout}">
+        <button type="submit">Sign out</button>
+    </form>
+</main>
+</body>
+</html>

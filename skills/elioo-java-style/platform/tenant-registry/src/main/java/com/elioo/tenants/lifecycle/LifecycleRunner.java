@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,7 +21,9 @@ import lombok.extern.slf4j.Slf4j;
  * automatically: a failed step waits for {@link StepStore#retry}. A waiting step is looked at every poll.
  *
  * <p>The scheduled {@link #tick} and an API-triggered {@link #runDue} hold one lock, so two never run at once, and
- * both recover the steps a crash left running before they run any step.
+ * every pass of either first sets a step left {@code running} back to {@code pending}: under the lock no step of this
+ * process is running, so such a row was left by a crash, or by a step whose outcome could not be written (the
+ * database was away for both writes). One replica only (R12): a second one would flip the steps the first is running.
  */
 @Slf4j
 public class LifecycleRunner {
@@ -31,7 +32,6 @@ public class LifecycleRunner {
     private final TenantStore tenants;
     private final Map<String, LifecycleStep> byKey = new HashMap<>();
     private final Clock clock;
-    private final AtomicBoolean recovered = new AtomicBoolean();
     private final ReentrantLock lock = new ReentrantLock();
 
     public LifecycleRunner(StepStore steps, TenantStore tenants, List<LifecycleStep> lifecycleSteps, Clock clock) {
@@ -70,17 +70,13 @@ public class LifecycleRunner {
     }
 
     /**
-     * Once, before the first step of the first pass (a tick or a runDue, whichever comes first): a step left running by a
-     * crash runs again. Done under the lock and never as a separate event, so it cannot flip a step this process has
-     * begun.
+     * Before the first step of every pass (a tick or a runDue): a step left running runs again. Done under the lock and
+     * never as a separate event, so it cannot flip a step this process has begun.
      */
-    private void recoverOnce() {
-        if (!recovered.get()) {
-            int count = steps.recoverRunning();
-            recovered.set(true);
-            if (count > 0) {
-                log.info("{} step(s) left running at the last stop are pending again", count);
-            }
+    private void recoverRunning() {
+        int count = steps.recoverRunning();
+        if (count > 0) {
+            log.info("{} step(s) left running (a stop, or an outcome that could not be written) are pending again", count);
         }
     }
 
@@ -89,12 +85,12 @@ public class LifecycleRunner {
     void tick() {
         lock.lock();
         try {
-            recoverOnce();
+            recoverRunning();
             for (String tenantId : steps.openTenants()) {
                 try {
                     runNext(tenantId);
                 } catch (RuntimeException e) {
-                    log.warn("lifecycle: tenant {} could not be advanced: {}", tenantId, StepErrors.describe(e));
+                    log.warn("lifecycle: tenant {} could not be advanced: {}", tenantId, StepErrors.describe(e), stackTraceOf(e));
                 }
             }
         } finally {
@@ -106,7 +102,7 @@ public class LifecycleRunner {
     public void runDue(String tenantId) {
         lock.lock();
         try {
-            recoverOnce();
+            recoverRunning();
             runNext(tenantId);
         } finally {
             lock.unlock();
@@ -139,8 +135,17 @@ public class LifecycleRunner {
             steps.finish(tenantId, process, row.step(), step.run(tenant, run), clock.instant());
         } catch (RuntimeException e) {
             String error = StepErrors.describe(e);
-            log.warn("lifecycle: tenant {} step {} attempt {} failed: {}", tenantId, row.step(), run.attempt(), error);
+            log.warn("lifecycle: tenant {} step {} attempt {} failed: {}", tenantId, row.step(), run.attempt(), error, stackTraceOf(e));
             steps.fail(tenantId, process, row.step(), error, clock.instant());
         }
+    }
+
+    /**
+     * The exception to log with a line, or null for a {@link StepFailedException}, whose reason the line already holds
+     * (SLF4J drops a null last argument that has no placeholder). The row keeps only {@link StepErrors#describe}; the log
+     * gets the stack trace of anything unexpected.
+     */
+    private static Throwable stackTraceOf(RuntimeException e) {
+        return e instanceof StepFailedException ? null : e;
     }
 }

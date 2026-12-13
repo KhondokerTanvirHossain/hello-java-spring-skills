@@ -19,6 +19,7 @@ import java.util.Map;
 
 import javax.sql.DataSource;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.elioo.tenants.core.util.exception.AppException;
 import com.elioo.tenants.core.validation.ErrorCode;
 import com.elioo.tenants.support.RegistryDatabase;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,6 +59,29 @@ class TenantStoreIntegrationTest {
 
     private static int count(String sql, String id) {
         return jdbc.sql(sql).param("id", id).query(Integer.class).single();
+    }
+
+    @Test
+    @DisplayName("a tenant and the list are read on one connection: a pool of one serves them outside a transaction")
+    void readsTakeOneConnection() {
+        String slug = slug();
+        store.insert(tenant(slug, "portal-" + slug + ".example.org"));
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(RegistryDatabase.POSTGRES.getJdbcUrl());
+        config.setUsername(RegistryDatabase.RUNTIME);
+        config.setPassword(RegistryDatabase.RUNTIME_PASSWORD);
+        config.setMaximumPoolSize(1);
+        config.setConnectionTimeout(1000);
+        try (HikariDataSource single = new HikariDataSource(config)) {
+            JdbcClient oneConnection = JdbcClient.create(single);
+            TenantStore narrow = new TenantStore(oneConnection, new TransactionTemplate(new DataSourceTransactionManager(single)),
+                    JsonMapper.builder().build(), CLOCK);
+
+            assertThat(narrow.find(slug)).get().extracting(Tenant::hosts).asInstanceOf(InstanceOfAssertFactories.LIST)
+                    .containsExactly(slug + ".example.org", "portal-" + slug + ".example.org");
+            assertThat(narrow.list(null)).filteredOn(tenant -> tenant.id().equals(slug)).singleElement()
+                    .satisfies(tenant -> assertThat(tenant.hosts()).hasSize(2));
+        }
     }
 
     @Test

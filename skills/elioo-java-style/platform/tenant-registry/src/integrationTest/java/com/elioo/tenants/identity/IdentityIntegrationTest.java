@@ -44,6 +44,7 @@ import com.elioo.tenants.lifecycle.StepFailedException;
 import com.elioo.tenants.lifecycle.StepResult;
 import com.elioo.tenants.lifecycle.StepRun;
 import com.elioo.tenants.lifecycle.StepStore;
+import com.elioo.tenants.support.DownPort;
 import com.elioo.tenants.support.KeycloakContainer;
 import com.elioo.tenants.support.KeycloakProbe;
 import com.elioo.tenants.support.RegistryDatabase;
@@ -57,6 +58,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * The identity steps and the credential hand-over against a real Keycloak and the registry's Postgres, called directly.
@@ -413,14 +415,30 @@ class IdentityIntegrationTest {
         hosts.add("new.example.org");
         Tenant changed = tenants.update(acme, tenant -> tenant.withSettings(tenant.name(), tenant.plan(), tenant.limits(),
                 tenant.offboarding(), hosts));
-        new RealmHostsSync(overlay, history, settings).run(changed);
+        // An entry an operator added by hand, not built from the gateway origin: the sync leaves it.
+        KeycloakProbe.updateClient(realmOf(acme), GATEWAY, client -> ((ArrayNode) client.get("redirectUris"))
+                .add("https://manual.example.net/callback"));
+        String removedRedirect = "https://care.example.org/login/oauth2/code/tenant-" + acme;
 
+        new RealmHostsSync(overlay, admin, history, settings).run(changed);
+
+        JsonNode client = KeycloakProbe.client(realmOf(acme), GATEWAY);
         List<String> redirects = new ArrayList<>();
-        KeycloakProbe.client(realmOf(acme), GATEWAY).get("redirectUris").forEach(uri -> redirects.add(uri.asString()));
+        client.get("redirectUris").forEach(uri -> redirects.add(uri.asString()));
         assertThat(redirects).contains("https://new.example.org/login/oauth2/code/tenant-" + acme,
-                // Redirect URIs are only added: a removed host's stay until the realm is deleted.
-                "https://care.example.org/login/oauth2/code/tenant-" + acme);
-        assertThat(history.of(acme)).anySatisfy(row -> assertThat(row.action()).isEqualTo("hosts-synced"));
+                "https://" + acme + ".example.org/login/oauth2/code/tenant-" + acme, "https://manual.example.net/callback")
+                // The removed host is no redirect URI of the realm any more.
+                .doesNotContain(removedRedirect);
+        assertThat(client.get("attributes").get("post.logout.redirect.uris").asString().split("##"))
+                .contains("https://new.example.org/", "https://" + acme + ".example.org/")
+                .doesNotContain("https://care.example.org/");
+        List<String> origins = new ArrayList<>();
+        client.get("webOrigins").forEach(origin -> origins.add(origin.asString()));
+        assertThat(origins).contains("https://new.example.org", "https://" + acme + ".example.org")
+                .doesNotContain("https://care.example.org");
+        assertThat(history.of(acme)).filteredOn(row -> row.action().equals("hosts-synced")).last()
+                .satisfies(row -> assertThat(row.detail().get("removed").toString()).contains("redirectUris " + removedRedirect,
+                        "post.logout.redirect.uris https://care.example.org/", "webOrigins https://care.example.org"));
     }
 
     @Test
@@ -466,6 +484,16 @@ class IdentityIntegrationTest {
         insert(sameEmail, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner", "OWNER@Example.org"), null);
         runStep(identity, sameEmail);
         assertThat(detail(runStep(seedAdmin, sameEmail)).get("userId").asString()).isEqualTo(ownerId);
+        // The same person under another username is the same user too: matched by email, a member of this organization as
+        // well, and the password answer names the username the person signs in with.
+        String otherName = slug();
+        insert(otherName, List.of("organization"), List.of(), new Tenant.FirstAdmin("owner-two", "owner@example.org"), null);
+        runStep(identity, otherName);
+        assertThat(detail(runStep(seedAdmin, otherName)).get("userId").asString()).isEqualTo(ownerId);
+        assertThat(admin.organizationMembers(SHARED, tenants.get(otherName).identity().organizationId())).containsExactly(ownerId);
+        assertThat(KeycloakProbe.user(SHARED, "owner-two")).isNull();
+        assertThat(credentials.firstAdminUsername(otherName)).isEqualTo("owner");
+        deleteIdentity.run(tenants.get(otherName), stub("delete-identity"));
         deleteIdentity.run(tenants.get(sameEmail), stub("delete-identity"));
         deleteIdentity.run(tenants.get(epsilon), stub("delete-identity"));
     }
@@ -484,7 +512,7 @@ class IdentityIntegrationTest {
     @Order(15)
     @DisplayName("anUnreachableKeycloakIsADownstreamFailureWithoutDetails")
     void anUnreachableKeycloakIsADownstreamFailureWithoutDetails() {
-        RegistryProperties down = properties(keycloak("http://127.0.0.1:1", KeycloakContainer.ADMIN_PASSWORD, GATEWAY_SECRET));
+        RegistryProperties down = properties(keycloak(DownPort.url(), KeycloakContainer.ADMIN_PASSWORD, GATEWAY_SECRET));
         Credentials unreachable = new Credentials(tenants, steps, history, new KeycloakAdmin(down.keycloak(), Clock.systemUTC()), down);
 
         assertThatThrownBy(() -> unreachable.issueApiClientSecret(acme, "tester")).isInstanceOfSatisfying(AppException.class, e -> {

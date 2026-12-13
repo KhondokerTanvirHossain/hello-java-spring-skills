@@ -83,6 +83,15 @@ class LiquibaseMigrationTest {
         }
     }
 
+    private String schemaComment(Connection connection) throws Exception {
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT obj_description(oid, 'pg_namespace') FROM pg_namespace WHERE nspname = '" + SCHEMA + "'")) {
+            rs.next();
+            return rs.getString(1);
+        }
+    }
+
     private long appliedChangeSets(Connection connection) throws Exception {
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT count(*) FROM databasechangelog")) {
@@ -99,6 +108,8 @@ class LiquibaseMigrationTest {
         try (Connection connection = connect()) {
             assertThat(schemaExists(connection)).as("schema " + SCHEMA + " exists").isTrue();
             assertThat(tablesInSchema(connection)).contains("idempotency_key", "patient", "doctor", "appointment");
+            assertThat(schemaComment(connection)).as("comment on schema " + SCHEMA)
+                    .isEqualTo("Patients, doctors and the appointments patients ask doctors for.");
         }
     }
 

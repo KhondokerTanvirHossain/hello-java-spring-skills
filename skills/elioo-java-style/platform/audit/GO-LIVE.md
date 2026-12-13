@@ -19,8 +19,8 @@ In this order.
 - [ ] Topics and users applied: `platform/kafka/strimzi` (`appointment.audit.v1`, `gateway.activity.v1`, the `audit`
       user and each audited service's user). Copy the `audit` user's Secret and the cluster CA into the audit
       namespace (`platform/kafka/GO-LIVE.md`). `AUDIT_TOPICS` lists every audit topic.
-      The console's activity tab stays empty until the gateway plan supplies the gateway's `KafkaUser` (write on
-      `gateway.activity.v1`) and its activity emitter; nothing here produces activity records.
+      The console's activity tab fills once the gateway runs with messaging on (its `KafkaUser` `gateway`, with
+      write on `gateway.activity.v1`, is in `platform/kafka/strimzi`).
 - [ ] The Keycloak overlay has run with `AUDIT_CONSOLE_CLIENT_ID` and `AUDIT_CONSOLE_BASE_URL`
       (`platform/keycloak/README.md`, step 6). Its client secret is in the secret store as `audit-console-client`;
       `AUDIT_OIDC_ISSUER_URI` is the realm's issuer. The realm role `auditor` is assigned to named people only (support
@@ -44,7 +44,8 @@ In this order.
       record of a service that audits; export it to CSV; run verify and see every stream intact; confirm the four
       actions appear as rows with actor type `AUDITOR`; confirm a digest file appears in the bucket the next
       morning.
-- [ ] Multi-tenant systems only (README, "Tenants" and "Tenant export"): `AUDIT_TENANCY_ENABLED=true` with
+- [ ] Multi-tenant systems only (README, "Tenants" and "Tenant export"): `AUDIT_TENANCY_ENABLED=true`, on the
+      Deployment and on the migrate Job alike (the migrate grants the tenant removal only then), with
       `AUDIT_TENANT_ISSUER_BASE_URI` (the base of the tenant realms' issuers, ending in `/`) and
       `AUDIT_TENANT_EXPORT_DESTINATION` (a bucket and prefix for the exports, with `s3:PutObject` only, never delete;
       or `file:/dir` for local runs). The Kafka `audit` user may read `platform.tenant-command.v1` and write

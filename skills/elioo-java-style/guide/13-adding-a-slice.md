@@ -8,7 +8,9 @@ its rules.
    `restore(…)`, getters only), with its test at the rule's boundaries
    (`main/domain/{{Feature}}.java`, `{{Feature}}Type.java`, `test/domain/{{Feature}}Test.java`; §5).
 3. Add `{{Feature}}UseCase` in `application/port/in`, with the request and response DTOs
-   beside it (`…/port/in/…`; §4, §6).
+   beside it (`…/port/in/…`; §4, §6). The template's `create` and `Create{{Feature}}RequestDto` take
+   the story's own verb when it has one (`recordOwn`, `RecordVitalSignRequestDto`), here and in
+   every later step; otherwise they stay (§5).
 4. Write failing tests for the service: both directions of every rule
    (`test/application/service/{{Feature}}ServiceTest.java`; §11). Run them and watch them fail.
 5. Make `{{Feature}}Service` implement the use case, with logs per §7 and errors per §8, until

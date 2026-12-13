@@ -82,7 +82,7 @@ Authorization: Bearer {{patient}}
 Content-Type: application/json
 Idempotency-Key: {{$uuid}}
 
-{ "doctorId": "{{doctorId}}", "startsAt": "2026-12-03T09:30:00Z", "reason": "Follow-up on blood pressure" }
+{ "doctorId": "{{doctorId}}", "startsAt": "2030-12-03T09:30:00Z", "reason": "Follow-up on blood pressure" }
 
 @appointmentId = {{requested.response.body.data.id}}
 

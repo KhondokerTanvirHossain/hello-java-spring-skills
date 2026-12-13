@@ -81,23 +81,31 @@ public class AccountService {
         return created;
     }
 
-    /** The signed-in person's own change: the current password must match; the new one is no longer temporary. */
+    /**
+     * The signed-in person's own change: the current password must match; the new one is no longer
+     * temporary. Returns the account's new credentials version: the account's other sessions end, and
+     * the caller's session keeps working by taking this version.
+     */
     @Transactional
-    public void changeOwnPassword(String username, String current, String next) {
+    public long changeOwnPassword(String username, String current, String next) {
         ConsoleUser user = users.findByUsername(username).flatMap(found -> users.lockById(found.id()))
                 .orElseThrow(() -> new Refused(List.of(NO_SUCH_ACCOUNT)));
         if (current == null || !encoder.matches(current, user.passwordHash())) {
             throw new Refused(List.of(WRONG_CURRENT));
         }
         refuseIf(policy.violations(user.username(), next, current));
-        users.setPassword(user.id(), encoder.encode(next), false);
+        long version = users.setPassword(user.id(), encoder.encode(next), false);
         AccountState before = AccountState.of(user);
         audit.record(Actor.current(), "PASSWORD_CHANGE", TargetType.ACCOUNT, user.username(), before,
                 before.withMustChangePassword(false));
         LOG.info("Console password changed: id={}", user.id());
+        return version;
     }
 
-    /** Another person sets a temporary password: it must be changed at the next sign-in, and the account is unlocked. */
+    /**
+     * Another person sets a temporary password: it must be changed at the next sign-in, the account is
+     * unlocked, and its open sessions end.
+     */
     @Transactional
     public void resetPassword(UUID id, String temporaryPassword) {
         ConsoleUser user = users.lockById(id).orElseThrow(() -> new Refused(List.of(NO_SUCH_ACCOUNT)));

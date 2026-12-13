@@ -1,7 +1,6 @@
 package com.elioo.analytics.appointmentsperdoctorday.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -114,9 +113,10 @@ class AppointmentsPerDoctorDayServiceTest {
         @Test
         @DisplayName("a viewer with no tenant is AUTH_FORBIDDEN, and nothing is read")
         void viewerWithoutTenantIsForbidden() {
-            assertThatThrownBy(() -> service(true).forViewer(VIEWER, RANGE, null).block())
-                    .isInstanceOfSatisfying(AppException.class,
-                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN));
+            StepVerifier.create(service(true).forViewer(VIEWER, RANGE, null))
+                    .expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(AppException.class,
+                            a -> assertThat(a.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN)))
+                    .verify();
 
             verifyNoInteractions(port);
         }
@@ -152,10 +152,11 @@ class AppointmentsPerDoctorDayServiceTest {
         @DisplayName("an admin whose token carries a tenant is AUTH_FORBIDDEN on the platform route, and nothing is read")
         void adminWithATenantIsRefused() {
             for (String asked : new String[] {null, "acme", "north-east"}) {
-                assertThatThrownBy(() -> service(true).forAdmin(TENANT_ADMIN, RANGE, null, asked).block())
-                        .as("tenantId '%s'", asked)
-                        .isInstanceOfSatisfying(AppException.class,
-                                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN));
+                StepVerifier.create(service(true).forAdmin(TENANT_ADMIN, RANGE, null, asked))
+                        .expectErrorSatisfies(e -> assertThat(e).as("tenantId '%s'", asked)
+                                .isInstanceOfSatisfying(AppException.class,
+                                        a -> assertThat(a.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN)))
+                        .verify();
             }
 
             verifyNoInteractions(port);
@@ -165,10 +166,11 @@ class AppointmentsPerDoctorDayServiceTest {
         @DisplayName("a tenantId that is no slug, the all-tenants marker included, is FIELD_INVALID and nothing is read")
         void adminTenantIdMustBeASlug() {
             for (String bad : List.of("*", "Acme", "a", "north east", "")) {
-                assertThatThrownBy(() -> service(true).forAdmin(ADMIN, RANGE, null, bad).block())
-                        .as("tenantId '%s'", bad)
-                        .isInstanceOfSatisfying(AppException.class,
-                                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID));
+                StepVerifier.create(service(true).forAdmin(ADMIN, RANGE, null, bad))
+                        .expectErrorSatisfies(e -> assertThat(e).as("tenantId '%s'", bad)
+                                .isInstanceOfSatisfying(AppException.class,
+                                        a -> assertThat(a.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID)))
+                        .verify();
             }
 
             verify(port, never()).find(anyString(), any(), any());

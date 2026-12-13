@@ -56,7 +56,7 @@ import io.micrometer.core.instrument.Timer;
 @Import(TelemetryExportIntegrationTest.Routes.class)
 class TelemetryExportIntegrationTest extends AbstractIntegrationTest {
 
-    private static final String PATH = "/api/v1/appointment/patient/telemetry";
+    private static final String PATH = "/api/v1/test/kit-a/telemetry";
     private static final String TRACES = "/v1/traces";
     private static final String METRICS = "/v1/metrics";
     private static final String VERSION = "9.9.9-test";
@@ -124,7 +124,7 @@ class TelemetryExportIntegrationTest extends AbstractIntegrationTest {
     private void call(String traceparent) {
         webTestClient.get().uri(PATH)
                 .headers(headers -> {
-                    headers.setBearerAuth(TestJwts.token("user-a", "PATIENT"));
+                    headers.setBearerAuth(TestJwts.token("user-a", "KIT-A"));
                     if (traceparent != null) {
                         headers.set("traceparent", traceparent);
                     }

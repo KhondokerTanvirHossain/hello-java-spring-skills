@@ -37,6 +37,11 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     }
 
     @Override
+    public Mono<T> findOwnedForUpdate(UUID id, UUID ownerId) {
+        return lockThenRead("findOwnedForUpdate", id, ownerProperty, ownerId);
+    }
+
+    @Override
     public Flux<T> selectOwnedByCriteria(UUID ownerId, Criteria criteria, Pageable pageable) {
         return selectByCriteria(owned(ownerId, criteria), pageable);
     }
@@ -49,6 +54,16 @@ public abstract class OwnedRepositoryCustomImpl<T extends OwnedEntity> extends B
     @Override
     public Mono<Long> countOwnedByCriteria(UUID ownerId, Criteria criteria) {
         return countByCriteria(owned(ownerId, criteria));
+    }
+
+    @Override
+    public Flux<T> selectAcrossOwnersByCriteria(Criteria criteria, Pageable pageable) {
+        return selectByCriteria(criteria, pageable);
+    }
+
+    @Override
+    public Mono<Long> countAcrossOwnersByCriteria(Criteria criteria) {
+        return countByCriteria(criteria);
     }
 
     @Override

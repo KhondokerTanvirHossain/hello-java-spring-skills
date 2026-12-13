@@ -39,6 +39,7 @@ import {{root}}.{{feature}}.application.port.in.dto.request.Create{{Feature}}Req
 import {{root}}.{{feature}}.application.port.in.dto.response.{{Feature}}ResponseDto;
 import {{root}}.{{feature}}.domain.{{Feature}}Type;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -172,6 +173,39 @@ class {{Feature}}ControllerTest {
                     .expectStatus().isForbidden();
 
             verify(useCase, never()).create(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET")
+    class ListOwn {
+
+        @Test
+        @DisplayName("wraps the records of the type in a 200 envelope with meta.pagination, for the token's subject")
+        void returnsOwnRecords() {
+            when(useCase.listOwn(CALLER, {{Feature}}Type.EXAMPLE)).thenReturn(Flux.just(response(), response()));
+
+            asCaller().get().uri(URI + "?type=EXAMPLE")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.success").isEqualTo(true)
+                    .jsonPath("$.data.length()").isEqualTo(2)
+                    .jsonPath("$.data[0].id").isEqualTo(RECORD_ID.toString())
+                    .jsonPath("$.meta.pagination.totalElements").isEqualTo(2)
+                    .jsonPath("$.meta.pagination.totalPages").isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("without its type it is 400 REQUEST_INVALID and the use case is never called")
+        void missingTypeIs400() {
+            asCaller().get().uri(URI)
+                    .exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.error.code").isEqualTo("REQUEST_INVALID");
+
+            verify(useCase, never()).listOwn(any(), any());
         }
     }
 

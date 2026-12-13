@@ -6,6 +6,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,10 +16,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import com.elioo.analytics.appointmentsperdoctorday.application.port.out.TenantDataPersistencePort;
 import com.elioo.analytics.core.util.exception.AppException;
 import com.elioo.analytics.core.validation.ErrorCode;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * Removing a tenant's rows (P52, R19): the service names the tenant, the port deletes. The port is mocked; the
@@ -32,6 +40,23 @@ class RemoveTenantDataServiceTest {
 
     @InjectMocks
     private RemoveTenantDataService service;
+
+    /** Runs {@code action} with the service's logger at DEBUG and answers what it logged. */
+    private static List<ILoggingEvent> loggedWhile(Runnable action) {
+        Logger serviceLog = (Logger) LoggerFactory.getLogger(RemoveTenantDataService.class);
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        Level level = serviceLog.getLevel();
+        serviceLog.setLevel(Level.DEBUG);
+        logged.start();
+        serviceLog.addAppender(logged);
+        try {
+            action.run();
+        } finally {
+            serviceLog.detachAppender(logged);
+            serviceLog.setLevel(level);
+        }
+        return logged.list;
+    }
 
     @Test
     @DisplayName("hands the tenant to the port and answers the rows deleted")
@@ -59,6 +84,20 @@ class RemoveTenantDataServiceTest {
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FIELD_INVALID));
 
         verifyNoInteractions(port);
+    }
+
+    @Test
+    @DisplayName("a failure of the port passes through unchanged, with one DEBUG line naming its code (GUIDE §7)")
+    void portFailurePassesThroughWithItsCode() {
+        AppException failure = new AppException(ErrorCode.DATABASE_ERROR);
+        when(port.removeTenantRows("north-clinic")).thenThrow(failure);
+
+        List<ILoggingEvent> logged = loggedWhile(() ->
+                assertThatThrownBy(() -> service.remove("north-clinic")).isSameAs(failure));
+
+        assertThat(logged).filteredOn(event -> event.getLevel() == Level.DEBUG)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .contains("Removing the data of tenant failed: tenant=north-clinic, error=DATABASE_ERROR");
     }
 
     @Test

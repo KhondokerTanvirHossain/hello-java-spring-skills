@@ -23,7 +23,7 @@ import com.elioo.tenants.support.RegistryDatabase;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** Which answer to a command is kept when a service answers twice (R4), against the registry's Postgres. */
+/** Which answer to a command is kept when a service answers twice, and only for its command's tenant and kind (R4), against the registry's Postgres. */
 @DisplayName("CommandResultStore")
 class CommandResultStoreIntegrationTest {
 
@@ -57,11 +57,18 @@ class CommandResultStoreIntegrationTest {
         return id;
     }
 
+    /** An export command the registry sent about the tenant. */
+    private static UUID sentExport(String tenantId) {
+        UUID sent = UUID.randomUUID();
+        results.recordCommand(sent, tenantId, "export", T0.minusSeconds(60));
+        return sent;
+    }
+
     @Test
     @DisplayName("a failed answer that comes after a succeeded one never replaces it")
     void succeededIsNeverReplaced() {
         String id = newTenant();
-        UUID command = UUID.randomUUID();
+        UUID command = sentExport(id);
 
         results.upsert(succeeded(command, id, T0));
         results.upsert(failed(command, id, T0.plusSeconds(5)));
@@ -75,7 +82,7 @@ class CommandResultStoreIntegrationTest {
     @DisplayName("a second succeeded answer changes nothing")
     void repeatedSuccessIsHarmless() {
         String id = newTenant();
-        UUID command = UUID.randomUUID();
+        UUID command = sentExport(id);
 
         results.upsert(succeeded(command, id, T0));
         results.upsert(succeeded(command, id, T0.plusSeconds(5)));
@@ -87,7 +94,7 @@ class CommandResultStoreIntegrationTest {
     @DisplayName("otherwise the newest answer wins: a later success replaces a failure, an older failure does not")
     void newestWins() {
         String id = newTenant();
-        UUID command = UUID.randomUUID();
+        UUID command = sentExport(id);
 
         results.upsert(failed(command, id, T0));
         results.upsert(failed(command, id, T0.plusSeconds(1)));
@@ -103,8 +110,8 @@ class CommandResultStoreIntegrationTest {
     @DisplayName("the answers of other commands are kept apart")
     void commandsAreKeptApart() {
         String id = newTenant();
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
+        UUID first = sentExport(id);
+        UUID second = sentExport(id);
 
         results.upsert(succeeded(first, id, T0));
         results.upsert(failed(second, id, T0));
@@ -112,5 +119,26 @@ class CommandResultStoreIntegrationTest {
         assertThat(results.ofCommand(first)).singleElement().satisfies(row -> assertThat(row.status()).isEqualTo("succeeded"));
         assertThat(results.ofCommand(second)).singleElement().satisfies(row -> assertThat(row.status()).isEqualTo("failed"));
         assertThat(results.of(id)).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("an answer is kept only for its command's tenant and kind, and an answer to an unknown command not at all")
+    void answersAreBoundToTheirCommand() {
+        String id = newTenant();
+        String other = newTenant();
+        UUID command = sentExport(id);
+
+        assertThat(results.upsert(succeeded(command, other, T0))).isFalse();
+        assertThat(results.upsert(new CommandResult(command, id, "remove-audit", "audit", "audit", "succeeded", null, null, null,
+                null, T0))).isFalse();
+        assertThat(results.upsert(succeeded(UUID.randomUUID(), id, T0))).isFalse();
+
+        assertThat(results.ofCommand(command)).isEmpty();
+        assertThat(results.of(id)).isEmpty();
+        assertThat(results.of(other)).isEmpty();
+        assertThat(results.command(command)).contains(new CommandResultStore.SentCommand(id, "export"));
+
+        assertThat(results.upsert(succeeded(command, id, T0))).isTrue();
+        assertThat(results.ofCommand(command)).singleElement().satisfies(row -> assertThat(row.kind()).isEqualTo("export"));
     }
 }

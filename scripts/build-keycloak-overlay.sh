@@ -719,11 +719,40 @@ done
 run_overlay shared-realm-again 0 -- --env "$TENANT_ENV" --test-client
 expect_line shared-realm-again '^overlay: 0 changes$'
 run_conformance shared-realm-conformance 0 -- --env "$TENANT_ENV"
-for check in organizations-enabled organization-tenant-mapper; do
+for check in organizations-enabled organization-tenant-mapper registry-role registry-client; do
   expect_line shared-realm-conformance "^ok   $check\$"
 done
-expect_line shared-realm-conformance '^conformance: 16 passed, 0 failed$'
+expect_line shared-realm-conformance '^conformance: 18 passed, 0 failed$'
 pass shared-realm "organizations on, organization scope with three mappers, platform roles, registry console"
+
+# --- step: conformance-registry-drift (R3-N-47) -------------------------------------------------------
+# What the overlay sets, the check reads: direct grants on the registry console's client, the gateway client without PKCE,
+# and a client-level access token lifespan of an hour each fail the check. The overlay repairs the first two; the lifespan
+# attribute (which the overlay leaves alone) is taken off by hand; the check passes again. The client representations
+# are written without their secret.
+REG_UUID=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-registry" | jq -r '.[0].id')
+admin_api GET "/admin/realms/demo/clients/$REG_UUID" | jq 'del(.secret) | .directAccessGrantsEnabled = true' \
+  > "$LOGS/registry-drift.json" || fail "conformance-registry-drift: cannot read demo-registry"
+admin_do PUT "/admin/realms/demo/clients/$REG_UUID" "$LOGS/registry-drift.json"
+GW_UUID_H=$(admin_api GET "/admin/realms/demo/clients?clientId=demo-gateway" | jq -r '.[0].id')
+admin_api GET "/admin/realms/demo/clients/$GW_UUID_H" \
+  | jq 'del(.secret) | .attributes["pkce.code.challenge.method"] = "" | .attributes["access.token.lifespan"] = "3600"' \
+  > "$LOGS/gateway-drift.json" || fail "conformance-registry-drift: cannot read demo-gateway"
+admin_do PUT "/admin/realms/demo/clients/$GW_UUID_H" "$LOGS/gateway-drift.json"
+run_conformance conformance-registry-drift 1 -- --env "$TENANT_ENV"
+for check in registry-client gateway-client token-lifespan; do
+  expect_line conformance-registry-drift "^FAIL $check: "
+done
+expect_line conformance-registry-drift '^FAIL token-lifespan: .* demo-gateway'
+expect_line conformance-registry-drift '^conformance: 15 passed, 3 failed$'
+run_overlay registry-drift-repair 0 -- --env "$TENANT_ENV" --test-client
+expect_line registry-drift-repair '^changed client demo-registry: directAccessGrantsEnabled true -> false$'
+admin_api GET "/admin/realms/demo/clients/$GW_UUID_H" | jq 'del(.secret) | .attributes["access.token.lifespan"] = ""' \
+  > "$LOGS/gateway-lifespan.json" || fail "conformance-registry-drift: cannot read demo-gateway"
+admin_do PUT "/admin/realms/demo/clients/$GW_UUID_H" "$LOGS/gateway-lifespan.json"
+run_conformance conformance-registry-repaired 0 -- --env "$TENANT_ENV"
+expect_line conformance-registry-repaired '^conformance: 18 passed, 0 failed$'
+pass conformance-registry-drift "registry-client, gateway-client (PKCE) and token-lifespan (client level) failed, repaired, pass"
 
 # --- step: shared-realm-audit-scope --------------------------------------------------------------
 # The audit console's client has organization as an optional scope too: an organization tenant's auditor signs in

@@ -41,14 +41,28 @@ public class MigrationReports {
                 .update() > 0;
     }
 
+    /**
+     * A stored report and when the registry received it.
+     *
+     * @param report     the report, its {@code at} as stored (clamped)
+     * @param receivedAt when the registry stored it, on the registry's own clock
+     */
+    public record Stored(MigrationReport report, Instant receivedAt) {
+    }
+
     /** The stored reports of the tenant. */
     public List<MigrationReport> of(String tenantId) {
-        return jdbc.sql("SELECT tenant_id, service, context, status, error, reported_at FROM registry.migration_report"
+        return stored(tenantId).stream().map(Stored::report).toList();
+    }
+
+    /** The stored reports of the tenant, each with the moment it was received. */
+    public List<Stored> stored(String tenantId) {
+        return jdbc.sql("SELECT tenant_id, service, context, status, error, reported_at, received_at FROM registry.migration_report"
                         + " WHERE tenant_id = :tenant ORDER BY service, context")
                 .param("tenant", tenantId)
-                .query((rs, row) -> new MigrationReport(rs.getString("tenant_id"), rs.getString("service"),
+                .query((rs, row) -> new Stored(new MigrationReport(rs.getString("tenant_id"), rs.getString("service"),
                         rs.getString("context"), rs.getString("status"), rs.getString("error"),
-                        rs.getTimestamp("reported_at").toInstant()))
+                        rs.getTimestamp("reported_at").toInstant()), rs.getTimestamp("received_at").toInstant()))
                 .list();
     }
 }

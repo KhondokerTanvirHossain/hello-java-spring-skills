@@ -1,5 +1,7 @@
 # GUIDE §17. The retention run mode: creates the coming months' partitions, drops those past
-# elioo.audit.retention and elioo.activity.retention, prunes audit_dedupe. Runs as the OWNER.
+# elioo.audit.retention and elioo.activity.retention, prunes audit_dedupe and audit_quarantine, then records
+# itself as a RETENTION row in the console stream. Runs as the OWNER. It signs and checks no digest, so it holds
+# no digest key: the owner's password and the signing key are never in one pod.
 # 03:30 daily, 30 minutes after the verify run (03:00): the two must not overlap. Retention takes locks with a
 # 10 s lock_timeout, so a run that meets a long verify fails (exit 1) and is retried the next day. If your
 # verify takes longer than 30 minutes, move this schedule (or AUDIT_VERIFY_CRON), never let them share a time.
@@ -45,13 +47,6 @@ spec:
                 - name: AUDIT_DB_MIGRATION_PASSWORD
                   valueFrom:
                     secretKeyRef: {name: audit-db-owner, key: password}
-                # Every run mode but migrate needs the digest destination and key (a run records itself).
-                - name: AUDIT_DIGEST_DESTINATION
-                  valueFrom:
-                    secretKeyRef: {name: audit-digest, key: destination}
-                - name: AUDIT_DIGEST_KEY
-                  valueFrom:
-                    secretKeyRef: {name: audit-digest, key: key}
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp   # the root filesystem is read-only

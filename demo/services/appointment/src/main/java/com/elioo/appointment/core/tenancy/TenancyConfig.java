@@ -10,12 +10,12 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
@@ -29,6 +29,7 @@ import org.springframework.util.StringUtils;
 import com.elioo.appointment.core.messaging.RepublishTenants;
 import com.elioo.appointment.core.migrate.MigrateProperties;
 import com.elioo.appointment.core.migrate.MigrationSteps;
+import com.elioo.appointment.core.migrate.RunMode;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,8 +43,6 @@ import tools.jackson.databind.json.JsonMapper;
 @EnableConfigurationProperties(TenancyProperties.class)
 public class TenancyConfig {
 
-    /** A run with {@code --elioo.migrate=deploy|watch}. */
-    private static final String MIGRATE_RUN = "'${elioo.migrate:}' != ''";
     /** How long a run waits for the tenant directory ({@code application.properties}); {@code MigrateProperties} reads it too. */
     private static final String DIRECTORY_TIMEOUT = "elioo.migrate.directory-timeout";
     /** The shared realm's issuer: the one issuer of a service without {@code elioo.tenancy.issuer-base}. */
@@ -70,7 +69,7 @@ public class TenancyConfig {
      * the realm of every directory tenant that uses realm mode. Present only when {@code elioo.tenancy.issuer-base} is set.
      */
     @Bean
-    @ConditionalOnExpression(TenantIssuers.ISSUER_BASE_SET)
+    @Conditional(TenantIssuers.IssuerBaseSet.class)
     TenantIssuers tenantIssuers(TenantDirectory directory, TenancyProperties properties, Environment environment) {
         return new TenantIssuers(directory, properties, environment.getProperty(SHARED_ISSUER));
     }
@@ -104,7 +103,7 @@ public class TenancyConfig {
      * tenancy, and reports nothing.
      */
     @Bean
-    @ConditionalOnExpression(MIGRATE_RUN)
+    @Conditional(RunMode.Migrate.class)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantSchemaMigrator tenantSchemaMigrator(TenancyProperties tenancy, MigrateProperties migrate, MigrationSteps steps,
@@ -119,7 +118,7 @@ public class TenancyConfig {
      * {@code spring.kafka.*} settings (brokers, security, acks): it never logs a record (D17), and closes with the context.
      */
     @Bean
-    @ConditionalOnExpression(MIGRATE_RUN)
+    @Conditional(RunMode.Migrate.class)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     MigrationReportProducer migrationReportProducer(ObjectProvider<KafkaProperties> kafka) {
@@ -128,7 +127,7 @@ public class TenancyConfig {
 
     /** Publishes each schema's result on {@code elioo.tenancy.migration-topic} ({@code platform.tenant-migration.v1}). */
     @Bean
-    @ConditionalOnExpression(MIGRATE_RUN)
+    @Conditional(RunMode.Migrate.class)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationReporter tenantMigrationReporter(MigrationReportProducer producer, JsonMapper mapper,
@@ -145,7 +144,7 @@ public class TenancyConfig {
      */
     @Bean
     @Primary
-    @ConditionalOnExpression(MIGRATE_RUN)
+    @Conditional(RunMode.Migrate.class)
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)
     TenantMigrationPlan tenantMigrationPlan(TenantSchemaMigrator migrator, TenantDirectory directory,

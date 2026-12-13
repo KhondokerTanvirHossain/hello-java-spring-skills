@@ -56,6 +56,12 @@ import lombok.extern.slf4j.Slf4j;
  * <p>A token that names a tenant (P51) puts {@code tenantId} in the MDC, the baggage and the span attribute
  * {@code tenant.id}, except a service token's: it carries no tenant (R5), so whatever its claims name is
  * dropped from the {@link Caller}, the logs, the baggage and the span.
+ *
+ * <p>One order, as on the reactive stack (GUIDE §6): the token's own {@code userId} and {@code tenantId} go
+ * into the MDC first, so every line after authentication carries them, a refusal's included; then strict
+ * mode's {@link TokenRevocationCheck} (a revoked token is 401 {@code AUTH_REQUIRED} whatever its other
+ * headers, the check failing is 503); then {@code X-Subject-Ref}; then the chain, with the {@code userId}
+ * the recorded {@link Caller} names.
  */
 @Slf4j
 public class CallerContextFilter extends OncePerRequestFilter {
@@ -68,10 +74,19 @@ public class CallerContextFilter extends OncePerRequestFilter {
 
     private final String serviceAuthority;
     private final SecurityErrorWriter errorWriter;
+    private final TokenRevocationCheck revocationCheck;
 
+    /** Without a revocation check: modes standard and trust-gateway. */
     public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter) {
+        this(properties, errorWriter, null);
+    }
+
+    /** {@code revocationCheck} is strict mode's, or null for none. */
+    public CallerContextFilter(SecurityProperties properties, SecurityErrorWriter errorWriter,
+                               TokenRevocationCheck revocationCheck) {
         this.serviceAuthority = properties.serviceAuthority();
         this.errorWriter = errorWriter;
+        this.revocationCheck = revocationCheck;
     }
 
     /** The authenticated caller's id (the token's subject), or null for none or an anonymous caller. */
@@ -130,29 +145,8 @@ public class CallerContextFilter extends OncePerRequestFilter {
             return;
         }
         Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
-        if (!subject.isBlank()) {
-            Caller caller = CallerArgumentResolver.toCaller(authentication);
-            if (caller.hasTenant() && isServiceToken(authentication, serviceAuthority)) {
-                // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
-                caller = new Caller(caller.userId(), caller.roles(), null);
-            }
-            List<String> subjectRefs = Collections.list(request.getHeaders(HeaderNames.SUBJECT_REF));
-            if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
-                if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
-                    String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
-                    if (ref == null) {
-                        errorWriter.write(request, response, ErrorCode.FIELD_INVALID, SubjectRef.INVALID);
-                        return;
-                    }
-                    caller = new Caller(ref, caller.roles(), caller.tenantId());
-                } else {
-                    log.warn(SubjectRef.WARNING);
-                }
-            }
-            request.setAttribute(CALLER_ATTRIBUTE, caller);
-        }
-        String userId = userIdOf(request, serviceAuthority);
-        MDC.put(MDCKeys.USER_ID, userId);
+        // The token's own identity first: every line from here on carries it, a refusal's included.
+        MDC.put(MDCKeys.USER_ID, userIdOf(request, serviceAuthority));
         String tenantId = tenantIdOf(serviceAuthority);
         if (tenantId != null) {
             MDC.put(MDCKeys.TENANT_ID, tenantId);
@@ -161,6 +155,34 @@ public class CallerContextFilter extends OncePerRequestFilter {
                 .ifPresent(context -> context.addHighCardinalityKeyValue(KeyValue.of(SPAN_TENANT_ID, tenantId)));
         }
         try {
+            // Strict mode: a revoked token is refused before any header of the request is read.
+            if (refusedByRevocation(request, response, authentication)) {
+                return;
+            }
+            if (!subject.isBlank()) {
+                Caller caller = CallerArgumentResolver.toCaller(authentication);
+                if (caller.hasTenant() && isServiceToken(authentication, serviceAuthority)) {
+                    // A service token carries no tenant (R5): whatever it names is neither admitted nor logged.
+                    caller = new Caller(caller.userId(), caller.roles(), null);
+                }
+                List<String> subjectRefs = Collections.list(request.getHeaders(HeaderNames.SUBJECT_REF));
+                if (!subjectRefs.isEmpty() && authentication instanceof TenantJwtAuthenticationToken tenant) {
+                    if (TenantJwtAuthenticationToken.API_CLIENT.equals(tenant.tenantMode())) {
+                        String ref = subjectRefs.size() == 1 ? SubjectRef.userIdOf(subjectRefs.getFirst()).orElse(null) : null;
+                        if (ref == null) {
+                            errorWriter.write(request, response, ErrorCode.FIELD_INVALID, SubjectRef.INVALID);
+                            return;
+                        }
+                        caller = new Caller(ref, caller.roles(), caller.tenantId());
+                    } else {
+                        log.warn(SubjectRef.WARNING);
+                    }
+                }
+                request.setAttribute(CALLER_ATTRIBUTE, caller);
+            }
+            // The recorded caller's: ref:<value> when X-Subject-Ref applied, else the token's own.
+            String userId = userIdOf(request, serviceAuthority);
+            MDC.put(MDCKeys.USER_ID, userId);
             if (!isServiceToken(authentication, serviceAuthority)) {
                 UserIdBaggage.fromHeader(request.getHeader(HeaderNames.BAGGAGE))
                     .filter(claimed -> !claimed.equals(userId))
@@ -171,5 +193,30 @@ public class CallerContextFilter extends OncePerRequestFilter {
             MDC.remove(MDCKeys.USER_ID);
             MDC.remove(MDCKeys.TENANT_ID);
         }
+    }
+
+    /**
+     * Strict mode's check, when this filter has one: true when the request was answered here. A revoked
+     * token is 401 {@code AUTH_REQUIRED}; the check itself failing (its store down) is 503, decided here
+     * and logged once with its stack trace, so the error never leaves the chain for the last-resort 500.
+     */
+    private boolean refusedByRevocation(HttpServletRequest request, HttpServletResponse response,
+                                        Authentication authentication) throws IOException {
+        if (revocationCheck == null || !(authentication instanceof JwtAuthenticationToken token)) {
+            return false;
+        }
+        boolean revoked;
+        try {
+            revoked = revocationCheck.isRevoked(token.getToken());
+        } catch (RuntimeException e) {
+            log.error("Token revocation check failed at {}: {}", request.getRequestURI(), e.getClass().getSimpleName(), e);
+            errorWriter.write(request, response, ErrorCode.DOWNSTREAM_UNAVAILABLE);
+            return true;
+        }
+        if (revoked) {
+            errorWriter.write(request, response, ErrorCode.AUTH_REQUIRED);
+            return true;
+        }
+        return false;
     }
 }

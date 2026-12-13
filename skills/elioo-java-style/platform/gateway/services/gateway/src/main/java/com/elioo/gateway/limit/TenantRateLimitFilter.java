@@ -29,11 +29,17 @@ public class TenantRateLimitFilter implements GlobalFilter, Ordered {
         this.fallback = limits.tenant();
     }
 
-    /** {@code requestsPerSecond} {@code n} is {@code n} a second with a burst of {@code 2n}; with none, the configured rate. */
+    /**
+     * {@code requestsPerSecond} {@code n} is {@code n} a second with a burst of {@code 2n} (at most {@code Integer.MAX_VALUE}:
+     * the registry's schema sets no upper bound, and an overflow would refuse every request of the tenant); with none,
+     * the configured rate.
+     */
     public static Rate forTenant(TenantRecord tenant, Rate fallback) {
-        return tenant.requestsPerSecond().isPresent()
-                ? new Rate(tenant.requestsPerSecond().getAsInt(), 2 * tenant.requestsPerSecond().getAsInt(), 1)
-                : fallback;
+        if (tenant.requestsPerSecond().isEmpty()) {
+            return fallback;
+        }
+        int n = tenant.requestsPerSecond().getAsInt();
+        return new Rate(n, (int) Math.min(Integer.MAX_VALUE, 2L * n), 1);
     }
 
     @Override

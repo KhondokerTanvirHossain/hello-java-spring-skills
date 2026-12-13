@@ -13,10 +13,6 @@ import org.springframework.security.authentication.ReactiveAuthenticationManager
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.core.context.ReactiveSecurityContextHolder;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
@@ -24,7 +20,6 @@ import org.springframework.security.web.server.authentication.AuthenticationWebF
 import org.springframework.security.web.server.authentication.ServerAuthenticationEntryPointFailureHandler;
 import org.springframework.security.web.server.authentication.ServerAuthenticationFailureHandler;
 import org.springframework.web.server.ServerWebExchange;
-import org.springframework.web.server.WebFilter;
 
 import com.elioo.reporting.core.validation.ErrorCode;
 
@@ -37,7 +32,7 @@ import reactor.core.publisher.Mono;
  * <ul>
  *   <li>standard (default): Spring's resource server verifies the JWT locally (signature with the
  *       issuer's cached keys, expiry, issuer, audiences); no call per request.</li>
- *   <li>strict: standard plus {@link TokenRevocationCheck} on every request.</li>
+ *   <li>strict: standard plus {@link TokenRevocationCheck} on every request, run by {@link CallerContextFilter}.</li>
  *   <li>trust-gateway: the gateway's identity header, for demos and PoCs only.</li>
  * </ul>
  *
@@ -105,15 +100,18 @@ public class SecurityConfig {
             verifyJwt(http, properties, issuerResolver.getIfAvailable(), entryPoint, errorWriter,
                 environment.getProperty(TENANCY_ENABLED, Boolean.class, false));
         }
+        TokenRevocationCheck check = null;
         if (mode == SecurityMode.STRICT) {
-            TokenRevocationCheck check = revocationCheck.getIfAvailable();
+            check = revocationCheck.getIfAvailable();
             if (check == null) {
                 throw new IllegalStateException(
                     "elioo.security.mode=strict needs a TokenRevocationCheck bean: provide one, or use mode standard");
             }
-            http.addFilterAfter(revocationFilter(check, entryPoint, errorWriter), SecurityWebFiltersOrder.AUTHENTICATION);
         }
-        http.addFilterAfter(new CallerContextFilter(properties, errorWriter), SecurityWebFiltersOrder.AUTHENTICATION);
+        // Right after authentication, one filter in one order, as on the servlet stack (GUIDE §6): the token's
+        // userId and tenantId on every line after it, the refusals' included; then strict mode's revocation check,
+        // so a revoked token is 401 whatever its other headers; then X-Subject-Ref.
+        http.addFilterAfter(new CallerContextFilter(properties, errorWriter, check), SecurityWebFiltersOrder.AUTHENTICATION);
         // A layer's filters (the tenant admission, P51) come last: they see the caller, and a revoked token is already refused.
         customizers.orderedStream().forEach(customizer -> customizer.customize(http));
         log.info("Security mode: {}, roles: {}", mode, properties.roles());
@@ -161,31 +159,4 @@ public class SecurityConfig {
         filter.setAuthenticationFailureHandler(new ServerAuthenticationEntryPointFailureHandler(entryPoint));
         return filter;
     }
-
-    /**
-     * Strict mode's check. A revoked token is 401; the check itself failing (its store down) is
-     * 503, decided here, so the error never leaves the filter for Boot's default handling.
-     */
-    private static WebFilter revocationFilter(TokenRevocationCheck check, ServerAuthenticationEntryPoint entryPoint,
-                                              SecurityErrorWriter errorWriter) {
-        return (exchange, chain) -> ReactiveSecurityContextHolder.getContext()
-            .map(SecurityContext::getAuthentication)
-            .filter(JwtAuthenticationToken.class::isInstance)
-            .cast(JwtAuthenticationToken.class)
-            .flatMap(authentication -> check.isRevoked(authentication.getToken()))
-            .map(revoked -> revoked ? Revocation.REVOKED : Revocation.LIVE)
-            .defaultIfEmpty(Revocation.LIVE)
-            .onErrorResume(e -> {
-                log.error("Token revocation check failed at {}: {}", exchange.getRequest().getPath().value(),
-                    e.getClass().getSimpleName(), e);
-                return Mono.just(Revocation.UNKNOWN);
-            })
-            .flatMap(revocation -> switch (revocation) {
-                case REVOKED -> entryPoint.commence(exchange, new InvalidBearerTokenException("Token revoked"));
-                case UNKNOWN -> errorWriter.write(exchange, ErrorCode.DOWNSTREAM_UNAVAILABLE);
-                case LIVE -> chain.filter(exchange);
-            });
-    }
-
-    private enum Revocation { LIVE, REVOKED, UNKNOWN }
 }

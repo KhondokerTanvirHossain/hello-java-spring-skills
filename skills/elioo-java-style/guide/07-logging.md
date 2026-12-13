@@ -102,10 +102,10 @@ DEBUG; at INFO each request is two to four lines.
 · DEBUG VitalSignController          POST /patient/vitals failed: error=PATIENT_NOT_FOUND
   WARN  GlobalExceptionHandler       Application error at /api/v2/health-record/patient/vitals: 404 PATIENT_NOT_FOUND
 
-400 wrong shape
-  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_VALUE_SHAPE_INVALID
-· DEBUG …                            (passing lines, error=VITAL_VALUE_SHAPE_INVALID)
-  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_VALUE_SHAPE_INVALID
+400 value not allowed
+  WARN  VitalSignService             Vital sign rejected: patientId=8d2c…, code=VITAL_SIGN_VALUE_INVALID
+· DEBUG …                            (passing lines, error=VITAL_SIGN_VALUE_INVALID)
+  WARN  GlobalExceptionHandler       Application error at …: 400 VITAL_SIGN_VALUE_INVALID
 
 500 database down
   ERROR VitalSignPersistenceAdapter  Vital sign insert failed: patientId=8d2c…
@@ -276,9 +276,10 @@ try {
 ```
 
 `CallerContextFilter`, also a `OncePerRequestFilter`, sits in the security chain right after
-authentication and does the same for `userId`. It is not a bean: as one, the servlet container
+authentication and does the same for `userId` (and `tenantId`). It is not a bean: as one, the servlet container
 would run it a second time, outside the chain. The request line is logged before authentication
-and carries no `userId`; every line after authentication does.
+and carries no `userId`; every line after authentication does, a refusal's included (the revocation
+check's, a malformed `X-Subject-Ref`'s: §6).
 
 The MDC does not follow work to another thread. A task a request hands to an executor or to
 `CompletableFuture.supplyAsync` logs with an empty context, or with a pooled thread's stale one.

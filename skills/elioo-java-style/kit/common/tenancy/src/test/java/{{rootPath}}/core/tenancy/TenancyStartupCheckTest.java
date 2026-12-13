@@ -65,6 +65,19 @@ class TenancyStartupCheckTest {
     }
 
     @Test
+    @DisplayName("a platform database is an alias exactly: one that differs by a hyphen, or is no property name, is refused, naming the setting and not the value")
+    void platformDatabaseMustBeAnAliasExactly() {
+        runner.withPropertyValues("elioo.tenancy.platform-database=shared1")
+                .run(context -> assertRefused(context.getStartupFailure(),
+                        "elioo.tenancy.platform-database names no alias"));
+        runner.withPropertyValues("elioo.tenancy.platform-database=Shared_1")
+                .run(context -> {
+                    assertRefused(context.getStartupFailure(), "elioo.tenancy.platform-database names no alias");
+                    assertThat(rootCauseOf(context.getStartupFailure())).hasMessageNotContaining("Shared_1");
+                });
+    }
+
+    @Test
     @DisplayName("an outbox other than platform.outbox_event is refused, naming the setting and not the value")
     void wrongOutboxTableRefused() {
         runner.withPropertyValues("elioo.messaging.outbox-table=service.outbox_event")

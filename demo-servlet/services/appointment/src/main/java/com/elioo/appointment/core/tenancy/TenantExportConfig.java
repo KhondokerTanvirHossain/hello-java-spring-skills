@@ -3,18 +3,19 @@ package com.elioo.appointment.core.tenancy;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
 import com.elioo.appointment.core.migrate.MigrateProperties;
+import com.elioo.appointment.core.migrate.RunMode;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,12 +28,9 @@ import tools.jackson.databind.json.JsonMapper;
  * replaces {@link ExportRunner} with one that records its exit instead of ending the JVM.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnExpression("'${elioo.export:}' != '' or " + TenantExportConfig.WATCH)
+@Conditional(RunMode.ExportOrWatch.class)
 @EnableConfigurationProperties(MigrateProperties.class)
 public class TenantExportConfig {
-
-    /** A watch run, {@code elioo.migrate} read as {@code MigrateMode} reads it: stripped, any case. */
-    static final String WATCH = "'${elioo.migrate:}'.strip().toLowerCase() == 'watch'";
 
     /** Reads a tenant's schema as the migrator and writes its zip. */
     @Bean
@@ -47,7 +45,7 @@ public class TenantExportConfig {
 
     /** {@code --elioo.export=<slug>}: exports and exits. */
     @Bean
-    @ConditionalOnExpression("'${elioo.export:}' != ''")
+    @Conditional(RunMode.Export.class)
     @ConditionalOnMissingBean(ExportRunner.class)
     ExportRunner exportRunner(Environment environment, MigrateProperties migrate, ObjectProvider<TenantExporter> exporter,
             ObjectProvider<TenantDirectory> directory, ConfigurableApplicationContext context) {
@@ -61,7 +59,7 @@ public class TenantExportConfig {
      * settings. A destination of neither form refuses the watch's start; an empty one answers each export failed.
      */
     @Bean
-    @ConditionalOnExpression(WATCH)
+    @Conditional(RunMode.Watch.class)
     @ConditionalOnProperty("elioo.tenancy.enabled")
     @ConditionalOnProperty("elioo.tenancy.platform-database")
     @ConditionalOnProperty(name = "elioo.tenancy.isolation", havingValue = "schema", matchIfMissing = true)

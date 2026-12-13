@@ -145,6 +145,12 @@ def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
     cfg["transforms.route.topic.regex"] = r"^%s\.[^.]+\.([^.]+)$" % service
     cfg["transforms.route.topic.replacement"] = "cdc.%s.$1" % context
     cfg["transforms.route.key.enforce.uniqueness"] = "false"
+    if alias != "main":
+        # A tenant's own database: same topic.prefix (the routing and the signal key stay the service's), so Debezium
+        # would name this connector's JMX beans like the main one's and the later one would get no metrics. The tag makes
+        # the name its own (...,server=<service>,database=<alias>); its signal consumer gets its own group (R3-N-44).
+        cfg["custom.metric.tags"] = "database=" + alias
+        cfg["signal.kafka.groupId"] = "cdc-signal-%s-%s" % (service, alias)
     if env["FORMAT"] == "strimzi":
         cfg.update(signal_consumer_auth(env["K8S_NAMESPACE"]))
     return cfg

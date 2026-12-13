@@ -6,16 +6,25 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.server.MethodNotAllowedException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebInputException;
 
@@ -25,6 +34,7 @@ import com.elioo.analytics.core.util.exception.AppException;
 import com.elioo.analytics.core.validation.ErrorCode;
 
 import io.r2dbc.spi.R2dbcTimeoutException;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -76,6 +86,63 @@ class GlobalExceptionHandlerTest {
                                 .isEqualTo(code.getRetryAfterSeconds() > 0 ? String.valueOf(code.getRetryAfterSeconds()) : null))
                         .verifyComplete();
             }
+        }
+
+        @Test
+        @DisplayName("an invalid body is 400 FIELD_INVALID naming the fields, never their values")
+        void invalidBodyNamesTheFieldsOnly() throws Exception {
+            BeanPropertyBindingResult result = new BeanPropertyBindingResult(new Object(), "body");
+            result.addError(new FieldError("body", "mobile", "01700000001", false, null, null, "bad"));
+            result.addError(new FieldError("body", "name", "Rahima Begum", false, null, null, "bad"));
+            MethodParameter parameter = new MethodParameter(Object.class.getMethod("equals", Object.class), 0);
+
+            StepVerifier.create(handler.handleBindException(new WebExchangeBindException(parameter, result), request))
+                    .assertNext(response -> {
+                        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        ProblemDetail problem = problemOf(response);
+                        assertThat(problem.getCode()).isEqualTo("FIELD_INVALID");
+                        assertThat(problem.getDetail()).isEqualTo("Invalid fields: mobile, name")
+                                .doesNotContain("01700000001", "Rahima");
+                    })
+                    .verifyComplete();
+        }
+    }
+
+    @Nested
+    @DisplayName("the envelope's media type")
+    class MediaTypes {
+
+        /**
+         * Every answer says it is JSON, whatever the request's {@code Accept}: without it, a client asking
+         * for HTML would get 406 instead of the real status, and lose {@code Retry-After} and {@code Allow}.
+         */
+        @Test
+        @DisplayName("every answer is application/json, whichever handler wrote it")
+        void everyAnswerIsJson() {
+            List<Mono<ResponseEntity<ApiResponse<Void>>>> answers = List.of(
+                    handler.handleAppException(new AppException(ErrorCode.TENANT_NOT_READY), request),
+                    handler.handleInput(new ServerWebInputException("bad"), request),
+                    handler.handleStatus(new MethodNotAllowedException(HttpMethod.DELETE, Set.of(HttpMethod.GET)), request),
+                    handler.handleDatabaseUnavailable(new CannotCreateTransactionException("no connection"), request),
+                    handler.handleUnexpected(new IllegalStateException("boom"), request));
+            for (Mono<ResponseEntity<ApiResponse<Void>>> answer : answers) {
+                StepVerifier.create(answer)
+                        .assertNext(response -> assertThat(response.getHeaders().getContentType())
+                                .as("Content-Type of %s", response.getStatusCode()).isEqualTo(MediaType.APPLICATION_JSON))
+                        .verifyComplete();
+            }
+        }
+
+        @Test
+        @DisplayName("a status error keeps Spring's own headers beside the JSON type: 405 keeps Allow")
+        void statusErrorKeepsAllow() {
+            StepVerifier.create(handler.handleStatus(
+                            new MethodNotAllowedException(HttpMethod.DELETE, Set.of(HttpMethod.GET)), request))
+                    .assertNext(response -> {
+                        assertThat(response.getHeaders().getAllow()).containsExactly(HttpMethod.GET);
+                        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+                    })
+                    .verifyComplete();
         }
     }
 

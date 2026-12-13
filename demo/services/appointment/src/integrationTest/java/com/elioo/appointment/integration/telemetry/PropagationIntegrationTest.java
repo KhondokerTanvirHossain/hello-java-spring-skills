@@ -62,9 +62,9 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
     private static final Logger log = LoggerFactory.getLogger(PropagationIntegrationTest.class);
     /** The captured output spans the class's earlier tests too: markers keep each test to its own lines. */
     private static final String RUN = UUID.randomUUID().toString().substring(0, 8);
-    private static final String OUTBOUND = "/api/v1/appointment/patient/outbound";
+    private static final String OUTBOUND = "/api/v1/test/kit-a/outbound";
     /** The same handler on a public route: no token, so nothing replaces a caller's userId. */
-    private static final String PUBLIC_OUTBOUND = "/api/v1/appointment/public/outbound";
+    private static final String PUBLIC_OUTBOUND = "/api/v1/test/public/outbound";
     private static final String DOWNSTREAM_PATH = "/downstream";
 
     /** The stand-in downstream service. Never stopped: the cached context's client points at it. */
@@ -107,7 +107,7 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
 
     private void call(String path, String subject, String traceId, boolean sampled, String marker, HttpStatus expected,
                       Consumer<HttpHeaders> callerHeaders) {
-        call(path, subject, new String[] {"PATIENT"}, traceId, sampled, marker, expected, callerHeaders);
+        call(path, subject, new String[] {"KIT-A"}, traceId, sampled, marker, expected, callerHeaders);
     }
 
     /** The same call with the token's roles chosen: a service token carries the service role beside its route role. */
@@ -258,7 +258,8 @@ class PropagationIntegrationTest extends AbstractIntegrationTest {
         String traceId = TestTraceparents.newTraceId();
         String marker = "m-service-" + RUN;
 
-        call(OUTBOUND, "svc-1", new String[] {"PATIENT", "INTERNAL-SERVICE"}, traceId, true, marker, HttpStatus.OK,
+        // a service token carries no tenant (P51, R5): it reaches platform routes only, so the route is the public one
+        call(PUBLIC_OUTBOUND, "svc-1", new String[] {"internal-service"}, traceId, true, marker, HttpStatus.OK,
                 headers -> headers.set(HeaderNames.BAGGAGE, "userId=u-1"));
 
         assertThat(LogLines.withMessage(output, "outbound marker=" + marker)).singleElement()

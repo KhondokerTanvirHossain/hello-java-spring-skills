@@ -26,9 +26,9 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
  * The tenancy layer's placement rules (P51, GUIDE §18), beside {@code ArchitectureTest}. A tenant table lives in every
  * tenant's schema and is found through the tenant transaction's {@code search_path}; {@code ref} is the one shared
  * schema an entity names, and only import jobs write it; and every use case runs in a tenant transaction, the one thing
- * that sets the tenant's schema and role. They hold for the tenant data path only: a service with identity-only tenancy
- * ({@code elioo.tenancy.isolation=rls}, R20) keeps its own schema, which its entities name, and its own transactions, so
- * there every rule selects nothing.
+ * that sets the tenant's schema and role (a {@code Republisher} opens its own, one per page). They hold for the tenant
+ * data path only: a service with identity-only tenancy ({@code elioo.tenancy.isolation=rls}, R20) keeps its own schema,
+ * which its entities name, and its own transactions, so there every rule selects nothing.
  */
 @AnalyzeClasses(packages = "com.elioo.reporting", importOptions = ImportOption.DoNotIncludeTests.class)
 class TenancyArchitectureTest {
@@ -37,6 +37,7 @@ class TenancyArchitectureTest {
     // By name, not by import: where com.elioo.reporting sorts among the com.* imports depends on the root.
     private static final String GENERIC_REPOSITORY = ROOT + ".core.base.GenericRepository";
     private static final String BASE_ENTITY = ROOT + ".core.base.BaseEntity";
+    private static final String REPUBLISHER = ROOT + ".core.messaging.Republisher";
     /** The shared reference schema (P51): the only schema an entity may name. */
     private static final String REF = "ref";
 
@@ -50,6 +51,17 @@ class TenancyArchitectureTest {
     private static <T> DescribedPredicate<T> inAServiceThatPlacesTenants() {
         return DescribedPredicate.describe("are in a service that places tenants (isolation=schema)", any -> PLACES_TENANTS);
     }
+
+    /**
+     * A {@code Republisher}'s own two methods (GUIDE §16): {@code republishAll()} opens a transaction per page
+     * itself, with the tenant the runner binds around it, and {@code topic()} reads nothing. A transaction around
+     * either would be wrong: around the run it takes in every page's, and on the reactive stack {@code topic()} has
+     * no reactive type to run one on.
+     */
+    private static final DescribedPredicate<JavaMethod> REPUBLISHER_METHODS = DescribedPredicate.describe(
+            "are a Republisher's topic() or republishAll()",
+            method -> method.getOwner().isAssignableTo(REPUBLISHER) && method.getRawParameterTypes().isEmpty()
+                    && ("topic".equals(method.getName()) || "republishAll".equals(method.getName())));
 
     /** The schema a class's {@code @Table} names, read from the annotation; empty without one. */
     private static String schemaOf(JavaClass type) {
@@ -104,6 +116,7 @@ class TenancyArchitectureTest {
             methods().that().arePublic().and().areNotStatic()
                     .and().doNotHaveModifier(JavaModifier.SYNTHETIC).and().doNotHaveModifier(JavaModifier.BRIDGE)
                     .and().areDeclaredInClassesThat().resideInAPackage("..application.service..")
+                    .and(DescribedPredicate.not(REPUBLISHER_METHODS))
                     .and(inAServiceThatPlacesTenants())
                     .should(new ArchCondition<JavaMethod>("be @Transactional, or be declared in a @Transactional class") {
                         @Override

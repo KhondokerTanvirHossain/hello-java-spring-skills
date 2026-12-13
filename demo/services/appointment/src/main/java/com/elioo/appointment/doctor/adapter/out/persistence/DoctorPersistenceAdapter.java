@@ -52,8 +52,8 @@ public class DoctorPersistenceAdapter implements DoctorPersistencePort {
         return repository.findLiveByUserId(userId)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Doctor read by subject: found={}", found != null))
-                .doOnError(e -> log.error("Doctor read failed", e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read doctor", e));
+                .doOnError(e -> !(e instanceof AppException), e -> log.error("Doctor read failed", e))
+                .onErrorMap(e -> !(e instanceof AppException), e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read doctor", e));
     }
 
     @Override
@@ -61,8 +61,8 @@ public class DoctorPersistenceAdapter implements DoctorPersistencePort {
         return repository.findLiveById(id)
                 .map(mapper::toDomain)
                 .doOnSuccess(found -> log.debug("Doctor read: id={}, found={}", id, found != null))
-                .doOnError(e -> log.error("Doctor read failed: id={}", id, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read doctor", e));
+                .doOnError(e -> !(e instanceof AppException), e -> log.error("Doctor read failed: id={}", id, e))
+                .onErrorMap(e -> !(e instanceof AppException), e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to read doctor", e));
     }
 
     @Override
@@ -70,15 +70,15 @@ public class DoctorPersistenceAdapter implements DoctorPersistencePort {
         return repository.selectByCriteria(bySpecialty(specialty), PageRequest.of(page, size, BY_NAME))
                 .map(mapper::toDomain)
                 .doOnComplete(() -> log.debug("Doctor page read: page={}, size={}", page, size))
-                .doOnError(e -> log.error("Doctor page read failed: page={}", page, e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list doctors", e));
+                .doOnError(e -> !(e instanceof AppException), e -> log.error("Doctor page read failed: page={}", page, e))
+                .onErrorMap(e -> !(e instanceof AppException), e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to list doctors", e));
     }
 
     @Override
     public Mono<Long> countLive(String specialty) {
         return repository.countByCriteria(bySpecialty(specialty))
-                .doOnError(e -> log.error("Doctor count failed", e))
-                .onErrorMap(e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count doctors", e));
+                .doOnError(e -> !(e instanceof AppException), e -> log.error("Doctor count failed", e))
+                .onErrorMap(e -> !(e instanceof AppException), e -> new AppException(ErrorCode.DATABASE_ERROR, "Failed to count doctors", e));
     }
 
     @Override

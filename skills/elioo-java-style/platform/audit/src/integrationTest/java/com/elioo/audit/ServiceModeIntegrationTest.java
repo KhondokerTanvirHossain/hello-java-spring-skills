@@ -18,6 +18,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.elioo.audit.digest.DigestJob;
 import com.elioo.audit.digest.VerifyJob;
+import com.elioo.audit.tenant.TenantRemoval;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -56,9 +57,11 @@ class ServiceModeIntegrationTest {
 
     @Test
     @DisplayName("the migrate run mode runs as the owner without the runtime user's password, with no web server and"
-            + " no socket timeout, and exits 0")
+            + " no socket timeout, and exits 0; AUDIT_TENANCY_ENABLED=true makes no tenancy bean there, and needs none of"
+            + " the tenancy settings")
     void migrateRunsAsTheOwnerAndExitsZero() throws SQLException {
         ConfigurableApplicationContext context = AuditApplication.start("--elioo.audit.migrate",
+                AuditDatabase.TENANCY_ON,
                 "--AUDIT_DB_URL=" + AuditDatabase.POSTGRES.getJdbcUrl(),
                 "--AUDIT_DB_USER=" + AuditDatabase.RUNTIME,
                 "--AUDIT_DB_MIGRATION_USER=" + AuditDatabase.OWNER,
@@ -67,6 +70,8 @@ class ServiceModeIntegrationTest {
         assertThat(context.getEnvironment().getActiveProfiles()).contains("owner");
         assertThat(context).isNotInstanceOf(WebApplicationContext.class);
         assertThat(context.getBeansOfType(DigestJob.class)).as("jobs are the service's alone").isEmpty();
+        assertThat(context.getEnvironment().getProperty("elioo.audit.tenancy.enabled")).isEqualTo("false");
+        assertThat(context.getBeanNamesForType(TenantRemoval.class)).as("the registry's commands are the service's").isEmpty();
         assertThat(networkTimeoutMillis(context)).as("socketTimeout").isZero();
         assertThat(SpringApplication.exit(context)).isZero();
     }

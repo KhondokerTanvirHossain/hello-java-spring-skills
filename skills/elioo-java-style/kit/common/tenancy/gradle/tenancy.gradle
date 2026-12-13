@@ -31,8 +31,9 @@ sourceSets {
 // The scale test (T§6a, Task 22) measures the migrate time across many tenant schemas: slow, and a measurement, not a
 // check, so `integrationTest` (and so `build`) never runs it. `./gradlew migrateScale` does, on its own:
 //     -Pschemas=300 (default) tenant schemas, migrated once per value of -Pparallelism=1,4,8,16 (default, a comma list).
-// It prints one `scale: schemas=<n> parallelism=<p> ms=<total> p50=<ms> p95=<ms>` line per value. Only the servlet stack
-// carries the test (the migrator is plain JDBC); on the reactive stack the task finds no test and ends.
+// It prints one `scale: schemas=<n> parallelism=<p> ms=<total> p50=<ms> p95=<ms>` line per value. Both stacks carry the
+// test (the tenancy layer's common part: the migrator is plain JDBC on both), so the task always finds it; with
+// isolation=rls it is skipped, not missing. Gradle 9 fails a test task that finds no test at all.
 tasks.named('integrationTest') {
     useJUnitPlatform {
         excludeTags 'scale'

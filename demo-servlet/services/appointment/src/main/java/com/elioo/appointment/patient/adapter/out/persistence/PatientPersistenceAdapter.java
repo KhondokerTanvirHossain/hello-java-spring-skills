@@ -59,6 +59,8 @@ public class PatientPersistenceAdapter implements PatientPersistencePort {
             Optional<Patient> found = repository.findLiveByUserId(userId).map(mapper::toDomain);
             log.debug("Patient read by subject: found={}", found.isPresent());
             return found;
+        } catch (AppException e) {
+            throw e;
         } catch (RuntimeException e) {
             log.error("Patient read failed", e);
             throw new AppException(ErrorCode.DATABASE_ERROR, "Failed to read patient", e);

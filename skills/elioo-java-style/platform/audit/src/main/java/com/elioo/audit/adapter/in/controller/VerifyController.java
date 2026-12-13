@@ -72,9 +72,19 @@ public class VerifyController {
     public record Outcome(boolean intact, boolean found, Instant checkedAt, List<VerificationReport.StreamResult> streams,
             long rowsChecked, long millis) {
 
-        /** The page's verdict: INTACT, BROKEN, or NO ROWS FOUND. */
+        /**
+         * The page's verdict: INTACT, BROKEN, NO ROWS FOUND, or, when no stream has a problem but some were removed with
+         * their tenant, NO PROBLEM, n REMOVED: a removed stream is never called intact.
+         */
         public String result() {
-            return !found ? "NO ROWS FOUND" : intact ? "INTACT" : "BROKEN";
+            if (!found) {
+                return "NO ROWS FOUND";
+            }
+            if (!intact) {
+                return "BROKEN";
+            }
+            long removed = streams.stream().filter(VerificationReport.StreamResult::removed).count();
+            return removed == 0 ? "INTACT" : "NO PROBLEM, " + removed + " REMOVED";
         }
     }
 
@@ -115,7 +125,13 @@ public class VerifyController {
         }
         try {
             Map<String, String> query = new LinkedHashMap<>();
-            query.put("scope", all ? "all" : "entity");
+            // A tenant's or an untenanted auditor's verify covers their own streams only, and the row says which.
+            String scopeName = !all ? "entity" : own == null ? "all"
+                    : ChainVerifier.NO_TENANT.equals(own) ? "untenanted" : "tenant";
+            query.put("scope", scopeName);
+            if (own != null) {
+                query.put("tenant", own);
+            }
             if (!all) {
                 query.put("entityType", entityType.strip());
                 query.put("entityId", id.toString());

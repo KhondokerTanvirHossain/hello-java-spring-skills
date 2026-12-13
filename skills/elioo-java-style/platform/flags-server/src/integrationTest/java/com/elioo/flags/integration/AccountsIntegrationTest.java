@@ -56,8 +56,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The account guards and our account pages (§6.2): the password policy, the lockout, the forced
- * change of a temporary password, disable (never delete) with its two refusals, and the audit and
- * log lines all of it leaves. Its context has a clock the test moves, so a lock can run out.
+ * change of a temporary password, disable (never delete) with its two refusals, the end of an
+ * account's other sessions when its password changes, and the audit and log lines all of it leaves. Its context has a clock the test moves, so a lock can run out.
  */
 @Import(AccountsIntegrationTest.MovableClockConfig.class)
 @DisplayName("Account guards and pages")
@@ -66,6 +66,7 @@ class AccountsIntegrationTest extends AbstractFlagsServerTest {
     private static final String TEMPORARY = "temporary-pass-1";
     private static final String CHANGED = "changed-pass-2345";
     private static final String RESET = "reset-temporary-9";
+    private static final String NEXT = "next-chosen-pass-6";
     private static final String EUROS = "€".repeat(30);
     private static final String PASSWORD_PAGE = "/account/password";
     private static final String USERS_PAGE = "/admin/users";
@@ -256,6 +257,53 @@ class AccountsIntegrationTest extends AbstractFlagsServerTest {
         assertThat(row(user).enabled()).isTrue();
         assertThat(auditRows(user.username(), "ACCOUNT_ENABLE")).hasSize(1);
         ConsoleSession.signIn(baseUrl(), user.username(), CHANGED);
+    }
+
+    @Test
+    @DisplayName("a password change signs out the account's other sessions; the session that made it stays signed in")
+    void passwordChangeEndsTheOtherSessions() {
+        ConsoleUser user = newAccount("change");
+        ConsoleSession mine = ConsoleSession.signIn(baseUrl(), user.username(), TEMPORARY, CHANGED);
+        ConsoleSession other = ConsoleSession.signIn(baseUrl(), user.username(), CHANGED);
+        assertThat(other.get("/ff4j-console/").statusCode()).isEqualTo(200);
+
+        mine.get(PASSWORD_PAGE);
+        HttpResponse<String> changed = changePassword(mine, CHANGED, NEXT);
+
+        assertThat(changed.statusCode()).isEqualTo(302);
+        assertThat(mine.get("/ff4j-console/").statusCode()).as("the session that changed it").isEqualTo(200);
+        HttpResponse<String> next = other.get("/ff4j-console/");
+        assertThat(next.statusCode()).isEqualTo(302);
+        assertThat(other.location(next)).isEqualTo("/login");
+        assertThat(other.location(other.get("/ff4j-console/"))).as("the session has ended").endsWith("/login");
+        assertThat(ConsoleSession.signIn(baseUrl(), user.username(), NEXT).get("/ff4j-console/").statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("a reset, and a disable undone before the next request, both sign the account's sessions out")
+    void resetAndDisableEndTheSessions() {
+        ConsoleUser user = newAccount("reset-out");
+        ConsoleSession reset = ConsoleSession.signIn(baseUrl(), user.username(), TEMPORARY, CHANGED);
+        ConsoleSession admin = signInAsAdmin();
+
+        admin.postForm(USERS_PAGE + "/" + user.id() + "/reset-password", Map.of("password", RESET));
+
+        HttpResponse<String> afterReset = reset.get("/ff4j-console/");
+        assertThat(afterReset.statusCode()).isEqualTo(302);
+        assertThat(reset.location(afterReset)).as("signed out, not sent to change a password it no longer knows")
+                .isEqualTo("/login");
+
+        ConsoleSession idle = ConsoleSession.signIn(baseUrl(), user.username(), RESET, CHANGED);
+        admin.postForm(USERS_PAGE + "/" + user.id() + "/disable", Map.of());
+        admin.postForm(USERS_PAGE + "/" + user.id() + "/enable", Map.of());
+        assertThat(row(user).enabled()).isTrue();
+
+        HttpResponse<String> afterEnable = idle.get("/ff4j-console/");
+        assertThat(afterEnable.statusCode()).isEqualTo(302);
+        assertThat(idle.location(afterEnable)).isEqualTo("/login");
+        assertThat(ConsoleSession.signIn(baseUrl(), user.username(), CHANGED).get("/ff4j-console/").statusCode())
+                .as("the account itself signs in again").isEqualTo(200);
     }
 
     @Test

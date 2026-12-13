@@ -1,10 +1,10 @@
 package com.elioo.analytics.core.migrate;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
  * the one case where the layer's {@code ExportRunner} is not on the class path (P51, R21).
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnExpression("'${elioo.export:}' != ''")
+@Conditional(RunMode.Export.class)
 @ConditionalOnMissingClass(ExportRefusalConfig.LAYER + "ExportRunner")
 public class ExportRefusalConfig {
 

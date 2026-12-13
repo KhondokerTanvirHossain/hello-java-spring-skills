@@ -472,11 +472,6 @@ class ChainVerifierIntegrationTest {
         assertThat(verifier.verifyEntity("Booking", UUID.randomUUID()).streams()).isEmpty();
     }
 
-    /**
-     * {@code count} rows on {@code stream}, every one about {@code entityId}; occurred_at alternates between
-     * November and December, so the stream's rows straddle two partitions out of seq order; row 2 carries a
-     * 22-digit fraction.
-     */
     @Test
     @DisplayName("the owner changing the tenant_id of seq 2 of a tenant's stream to another tenant is reported as"
             + " TENANT_MISMATCH at 2")
@@ -527,6 +522,11 @@ class ChainVerifierIntegrationTest {
         assertThatThrownBy(() -> verifier.verifyTenant(null)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    /**
+     * {@code count} rows on {@code stream}, every one about {@code entityId}; occurred_at alternates between
+     * November and December, so the stream's rows straddle two partitions out of seq order; row 2 carries a
+     * 22-digit fraction.
+     */
     private static void appendRows(String stream, int count, UUID entityId) {
         for (int i = 1; i <= count; i++) {
             String changes = i == 2

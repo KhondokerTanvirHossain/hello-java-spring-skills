@@ -17,7 +17,8 @@ import org.springframework.core.env.MapPropertySource;
  * turned off (an audit adapter needs {@code AuditOutbox}) must not stop the run from starting. A tenant
  * export run ({@code elioo.export}, R21) is the same kind of run and gets the same seven properties.
  * Registered in {@code META-INF/spring.factories}; it runs after the configuration files are read, so a
- * value in {@code application.properties} counts as much as a command-line one.
+ * value in {@code application.properties} counts as much as a command-line one. A run mode is set as
+ * {@link RunMode} reads it, as every bean's condition does: a blank value is a normal run.
  */
 public final class MigrateModeEnvironment implements EnvironmentPostProcessor, Ordered {
 
@@ -26,7 +27,7 @@ public final class MigrateModeEnvironment implements EnvironmentPostProcessor, O
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        if (!isSet(environment, "elioo.migrate") && !isSet(environment, "elioo.export")) {
+        if (!RunMode.migrating(environment) && !RunMode.exporting(environment)) {
             return;
         }
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -38,11 +39,6 @@ public final class MigrateModeEnvironment implements EnvironmentPostProcessor, O
         properties.put("elioo.audit.enabled", "false");
         properties.put("spring.main.lazy-initialization", "true");
         environment.getPropertySources().addFirst(new MapPropertySource(SOURCE, properties));
-    }
-
-    private static boolean isSet(ConfigurableEnvironment environment, String key) {
-        String value = environment.getProperty(key);
-        return value != null && !value.isBlank();
     }
 
     @Override

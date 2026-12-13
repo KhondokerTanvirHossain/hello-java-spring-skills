@@ -21,3 +21,5 @@ databaseChangeLog:
       file: db/changelog/grant-runtime-user.sql
   - include:
       file: db/changelog/allow-upper-case-history-actions.sql
+  - include:
+      file: db/changelog/create-tenant-command-table.sql

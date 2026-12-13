@@ -158,4 +158,51 @@ class RegistryPropertiesTest {
         assertThat(new Flags("", "t", Map.of()).enabled()).isFalse();
         assertThat(new Flags(null, null, Map.of()).enabled()).isFalse();
     }
+
+    private static Keycloak keycloak(String url, String gatewayOrigin) {
+        return new Keycloak(url, "master", "admin", "pw-kc-admin", "shared", "t-", "tenants.internal", "/work/overlay.env",
+                "/opt/overlay", "/opt/keycloak/bin/kcadm.sh", "secret-gateway", "secret-audit-console", "admin", List.of("doctor"),
+                gatewayOrigin);
+    }
+
+    private static RegistryProperties with(String baseDomain, Keycloak keycloak) {
+        return new RegistryProperties(DATABASES, Map.of("clinic", new Context("main", List.of("appointment"))), baseDomain, keycloak,
+                new Flags("http://flags:8080", "token-flags", Map.of()), new Audit(true), 50, Duration.ofMinutes(15),
+                Duration.ofHours(6), Duration.ofSeconds(5));
+    }
+
+    @Test
+    @DisplayName("a base domain that does not make <slug>.<base-domain> a host name is refused; one in capitals is lowered")
+    void baseDomainMustMakeAHostName() {
+        Keycloak keycloak = keycloak("http://keycloak:8080", "https://{host}");
+        assertThat(with("Example.ORG.", keycloak).baseDomain()).isEqualTo("example.org");
+        assertThat(with("localhost", keycloak).baseDomain()).isEqualTo("localhost");
+        for (String bad : new String[] {"https://example.org", "example.org/x", "exa mple.org", "-example.org", "example..org",
+            "a".repeat(64) + ".org", // A host of 245 characters, but no room for a slug in front of it.
+            "a." + "b".repeat(60) + "." + "c".repeat(60) + "." + "d".repeat(60) + "." + "e".repeat(60)}) {
+            assertThatThrownBy(() -> with(bad, keycloak)).as(bad).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Base domain");
+        }
+    }
+
+    @Test
+    @DisplayName("a gateway origin without {host}, with a path or with a trailing slash is refused")
+    void gatewayOriginMustBeAnOriginWithTheHost() {
+        for (String good : new String[] {"https://{host}", "http://{host}:8080", "https://{host}.edge.example"}) {
+            assertThat(with("example.org", keycloak("http://keycloak:8080", good)).keycloak().gatewayOrigin()).isEqualTo(good);
+        }
+        for (String bad : new String[] {"https://app.example.org", "https://{host}/", "https://{host}/app", "{host}",
+            "ftp://{host}", "https://{host}:port"}) {
+            assertThatThrownBy(() -> with("example.org", keycloak("http://keycloak:8080", bad))).as(bad)
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("gateway-origin");
+        }
+    }
+
+    @Test
+    @DisplayName("a trailing slash of the Keycloak URL is dropped, so no path the registry adds has two")
+    void keycloakUrlLosesItsTrailingSlash() {
+        assertThat(keycloak("http://keycloak:8080/", "https://{host}").url()).isEqualTo("http://keycloak:8080");
+        assertThat(keycloak("http://keycloak:8080/auth//", "https://{host}").url()).isEqualTo("http://keycloak:8080/auth");
+        assertThat(keycloak("http://keycloak:8080", "https://{host}").url()).isEqualTo("http://keycloak:8080");
+    }
 }

@@ -8,9 +8,9 @@
 #      db/tenancy/bootstrap.sql): app_<service>, migrator_<service>, tenant_owner, ref_reader, tenant_platform, the
 #      schemas no_tenant, ref and platform;
 #   2. sql/context-db-bootstrap.sql: the tenant registry's login tenant_provisioner (a copy of
-#      platform/tenant-registry/docker/context-db-bootstrap.sql), with DBNAME set to the database. Its CREATE ROLE is
-#      not idempotent and a role belongs to the whole server: in a second database of the same server (hosp-postgres)
-#      the role exists, and only the rest of the file runs (the grants, CREATE on this database among them);
+#      platform/tenant-registry/docker/context-db-bootstrap.sql), run in the database with
+#      PROVISIONER_PASSWORD set to tenant_provisioner_local. A role belongs to the whole server: in a second database of the
+#      same server (hosp-postgres) the script finds the role and adds only the grants on this database;
 #   3. the two logins' passwords, which bootstrap.sql leaves to be set out of band: app_<service>_local and
 #      migrator_<service>_local (throw-away values for a developer's machine, as tenant_provisioner_local is).
 # With TENANCY_CREATE_DATABASES=true it first runs sql/hosp-databases.sql in the database "postgres".
@@ -29,11 +29,8 @@ run_sql() {
 bootstrap() {
   local db=$1 service=$2
   run_sql "$db" -f "$SQL/bootstrap-$service.sql" || return 1
-  if [ "$(run_sql "$db" -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'tenant_provisioner'")" = 1 ]; then
-    grep -v '^CREATE ROLE tenant_provisioner ' "$SQL/context-db-bootstrap.sql" | run_sql "$db" -v DBNAME="$db" || return 1
-  else
-    run_sql "$db" -v DBNAME="$db" -f "$SQL/context-db-bootstrap.sql" || return 1
-  fi
+  run_sql "$db" -v PROVISIONER_PASSWORD=tenant_provisioner_local \
+    -f "$SQL/context-db-bootstrap.sql" || return 1
   run_sql "$db" -v app="app_$service" -v app_pw="app_${service}_local" \
     -v migrator="migrator_$service" -v migrator_pw="migrator_${service}_local" <<'SQL' || return 1
 ALTER ROLE :"app" PASSWORD :'app_pw';

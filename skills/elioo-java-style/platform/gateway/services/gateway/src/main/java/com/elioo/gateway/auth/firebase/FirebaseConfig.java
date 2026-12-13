@@ -2,6 +2,7 @@ package com.elioo.gateway.auth.firebase;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -15,6 +16,7 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseAuthException;
 
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -33,16 +35,50 @@ public class FirebaseConfig {
         return Schedulers.newBoundedElastic(32, 1000, "elioo-firebase-verify");
     }
 
+    /** Closed with the context, which deletes its FirebaseApp. */
     @Bean
     @ConditionalOnMissingBean
     public FirebaseVerifier firebaseVerifier(AuthProperties properties) throws IOException {
-        String projectId = projectId(properties);
+        return verifier(GoogleCredentials.getApplicationDefault(), projectId(properties));
+    }
+
+    /**
+     * A verifier on a FirebaseApp of its own. FirebaseApp names are JVM-global: a fixed name would refuse a second
+     * context in the same JVM (a test suite, a restart in place), so each gets a unique one, and closing the
+     * verifier (with its context) deletes the app and its threads.
+     */
+    static AppVerifier verifier(GoogleCredentials credentials, String projectId) {
         FirebaseApp app = FirebaseApp.initializeApp(FirebaseOptions.builder()
-                .setCredentials(GoogleCredentials.getApplicationDefault())
+                .setCredentials(credentials)
                 .setProjectId(projectId)
-                .build(), "elioo-gateway");
-        FirebaseAuth auth = FirebaseAuth.getInstance(app);
-        return token -> auth.verifyIdToken(token, true).getUid();
+                .build(), "elioo-gateway-" + UUID.randomUUID());
+        return new AppVerifier(app, FirebaseAuth.getInstance(app));
+    }
+
+    /** The verifier and the FirebaseApp it owns. */
+    static final class AppVerifier implements FirebaseVerifier, AutoCloseable {
+
+        private final FirebaseApp app;
+        private final FirebaseAuth auth;
+
+        private AppVerifier(FirebaseApp app, FirebaseAuth auth) {
+            this.app = app;
+            this.auth = auth;
+        }
+
+        @Override
+        public String verify(String token) throws FirebaseAuthException {
+            return auth.verifyIdToken(token, true).getUid();
+        }
+
+        String appName() {
+            return app.getName();
+        }
+
+        @Override
+        public void close() {
+            app.delete();
+        }
     }
 
     @Bean

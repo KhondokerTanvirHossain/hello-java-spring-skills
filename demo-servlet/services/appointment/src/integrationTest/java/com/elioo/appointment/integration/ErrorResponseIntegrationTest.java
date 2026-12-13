@@ -19,6 +19,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.EntityExchangeResult;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -57,7 +58,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     /**
-     * Test-only routes: one that takes a JSON body, one that throws an AppException, one with a
+     * Test-only routes: one that takes a JSON body, one that throws an AppException, two with a
      * constrained parameter, and one whose path variable is missing from its route.
      */
     @RestController
@@ -78,6 +79,11 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
             return "counted";
         }
 
+        @GetMapping(BASE + "/named")
+        String named(@RequestParam("n") @Min(1) int count) {
+            return "named";
+        }
+
         @GetMapping(BASE + "/broken-route")
         String brokenRoute(@PathVariable String id) {
             return id;
@@ -94,6 +100,7 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 switch (((HttpServletRequest) request).getRequestURI()) {
                     case BASE + "/filter-boom" -> throw new IllegalStateException("filter-boom-detail");
                     case BASE + "/filter-too-large" -> throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
+                    case BASE + "/filter-odd-status" -> throw new ResponseStatusException(HttpStatusCode.valueOf(499));
                     case BASE + "/filter-db-down" -> throw new AppException(ErrorCode.DATABASE_ERROR);
                     default -> chain.doFilter(request, response);
                 }
@@ -207,12 +214,24 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("a constrained handler parameter out of range is 400 HTTP_400, as on the reactive stack (P37 proposes FIELD_INVALID)")
-    void constrainedParameterIs400() {
-        JsonNode error = envelope(restTestClient.get().uri(BASE + "/counted?count=0")
+    @DisplayName("a constrained handler parameter out of range is 400 FIELD_INVALID naming the parameter, never its value")
+    void constrainedParameterIsFieldInvalid() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/counted?count=-7")
                 .header("Authorization", bearer()), 400);
 
-        assertThat(error.path("code").asString()).isEqualTo("HTTP_400");
+        assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.path("detail").asString()).isEqualTo("Invalid fields: count");
+        assertThat(error.toString()).doesNotContain("-7");
+    }
+
+    @Test
+    @DisplayName("a constrained handler parameter is named as the client sent it: its request name")
+    void constrainedParameterUsesItsRequestName() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/named?n=0")
+                .header("Authorization", bearer()), 400);
+
+        assertThat(error.path("code").asString()).isEqualTo("FIELD_INVALID");
+        assertThat(error.path("detail").asString()).isEqualTo("Invalid fields: n");
     }
 
     @Test
@@ -275,6 +294,16 @@ class ErrorResponseIntegrationTest extends AbstractIntegrationTest {
                 .header("Authorization", bearer()), 413);
 
         assertThat(error.path("code").asString()).isEqualTo("HTTP_413");
+    }
+
+    @Test
+    @DisplayName("a status error raised in a filter with a status HttpStatus does not name keeps it, as HTTP_<status>")
+    void filterStatusErrorWithAnUnnamedStatusKeepsIt() {
+        JsonNode error = envelope(restTestClient.get().uri(BASE + "/filter-odd-status")
+                .header("Authorization", bearer()), 499);
+
+        assertThat(error.path("code").asString()).isEqualTo("HTTP_499");
+        assertThat(error.path("title").asString()).isEqualTo("HTTP 499");
     }
 
     @Test

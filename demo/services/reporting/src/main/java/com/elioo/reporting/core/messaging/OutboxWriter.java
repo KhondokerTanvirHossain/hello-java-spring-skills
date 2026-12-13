@@ -57,14 +57,33 @@ public final class OutboxWriter {
      *         transaction
      */
     public Mono<Void> write(String topic, UUID key, ChangeType change, long version, Object data) {
+        return requireTransaction()
+                .then(Mono.deferContextual(context -> Mono.just(eventsFor(context, topic, key, change, version, data))))
+                .flatMapMany(Flux::fromIterable)
+                .concatMap(this::insert)   // in order: the tombstone's seq follows its event's
+                .then();
+    }
+
+    /**
+     * Inserts events built elsewhere, in order, in the caller's transaction: for a topic whose value
+     * is not an entity envelope (the audit trail's {@code core/audit/AuditOutbox}).
+     *
+     * @return completes once the rows are written; {@link IllegalStateException} without an actual
+     *         transaction
+     */
+    public Mono<Void> writeEvents(List<OutboxEvent> rows) {
+        return requireTransaction()
+                .thenMany(Flux.fromIterable(rows))
+                .concatMap(this::insert)
+                .then();
+    }
+
+    private static Mono<Void> requireTransaction() {
         // A transaction context is not a transaction (PROPAGATION_SUPPORTS, NOT_SUPPORTED): ask for an actual one.
         return TransactionSynchronizationManager.forCurrentTransaction()
                 .onErrorMap(NoTransactionException.class, e -> noTransaction())
                 .filter(TransactionSynchronizationManager::isActualTransactionActive)
                 .switchIfEmpty(Mono.error(OutboxWriter::noTransaction))
-                .then(Mono.deferContextual(context -> Mono.just(eventsFor(context, topic, key, change, version, data))))
-                .flatMapMany(Flux::fromIterable)
-                .concatMap(this::insert)   // in order: the tombstone's seq follows its event's
                 .then();
     }
 

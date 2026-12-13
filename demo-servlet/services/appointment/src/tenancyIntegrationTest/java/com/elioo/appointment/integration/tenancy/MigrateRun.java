@@ -11,10 +11,10 @@ import java.util.function.Supplier;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.classreading.MetadataReader;
@@ -25,6 +25,7 @@ import com.elioo.appointment.core.migrate.MigrateProperties;
 import com.elioo.appointment.core.migrate.MigrateRunner;
 import com.elioo.appointment.core.migrate.MigrationPlan;
 import com.elioo.appointment.core.migrate.MigrationSteps;
+import com.elioo.appointment.core.migrate.RunMode;
 import com.elioo.appointment.core.tenancy.ExportRunner;
 import com.elioo.appointment.core.tenancy.TenancyProperties;
 import com.elioo.appointment.core.tenancy.TenantDirectory;
@@ -149,14 +150,14 @@ final class MigrateRun {
     /** The exit goes to the run's {@link Exits}; the service's own runners would end the JVM. */
     static class RecordedExit {
         @Bean
-        @ConditionalOnExpression("'${elioo.migrate:}' != ''")
+        @Conditional(RunMode.Migrate.class)
         MigrateRunner migrateRunner(MigrateProperties properties, MigrationPlan plan, ConfigurableApplicationContext context,
                 Exits exits) {
             return new MigrateRunner(properties, plan, context, exits.sink());
         }
 
         @Bean
-        @ConditionalOnExpression("'${elioo.export:}' != ''")
+        @Conditional(RunMode.Export.class)
         ExportRunner exportRunner(Environment environment, MigrateProperties migrate, ObjectProvider<TenantExporter> exporter,
                 ObjectProvider<TenantDirectory> directory, ConfigurableApplicationContext context, Exits exits) {
             return new ExportRunner(environment, migrate, exporter.getIfAvailable(), directory.getIfAvailable(), context,

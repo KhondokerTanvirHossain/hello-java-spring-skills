@@ -15,7 +15,9 @@ import org.testcontainers.utility.MountableFile;
 /**
  * One Postgres for the whole integration run, set up as the service's database is: the two users of
  * {@code compose/init-users.sql} (the image runs it on first start), then the migrate run mode run
- * as the owner, through the real entry point. The passwords are the ones in that file.
+ * as the owner, through the real entry point. The passwords are the ones in that file. The migrate runs with
+ * {@code AUDIT_TENANCY_ENABLED=true}, as a multi-tenant system's Job does, so the runtime user may call the tenant
+ * removal: the tenancy tests share this database. A test that migrates it again passes the same value.
  */
 public final class AuditDatabase {
 
@@ -27,6 +29,8 @@ public final class AuditDatabase {
     public static final String DIGEST_KEY = "local-only-digest-key-0123456789abcdef";
     /** Where the runs of one test JVM write digests: a {@code file:} destination, as a local run's. */
     public static final Path DIGESTS = digestDirectory();
+    /** What the migrate runs with: the runtime user may call {@code audit.remove_tenant_streams}. */
+    public static final String TENANCY_ON = "--AUDIT_TENANCY_ENABLED=true";
 
     public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("audit")
@@ -37,7 +41,7 @@ public final class AuditDatabase {
 
     static {
         POSTGRES.start();
-        int code = SpringApplication.exit(AuditApplication.start(runArgs("--elioo.audit.migrate")));
+        int code = SpringApplication.exit(AuditApplication.start(runArgs("--elioo.audit.migrate", TENANCY_ON)));
         if (code != 0) {
             throw new IllegalStateException("the migrate run mode exited with " + code);
         }

@@ -3,7 +3,6 @@ package com.elioo.flags.account;
 import java.time.Clock;
 import java.time.Instant;
 
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -11,7 +10,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Sign-in over the local accounts. A disabled account is not enabled; an account locked until a
- * time after now is locked. One role, {@value #ROLE}, with full rights.
+ * time after now is locked. One role, {@value #ROLE}, with full rights. The principal carries the
+ * account's credentials version, so the session can be ended when it moves ({@link ConsolePrincipal}).
  */
 @Service
 public class ConsoleUserDetailsService implements UserDetailsService {
@@ -31,11 +31,6 @@ public class ConsoleUserDetailsService implements UserDetailsService {
         ConsoleUser user = users.findByUsername(username)
                 .orElseThrow(() -> new UsernameNotFoundException("no such account"));
         boolean locked = user.lockedUntil() != null && user.lockedUntil().isAfter(Instant.now(clock));
-        return User.withUsername(user.username())
-                .password(user.passwordHash())
-                .roles(ROLE)
-                .disabled(!user.enabled())
-                .accountLocked(locked)
-                .build();
+        return new ConsolePrincipal(user, locked, ROLE);
     }
 }

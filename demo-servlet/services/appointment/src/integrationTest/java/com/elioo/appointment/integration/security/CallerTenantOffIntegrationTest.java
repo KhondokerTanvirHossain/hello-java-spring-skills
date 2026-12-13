@@ -24,12 +24,15 @@ import tools.jackson.databind.JsonNode;
  * has none and no log line carries a {@code tenantId}, so a service without the tenancy layer
  * behaves as it always did whatever its issuer puts in the token. The property is set to
  * {@code false} here because a tenancy render imports the layer's {@code true}; the readiness group is set back to
- * the probes alone, as there is no {@code tenantRegistry} indicator without tenancy.
+ * the probes alone, as there is no {@code tenantRegistry} indicator without tenancy. {@code spring.liquibase.contexts}
+ * is {@code single} for the same reason: the analytics service kind refuses tenancy off beside its {@code tenancy}
+ * changesets (GUIDE §19), and in any other service no changeset has a context, so it changes nothing.
  */
 @DisplayName("Caller tenant, tenancy off")
 @ExtendWith(OutputCaptureExtension.class)
 @TestPropertySource(properties = {
     "elioo.tenancy.enabled=false",
+    "spring.liquibase.contexts=single",
     "management.endpoint.health.group.readiness.include=readinessState"
 })
 @Import(WhoAmIRoute.class)

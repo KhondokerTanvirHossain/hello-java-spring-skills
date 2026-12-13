@@ -11,6 +11,12 @@ metadata:
     # The gateway enforces the body limit (1 MB, a route may raise it) with its own 413 in the envelope; the ingress's
     # own cap must sit above the largest route limit, or the ingress answers first with a plain page (ingress-nginx).
     nginx.ingress.kubernetes.io/proxy-body-size: 16m
+    # Required, not a tuning knob: the ingress reads the whole request body before it calls the gateway. A route's
+    # response timeout and its breaker start before the body is sent on, so a body trickled through to the gateway
+    # would spend the service's timeout and count against its breaker. "on" is ingress-nginx's default, pinned here;
+    # the slow client meets the ingress's own body-read timeout (client-body-timeout) instead. Another ingress or
+    # load balancer must buffer request bodies the same way.
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "on"
 spec:
   ingressClassName: public   # the cluster's public ingress class; replace with its name
   tls:
@@ -24,6 +30,8 @@ spec:
           - {path: /oauth2, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /login, pathType: Prefix, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /logout, pathType: Exact, backend: {service: {name: gateway, port: {name: http}}}}
+          # With tenancy and TENANT_CODE_PAGE=true the gateway serves the tenant-code page; uncomment, or the web app gets it.
+          # - {path: /sign-in, pathType: Exact, backend: {service: {name: gateway, port: {name: http}}}}
           - {path: /, pathType: Prefix, backend: {service: {name: web, port: {name: http}}}}
     - host: auth.example
       http:
