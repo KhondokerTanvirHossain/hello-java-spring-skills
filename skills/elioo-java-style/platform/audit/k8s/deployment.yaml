@@ -52,6 +52,14 @@ spec:
             - name: AUDIT_DIGEST_KEY
               valueFrom:
                 secretKeyRef: {name: audit-digest, key: key}
+            # The retentions, from the one ConfigMap the retention CronJob reads too (retention-configmap.yaml): verify
+            # trusts an anchor only past AUDIT_RETENTION, and each digest is object-locked for it.
+            - name: AUDIT_RETENTION
+              valueFrom:
+                configMapKeyRef: {name: audit-retention, key: audit-retention}
+            - name: ACTIVITY_RETENTION
+              valueFrom:
+                configMapKeyRef: {name: audit-retention, key: activity-retention}
             # The audit topics to consume: one <service>.audit.v1 per audited service.
             - name: AUDIT_TOPICS
               value: appointment.audit.v1

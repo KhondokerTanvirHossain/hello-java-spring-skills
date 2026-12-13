@@ -87,11 +87,11 @@ public class PartitionMaintenance {
      * What the maintenance keeps, and for how long.
      *
      * @param auditRetention    an {@code audit_event} partition and an {@code audit_quarantine} row are kept this long
-     * @param activityRetention an {@code activity_record} partition is kept this long, in whole days
+     * @param activityRetention an {@code activity_record} partition is kept this long
      * @param dedupeRetention   an {@code audit_dedupe} row is kept this long
      * @param partitionsAhead   months beyond the current one that have their partition
      */
-    public record Settings(Period auditRetention, Duration activityRetention, Duration dedupeRetention,
+    public record Settings(Period auditRetention, Period activityRetention, Duration dedupeRetention,
             int partitionsAhead) {
 
         public Settings {
@@ -175,7 +175,7 @@ public class PartitionMaintenance {
      */
     public void dropExpired(LocalDate today, Drops drops) {
         Instant auditCutoff = startOf(today.minus(settings.auditRetention()));
-        Instant activityCutoff = startOf(today.minusDays(settings.activityRetention().toDays()));
+        Instant activityCutoff = startOf(today.minus(settings.activityRetention()));
         try {
             for (String partition : expired(AUDIT_EVENT, auditCutoff)) {
                 drops.anchors += Objects.requireNonNull(transaction.execute(status -> anchorAndDrop(partition)));

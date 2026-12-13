@@ -1756,7 +1756,7 @@ check_platform_auth() {
 check_platform_audit() {
   local a=$S/platform/audit rel f
   for rel in README.md GO-LIVE.md k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml \
-             k8s/migrate-job.yaml k8s/retention-cronjob.yaml; do
+             k8s/migrate-job.yaml k8s/retention-cronjob.yaml k8s/retention-configmap.yaml; do
     [ -f "$a/$rel" ] || fail platform "missing platform/audit/$rel"
   done
   if [ -f "$a/k8s/deployment.yaml" ]; then
@@ -1773,6 +1773,16 @@ check_platform_audit() {
   for f in migrate-job.yaml retention-cronjob.yaml; do
     [ -f "$a/k8s/$f" ] || continue
     grep -q 'AUDIT_DIGEST_KEY' "$a/k8s/$f" && fail platform "audit $f: an owner's run holds no digest key"
+  done
+  # The retentions: the service (verify, the digests' object lock) and the retention run drop and trust by the same
+  # values, so both read each from the one ConfigMap key, never a value of their own (AG-N-55).
+  for f in deployment.yaml retention-cronjob.yaml; do
+    [ -f "$a/k8s/$f" ] || continue
+    for v in AUDIT_RETENTION:audit-retention ACTIVITY_RETENTION:activity-retention; do
+      awk -v name="${v%%:*}" -v key="${v#*:}" '$0 ~ "- name: " name "$" {n=NR; next}
+        n && NR<=n+2 && $0 ~ "configMapKeyRef: \\{name: audit-retention, key: " key "\\}" {ok=1} END {exit !ok}' "$a/k8s/$f" \
+        || fail platform "audit $f: ${v%%:*} must come from configMapKeyRef audit-retention, key ${v#*:}"
+    done
   done
   # The audit event's contract: the ingest's fixture is a byte copy of the kit's example, so producer and consumer never
   # drift (R3-N-39).

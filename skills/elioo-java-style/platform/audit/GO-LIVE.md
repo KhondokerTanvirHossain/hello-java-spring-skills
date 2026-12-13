@@ -26,6 +26,11 @@ In this order.
       `AUDIT_OIDC_ISSUER_URI` is the realm's issuer. The realm role `auditor` is assigned to named people only (support
       and the regulator's liaison), never to a group that grows by itself. A Firebase system sets
       `AUDIT_CONSOLE_ENABLED=false` instead.
+- [ ] The retentions are set once, in `k8s/retention-configmap.yaml` (`audit-retention`, `activity-retention`: a
+      period such as `7y` or `180d`, months are `m`), applied before the Deployment and the CronJob, which both read
+      `AUDIT_RETENTION` and `ACTIVITY_RETENTION` from it and never set their own. The audit retention is what the law
+      of the system's jurisdiction requires, at least a year; the activity retention at least 31 days (below either
+      the service refuses to start, naming the property). The digest bucket's object lock is at least the audit one.
 - [ ] The Deployment is applied: one replica, `Recreate`. Check it is Ready, and that it carries no owner
       credentials: `kubectl get deploy audit -o yaml | grep -c AUDIT_DB_MIGRATION` prints `0`.
 - [ ] Internal ingress only: `ingress-internal.yaml` uses the internal ingress class, and `networkpolicy.yaml` admits
