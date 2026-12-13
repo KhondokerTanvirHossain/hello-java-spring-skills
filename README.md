@@ -38,7 +38,8 @@ hello-java-spring-skills/
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   ├── build-tenant-registry.sh       builds and tests the tenant registry; --up runs its compose smoke test
 │   ├── measure-keycloak-realms.sh     measures one Keycloak at growing tenant-realm counts: the realm ceiling §18 states
-│   └── rules-index.py                 generates RULES.md from the guide
+│   ├── rules-index.py                 generates RULES.md from the guide
+│   └── sync-demo-copies.py            re-renders the demos' copies of kit files from the kit; --check reports drift
 ├── demo/                              the appointment service built with the skill, reactive stack, `reporting`, which keeps a copy of its appointments, and `analytics`, the analytics service (§19); `docker-compose.tenancy.yml` adds the tenancy overlay
 ├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests; its own `docker-compose.tenancy.yml`)
 ├── skills/
@@ -94,7 +95,9 @@ the decisions log, that templates and kit exist and do not log `e.getMessage()` 
 values or call `findById`/`findAll`, and that no employer platform name appears anywhere. It also
 checks that every stack-specific rule carries a `[reactive]` or `[servlet]` tag, that `common/`
 holds nothing stack-specific, that the §2 build blocks match the kit files, and that `SKILL.md`
-names every kit placeholder.
+names every kit placeholder. Its `platform` part also holds the demos' copies of kit files to the kit
+(`scripts/sync-demo-copies.py --check`). After a kit change, `python3 scripts/sync-demo-copies.py` re-renders
+the demo copies; it never deletes a demo file, and reports what it cannot write.
 
 Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/README.md).
 
