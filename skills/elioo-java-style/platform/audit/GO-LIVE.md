@@ -37,18 +37,19 @@ In this order.
       only the internal ingress controller's namespace. The console is never routed by the public gateway; check
       the gateway's routes and the public ingress classes do not name it.
 - [ ] The retention CronJob is scheduled (`k8s/retention-cronjob.yaml`, 03:30, `concurrencyPolicy: Forbid`,
-      owner credentials, digest destination and key). It must not overlap the verify run (03:00,
-      `AUDIT_VERIFY_CRON`): retention's 10 s `lock_timeout` fails a run that meets a long verify (exit 1, retried the
-      next day). If verification takes longer than 30 minutes, move one of them.
+      owner credentials only: no digest destination or key, for the retention run signs and checks no digest). It
+      must not overlap the verify run (03:00, `AUDIT_VERIFY_CRON`): retention's 10 s `lock_timeout` fails a run that
+      meets a long verify (exit 1, retried the next day). If verification takes longer than 30 minutes, move one of
+      them.
 - [ ] Alerts: `audit.quarantine.records > 0`; `audit.chain.intact != 1` after the first verification (broken, or
       the verification failed: `audit.verify.failures`); a stale `audit.digest.last-written`;
       `elioo.messaging.retries{kind=poison}` growing (a stuck activity batch); consumer-group lag of `audit` and
       `audit-activity` above 0 for more than an hour (Kafka Exporter; the audit topics keep 7 days); a failed
       retention or migrate Job.
 - [ ] The smoke: sign in to the console as a named auditor (a user without `auditor` is refused); search for a
-      record of a service that audits; export it to CSV; run verify and see every stream intact; confirm the four
-      actions appear as rows with actor type `AUDITOR`; confirm a digest file appears in the bucket the next
-      morning.
+      record of a service that audits; export it to CSV; run verify and see every stream intact (or `NO PROBLEM, n
+      REMOVED` where a tenant was removed); confirm the four actions appear as rows with actor type `AUDITOR`; confirm
+      a digest file appears in the bucket the next morning.
 - [ ] Multi-tenant systems only (README, "Tenants" and "Tenant export"): `AUDIT_TENANCY_ENABLED=true`, on the
       Deployment and on the migrate Job alike (the migrate grants the tenant removal only then), with
       `AUDIT_TENANT_ISSUER_BASE_URI` (the base of the tenant realms' issuers, ending in `/`) and
