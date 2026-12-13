@@ -792,8 +792,13 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   `180` 180 ms) and neither retention had a floor (`AUDIT_RETENTION=7` was 7 days), so one retention run could drop
   every past month. Both are periods now, and the start is refused, naming the property, below a year (audit) or
   31 days (activity). Ruling: a period's shortest length is counted, a year as 365 days and a month as 28, so `1m` is
-  under the 31-day floor and `12m` meets the year. The Deployment and the retention CronJob read both from one
-  ConfigMap key each. Tests: `RetentionPropertiesTest`, `RetentionIntegrationTest.subFloorRetentionNeverReachesTheDrop`,
+  under the 31-day floor and `12m` meets the year. After review (2026-12-13), a ceiling too: 100 years for the audit
+  retention (every digest is object-locked for it in compliance mode, which nobody can shorten, so `700y` is refused)
+  and 2 years for the activity one (an investigation's trail of user ids and addresses; a longer need is the audit
+  trail's), counted at a period's longest (a year 366 days, a month 31) against years of 366 days, so `100y` and
+  `1200m` meet it. An `ACTIVITY_RETENTION` written as a duration (`4320h`) now refuses the start: GO-LIVE says to
+  write `180d`. The Deployment and the retention CronJob read both from one ConfigMap key each. Tests:
+  `RetentionPropertiesTest`, `RetentionIntegrationTest.subFloorRetentionNeverReachesTheDrop`,
   `check-skill.sh platform` (`check_platform_audit`).
 - F94 2026-12-13 (AG-N-60): the audit GO-LIVE said the retention CronJob holds the digest destination and key, and the
   Dockerfile named `--elioo.audit.export=<file>` (the file is `--elioo.audit.out`). Docs only; no test.

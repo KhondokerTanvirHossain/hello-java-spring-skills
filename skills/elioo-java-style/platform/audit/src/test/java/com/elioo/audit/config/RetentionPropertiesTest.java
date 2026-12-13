@@ -15,7 +15,8 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 
 /**
  * {@code elioo.audit.retention} and {@code elioo.activity.retention}, bound as Boot binds them: both are periods, so
- * {@code 6m} is six months in either, and a value under its floor refuses the start, naming the property.
+ * {@code 6m} is six months in either, and a value under its floor or over its ceiling refuses the start, naming the
+ * property.
  */
 @DisplayName("AuditServiceProperties retentions")
 class RetentionPropertiesTest {
@@ -59,6 +60,38 @@ class RetentionPropertiesTest {
             assertThatThrownBy(() -> bind("7y", value)).as(value).isInstanceOf(BindException.class)
                     .rootCause().isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("elioo.activity.retention (ACTIVITY_RETENTION)").hasMessageContaining("31 days");
+        }
+    }
+
+    @Test
+    @DisplayName("an audit retention over 100 years refuses the start, naming elioo.audit.retention; 100y and 1200m are kept")
+    void auditRetentionOverACenturyRefuses() {
+        assertThat(bind("100y", "180d").retention()).isEqualTo(Period.ofYears(100));
+        assertThat(bind("1200m", "180d").retention()).isEqualTo(Period.ofMonths(1200));
+        for (String value : new String[] {"700y", "101y", "1201m", "36601d"}) {
+            assertThatThrownBy(() -> bind(value, "180d")).as(value).isInstanceOf(BindException.class)
+                    .rootCause().isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("elioo.audit.retention (AUDIT_RETENTION)").hasMessageContaining("100 years");
+        }
+    }
+
+    @Test
+    @DisplayName("an activity retention over 2 years refuses the start, naming elioo.activity.retention; 2y and 24m are kept")
+    void activityRetentionOverTwoYearsRefuses() {
+        assertThat(bind("7y", "2y").activity().retention()).isEqualTo(Period.ofYears(2));
+        assertThat(bind("7y", "24m").activity().retention()).isEqualTo(Period.ofMonths(24));
+        for (String value : new String[] {"180y", "180m", "25m", "733d"}) {
+            assertThatThrownBy(() -> bind("7y", value)).as(value).isInstanceOf(BindException.class)
+                    .rootCause().isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("elioo.activity.retention (ACTIVITY_RETENTION)").hasMessageContaining("2 years");
+        }
+    }
+
+    @Test
+    @DisplayName("an activity retention written as a duration, as it was bound before (4320h, PT4320H), refuses the start")
+    void activityRetentionAsADurationRefuses() {
+        for (String value : new String[] {"4320h", "PT4320H"}) {
+            assertThatThrownBy(() -> bind("7y", value)).as(value).isInstanceOf(BindException.class);
         }
     }
 }

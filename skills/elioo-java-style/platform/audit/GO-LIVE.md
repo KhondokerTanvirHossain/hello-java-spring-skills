@@ -36,8 +36,10 @@ In this order.
 - [ ] The retentions are set once, in `k8s/retention-configmap.yaml` (`audit-retention`, `activity-retention`: a
       period such as `7y` or `180d`, months are `m`), applied before the Deployment and the CronJob, which both read
       `AUDIT_RETENTION` and `ACTIVITY_RETENTION` from it and never set their own. The audit retention is what the law
-      of the system's jurisdiction requires, at least a year; the activity retention at least 31 days (below either
-      the service refuses to start, naming the property). The digest bucket's object lock is at least the audit one.
+      of the system's jurisdiction requires, at least a year and at most 100 years; the activity retention at least 31
+      days and at most 2 years (outside either range the service refuses to start, naming the property). The digest
+      bucket's object lock is at least the audit one. On an upgrade: `ACTIVITY_RETENTION` was a duration before, and a
+      value written as one (`4320h`, `PT4320H`) now refuses the start; write it as a period (`180d`).
 - [ ] The Deployment is applied: one replica, `Recreate`. Check it is Ready, and that it carries no owner
       credentials: `kubectl get deploy audit -o yaml | grep -c AUDIT_DB_MIGRATION` prints `0`.
 - [ ] Internal ingress only: `ingress-internal.yaml` uses the internal ingress class, and `networkpolicy.yaml` admits

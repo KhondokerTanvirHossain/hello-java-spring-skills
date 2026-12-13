@@ -181,8 +181,9 @@ gateway. It consumes every `*.audit.v1` topic it is given and `gateway.activity.
   chain. Signing in, searching, exporting and verifying are themselves audited, before the result is
   returned, and so is a refused read (another tenant's rows, a platform page).
 - **Retention**: `elioo.audit.retention` (default 7 years), `elioo.activity.retention` (180 days),
-  both periods (`7y`, `180d`; months are `m`) with a floor (a year, 31 days) under which the service
-  refuses to start, done only by the retention run mode with the owner's credentials, which records each
+  both periods (`7y`, `180d`; months are `m`) with a floor and a ceiling (a year to 100 years, 31 days
+  to 2 years) outside which the service refuses to start, done only by the retention run mode with the
+  owner's credentials, which records each
   run, with the partitions it dropped, as a `RETENTION` row in the `console` stream.
 - **Erasure does not remove audit rows.** The trail is kept for its retention even when the
   subject's data is erased elsewhere; it is a regulator's record. `elioo.audit.retention` is where a

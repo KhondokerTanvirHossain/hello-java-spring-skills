@@ -39,8 +39,8 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_DB_MIGRATION_USER`, `AUDIT_DB_MIGRATION_PASSWORD` | none | the owner; read only by the migrate and retention run modes, never given to the service |
 | `AUDIT_TOPICS` | empty | the audit topics to consume, comma-separated; listed topics need `MESSAGING_ENABLED=true` |
 | `ACTIVITY_TOPIC` | `gateway.activity.v1` | the activity topic |
-| `AUDIT_RETENTION` | `7y` | how long an audit row is kept, counted from its `occurred_at`: a period (`7y`, `180d`; months are `m`), at least a year; a shorter one refuses the start, naming the property. In Kubernetes from the `audit-retention` ConfigMap, for the Deployment and the retention CronJob alike |
-| `ACTIVITY_RETENTION` | `180d` | how long an activity record is kept: a period as above (`6m` is six months, never minutes), at least 31 days (`1m` is refused: a month can be 28); from the same ConfigMap |
+| `AUDIT_RETENTION` | `7y` | how long an audit row is kept, counted from its `occurred_at`: a period (`7y`, `180d`; months are `m`), at least a year and at most 100 years (every digest is object-locked for it, and nobody can shorten that); either side refuses the start, naming the property. In Kubernetes from the `audit-retention` ConfigMap, for the Deployment and the retention CronJob alike |
+| `ACTIVITY_RETENTION` | `180d` | how long an activity record is kept: a period as above (`6m` is six months, never minutes), at least 31 days (`1m` is refused: a month can be 28) and at most 2 years (a longer need is the audit trail's); from the same ConfigMap |
 | `AUDIT_DIGEST_DESTINATION` | none (required) | `s3://bucket/prefix` (object-locked bucket) or `file:/dir` |
 | `AUDIT_DIGEST_KEY` | none (required) | HMAC-SHA-256 key, at least 32 bytes; a shorter one refuses the start |
 | `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
