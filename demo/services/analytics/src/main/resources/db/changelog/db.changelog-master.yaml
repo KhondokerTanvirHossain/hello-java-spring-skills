@@ -23,3 +23,5 @@ databaseChangeLog:
       file: db/changelog/analytics/enable-row-level-security.sql
   - include:
       file: db/changelog/comment-schema.sql
+  - include:
+      file: db/changelog/analytics/widen-raw-appointment-doctor-specialty.sql

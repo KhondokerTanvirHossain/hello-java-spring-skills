@@ -387,6 +387,7 @@ resources/db/changelog/analytics/create-raw-{{source_context}}-doctor-table.sql
 resources/db/changelog/analytics/create-raw-{{source_context}}-cdc-heartbeat-table.sql
 resources/db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
 resources/db/changelog/analytics/enable-row-level-security.sql
+resources/db/changelog/analytics/widen-raw-{{source_context}}-doctor-specialty.sql
 main/domain/AppointmentsPerDoctorDay.java
 main/domain/ReportRange.java
 main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
@@ -2054,7 +2055,8 @@ check_platform_demo_tenancy() {
 # files (the kit's common and stack folders, without tenancy/ and without MigrateAnalyticsIntegrationTest, which build-sample.sh
 # patches) equal the kit with {{root}}, {{rootPath}}, {{schema}} and {{service}} replaced. Part two: the analytics service's
 # template-rendered files equal the templates with tests/sample/values.env and tests/sample/analytics/service.env laid in
-# (sources.yaml without its published: line). A copy edited by hand in a demo fails here.
+# (sources.yaml without its published: line, a demo changeset without its --validCheckSum lines). A copy edited by hand
+# in a demo fails here.
 check_demo_analytics_drift() {
   local S=$S d stack layer k f rel dest t tf sub n kv args=() dst
   local appt_args=(-e 's|{{root}}|com.elioo.appointment|g' -e 's|{{rootPath}}|com/elioo/appointment|g'
@@ -2104,7 +2106,9 @@ check_demo_analytics_drift() {
             test-resources/*) dst=$d/services/analytics/src/test/resources/${sub#test-resources/} ;;
           esac
           [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
-          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+          # A demo's changeset may carry --validCheckSum lines its own databases need (GUIDE §10, F95): the
+          # checksums of a text it applied before the template changed. A rendered service has no such past.
+          sed "${args[@]}" "$t/$tf" | cmp -s - <(grep -v '^--validCheckSum: ' "$dst") \
             || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
           ;;
         main/*.java|test/*.java)

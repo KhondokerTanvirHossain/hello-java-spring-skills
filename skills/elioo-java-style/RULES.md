@@ -198,7 +198,7 @@ check in the source repos), **Enforced (kit)** (a check the kit ships), **Conven
 ## §10 Liquibase (`guide/10-liquibase.md`)
 
 - **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include` (under tenancy, to the changelog of `tenant/`, `ref/` or `platform/`).
-- **Convention** Never edit an applied changeset file; a fix is a new file.
+- **Convention** Never edit an applied changeset file; a fix is a new file. One edited after it shipped carries `--validCheckSum:` with its earlier checksum (`ANY`, with a comment, only where a changelog parameter makes the checksum differ per database), and the schema change the edit made is a new changeset for the databases that applied it (F95).
 - **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)

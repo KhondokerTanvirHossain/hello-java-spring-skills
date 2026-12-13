@@ -813,6 +813,21 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   `check-skill.sh platform` (`check_platform_audit`).
 - F94 2026-12-13 (AG-N-60): the audit GO-LIVE said the retention CronJob holds the digest destination and key, and the
   Dockerfile named `--elioo.audit.export=<file>` (the file is `--elioo.audit.out`). Docs only; no test.
+- F95 2026-12-13 (AG-N-64): F81 quoted `${runtimeUser}` by editing two flags-server changesets that were already
+  applied (`create-schema.sql`, `grant-runtime-user.sql`), so a database migrated before F81 failed Liquibase's checksum
+  validation and the server did not start. Both now carry `--validCheckSum: ANY`, with a comment. Ruling: `ANY`, not
+  the earlier checksum: Liquibase fills a changelog parameter in before it computes a formatted-SQL checksum (read in
+  Liquibase 5.0.4's parser and checked with its own code), so the earlier checksum differs per runtime user and no one
+  value could be listed; for a name that applied unquoted, the quoted grant is the same grant. The same range widened
+  the demo analytics services' `raw.appointment_doctor.specialty` from 64 to 80 by editing its applied create
+  changeset: the demos' copies carry its earlier checksum (`9:1134fc19a51701dee2c02fa21c57375c`, computed by Liquibase
+  5.0.4; the text holds no parameter), and a new changeset, `widen-raw-appointment-doctor-specialty.sql`, widens a
+  database that applied the 64 (on one made at 80 it changes nothing). The analytics template has the new changeset
+  too, so a rendered service and the demos stay alike, and `check-skill.sh` compares a demo changeset with the template
+  without its `--validCheckSum` lines. GUIDE §10 says how an applied file that was edited anyway stays valid. Tests:
+  `ChangelogUpgradeIntegrationTest` (the changelog from before F81, then today's, on one database), the demos'
+  `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back), `check-skill.sh platform`
+  (`check_demo_analytics_drift`).
 
 ## Amendments
 

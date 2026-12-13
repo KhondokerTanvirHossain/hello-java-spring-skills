@@ -1,0 +1,26 @@
+# The changelog as a database migrated before F81 applied it (ChangelogUpgradeIntegrationTest): the same ten
+# changesets in the same order. The eight files F81 left alone are the server's own; create-schema.sql and
+# grant-runtime-user.sql here are their text from before F81 quoted the runtime user, with only a logicalFilePath
+# added to the --changeset line, so Liquibase records them under the server's own paths, as that database did. The
+# --changeset line is not part of a changeset's checksum.
+databaseChangeLog:
+  - include:
+      file: changelog-before-f81/create-schema.sql
+  - include:
+      file: db/changelog/create-ff4j-features-table.sql
+  - include:
+      file: db/changelog/create-ff4j-roles-table.sql
+  - include:
+      file: db/changelog/create-ff4j-custom-properties-table.sql
+  - include:
+      file: db/changelog/create-ff4j-properties-table.sql
+  - include:
+      file: db/changelog/create-console-user-table.sql
+  - include:
+      file: db/changelog/create-audit-event-table.sql
+  - include:
+      file: db/changelog/create-flag-registration-table.sql
+  - include:
+      file: changelog-before-f81/grant-runtime-user.sql
+  - include:
+      file: db/changelog/constrain-console-user-username.sql

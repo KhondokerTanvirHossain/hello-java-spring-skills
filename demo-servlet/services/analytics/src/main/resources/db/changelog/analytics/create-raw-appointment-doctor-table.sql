@@ -1,6 +1,7 @@
 --liquibase formatted sql
 
 --changeset elioo:2026-11-21-create-raw-appointment-doctor-table context:single,tenancy
+--validCheckSum: 9:1134fc19a51701dee2c02fa21c57375c
 --comment: Raw copy of appointment.doctor (P52). One row per source row, kept current by the Debezium sink's upsert.
 -- A stated exception to the table rules (GUIDE §10): a copy of another service's table. The same shape rules as the
 -- appointment copy. The sink has a topic for every table of the allowlist and cannot create a table, so each one has its own.
