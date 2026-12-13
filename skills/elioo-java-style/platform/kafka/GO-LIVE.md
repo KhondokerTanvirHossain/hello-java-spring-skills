@@ -13,7 +13,8 @@
       across namespaces (External Secrets, a reflector), not by hand: Strimzi renews the cluster CA
       and a rotated password, and a stale copy fails the next connection.
 - [ ] Wire each service's Secret as environment variables:
-  - `SPRING_KAFKA_BOOTSTRAP_SERVERS=elioo-kafka-kafka-bootstrap.<kafka namespace>:9093`
+  - `KAFKA_BOOTSTRAP_SERVERS=elioo-kafka-kafka-bootstrap.<kafka namespace>:9093` (the kit's
+    `messaging.properties` reads it)
   - `SPRING_KAFKA_SECURITY_PROTOCOL=SASL_SSL`
   - `SPRING_KAFKA_PROPERTIES_SASL_MECHANISM=SCRAM-SHA-512`
   - `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` from the user Secret's `sasl.jaas.config`
@@ -45,8 +46,9 @@
     `connect.*` topics and the Role. Wait until `elioo-connect` is Ready.
   - On CloudNativePG or managed Postgres render the source with `CDC_SLOT_FAILOVER=true`
     (`slot.failover=true`), and check the platform supports failover slots (Postgres 17 or later).
-  - Render the connectors with `render-connector.sh --format strimzi` and apply them; check each
-    `KafkaConnector` reports `Ready`.
+  - Render the connectors with `../analytics/render-connector.sh <allowlist> <service> <context> --format strimzi
+    --out <dir>`, with `CDC_DB_HOST`, `ANALYTICS_DB_HOST` and `K8S_NAMESPACE` set (their defaults are the compose
+    names; see `../analytics/GO-LIVE.md`, the connectors), and apply them; check each `KafkaConnector` reports `Ready`.
 - [ ] Kafka UI. It reads every topic, the audit trail included, so it is closed to the cluster: its
       `NetworkPolicy` admits no pod, and it asks for a login. Before applying, create the Secret
       `kafka-ui-login` (keys `username`, `password`: a long random password) in the Kafka namespace, from the

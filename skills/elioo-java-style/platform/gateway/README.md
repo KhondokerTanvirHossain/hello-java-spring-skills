@@ -292,7 +292,7 @@ the web session**: the user is not signed out, the call is only refused. Refusal
   only after the gateway restarts (the registry's topic is created with its partitions and not grown).
 - A Kafka outage **after** it has caught up keeps the copy and keeps readiness; changes resume when Kafka returns.
 - SASL for the feed goes in `ELIOO_GATEWAY_TENANCY_KAFKA_<CONSUMER_PROPERTY>` (as for activity). Its user may only
-  `Read` and `Describe` `platform.tenant.v1`, with no group ACL (`kafka/strimzi/users/gateway.yaml`).
+  `Read` and `Describe` `platform.tenant.v1`, with no group ACL (`platform/kafka/strimzi/users/gateway.yaml`).
 
 ### Rate limits
 

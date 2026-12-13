@@ -25,7 +25,7 @@ A tenant is one row (`registry.tenant`) and its hosts. The event on `platform.te
 
 | Field | Meaning |
 |---|---|
-| `id` | The slug: `a-z`, `0-9`, single hyphens, 2 to 31 characters, starting with a letter. It never changes. |
+| `id` | The slug: `a-z`, `0-9`, single hyphens, 2 to 31 characters, starting with a letter and not ending with a hyphen. It never changes. |
 | `status` | `provisioning`, `active`, `suspended`, `offboarding`, `removed`. Moves: provisioning to active or offboarding; active to suspended or offboarding; suspended to active or offboarding; offboarding to removed. |
 | `modes` | `realm`, `organization`, `api-client`. `realm` and `organization` exclude each other. |
 | `hosts` | With `realm`: `<slug>.<base-domain>` first, then custom hosts. |
@@ -104,8 +104,8 @@ curl -s -X POST "$REG/api/tenants" -H "$AUTH" -H 'Content-Type: application/json
   "firstAdmin": {"username": "admin-smoke-a", "email": "admin@smoke-a.example.org"},
   "apiClient": {"auth": "client-secret"}}'
 
-# Every answer about one tenant has data.status: the actions (suspend, resume, offboard, PATCH) answer the record itself, GET and
-# retry and handover answer the record plus its steps.
+# Every answer about one tenant has data.status: the actions (suspend, resume, offboard, PATCH, a placement move) answer the
+# record itself, GET, retry, handover and export/skip answer the record plus its steps.
 # Read: data.status (also data.tenant.*, the whole record), and data.steps[] (process, step, state: pending, running, waiting, done, failed, skipped).
 curl -s "$REG/api/tenants/smoke-a" -H "$AUTH" | jq '.data.status, (.data.steps[] | [.step, .state])'
 curl -s "$REG/api/tenants?status=active" -H "$AUTH"
@@ -170,7 +170,7 @@ creation and never on a user that existed), and:
 ## The database bootstrap (I5) and roles
 
 Plan 1's `bootstrap.sql` (`kit/common/tenancy/src/main/resources/db/tenancy/bootstrap.sql`) is run once per context database by
-a DBA. It makes `app_<service>`, `migrator_<service>`, `tenant_owner`, `ref_reader`, `tenant_platform` and the schemas `ref`,
+a DBA. It makes `app_<service>`, `migrator_<service>`, `tenant_owner`, `ref_writer`, `ref_reader`, `tenant_platform` and the schemas `ref`,
 `platform` and `no_tenant`. This service ships `docker/context-db-bootstrap.sql`, run after it in every context database, which
 makes `tenant_provisioner`: `LOGIN CREATEROLE`, `CONNECT` and `CREATE` on the database, `tenant_owner` with `INHERIT TRUE, SET
 TRUE`, and `ref_reader` and `tenant_platform` `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`. It is the same script in production
@@ -261,7 +261,7 @@ The file's settings:
 | `databases.<alias>.url`, `.username`, `.password` | One context database, as `tenant_provisioner`. Its pool (2 connections) bounds every wait: a 60 s socket timeout, TCP keepalive, and a 30 s `lock_timeout` on the server, so a database that stops answering fails the step (retry it) instead of holding the engine. |
 | `contexts.<context>.default-database`, `.services` | The database a tenant's schema goes to by default, and the services that report on it. A context name is at most 25 characters. |
 | `keycloak.url`, `.admin-realm`, `.admin-user`, `.admin-password` | The identity provider (a trailing `/` is dropped) and the account that creates realms (`create-realm`) and is `realm-admin` of the shared realm. A call answered 401 signs in again once. |
-| `keycloak.shared-realm`, `.realm-prefix`, `.organization-domain-suffix` | The shared realm; `t-`; `tenants.internal`. |
+| `keycloak.shared-realm`, `.realm-prefix`, `.organization-domain-suffix` | The shared realm; the tenant realms' prefix; an organization's domain suffix. All three required, no default (the examples use `t-` and `tenants.internal`). |
 | `keycloak.overlay-env`, `.overlay-dir`, `.kcadm` | The system's overlay values file; the folder of `apply-overlay.sh` (the image: `/opt/overlay`); `kcadm.sh`. |
 | `keycloak.gateway-client-secret`, `.audit-console-client-secret` | The shared secrets above. |
 | `keycloak.first-admin-role`, `.api-client-roles`, `.gateway-origin` | The first admin's role; the API client's roles; a host's origin, `https://{host}`: a scheme, `{host}` and maybe a port, no path (the registry does not start otherwise). |
@@ -286,9 +286,13 @@ a migration from `appointment/clinic` on `platform.tenant-migration.v1`, issues 
 
 To run the stack by hand, use the copy in `build/tenant-registry/` (the build script puts into its `compose/` what `compose.yml`
 mounts: plan 1's `bootstrap.sql` rendered for `appointment`, the four `platform.tenant*` topic definitions and the topic
-scripts): `docker compose up -d registry`, then make the realm `demo` and run the overlay as the smoke does. The browser must
-resolve `keycloak` (add `127.0.0.1 keycloak` to `/etc/hosts`), because Keycloak's hostname is fixed so every token's issuer is the one
-the registry verifies.
+scripts): `KEYCLOAK_PORT=8080 docker compose up -d registry`, then make the realm `demo` and run the overlay as the smoke does,
+with `REGISTRY_CONSOLE_BASE_URL=http://localhost:8086` in its file. The overlay makes the console client's secret and does not
+print it: read it (`kcadm get clients/<id>/client-secret`) and recreate the registry with it,
+`KEYCLOAK_PORT=8080 REGISTRY_CONSOLE_CLIENT_SECRET=<it> docker compose up -d registry`; compose's default value is not
+Keycloak's, so the console sign-in fails without it. The browser must reach Keycloak at `http://keycloak:8080` (add
+`127.0.0.1 keycloak` to `/etc/hosts`; `KEYCLOAK_PORT` publishes it on 18081 otherwise), because Keycloak's hostname is fixed so
+every token's issuer is the one the registry verifies.
 
 ## What the registry never stores
 

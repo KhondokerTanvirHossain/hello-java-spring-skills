@@ -11,7 +11,7 @@ pipeline; Kafka Connect itself is in `../kafka/` (the image, the compose service
 |---|---|---|
 | A service's database | Postgres 17, `wal_level=logical`. The service's migrator creates the login `cdc_<service>`, the publication `analytics_<service>` (column lists), the column-level grants and the heartbeat row; Debezium creates the slot | `k8s/source-database-settings.yaml`; the kit's `CdcPublication` |
 | Kafka Connect | Debezium source connector `analytics-source-<service>[-<alias>]` with the platform's SMTs (`unwrap`, `tenant`, `keep`, `hash`, `route`), and the sink connector `analytics-sink-<service>` | `../kafka/`, `smt/`, `render-connector.sh` |
-| Kafka | `cdc.<context>.<table>`, `cdc.signal.<service>`, `cdc.heartbeat.<service>`, 7 days | declared with each service's allowlist |
+| Kafka | `cdc.<context>.<table>`, `cdc.<context>.cdc_heartbeat`, `cdc.signal.<service>` (7 days); `cdc.heartbeat.<service>` (1 day) | declared with each service's allowlist |
 | The analytics database | Postgres 17, schemas `raw` and `report`, four roles | `compose.yml`, `compose/init-analytics.sql`, `k8s/analytics-cluster.yaml` |
 | The analytics service | refreshes `report` from `raw`, serves it on the `analytics-viewer` and `analytics-admin` routes | `../../templates/common/analytics/` |
 | Monitoring | five alerts | `k8s/prometheus-rules.yaml` |
@@ -80,7 +80,8 @@ the analytics service template. The connectors are rendered by `render-connector
 | `tenantIdOnKeyAndValue`, `tenantHashesDiffer` (`--tenancy`) | rows of two tenants land in one raw table with their `tenant_id` on key and value, and the same patient id hashes differently per tenant |
 
 It needs docker compose, `curl`, `jq`, `python3` with PyYAML, and the image `elioo-kafka-connect:local`
-(`bash scripts/build-connect-image.sh`). It starts no host port except three on `127.0.0.1`
+(`bash scripts/build-connect-image.sh`: Java 25, Docker, rsync and a Gradle 9 distribution in
+`~/.gradle/wrapper/dists`). It starts no host port except three on `127.0.0.1`
 (`PIPELINE_CONNECT_PORT` 18083, `PIPELINE_KAFKA_PORT` 19094, `PIPELINE_ANALYTICS_PORT` 15437), refuses under 5 GB of free
 disk, takes about 2.5 minutes, and removes its stack and volumes on exit (`PIPELINE_KEEP=1` keeps them for debugging).
 Compose project `elioo-analytics-pipeline`.

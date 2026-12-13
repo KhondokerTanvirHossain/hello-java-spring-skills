@@ -26,7 +26,13 @@ incremental snapshot of that table.
 - [ ] **Each source service's database** has the settings of `k8s/source-database-settings.yaml`:
       `wal_level=logical` (a restart of that database), `max_slot_wal_keep_size=8GB`, `sync_replication_slots=on`,
       `hot_standby_feedback=on`. Postgres 17 or later. Check with `SHOW wal_level;`.
-- [ ] **The source service's migrator** has run with `ANALYTICS_CDC_PASSWORD` set to the `analytics-cdc-<service>` value: the
+- [ ] **The migrator's rights.** The DBA has run the kit's addendum `db/analytics/bootstrap-analytics.sql` once per source
+      database, as a superuser, after the tenancy bootstrap (or, without tenancy, once the migrator login exists): it gives
+      the migrator `CREATE`, `CREATEROLE`, `REPLICATION` (alternative B of its header on a managed database) and
+      `CONNECT` with the grant option.
+- [ ] **The source service's migrator** has run with `ANALYTICS_ENABLED=true` (off by default, and then the step does
+      nothing), `ANALYTICS_CDC_PASSWORD` set to the `analytics-cdc-<service>` value (and
+      `ANALYTICS_REPLICATION_GRANT=<role>` on a managed database, `rds_replication` on AWS RDS): the
       login `cdc_<service>`, the heartbeat row, the grants (column-level `SELECT`, `CONNECT` on its own database) and the
       publication `analytics_<service>` exist. The step sets the password through the driver's `alterUserPassword`, which
       hashes it (SCRAM-SHA-256) before it is sent, so the cleartext never reaches the server's log. Check:
@@ -167,7 +173,7 @@ the event (§19, tenant removal):
 2. A tenant with a database of its own: stop and delete its source connector `analytics-source-<service>-<alias>`
    (`DELETE $CONNECT/connectors/...`; on Kubernetes delete the `KafkaConnector`), then drop its slot
    `analytics_<service>_<alias>` (*Drop and re-create a slot*, step 2). Without the drop the slot retains WAL for ever.
-3. The tenant's rows stay in Kafka for the topics' retention, **7 days** (`retention.ms: 604800000` on the `cdc.*` topics).
+3. The tenant's rows stay in Kafka for the topics' retention, **7 days** (`retention.ms: 604800000` on the `cdc.<context>.<table>` topics).
    The sink writes only what its connector still reads, so after the delete a restart of the sink or a lagging consumer group
    can write old records of the removed tenant into `raw` again. Offboarding that must erase the tenant's data at once either
    waits seven days, or stops the sink, deletes the tenant's records from the topics (`kafka-delete-records.sh` per
