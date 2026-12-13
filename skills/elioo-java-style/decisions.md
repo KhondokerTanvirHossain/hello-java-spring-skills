@@ -831,7 +831,17 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   changelog from before F81, then today's, on one database), the demos' `AnalyticsChangelogUpgradeIntegrationTest`
   (the changelog from before the widening, whose stored checksum must be the listed one, then today's, which validates
   and widens the column), the demos' `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back),
-  `check-skill.sh platform` (`check_demo_analytics_drift`).
+  `check-skill.sh platform` (`check_demo_analytics_drift`). Both edits came in f6736485 (#8). A sweep of every
+  changelog file modified in place since c4a6fbd8 (#6) found one more of the same class: F18 (11416c6a, #7) quoted
+  `"app_{{service}}"` by editing the tenancy kit's two applied platform changesets (`create-outbox-event-table.sql`,
+  `create-idempotency-key-table.sql`) and every demo copy. They now carry `ANY`, with a comment: the kit renders the
+  date and the service's name into their text, so the earlier checksum differs per service (the demos' three
+  services have three each, computed by Liquibase 5.0.4) and a kit file cannot list one; for a login that applied
+  unquoted the policy and grant are the same. Test: the tenancy layer's `PlatformChangelogUpgradeIntegrationTest`
+  (the c4a6fbd8 platform changelog, `platform-before-f18/`, then today's shared migration on one database: the two
+  keep their first rows and are not run again). Every other modified changelog file in the range is a master or
+  include list that only gained includes or comments, a template (new renders only), or a bootstrap script that is
+  not a changeset.
 - F96 2026-12-13 (AG-N-63): every service's refresher read the whole property store (`GET
   /ff4j/propertyStore/properties`: every service's switches and every tenant's overrides) and filtered it in the
   service, so the answer grew with tenants × overrides until it passed the 1 MB cap; then the refresh failed for good,

@@ -26,10 +26,10 @@ databaseChangeLog:
 - **Never edit an applied file.** The checksum covers the whole file; an edit fails startup
   everywhere it was applied. A fix is a new file. A file edited after it shipped keeps the
   databases that applied it starting with `--validCheckSum: <its earlier checksum>` under its
-  `--changeset` line (`DATABASECHANGELOG.MD5SUM` holds it). `ANY` instead only where the SQL holds a
-  changelog parameter (`${runtimeUser}`): the checksum covers the filled-in text, so it differs per
-  database; a comment says so. A schema change the edit made reaches those databases as a new
-  changeset (F95).
+  `--changeset` line (`DATABASECHANGELOG.MD5SUM` holds it). `ANY` instead only where the earlier
+  checksum is not one value: the SQL holds a changelog parameter (`${runtimeUser}`, filled in before
+  the checksum), or it is a kit file whose text the kit renders per service (`{{service}}`); a
+  comment says which. A schema change the edit made reaches those databases as a new changeset (F95).
 - The app runs the migrations over JDBC at startup (`spring.liquibase.*`); it uses R2DBC
   otherwise. Liquibase's lock table keeps two replicas from migrating at once. When a service
   runs as several replicas on Kubernetes, migrations move to a job before the deploy and the
@@ -172,7 +172,7 @@ Templates: `templates/common/resources/db/changelog/create-{{table-kebab}}-table
 ### Rules
 
 - **Convention** Changesets live in `src/main/resources/db/changelog/`, one new SQL file per change, appended to `db.changelog-master.yaml` as an `include` (under tenancy, to the changelog of `tenant/`, `ref/` or `platform/`).
-- **Convention** Never edit an applied changeset file; a fix is a new file. One edited after it shipped carries `--validCheckSum:` with its earlier checksum (`ANY`, with a comment, only where a changelog parameter makes the checksum differ per database), and the schema change the edit made is a new changeset for the databases that applied it (F95).
+- **Convention** Never edit an applied changeset file; a fix is a new file. One edited after it shipped carries `--validCheckSum:` with its earlier checksum (`ANY`, with a comment, only where a changelog parameter or a kit placeholder makes it differ per database or service), and the schema change the edit made is a new changeset for the databases that applied it (F95).
 - **Enforced (kit)** `LiquibaseMigrationTest` applies every changeset to an empty Postgres, again as a no-op, and rolls every one back.
 - **Enforced** Every changeset file is formatted SQL with a `--changeset` id and a `--rollback` (`check-skill.sh templates` for the skill's own files; the rollback test for a service). (accepted: P13)
 - **Convention** No `IF NOT EXISTS` on tables or indexes; only `CREATE SCHEMA IF NOT EXISTS`. (decided: D12)

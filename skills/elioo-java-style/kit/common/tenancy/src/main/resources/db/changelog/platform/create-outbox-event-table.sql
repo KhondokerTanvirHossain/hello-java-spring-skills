@@ -1,12 +1,16 @@
 --liquibase formatted sql
 
 --changeset elioo:{{date}}-create-platform-outbox-event-table
+--validCheckSum: ANY
 --comment: Events waiting for the relay and events already sent, of every tenant in this database (P50, P51): a change and its event commit in the tenant's transaction.
 -- A stated exception to the table rules (GUIDE §10): seq bigserial as the key, a tenant_id column, no audit columns
 -- and no soft delete. A row is written once in a tenant's transaction, marked published by the relay, and deleted after
 -- the retention. One relay per database reads it, in seq order, as the app login.
 -- tenant_id is never named by a writer: it is the transaction's app.tenant. With no app.tenant the default raises; in a
 -- session that has already run SET LOCAL app.tenant it is '' (the setting stays defined), which the CHECK refuses.
+-- Edited once after it was applied (F18 quoted the app login), so it accepts ANY checksum (F95, GUIDE §10): the kit
+-- renders the date and the service's name into this text, so the earlier checksum differs per service and no single
+-- value could be listed here. For a login that applied unquoted the policy and grant are the same. Never edit it again.
 CREATE TABLE platform.outbox_event (
     seq           bigserial   PRIMARY KEY,
     id            uuid        NOT NULL UNIQUE,
