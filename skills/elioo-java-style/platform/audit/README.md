@@ -30,6 +30,12 @@ Build and prove it with `bash scripts/build-audit.sh` (unit and integration test
 `tests/audit/up.sh`, beside a demo's compose stack. `compose.yml` here is a local stack: Postgres, the migration and
 the service, without Kafka.
 
+`core/` holds copies of the kit's servlet files, rendered with `{{root}}` = `com.elioo.audit` and kept byte-identical,
+except the audit's own: the quarantine in place of a dead-letter topic (`core/messaging`: `BatchErrors`,
+`BatchListenerConfig`, `KafkaResultSender`, `ListenerErrors`, `Quarantine`, `QuarantineRecoverer`, `ResultSender`, and
+the drifts `CloudEventHeaders`, `MessagingErrorConfig`, `TransientFailures`), `ErrorCode` (no tenancy codes), and the
+tests that follow from those. The kit's cached lookups (`core/cache`) are not copied: the service has no lookup to cache.
+
 ## Environment variables
 
 Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret store), never in a file.

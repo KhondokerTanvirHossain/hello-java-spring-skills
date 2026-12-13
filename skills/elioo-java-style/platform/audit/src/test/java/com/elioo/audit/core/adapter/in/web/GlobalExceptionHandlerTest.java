@@ -67,6 +67,22 @@ class GlobalExceptionHandlerTest {
             assertThat(problem.getInstance()).isEqualTo("/api/v1/things/1");
             assertThat(problem.getTimestamp()).isEqualTo(NOW);
         }
+
+        /**
+         * The kit's handler, as the audit runs it: a code that says when to retry sends Retry-After. The kit's own test
+         * also asserts that some code carries one; none of the audit's does (it has no tenant that is not ready yet),
+         * so this file is the audit's own.
+         */
+        @Test
+        @DisplayName("a code sends Retry-After only when it carries one: none of the audit's codes does")
+        void retryAfterComesFromTheCode() {
+            for (ErrorCode code : ErrorCode.values()) {
+                HttpHeaders headers = handler.handleAppException(new AppException(code), request).getHeaders();
+
+                assertThat(headers.getFirst(HttpHeaders.RETRY_AFTER)).as("Retry-After of %s", code)
+                        .isEqualTo(code.getRetryAfterSeconds() > 0 ? String.valueOf(code.getRetryAfterSeconds()) : null);
+            }
+        }
     }
 
     @Nested
