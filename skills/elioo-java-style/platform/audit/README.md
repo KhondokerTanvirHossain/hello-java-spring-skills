@@ -23,6 +23,11 @@ shared with nothing.
 
 It is internal only and **never routed by the gateway**.
 
+Build and prove it with `bash scripts/build-audit.sh` (unit and integration tests, Checkstyle; log in
+`build/audit-logs/`); `--image [TAG]` builds the image only, and `--up [--demo servlet|reactive]` runs the smoke,
+`tests/audit/up.sh`, beside a demo's compose stack. `compose.yml` here is a local stack: Postgres, the migration and
+the service, without Kafka.
+
 ## Environment variables
 
 Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret store), never in a file.
@@ -194,9 +199,9 @@ GRANT CONNECT ON DATABASE audit TO audit_app;
 ```
 
 The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, `activity_record`,
-`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
-`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: the runtime user cannot edit an audit row,
-or remove one by itself.
+`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, `tenant_removal` and `removed_tenant`, and
+`SELECT, INSERT, UPDATE` on `stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: the runtime user
+cannot edit an audit row, or remove one by itself.
 
 Who can remove rows, and how it shows:
 
@@ -225,8 +230,8 @@ fields are dropped before publishing).
 ## Firebase systems
 
 A system on Firebase has no Keycloak, so no console sign-in. Set `AUDIT_CONSOLE_ENABLED=false`: the service
-still ingests, signs digests and verifies on schedule. Search and export are run modes, started as one-off
-Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
+still ingests, signs digests and verifies on schedule. Export (the console's search, as CSV), verify and tenant
+export are run modes, started as one-off Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
 
 ## Alerts
 
