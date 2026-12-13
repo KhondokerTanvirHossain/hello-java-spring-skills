@@ -768,12 +768,13 @@ schema|run|integration\.tenancy\.TenantIdempotencyIntegrationTest|placesTenants
 schema|run|integration\.tenancy\.TenantMessagingIntegrationTest|placesTenants
 schema|run|integration\.tenancy\.TenantPoolsIntegrationTest|placesTenants
 schema|run|integration\.tenancy\.TenantTransactionIntegrationTest|placesTenants
+schema|run|integration\.tenancy\.PlatformChangelogUpgradeIntegrationTest|placesTenants
 schema|run|integration\.tenancy\.TenantDirectoryCatchUpIntegrationTest|one method placesTenants
 schema|run|integration\.tenancy\.TenantAdmissionIntegrationTest|one method placesTenants
 schema+analytics|run|integration\.tenancy\.MigrateAnalyticsTenancyIntegrationTest|placesTenants
 schema+analytics|run|integration\.tenancy\.MigrateAnalyticsNewColumnTenancyIntegrationTest|placesTenants
 # Identity-only tenancy (R20) keeps the base seam: the placesTenants suites are skipped on purpose.
-rls|all|integration\.tenancy\.(MigrateTenants|MigrateWatch|PlatformRls|TenantExport|TenantIdempotency|TenantMessaging|TenantPools|TenantTransaction)IntegrationTest|placesTenants
+rls|all|integration\.tenancy\.(MigrateTenants|MigrateWatch|PlatformRls|TenantExport|TenantIdempotency|TenantMessaging|TenantPools|TenantTransaction|PlatformChangelogUpgrade)IntegrationTest|placesTenants
 rls|some|integration\.tenancy\.(TenantDirectoryCatchUp|TenantAdmission)IntegrationTest|one method placesTenants
 # The audited sample disables the kit test of a service with messaging off (tests/sample/audit/apply.sh).
 audit|all|integration\.messaging\.RepublishIntegrationTest\$MessagingOff|an audited service refuses messaging off (P46)

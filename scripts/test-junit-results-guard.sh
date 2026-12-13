@@ -32,7 +32,7 @@ xml() {
 }
 # A render's baseline: a unit test and an integration test that skip nothing.
 base() { fresh; xml test core.util.IdsTest 3 0; xml integrationTest integration.LiquibaseMigrationTest 2 0; }
-SCHEMA_RUN="MigrateTenants MigrateWatch PlatformRls TenantExport TenantIdempotency TenantMessaging TenantPools TenantTransaction TenantDirectoryCatchUp TenantAdmission"
+SCHEMA_RUN="MigrateTenants MigrateWatch PlatformRls TenantExport TenantIdempotency TenantMessaging TenantPools TenantTransaction PlatformChangelogUpgrade TenantDirectoryCatchUp TenantAdmission"
 schema_suites() { local c; for c in $SCHEMA_RUN; do xml integrationTest "integration.tenancy.${c}IntegrationTest" 2 0; done; }
 
 # expect <case> <tags> <exit code> [<text the output must hold>]
