@@ -38,6 +38,10 @@ import lombok.extern.slf4j.Slf4j;
  * stream, with the operator as actor, before the file is produced; if that row cannot be written the run fails
  * (exit 1) and writes no file. The file is written to a temporary one and moved into place, so a failed run
  * leaves no partial export. Exit 0 done, 1 failed, 2 usage error. The log names ids and counts, never a row.
+ *
+ * <p>The run reads every tenant's rows, so no one tenant's stream can hold its row: it is the platform's own, in
+ * {@code console}, and keeps the subject, entity or actor it exported, for it is the only record of what left the
+ * system. {@code console} is read by the platform realm's auditors only, never by a tenant's.
  */
 @Component
 @ConditionalOnProperty(name = AuditApplication.RUN_MODE_PROPERTY, havingValue = "EXPORT")

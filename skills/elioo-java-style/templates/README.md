@@ -10,7 +10,8 @@ resources/test folders named below), then replace every placeholder. A slice tak
 `tests/sample/values.env`, compiles them and runs their tests on Spring Boot 4.1.3: the reactive
 set in controller style and (`--functional`) router style, the servlet set
 (`--stack servlet`) in controller style, (`--messaging`) the messaging set on both stacks, and
-(`--audit`, which implies `--messaging`) the audited slice, and (`--analytics-service`) the analytics service kind.
+(`--audit`, which implies `--messaging`) the audited slice, (`--tenancy`) the tenancy templates, and
+(`--analytics-service`) the analytics service kind.
 Where a repo's own code differs (package root, routing style, migration tool), the repo wins.
 
 ## Placeholders

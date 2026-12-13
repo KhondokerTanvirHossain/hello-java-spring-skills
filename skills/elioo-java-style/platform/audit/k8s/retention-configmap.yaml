@@ -1,0 +1,14 @@
+# GUIDE §17. The two retentions, in one place: the Deployment reads them (verify trusts an anchor only past the audit
+# retention; each digest is object-locked for it) and the retention CronJob drops by them. Both take each value from
+# this ConfigMap, never a value of their own, so the two can never drift apart.
+# A period: 7y, 180d; months are m (6m is six months). The service refuses to start outside a year to 100 years for
+# the audit retention and 31 days to 2 years for the activity retention. Apply it before the Deployment and the CronJob.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-retention
+  labels:
+    app.kubernetes.io/name: audit
+data:
+  audit-retention: 7y       # AUDIT_RETENTION: how long an audit row is kept; the law of the system's jurisdiction
+  activity-retention: 180d  # ACTIVITY_RETENTION: how long an activity record is kept

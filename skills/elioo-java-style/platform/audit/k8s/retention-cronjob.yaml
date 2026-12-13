@@ -47,6 +47,13 @@ spec:
                 - name: AUDIT_DB_MIGRATION_PASSWORD
                   valueFrom:
                     secretKeyRef: {name: audit-db-owner, key: password}
+                # The retentions, from the one ConfigMap the Deployment reads too (retention-configmap.yaml).
+                - name: AUDIT_RETENTION
+                  valueFrom:
+                    configMapKeyRef: {name: audit-retention, key: audit-retention}
+                - name: ACTIVITY_RETENTION
+                  valueFrom:
+                    configMapKeyRef: {name: audit-retention, key: activity-retention}
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp   # the root filesystem is read-only

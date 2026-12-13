@@ -2,6 +2,7 @@ package com.elioo.audit.console;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -301,16 +302,17 @@ class ConsoleSecurityIntegrationTest {
     void forkedFirstAttemptStoresOneRow() throws Exception {
         AuditEventStore real = context.getBean(AuditEventStore.class);
         AuditEventStore forkingOnce = mock(AuditEventStore.class);
-        when(forkingOnce.append(any(), any()))
+        when(forkingOnce.append(any(), isNull(), any(), any()))
                 .thenThrow(new StreamForkedException("console"))
-                .thenAnswer(call -> real.append(call.getArgument(0), call.getArgument(1)));
+                .thenAnswer(call -> real.append(call.getArgument(0), call.getArgument(1), call.getArgument(2),
+                        call.getArgument(3)));
         ConsoleAuditor auditor = new ConsoleAuditor(forkingOnce, context.getBean(tools.jackson.databind.json.JsonMapper.class),
                 context.getBean(java.time.Clock.class), "test");
         String subject = newSubject();
 
         auditor.record(ConsoleAuditor.Action.SEARCH, subject, List.of("auditor"), null, java.util.Map.of("q", "x"));
 
-        verify(forkingOnce, times(2)).append(any(), any());
+        verify(forkingOnce, times(2)).append(any(), isNull(), any(), any());
         assertThat(rowsOf(subject)).containsExactly("SEARCH|AUDITOR|auditor");
     }
 

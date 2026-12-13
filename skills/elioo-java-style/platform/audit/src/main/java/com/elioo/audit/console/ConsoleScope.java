@@ -9,6 +9,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
+import com.elioo.audit.store.KnownTenants;
+
 /**
  * Whose rows a signed-in user may read (R8). In tenancy mode the console's tenant is the ID token's {@code tenant_id}
  * (a plain string claim): a tenant realm's auditor reads that tenant only. The {@code platform-auditor} of the platform
@@ -81,10 +83,45 @@ public record ConsoleScope(String tenantId, boolean platform) {
 
     /**
      * The tenant a console request reads: {@link #effectiveTenant} in tenancy mode; null with it off, which applies no
-     * scope at all.
+     * scope at all. The platform-auditor's pick must also be a tenant the service has seen: a typed slug of none is
+     * refused before anything is written, so it starts no {@code <slug>/console} stream. A tenant user's own tenant is
+     * not asked: their realm signed them in.
+     *
+     * @throws InvalidSearchException as {@link #effectiveTenant}, or the platform-auditor's pick is no tenant in
+     *                                {@code known}
      */
-    public static String tenantFor(Authentication authentication, boolean tenancy, String requested) {
-        return tenancy ? of(authentication, true).effectiveTenant(requested) : null;
+    public static String tenantFor(Authentication authentication, boolean tenancy, String requested,
+            KnownTenants known) {
+        if (!tenancy) {
+            return null;
+        }
+        ConsoleScope scope = of(authentication, true);
+        String tenant = scope.effectiveTenant(requested);
+        if (scope.platform() && !AuditSearch.NO_TENANT.equals(tenant) && !known.contains(tenant)) {
+            throw new InvalidSearchException(List.of("tenant"));
+        }
+        return tenant;
+    }
+
+    /**
+     * The tenant whose console stream records a request that read {@code tenant} ({@link ConsoleAuditor}): the slug,
+     * or null, the platform's {@code console}, for {@value AuditSearch#NO_TENANT} and for none (tenancy off).
+     */
+    public static String rowTenant(String tenant) {
+        return tenant == null || AuditSearch.NO_TENANT.equals(tenant) ? null : tenant;
+    }
+
+    /**
+     * The tenant whose console stream records what a signed-in user did when no tenant was read (a sign-in, a refusal):
+     * in tenancy mode the {@code tenant_id} claim when it is a slug; else null, the platform's {@code console}. Never
+     * refuses: an unusable claim is recorded in {@code console}, where its refusal is read.
+     */
+    public static String rowTenant(Authentication authentication, boolean tenancy) {
+        if (tenancy && authentication != null && authentication.getPrincipal() instanceof OidcUser user
+                && user.getClaims().get(TENANT_CLAIM) instanceof String claim && SLUG.matcher(claim).matches()) {
+            return claim;
+        }
+        return null;
     }
 
     /**

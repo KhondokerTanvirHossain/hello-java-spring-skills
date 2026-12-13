@@ -23,6 +23,11 @@ shared with nothing.
 
 It is internal only and **never routed by the gateway**.
 
+Build and prove it with `bash scripts/build-audit.sh` (unit and integration tests, Checkstyle; log in
+`build/audit-logs/`); `--image [TAG]` builds the image only, and `--up [--demo servlet|reactive]` runs the smoke,
+`tests/audit/up.sh`, beside a demo's compose stack. `compose.yml` here is a local stack: Postgres, the migration and
+the service, without Kafka.
+
 ## Environment variables
 
 Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret store), never in a file.
@@ -34,8 +39,8 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `AUDIT_DB_MIGRATION_USER`, `AUDIT_DB_MIGRATION_PASSWORD` | none | the owner; read only by the migrate and retention run modes, never given to the service |
 | `AUDIT_TOPICS` | empty | the audit topics to consume, comma-separated; listed topics need `MESSAGING_ENABLED=true` |
 | `ACTIVITY_TOPIC` | `gateway.activity.v1` | the activity topic |
-| `AUDIT_RETENTION` | `7y` | how long an audit row is kept, counted from its `occurred_at` |
-| `ACTIVITY_RETENTION` | `180d` | how long an activity record is kept |
+| `AUDIT_RETENTION` | `7y` | how long an audit row is kept, counted from its `occurred_at`: a period (`7y`, `180d`; months are `m`), at least a year and at most 100 years (every digest is object-locked for it, and nobody can shorten that); either side refuses the start, naming the property. In Kubernetes from the `audit-retention` ConfigMap, for the Deployment and the retention CronJob alike |
+| `ACTIVITY_RETENTION` | `180d` | how long an activity record is kept: a period as above (`6m` is six months, never minutes), at least 31 days (`1m` is refused: a month can be 28) and at most 2 years (a longer need is the audit trail's); from the same ConfigMap |
 | `AUDIT_DIGEST_DESTINATION` | none (required) | `s3://bucket/prefix` (object-locked bucket) or `file:/dir` |
 | `AUDIT_DIGEST_KEY` | none (required) | HMAC-SHA-256 key, at least 32 bytes; a shorter one refuses the start |
 | `AUDIT_DIGEST_S3_ENDPOINT`, `AUDIT_DIGEST_S3_REGION` | empty | S3-compatible endpoint; region (empty is the SDK's chain). S3 credentials come from the AWS default chain |
@@ -119,15 +124,34 @@ service and its console are exactly what they were.
     optional scope of the audit console's client. `AUDIT_TENANT_ORGANIZATION_SCOPE=false` keeps the scope `openid` (only
     for a platform realm without organizations, where Keycloak would refuse it); tenancy off is `openid` whatever it says.
   - The realm role `platform-auditor` (the platform's realm, no `tenant_id`) reads one tenant at a time: the
-    `tenant` field is required, a slug, or `-` for the rows with no tenant.
+    `tenant` field is required, a slug, or `-` for the rows with no tenant. On search, export and an entity's verify
+    alike. The slug must be a tenant the service has seen (a stream of its own, an activity record, or a removal):
+    the service holds no list of tenants, and a slug it has never seen (a typo) is 400 with no row written, so it
+    starts no `<slug>/console` that no removal would ever take away.
   - An `auditor` without a `tenant_id` reads the rows with no tenant only. A `tenant_id` claim that is present but is
     not a tenant slug (blank, a list, `-`) is refused, never read as no tenant.
   - The platform-auditor role is read from the sign-in's mapped authorities (`realm_access.roles`), and is admitted
     only with tenancy on; with it off the console admits `auditor` alone, as before.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
-    (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only.
-- **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole and records each stream's last
-  head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
+    (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only; the
+    platform-auditor's verify of every stream covers them all.
+- **The console's own rows about a tenant are the tenant's.** A tenant user's sign-in, refused sign-in, search, export,
+  verify and `ACCESS_REFUSED`, and the platform-auditor's search, export or entity verify of one tenant, are rows of that tenant's
+  stream `<slug>/console`, with `tenant_id` set: the tenant's auditor sees who read their data, an auditor of no tenant
+  or of another tenant never does, and the rows go with the tenant's other streams at removal and are in its export.
+  `console` keeps the platform's own rows: the platform-auditor's sign-in and every-stream verify, an auditor's of no
+  tenant (and a read of `-`), a refusal for an unusable `tenant_id` claim, the digests, the run modes, the registry's
+  export and `TENANT_STREAMS_REMOVED`. The export run mode's row is the platform's too, with the subject, entity or
+  actor it exported: the run reads every tenant's rows, and the row is the only record of what left the system;
+  `console` is read by the platform realm's auditors only. An action about a removed tenant is refused: a page answers 403 with the refused
+  page, a sign-in fails (`tenant_removed`), nothing of the tenant is written or read, and one refusal row
+  (`ACCESS_REFUSED`, or `SIGN_IN_REFUSED` for a sign-in) goes to `console`, naming the tenant, the action and the reason
+  only. Console rows written before this rule are in `console` and stay there: a chain is never rewritten. A console
+  write waits at most 5 s for the tenant's lock, which a removal holds through its whole delete: past that the page
+  answers 503 (try again), rather than hold a pool connection the ingest shares until the removal ends. The ingest
+  waits as long as it takes.
+- **Removal.** The registry's `remove-audit` command deletes the tenant's streams whole, `<slug>/console` among them, and
+  records each stream's last head, so a digest signed earlier still verifies (`audit.remove_tenant_streams`). The function itself writes a
   `TENANT_STREAMS_REMOVED` row to the `console` stream in the same transaction (actor `db:<the database login>`, type
   `SYSTEM`; the tenant, the command id and each removed head as `head:<stream>` = `<seq>:<hash>`), so no removal exists
   without its row, whoever called it. Verify then names each removed stream `removed by command <id> at <time>`, never
@@ -147,7 +171,7 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 
 | File | What |
 | --- | --- |
-| `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns |
+| `audit-events.csv` | every audit row of the tenant, oldest first, the console's columns; with them the tenant's console rows (`<slug>/console`) |
 | `activity-records.csv` | every activity record of the tenant, oldest first |
 | `verification.json` | the tenant's chains as of the export: `{"intact", "streams": [{"stream", "rows", "firstBrokenSeq", "problem", "removal"}], "verifiedAt"}`; `removal` is `{"commandId", "removedAt"}` for a stream removed with its tenant, else null |
 | `manifest.json` | `{"tenantId", "service", "context", "commandId", "createdAt", "files": [{"name", "rows", "sha256"}]}` |
@@ -184,9 +208,9 @@ GRANT CONNECT ON DATABASE audit TO audit_app;
 ```
 
 The migrate run mode grants the runtime user `INSERT, SELECT` on `audit_event`, `activity_record`,
-`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, and `SELECT, INSERT, UPDATE` on
-`stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: the runtime user cannot edit an audit row,
-or remove one by itself.
+`audit_quarantine` and `audit_dedupe`, `SELECT` only on `chain_anchor`, `tenant_removal` and `removed_tenant`, and
+`SELECT, INSERT, UPDATE` on `stream_head`. It has no `DELETE`, no other `UPDATE`, no `TRUNCATE`: the runtime user
+cannot edit an audit row, or remove one by itself.
 
 Who can remove rows, and how it shows:
 
@@ -215,8 +239,8 @@ fields are dropped before publishing).
 ## Firebase systems
 
 A system on Firebase has no Keycloak, so no console sign-in. Set `AUDIT_CONSOLE_ENABLED=false`: the service
-still ingests, signs digests and verifies on schedule. Search and export are run modes, started as one-off
-Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
+still ingests, signs digests and verifies on schedule. Export (the console's search, as CSV), verify and tenant
+export are run modes, started as one-off Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each recorded in the `console` stream. The manifests run with a read-only root filesystem: a Job that writes a file (`--elioo.audit.out`, an export) must mount a writable volume at that directory, because the run writes a temporary file beside the target and moves it into place.
 
 ## Alerts
 
@@ -233,8 +257,9 @@ Kubernetes Jobs by a named operator (`--elioo.audit.operator=<id>`), each record
 ## Deploying
 
 `k8s/` holds the manifests: `deployment.yaml` (one replica, `Recreate`), `service.yaml`, `ingress-internal.yaml`
-(an internal ingress class; the public gateway never routes it), `networkpolicy.yaml`, `migrate-job.yaml` and
-`retention-cronjob.yaml`. Digests need an **object-locked bucket** in production; MinIO is only for tests and
+(an internal ingress class; the public gateway never routes it), `networkpolicy.yaml`, `migrate-job.yaml`,
+`retention-cronjob.yaml` and `retention-configmap.yaml` (the two retentions, which the Deployment and the CronJob both
+read from it, so they never drift). Digests need an **object-locked bucket** in production; MinIO is only for tests and
 local runs. Follow `GO-LIVE.md`.
 
 **The digest bucket's credential.** The service writes digests, reads them back to verify and to offer them

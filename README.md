@@ -38,7 +38,8 @@ hello-java-spring-skills/
 │   ├── build-keycloak-overlay.sh      integration test: the Keycloak overlay and conformance against a local Keycloak
 │   ├── build-tenant-registry.sh       builds and tests the tenant registry; --up runs its compose smoke test
 │   ├── measure-keycloak-realms.sh     measures one Keycloak at growing tenant-realm counts: the realm ceiling §18 states
-│   └── rules-index.py                 generates RULES.md from the guide
+│   ├── rules-index.py                 generates RULES.md from the guide
+│   └── sync-demo-copies.py            re-renders the demos' copies of kit files from the kit; --check reports drift
 ├── demo/                              the appointment service built with the skill, reactive stack, `reporting`, which keeps a copy of its appointments, and `analytics`, the analytics service (§19); `docker-compose.tenancy.yml` adds the tenancy overlay
 ├── demo-servlet/                      the same services on the servlet stack (same endpoints, codes, tests; its own `docker-compose.tenancy.yml`)
 ├── skills/
@@ -49,20 +50,20 @@ hello-java-spring-skills/
 │       ├── decisions.md               every proposal and verdict (P1–P52), and the fixed defects
 │       ├── templates/                 one file per kind of file the skill writes ({{placeholders}}): common/, reactive/, servlet/
 │       ├── kit/                       files a new project copies on day one: common/, reactive/, servlet/
-│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49), tenant-registry/ (the tenant registry and its console, §18, P51), analytics/ (the analytics pipeline's connector rendering, allowlist pull and go-live, §19, P52)
+│       └── platform/                  what a system runs beside its services, or copies whole: flags-server/ (the flags server, §15, P47), kafka/ (Strimzi manifests, compose, the dead-letter replay script, the Kafka Connect image and register script in connect/, check-manifests.sh, go-live, §16), keycloak/ (overlay, conformance, compose, go-live), firebase/ (README, role tool), audit/ (the audit service and its console, §17), gateway/ (the gateway, §6 and §7, P49), tenant-registry/ (the tenant registry and its console, §18, P51), analytics/ (the analytics pipeline's connector rendering, allowlist pull and go-live, §19, P52)
 ├── tests/
 │   ├── behaviour/                     scenarios, pass criteria and results of fresh-agent runs
 │   ├── fixtures/                      the small repos those runs work in
 │   ├── analytics/                     the analytics smoke test (up.sh): a demo's pipeline end to end, --tenancy for tenant isolation and removal
 │   ├── audit/                         the audit service's compose smoke test (up.sh)
 │   ├── keycloak/                      realms and clients the Keycloak overlay tests use
-│   ├── lib/                           shell helpers the smoke tests share (demo sign-in)
+│   ├── lib/                           shell helpers the smoke tests share (demo sign-in, the health check)
 │   ├── messaging/                     the demos' messaging smoke test
-│   ├── flags-server/                  the flags server's compose smoke test (up.sh)
+│   ├── flags-server/                  the flags server's compose smoke test (up.sh) and a demo against it (demo-up.sh, build-flags-server.sh --demo)
 │   ├── gateway/                       the gateway's compose smoke test (up.sh)
 │   ├── tenancy/                       the tenancy compose smoke tests (isolation, placement, offboarding; run through the demos' docker-compose.tenancy.yml)
 │   ├── tenant-registry/               the tenant registry's compose smoke test (up.sh)
-│   └── sample/                        inputs of the proof harness, per stack
+│   └── sample/                        inputs of the proof harness, per stack, and its --up smoke test (up.sh)
 └── docs/
     ├── evidence/                      the reactive-vs-virtual-threads benchmark: method, data, sources
     ├── page/house-java-style.html     source of the visual page
@@ -82,6 +83,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 
 ```bash
 bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
+                                         # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics)
 bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (CHECK_SKILL_STRICT=1 does the same)
 ```
 
@@ -94,7 +96,13 @@ the decisions log, that templates and kit exist and do not log `e.getMessage()` 
 values or call `findById`/`findAll`, and that no employer platform name appears anywhere. It also
 checks that every stack-specific rule carries a `[reactive]` or `[servlet]` tag, that `common/`
 holds nothing stack-specific, that the §2 build blocks match the kit files, and that `SKILL.md`
-names every kit placeholder.
+names every kit placeholder. `hygiene` covers `platform/` too, and also checks the Java import order and that
+every compose port binds 127.0.0.1. `kit` requires a row in kit/README.md's table for every kit file, and `templates`
+one in templates/README.md's placeholder table for every placeholder. The `platform` part checks the platform folders
+(the Kafka manifests and topic rules, the auth scripts, the audit service, the flags server's core copy, the gateway's
+and the registry's kit copies, the analytics renders and goldens, the error codes, the demos' tenancy files). It also
+holds the demos' copies of kit files to the kit (`scripts/sync-demo-copies.py --check`). After a kit change, `python3 scripts/sync-demo-copies.py` re-renders
+the demo copies; it never deletes a demo file, and reports what it cannot write.
 
 Behaviour is tested separately: see [tests/behaviour/README.md](tests/behaviour/README.md).
 
@@ -124,19 +132,21 @@ bash scripts/build-sample.sh --audit          # a modifier (default mode; implie
 bash scripts/build-sample.sh --tenancy        # a modifier: the service serves tenants, a schema per tenant (§18); --tenancy-rls for identity-only tenancy
 bash scripts/build-sample.sh --analytics      # a modifier: the service publishes to analytics through CDC (§19)
 bash scripts/build-sample.sh --analytics-service  # the analytics service kind instead of the slice (§19); with --tenancy, its identity-only tenancy
+bash scripts/build-sample.sh --demo-messaging     # renders nothing: the stack's demo, the messaging smoke (§16)
+bash scripts/build-sample.sh --demo-analytics     # renders nothing: the stack's demo, the analytics smoke (§19); with --tenancy on its tenancy overlay too
 bash scripts/build-sample.sh --stack servlet  # the same modes (not --functional) on the servlet stack; default --stack reactive
 ```
 
-Run a demo's whole platform (gateway, Keycloak, services, Kafka and reporting, flags server,
-audit service and console, telemetry) with one compose; the demo's README walks the full cycle:
+Run a demo's whole platform (gateway, Keycloak, services, Kafka and reporting, analytics and
+Kafka Connect, flags server, audit service and console, telemetry) with one compose; the demo's README walks the full cycle:
 
 ```bash
 bash scripts/build-demo-images.sh demo-servlet && cd demo-servlet && docker compose up -d
 ```
 
 Inputs live in [tests/sample/](tests/sample/) (fixtures and violations per stack); the rendered
-project goes to `build/sample/`. Needs Java 25, Docker and a Gradle 9 distribution in
-`~/.gradle/wrapper/dists` (used once, to make the wrapper).
+project goes to `build/sample/`. Needs Java 25, Docker, perl (python3 for `--violation`, curl and
+python3 for `--up`) and a Gradle 9 distribution in `~/.gradle/wrapper/dists` (used once, to make the wrapper).
 
 ## Status
 

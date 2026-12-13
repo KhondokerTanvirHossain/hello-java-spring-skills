@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -138,7 +139,7 @@ class RetentionIntegrationTest {
     @Test
     @DisplayName("it makes the current month's partition and partitionsAhead more, on both tables")
     void createsPartitionsAhead() throws SQLException {
-        maintenance("2021-02-10", Period.ofYears(7), Duration.ofDays(180)).ensureAhead(LocalDate.parse("2021-02-10"));
+        maintenance("2021-02-10", Period.ofYears(7), Period.ofDays(180)).ensureAhead(LocalDate.parse("2021-02-10"));
 
         assertThat(partitionsOf(AUDIT_EVENT)).contains("audit.audit_event_y2021m02", "audit.audit_event_y2021m03",
                         "audit.audit_event_y2021m04", "audit.audit_event_y2021m05")
@@ -156,7 +157,7 @@ class RetentionIntegrationTest {
             execute(reader, "LOCK TABLE audit.audit_event IN ACCESS SHARE MODE");
             try {
                 CompletableFuture<Void> ensure = CompletableFuture.runAsync(() ->
-                        maintenance("2021-02-10", Period.ofYears(7), Duration.ofDays(180))
+                        maintenance("2021-02-10", Period.ofYears(7), Period.ofDays(180))
                                 .ensureAhead(LocalDate.parse("2021-02-10")));
 
                 assertThatThrownBy(() -> ensure.get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
@@ -175,7 +176,7 @@ class RetentionIntegrationTest {
         insertActivity(Instant.parse("2021-09-15T10:00:00Z"));
         assertThat(tablesHolding(AUDIT_EVENT)).containsExactly("audit.audit_event_default");
 
-        maintenance("2021-07-01", Period.ofYears(7), Duration.ofDays(180)).ensureAhead(LocalDate.parse("2021-07-01"));
+        maintenance("2021-07-01", Period.ofYears(7), Period.ofDays(180)).ensureAhead(LocalDate.parse("2021-07-01"));
 
         assertThat(tablesHolding(AUDIT_EVENT)).containsExactly("audit.audit_event_y2021m08");
         assertThat(tablesHolding(ACTIVITY_RECORD)).containsExactly("audit.activity_record_y2021m09");
@@ -190,7 +191,7 @@ class RetentionIntegrationTest {
         append(STREAM, Instant.parse("2019-04-20T08:00:00Z"));
         append(STREAM, Instant.parse("2019-07-05T08:00:00Z"));
 
-        List<String> dropped = maintenance("2020-06-15", Period.ofYears(1), Duration.ofDays(180))
+        List<String> dropped = maintenance("2020-06-15", Period.ofYears(1), Period.ofDays(180))
                 .dropExpired(LocalDate.parse("2020-06-15"));
 
         assertThat(dropped).containsExactly("audit.audit_event_y2019m04");
@@ -208,7 +209,7 @@ class RetentionIntegrationTest {
         insertActivity(Instant.parse("2019-11-20T08:00:00Z"));
         insertActivity(Instant.parse("2020-01-20T08:00:00Z"));
 
-        List<String> dropped = maintenance("2020-06-15", Period.ofYears(7), Duration.ofDays(180))
+        List<String> dropped = maintenance("2020-06-15", Period.ofYears(7), Period.ofDays(180))
                 .dropExpired(LocalDate.parse("2020-06-15"));
 
         assertThat(dropped).containsExactly("audit.activity_record_y2019m11");
@@ -224,7 +225,7 @@ class RetentionIntegrationTest {
         append(STREAM, Instant.parse("2019-02-10T08:00:00Z"));
         insertActivity(Instant.parse("2019-02-10T08:00:00Z"));
 
-        List<String> dropped = maintenance("2021-06-15", Period.ofYears(1), Duration.ofDays(180))
+        List<String> dropped = maintenance("2021-06-15", Period.ofYears(1), Period.ofDays(180))
                 .dropExpired(LocalDate.parse("2021-06-15"));
 
         assertThat(dropped).isEmpty();
@@ -249,7 +250,7 @@ class RetentionIntegrationTest {
         digestAt("2019-07-03T02:30:00Z");
         assertThat(verifier.verifyAll().intact()).as("before the drop").isTrue();
 
-        maintenance("2020-06-15", Period.ofYears(1), Duration.ofDays(180)).dropExpired(LocalDate.parse("2020-06-15"));
+        maintenance("2020-06-15", Period.ofYears(1), Period.ofDays(180)).dropExpired(LocalDate.parse("2020-06-15"));
 
         assertThat(anchoredSeqs(STREAM)).containsExactly(3L);
         assertThat(anchoredSeqs(OTHER)).as("its last row, which stream_head names").containsExactly(2L);
@@ -310,7 +311,7 @@ class RetentionIntegrationTest {
         append(STREAM, Instant.parse("2019-12-03T08:00:00Z"));
         digestAt("2019-12-04T02:30:00Z");
 
-        List<String> dropped = maintenance("2020-12-15", Period.ofYears(1), Duration.ofDays(180))
+        List<String> dropped = maintenance("2020-12-15", Period.ofYears(1), Period.ofDays(180))
                 .dropExpired(LocalDate.parse("2020-12-15"));
 
         assertThat(dropped).containsExactly("audit.audit_event_y2019m11");
@@ -338,7 +339,7 @@ class RetentionIntegrationTest {
         insertDedupe(now.minus(Duration.ofDays(31)));
         UUID young = insertDedupe(now.minus(Duration.ofDays(29)));
 
-        int pruned = maintenance("2021-03-31", Period.ofYears(7), Duration.ofDays(180)).pruneDedupe(now);
+        int pruned = maintenance("2021-03-31", Period.ofYears(7), Period.ofDays(180)).pruneDedupe(now);
 
         assertThat(pruned).isOne();
         assertThat(count("SELECT count(*) FROM audit.audit_dedupe")).isOne();
@@ -352,7 +353,7 @@ class RetentionIntegrationTest {
         insertQuarantine(Instant.parse("2014-03-30T12:00:00Z"));
         insertQuarantine(Instant.parse("2014-04-01T12:00:00Z"));
 
-        int pruned = maintenance("2021-03-31", Period.ofYears(7), Duration.ofDays(180)).pruneQuarantine(now);
+        int pruned = maintenance("2021-03-31", Period.ofYears(7), Period.ofDays(180)).pruneQuarantine(now);
 
         assertThat(pruned).isOne();
         assertThat(count("SELECT count(*) FROM audit.audit_quarantine")).isOne();
@@ -381,6 +382,31 @@ class RetentionIntegrationTest {
         YearMonth current = YearMonth.now(ZoneOffset.UTC);
         assertThat(partitionsOf(AUDIT_EVENT)).contains(partitionName(AUDIT_EVENT, current),
                 partitionName(AUDIT_EVENT, current.plusMonths(3)));
+    }
+
+    @Test
+    @DisplayName("a retention under its floor refuses the run mode's start, naming the property: no partition is dropped"
+            + " and no run is recorded")
+    void subFloorRetentionNeverReachesTheDrop() throws SQLException {
+        createMonth(AUDIT_EVENT, YearMonth.of(2019, 4));
+        createMonth(ACTIVITY_RECORD, YearMonth.of(2019, 4));
+        append(STREAM, Instant.parse("2019-04-10T08:00:00Z"));
+        // AUDIT_RETENTION=7 is 7 days (the y forgotten); 30d is a day short of the activity floor.
+        Map<String, String> subFloor = Map.of("--AUDIT_RETENTION=7", "elioo.audit.retention (AUDIT_RETENTION)",
+                "--ACTIVITY_RETENTION=30d", "elioo.activity.retention (ACTIVITY_RETENTION)");
+        for (Map.Entry<String, String> setting : subFloor.entrySet()) {
+            String[] args = Stream.concat(Arrays.stream(AuditDatabase.runArgs("--elioo.audit.retention-run"))
+                    .filter(arg -> !arg.startsWith("--AUDIT_DIGEST_")), Stream.of(setting.getKey())).toArray(String[]::new);
+
+            assertThatThrownBy(() -> AuditApplication.start(args)).as(setting.getKey())
+                    .rootCause().isInstanceOf(IllegalArgumentException.class).hasMessageContaining(setting.getValue());
+        }
+
+        assertThat(partitionsOf(AUDIT_EVENT)).contains(partitionName(AUDIT_EVENT, YearMonth.of(2019, 4)));
+        assertThat(partitionsOf(ACTIVITY_RECORD)).contains(partitionName(ACTIVITY_RECORD, YearMonth.of(2019, 4)));
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = '" + STREAM + "'")).isOne();
+        assertThat(count("SELECT count(*) FROM audit.audit_event WHERE stream = 'console' AND action = 'RETENTION'"))
+                .isZero();
     }
 
     @Test
@@ -435,7 +461,7 @@ class RetentionIntegrationTest {
         throw new AssertionError("the verify never waited on the lock");
     }
 
-    private static PartitionMaintenance maintenance(String today, Period auditRetention, Duration activityRetention) {
+    private static PartitionMaintenance maintenance(String today, Period auditRetention, Period activityRetention) {
         Clock clock = Clock.fixed(LocalDate.parse(today).atTime(3, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
         return new PartitionMaintenance(OWNER, new DataSourceTransactionManager(OWNER),
                 new PartitionMaintenance.Settings(auditRetention, activityRetention, Duration.ofDays(30), 3), clock);

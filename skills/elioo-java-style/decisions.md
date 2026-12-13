@@ -776,6 +776,43 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
 - F91 2026-12-13 (R3-R-2): the demos' read adapters turned a passed-through `AppException` into `DATABASE_ERROR`.
   Tests: `DoctorPersistenceAdapterTest.readBySubjectKeepsTheCode`, `PatientPersistenceAdapterTest.readBySubjectKeepsTheCode`,
   `AppointmentViewPersistenceAdapterTest.countsKeepTheCode`.
+- F92 2026-12-13 (AG-N-53): every audit console row was untenanted in `console`, so an auditor with no tenant read each
+  tenant's search terms, a tenant's auditor never saw who read its data, and the rows outlived `remove-audit`. A console
+  row about a tenant is now in `<slug>/console` with `tenant_id` (P51). Rulings: the platform-auditor's read of tenant X
+  is X's row and leaves with X (P51, "audit leaves with the tenant"), a read of `-` stays in `console`; a sign-in refused
+  as `tenant_mismatch` is the registration's tenant's row (it was that realm's user); the registry's export row
+  (`system:tenant-registry`) stays in `console`, the platform's record of a hand-over, as `TENANT_STREAMS_REMOVED` does;
+  an action about a removed tenant is refused (403, or a failed sign-in `tenant_removed`), nothing of the tenant is
+  written, and one `ACCESS_REFUSED` (or `SIGN_IN_REFUSED`) row goes to `console` holding only the tenant, the action and
+  the reason. Rows written before stay in `console`. After review (2026-12-13): the platform-auditor's verify of
+  an entity picks a tenant, as a search does, and is that tenant's row with the entity; the export run mode reads
+  every tenant, so its row stays in `console` with the subject, entity or actor it exported, the only record of what
+  left (read by the platform realm's auditors only); the platform-auditor's pick must be a tenant the service has
+  seen (a stream, an activity record or a removal marker; it holds no list of tenants), else 400 with no row, so a
+  typo starts no `<slug>/console`; a console write waits at most 5 s for a lock (`ConsoleAuditor.LOCK_WAIT`, a
+  constant as retention's 10 s is), so a request about a tenant being removed answers 503 instead of holding a pool
+  connection for the whole delete; the ingest still waits. Tests:
+  `TenantConsoleIntegrationTest.consoleRowsAboutATenantAreThatTenants`, `signInRefusalAndVerifyFollowTheUsersTenant`, `platformAuditorsEntityVerifyIsThePickedTenants`,
+  `platformAuditorsUnknownTenantIsRefused`, `concurrentConsoleWritesKeepOneChain`,
+  `TenantRemovalIntegrationTest.tenantConsoleStreamLeavesWithTheTenant`, `consoleActionAboutARemovedTenantIsRefused`,
+  `mismatchedSignInOnARemovedTenantsRealmIsRefused`, `removedTenantsUserIsRefusedAPlatformPage`,
+  `removedTenantsUserWithoutTheAuditorRoleIsRefused`, `consoleWaitOnATenantsLockIsBounded`,
+  `TenantExportIntegrationTest.tenantsConsoleStreamIsExported`, `ConsoleAuditorTest.removedTenantIsRefusedAndRecordedInConsole`,
+  `ConsoleScopeTest.platformAuditorsPickMustBeKnown`.
+- F93 2026-12-13 (AG-N-55): the audit service bound `elioo.activity.retention` as a `Duration` (`6m` was six minutes,
+  `180` 180 ms) and neither retention had a floor (`AUDIT_RETENTION=7` was 7 days), so one retention run could drop
+  every past month. Both are periods now, and the start is refused, naming the property, below a year (audit) or
+  31 days (activity). Ruling: a period's shortest length is counted, a year as 365 days and a month as 28, so `1m` is
+  under the 31-day floor and `12m` meets the year. After review (2026-12-13), a ceiling too: 100 years for the audit
+  retention (every digest is object-locked for it in compliance mode, which nobody can shorten, so `700y` is refused)
+  and 2 years for the activity one (an investigation's trail of user ids and addresses; a longer need is the audit
+  trail's), counted at a period's longest (a year 366 days, a month 31) against years of 366 days, so `100y` and
+  `1200m` meet it. An `ACTIVITY_RETENTION` written as a duration (`4320h`) now refuses the start: GO-LIVE says to
+  write `180d`. The Deployment and the retention CronJob read both from one ConfigMap key each. Tests:
+  `RetentionPropertiesTest`, `RetentionIntegrationTest.subFloorRetentionNeverReachesTheDrop`,
+  `check-skill.sh platform` (`check_platform_audit`).
+- F94 2026-12-13 (AG-N-60): the audit GO-LIVE said the retention CronJob holds the digest destination and key, and the
+  Dockerfile named `--elioo.audit.export=<file>` (the file is `--elioo.audit.out`). Docs only; no test.
 
 ## Amendments
 
@@ -1316,6 +1353,9 @@ tenant export; R22 watch readiness. Build rulings that change that text:
   a tenant's Kafka record waits in place as `TENANT_NOT_READY` (transient, retried with the container paused),
   under `isolation=rls` too, and admission, realm issuers and tenant connections answer 503 `TENANT_NOT_READY`;
   a tenant the directory already holds as `removed` is dead-lettered at once, before or after catch-up.
+- The audit console's own row about a tenant is that tenant's (2026-12-13, AG-N-53): in `<slug>/console` with
+  `tenant_id`, read in its scope and removed and exported with its other streams; the platform-auditor's read of a
+  tenant included. The platform's own rows (and a read of no tenant) stay in `console`.
 - R12's rule (every public method of an application service is `@Transactional` under tenancy) exempts a
   `Republisher`'s `topic()` and `republishAll()` (2026-12-13, AG-N-1): the reactive `topic()` cannot run in a
   transaction, and `republishAll()` opens one per page itself, inside the tenant the runner binds.

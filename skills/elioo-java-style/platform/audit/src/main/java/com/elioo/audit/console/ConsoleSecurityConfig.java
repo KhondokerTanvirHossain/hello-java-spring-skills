@@ -218,8 +218,9 @@ public class ConsoleSecurityConfig {
 
     /**
      * 403 for a signed-in user. Without the auditor role it is a refused sign-in: one {@code SIGN_IN_REFUSED}
-     * row per session, written before the page is, then {@code refused.html}. A failed CSRF check is also a 403
-     * but is no refusal of a person, and has no page.
+     * row per session, written before the page is (in the user's tenant's console stream, as {@link SignInAuditListener}
+     * writes a sign-in), then {@code refused.html}. A failed CSRF check is also a 403 but is no refusal of a person, and
+     * has no page.
      */
     static final class RefusedHandler implements AccessDeniedHandler {
 
@@ -261,8 +262,13 @@ public class ConsoleSecurityConfig {
             String actor = ConsoleActors.actor(authentication);
             synchronized (WebUtils.getSessionMutex(session)) {
                 if (!actor.equals(session.getAttribute(REFUSAL_RECORDED))) {
-                    auditor.record(ConsoleAuditor.Action.SIGN_IN_REFUSED, actor,
-                            ConsoleActors.roles(authentication), null, Map.of());
+                    try {
+                        auditor.record(ConsoleAuditor.Action.SIGN_IN_REFUSED,
+                                ConsoleScope.rowTenant(authentication, tenancy), actor,
+                                ConsoleActors.roles(authentication), null, Map.of());
+                    } catch (RemovedTenantException removed) {
+                        // A removed tenant's user: the refusal is in console already, and the page is the same.
+                    }
                     session.setAttribute(REFUSAL_RECORDED, actor);
                 }
             }

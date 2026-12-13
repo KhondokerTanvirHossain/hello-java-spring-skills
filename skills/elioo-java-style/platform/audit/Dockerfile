@@ -43,7 +43,9 @@ USER 10001
 EXPOSE 8080
 
 # No secrets or env files baked in: configuration comes from the environment. A run mode is the image's
-# argument: `--elioo.audit.migrate`, `--elioo.audit.retention-run`, `--elioo.audit.export=<file>`,
-# `--elioo.audit.verify`; with none it serves.
+# argument (README, "Run modes"): `--elioo.audit.migrate`, `--elioo.audit.retention-run`,
+# `--elioo.audit.verify --elioo.audit.operator=<id>`,
+# `--elioo.audit.export=subject:<uuid>|entity:<type>:<uuid>|actor:<id> --elioo.audit.operator=<id>` (the file is
+# `--elioo.audit.out=<file>`), `--elioo.audit.tenant-export=<slug> --elioo.audit.operator=<id>`; with none it serves.
 # No HEALTHCHECK: the JRE image has no curl; the orchestrator probes /actuator/health over HTTP.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "audit.jar"]
