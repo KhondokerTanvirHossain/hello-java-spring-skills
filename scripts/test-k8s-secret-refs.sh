@@ -252,8 +252,8 @@ metadata:
   name: svc-scripts
 data:
   banner: |
-    password: shown here is not read, the key is no file
-    and no secret
+    Welcome to svc.
+    Ask the operators for access.
   app.properties: |
     db.url=jdbc:postgresql://db/svc
     db.password=${DB_PASSWORD}
@@ -272,6 +272,19 @@ data:
 YAML
 expect properties_body_literal_fails 1 'data.app.properties line 2: db.password holds a literal'
 
+cat > "$D/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgbouncer
+data:
+  pgbouncer.ini: |
+    [pgbouncer]
+    listen_port = 6432
+    auth_password = hunter2
+YAML
+expect ini_body_literal_fails 1 'data.pgbouncer.ini line 3: auth_password holds a literal'
+
 # A .json file is read by the json module: valid JSON indented with a tab (which YAML refuses) is read, and checked.
 printf '{
 	"name": "analytics-sink-svc",
@@ -287,6 +300,9 @@ printf '{
 ' \
   > "$D/connector.json"
 expect json_with_tabs_literal_fails 1 'config connection.password is not a'
+printf '\357\273\277{"name": "analytics-sink-svc", "config": {"connector.class": "x", "connection.password": "hunter2"}}\n' \
+  > "$D/connector.json"
+expect json_with_bom_is_read 1 'config connection.password is not a'
 
 # Without PyYAML (-S hides every installed package) the guard says so and exits 2: it never passes unread. (check-skill
 # probes for PyYAML first and skips the check, as it does its other PyYAML checks.)

@@ -17,7 +17,8 @@ Rules:
   2. A ConfigMap entry with a secret-like key and a literal value fails, whatever its number of lines (tls.key holding
      a PEM key fails). A file body, an entry whose key is a file name ending in .yaml, .yml, .json, .properties, .env or
      .conf, is read instead: YAML and JSON by key path, the others by line; a secret-like key in it whose value is a
-     literal fails. A value of several lines under any other key is not read as a file. Not literal: an empty value, a ${NAME} or ${NAME:}
+     literal fails. A value of several lines under any other key that is not secret-like is read line by line, as
+     key=value or key: value (pgbouncer.ini, a script). Not literal: an empty value, a ${NAME} or ${NAME:}
      placeholder, or a config provider reference (${secrets:...}, ${file:...}, ${env:...}, ${directory:...}). A
      placeholder with a default, ${NAME:value}, is a literal in disguise and fails. This covers what envFrom loads.
   3. An envFrom configMapRef names a ConfigMap of the same directory, which rule 2 reads; one it cannot find there is
@@ -160,11 +161,14 @@ def check_configmap(doc, out):
         return
     for k, v in data.items():
         k = str(k)
-        # Only a key named like a file is read as one; any other key, of one line or several, is a value.
+        # A key named like a file is read as one. Otherwise a secret-like key with a literal fails, however many lines it
+        # holds (a PEM tls.key); any other value of several lines (pgbouncer.ini, a script) is read line by line.
         if isinstance(v, str) and k.endswith(FILE_BODY):
             check_body(k, v, out)
         elif secret_like(k) and literal(v):
             out.append(f"data.{k} holds a literal; a secret goes in a Secret")
+        elif isinstance(v, str) and "\n" in v.strip():
+            check_body(k, v, out)
 
 
 def check_connector_config(config, out):
@@ -210,7 +214,8 @@ def main(argv):
     for arg in argv:
         for path in files_of(arg):
             try:
-                with open(path, encoding="utf-8") as fh:
+                # utf-8-sig: a JSON file saved with a byte order mark still parses (it is plain utf-8 otherwise)
+                with open(path, encoding="utf-8-sig" if path.endswith(".json") else "utf-8") as fh:
                     if path.endswith(".json"):
                         docs = [json.load(fh)]  # JSON by the json module: YAML refuses valid JSON indented with tabs
                     else:
