@@ -1300,6 +1300,7 @@ src/main/java/com/elioo/flags/console/ConsoleServletConfig.java
 src/main/resources/application.properties
 src/main/resources/logback-spring.xml
 src/main/resources/views/view-navbar.html
+src/main/resources/views/view-home.html
 src/main/resources/db/changelog/db.changelog-master.yaml
 src/main/resources/db/changelog/create-schema.sql
 src/main/resources/db/changelog/create-ff4j-features-table.sql
@@ -1769,6 +1770,67 @@ check_k8s_secret_refs() {
     || { skip "$part" "the k8s secret-reference check needs python3 with PyYAML ($*)"; return; }
   out=$(python3 -I scripts/k8s-secret-refs.py "$@" 2>&1) && return
   while IFS= read -r line; do [ -n "$line" ] && fail "$part" "k8s secret reference: $line"; done <<< "$out"
+}
+
+# The audit service (P46) is built from the servlet kit (AG-N-73). These core/ files are copies of the kit's, rendered with
+# {{root}} = com.elioo.audit, byte for byte: <source set>|<kit layer>|<path under core/>, the kit file at
+# kit/<layer>/src/<set>/java/{{rootPath}}/core/<path> and the copy at platform/audit/src/<set>/java/com/elioo/audit/core/<path>.
+# The layer may be a kit module (common/messaging). Not listed, on purpose (platform/audit/README.md): its own files
+# (the quarantine design's messaging classes, InboundTenantBaggageTest, GlobalExceptionHandlerTest, whose kit version
+# wants a retry-after code the audit lacks) and the kept drifts (validation/ErrorCode without tenancy codes;
+# messaging/CloudEventHeaders, MessagingErrorConfig and TransientFailures with its test: quarantine in place of a
+# dead-letter topic). The kit's core/cache is not copied: the audit makes no downstream lookups.
+PLATFORM_AUDIT_CORE='main|common/messaging|messaging/MessagingProperties.java
+main|common|config/ClockConfig.java
+main|common|config/HttpClientPool.java
+main|common|config/HttpClientProperties.java
+main|common|config/LoggingConfig.java
+main|common|filters/HeaderNames.java
+main|common|filters/MDCKeys.java
+main|common|filters/RequestLogProperties.java
+main|common|filters/TraceIds.java
+main|common|filters/UserIdBaggage.java
+main|common|response/ApiMeta.java
+main|common|response/ApiResponse.java
+main|common|response/PaginationMeta.java
+main|common|response/ProblemDetail.java
+main|common|util/Ids.java
+main|common|util/PiiMasker.java
+main|common|util/exception/AppException.java
+main|common|util/exception/ErrorCodes.java
+main|common|validation/PageSizeRule.java
+main|servlet|adapter/in/web/GlobalExceptionHandler.java
+main|servlet|adapter/in/web/PageSizeInterceptor.java
+main|servlet|config/BaggageConfig.java
+main|servlet|config/HttpClientConfig.java
+main|servlet|config/PageSizeConfig.java
+main|servlet|config/PoolSettingsCheck.java
+main|servlet|filters/IWebFilter.java
+test|common/messaging|messaging/MessagingPropertiesTest.java
+test|common|filters/TraceIdsTest.java
+test|common|filters/UserIdBaggageTest.java
+test|common|response/ApiResponseTest.java
+test|common|response/ProblemDetailTest.java
+test|common|util/IdsTest.java
+test|common|util/PiiMaskerTest.java
+test|common|util/exception/ErrorCodesTest.java
+test|common|validation/PageSizeRuleTest.java
+test|servlet|config/HttpClientConfigTest.java
+test|servlet|config/PoolSettingsCheckTest.java
+test|servlet|filters/IWebFilterTest.java'
+
+check_platform_audit_core() {
+  local before=$FAILS a=$S/platform/audit set layer core kit_file copy
+  [ -d "$a" ] || { fail platform "$a missing"; return; }
+  while IFS='|' read -r set layer core; do
+    kit_file="$S/kit/$layer/src/$set/java/{{rootPath}}/core/$core"
+    copy="$a/src/$set/java/com/elioo/audit/core/$core"
+    [ -f "$kit_file" ] || { fail platform "PLATFORM_AUDIT_CORE names kit/$layer/src/$set/.../core/$core, which the kit no longer has"; continue; }
+    if ! sed 's/{{root}}/com.elioo.audit/g' "$kit_file" | cmp -s - "$copy"; then
+      fail platform "audit core/$core (src/$set) $(copy_fault "$copy" "kit/$layer/src/$set/java/{{rootPath}}/core/$core rendered with {{root}} = com.elioo.audit") (fix: copy the kit file, rendered)"
+    fi
+  done <<< "$PLATFORM_AUDIT_CORE"
+  [ $FAILS -eq $before ] && ok platform_audit_core
 }
 
 check_platform_audit() {
@@ -2269,7 +2331,8 @@ check_changesets() {
 # The guards above that a clean tree cannot prove: each test script builds fixtures that must fail and must pass.
 check_selftest() {
   local before=$FAILS t out line
-  for t in scripts/test-changeset-guard.sh scripts/test-junit-results-guard.sh scripts/test-k8s-secret-refs.sh; do
+  for t in scripts/test-changeset-guard.sh scripts/test-junit-results-guard.sh scripts/test-k8s-secret-refs.sh \
+           scripts/test-audit-core-copies.sh; do
     # The k8s secret-reference test needs PyYAML, as the check it proves does: skipped without it.
     if [ "$t" = scripts/test-k8s-secret-refs.sh ] && ! python3 -I -c 'import yaml' >/dev/null 2>&1; then
       skip selftest "$t needs python3 with PyYAML"; continue
@@ -2295,6 +2358,7 @@ check_platform() {
   check_platform_kafka
   check_platform_auth
   check_platform_audit
+  check_platform_audit_core
   check_platform_flags_server
   check_platform_gateway
   check_platform_analytics
@@ -2308,7 +2372,7 @@ check_platform() {
 [ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|platform_gateway|platform_tenant_registry|platform_analytics|platform_audit_core) "check_$part" ;;
     all) for p in names decisions guide templates kit skill hygiene platform changesets selftest; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac

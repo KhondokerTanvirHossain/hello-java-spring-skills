@@ -83,7 +83,7 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 
 ```bash
 bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest
-                                         # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics)
+                                         # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics | platform_audit_core)
 bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (CHECK_SKILL_STRICT=1 does the same)
 ```
 
@@ -99,8 +99,8 @@ holds nothing stack-specific, that the §2 build blocks match the kit files, and
 names every kit placeholder. `hygiene` covers `platform/` too, and also checks the Java import order and that
 every compose port binds 127.0.0.1. `kit` requires a row in kit/README.md's table for every kit file, and `templates`
 one in templates/README.md's placeholder table for every placeholder. The `platform` part checks the platform folders
-(the Kafka manifests and topic rules, the auth scripts, the audit service, the flags server's core copy, the gateway's
-and the registry's kit copies, the analytics renders and goldens, the error codes, the demos' tenancy files). It also
+(the Kafka manifests and topic rules, the auth scripts, the audit service and its core copy, the flags server's core copy,
+the gateway's and the registry's kit copies, the analytics renders and goldens, the error codes, the demos' tenancy files). It also
 holds the demos' copies of kit files to the kit (`scripts/sync-demo-copies.py --check`). After a kit change, `python3 scripts/sync-demo-copies.py` re-renders
 the demo copies; it never deletes a demo file, and reports what it cannot write.
 
