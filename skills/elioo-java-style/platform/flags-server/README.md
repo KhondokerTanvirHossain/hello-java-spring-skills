@@ -133,11 +133,23 @@ the console over HTTPS (keep `FLAGS_COOKIE_SECURE` at `true`); behind a TLS-term
 
 ## The console's tabs
 
-ff4j's console is used as shipped, except its navigation fragment (`views/view-navbar.html`): the
-donation form, external images and language menu are removed, links to this server's own pages are
-added, and the one tab that cannot work here is unlinked from the navigation bar: **About** (`infos`),
-which links to and loads images from other sites, while the console may reference only this server
-(its link stays only in the back bar of ff4j's About page itself). The monitoring
+The console is for support to switch flags and switches on and off: support has the same rights as
+developers, each person signs in with a local account, and the console is reached on the internal
+network only. Bringing in a feature file is not a console job but a deploy-time one, and nothing here
+reads a file: each service creates its own route flags and switches when it starts, by registration
+(`POST /flags/registrations` with the register token, GUIDE §15; create-only, sent again every
+service's `FLAGS_REGISTRATION_INTERVAL`), and a new tenant's overrides come from the tenant registry's `seed-flags`
+step. A flag is then changed by a person in the console, or by the tenant registry through the API.
+
+ff4j's console is used as shipped, except two of its pages. Its navigation fragment
+(`views/view-navbar.html`): the donation form, external images and language menu are removed, links to
+this server's own pages are added, and the one tab that cannot work here is unlinked from the navigation
+bar: **About** (`infos`), which links to and loads images from other sites, while the console may
+reference only this server (its link stays only in the back bar of ff4j's About page itself). Its home
+page (`views/view-home.html`): the **Import** shortcut and its dialog are removed. ff4j's import posts a
+multipart form, and its servlet is registered without a multipart config, so it never imported (and
+an import through ff4j's console would write each item in its own transaction, and could turn on ff4j's
+autocreate and event audit); a hand-made POST of one still imports nothing. Export stays. The monitoring
 tabs (feature usage, time series, ff4j's audit) read ff4j's in-memory event repository, which stays
 empty because ff4j's event audit is off; the audit trail is `/audit`.
 

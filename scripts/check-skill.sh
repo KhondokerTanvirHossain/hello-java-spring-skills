@@ -3,7 +3,8 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh [--strict] <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | platform_gateway | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest | all
+#   or one platform part: platform_gateway | platform_tenant_registry | platform_analytics | platform_audit_core
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 # A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
@@ -1303,6 +1304,7 @@ src/main/java/com/elioo/flags/console/ConsoleServletConfig.java
 src/main/resources/application.properties
 src/main/resources/logback-spring.xml
 src/main/resources/views/view-navbar.html
+src/main/resources/views/view-home.html
 src/main/resources/db/changelog/db.changelog-master.yaml
 src/main/resources/db/changelog/create-schema.sql
 src/main/resources/db/changelog/create-ff4j-features-table.sql
@@ -1670,10 +1672,12 @@ check_platform_kafka() {
     grep -qE '^  AUTH_TYPE: (LOGIN_FORM|OAUTH2|LDAP)$' "$k/strimzi/kafka-ui.yaml" \
       || fail platform "strimzi/kafka-ui.yaml: no AUTH_TYPE (kafbat's default is DISABLED: every request is let in)"
     for t in SPRING_SECURITY_USER_NAME SPRING_SECURITY_USER_PASSWORD; do
-      awk -v n="$t" '$0 ~ "- name: " n "$" {f=NR} f && NR==f+1 {ok = /valueFrom:/} END {exit !ok}' "$k/strimzi/kafka-ui.yaml" \
+      awk -v n="$t" '$0 ~ "- name: " n "$" {f=NR} f && NR==f+1 {v = /valueFrom:/} f && NR==f+2 {ok = v && /secretKeyRef:/} END {exit !ok}' "$k/strimzi/kafka-ui.yaml" \
         || fail platform "strimzi/kafka-ui.yaml: $t must come from a Secret (valueFrom.secretKeyRef)"
     done
   fi
+  # Secrets by reference only (AG-N-74 a), over every Strimzi manifest (Kafka UI, Connect, the users).
+  [ -d "$k/strimzi" ] && check_k8s_secret_refs platform "$k/strimzi"
   if [ -f "$k/strimzi/kafka-ui-networkpolicy.yaml" ]; then
     f=$k/strimzi/kafka-ui-networkpolicy.yaml
     grep -q '^kind: NetworkPolicy$' "$f" && grep -qE '^      app: kafka-ui$' "$f" && grep -qE '^  policyTypes: \[Ingress\]$' "$f" \
@@ -1755,7 +1759,85 @@ check_platform_auth() {
   fi
 }
 
-# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17). Plain text checks.
+# check_k8s_secret_refs <part> <dir or file>...: secrets by reference only (AG-N-74 a). scripts/k8s-secret-refs.py reads
+# the manifests with PyYAML (quoted names and flow style included): a secret-like env variable comes from
+# valueFrom.secretKeyRef only (not a value, configMapKeyRef or fieldRef); a ConfigMap, and the YAML, properties and env
+# files it holds, gives a secret-like key no literal; an envFrom ConfigMap is one of the same directory; a connector's
+# credentials are ${secrets:...}/${file:...} references; a CloudNativePG login has a passwordSecret. Without PyYAML it
+# is skipped, like the other PyYAML checks.
+check_k8s_secret_refs() {
+  local part=$1 out line
+  shift
+  command -v python3 >/dev/null 2>&1 || { fail "$part" "python3 not found: k8s secret references are not checked"; return; }
+  python3 -I -c 'import yaml' >/dev/null 2>&1 \
+    || { skip "$part" "the k8s secret-reference check needs python3 with PyYAML ($*)"; return; }
+  out=$(python3 -I scripts/k8s-secret-refs.py "$@" 2>&1) && return
+  while IFS= read -r line; do [ -n "$line" ] && fail "$part" "k8s secret reference: $line"; done <<< "$out"
+}
+
+# The audit service (P46) is built from the servlet kit (AG-N-73). These core/ files are copies of the kit's, rendered with
+# {{root}} = com.elioo.audit, byte for byte: <source set>|<kit layer>|<path under core/>, the kit file at
+# kit/<layer>/src/<set>/java/{{rootPath}}/core/<path> and the copy at platform/audit/src/<set>/java/com/elioo/audit/core/<path>.
+# The layer may be a kit module (common/messaging). Not listed, on purpose (platform/audit/README.md): its own files
+# (the quarantine design's messaging classes, InboundTenantBaggageTest, GlobalExceptionHandlerTest, whose kit version
+# wants a retry-after code the audit lacks) and the kept drifts (validation/ErrorCode without tenancy codes;
+# messaging/CloudEventHeaders, MessagingErrorConfig and TransientFailures with its test: quarantine in place of a
+# dead-letter topic). The kit's core/cache is not copied: the audit makes no downstream lookups.
+PLATFORM_AUDIT_CORE='main|common/messaging|messaging/MessagingProperties.java
+main|common|config/ClockConfig.java
+main|common|config/HttpClientPool.java
+main|common|config/HttpClientProperties.java
+main|common|config/LoggingConfig.java
+main|common|filters/HeaderNames.java
+main|common|filters/MDCKeys.java
+main|common|filters/RequestLogProperties.java
+main|common|filters/TraceIds.java
+main|common|filters/UserIdBaggage.java
+main|common|response/ApiMeta.java
+main|common|response/ApiResponse.java
+main|common|response/PaginationMeta.java
+main|common|response/ProblemDetail.java
+main|common|util/Ids.java
+main|common|util/PiiMasker.java
+main|common|util/exception/AppException.java
+main|common|util/exception/ErrorCodes.java
+main|common|validation/PageSizeRule.java
+main|servlet|adapter/in/web/GlobalExceptionHandler.java
+main|servlet|adapter/in/web/PageSizeInterceptor.java
+main|servlet|config/BaggageConfig.java
+main|servlet|config/HttpClientConfig.java
+main|servlet|config/PageSizeConfig.java
+main|servlet|config/PoolSettingsCheck.java
+main|servlet|filters/IWebFilter.java
+test|common/messaging|messaging/MessagingPropertiesTest.java
+test|common|filters/TraceIdsTest.java
+test|common|filters/UserIdBaggageTest.java
+test|common|response/ApiResponseTest.java
+test|common|response/ProblemDetailTest.java
+test|common|util/IdsTest.java
+test|common|util/PiiMaskerTest.java
+test|common|util/exception/ErrorCodesTest.java
+test|common|validation/PageSizeRuleTest.java
+test|servlet|config/HttpClientConfigTest.java
+test|servlet|config/PoolSettingsCheckTest.java
+test|servlet|filters/IWebFilterTest.java'
+
+check_platform_audit_core() {
+  local before=$FAILS a=$S/platform/audit set layer core kit_file copy
+  [ -d "$a" ] || { fail platform "$a missing"; return; }
+  while IFS='|' read -r set layer core; do
+    kit_file="$S/kit/$layer/src/$set/java/{{rootPath}}/core/$core"
+    copy="$a/src/$set/java/com/elioo/audit/core/$core"
+    [ -f "$kit_file" ] || { fail platform "PLATFORM_AUDIT_CORE names kit/$layer/src/$set/.../core/$core, which the kit no longer has"; continue; }
+    if ! sed 's/{{root}}/com.elioo.audit/g' "$kit_file" | cmp -s - "$copy"; then
+      fail platform "audit core/$core (src/$set) $(copy_fault "$copy" "kit/$layer/src/$set/java/{{rootPath}}/core/$core rendered with {{root}} = com.elioo.audit") (fix: copy the kit file, rendered)"
+    fi
+  done <<< "$PLATFORM_AUDIT_CORE"
+  [ $FAILS -eq $before ] && ok platform_audit_core
+}
+
+# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17); its secret references through
+# check_k8s_secret_refs (PyYAML). Its kit copies are check_platform_audit_core's.
 check_platform_audit() {
   local a=$S/platform/audit rel f
   for rel in README.md GO-LIVE.md k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml \
@@ -1792,12 +1874,8 @@ check_platform_audit() {
   cmp -s "$S/kit/common/messaging/src/test/resources/audit/audit-event-v1.json" \
     "$a/src/test/resources/contract/audit-event-v1.json" \
     || fail platform "platform/audit contract/audit-event-v1.json is not a copy of kit/common/messaging/src/test/resources/audit/audit-event-v1.json"
-  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
-  for f in "$a"/k8s/*.yaml; do
-    [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
-  done
+  # Secrets by reference only (AG-N-74 a): scripts/k8s-secret-refs.py.
+  check_k8s_secret_refs platform "$a/k8s"
 }
 
 # Prints a file with every {{key}} of the gateway's kit-values.env filled in.
@@ -1879,12 +1957,8 @@ check_platform_gateway() {
   if [ -f "$g/k8s/deployment.yaml" ]; then
     grep -qE '^  replicas: 2$' "$g/k8s/deployment.yaml" || fail platform "gateway deployment.yaml: needs 'replicas: 2' (two or more, stateless apart from Redis)"
   fi
-  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
-  for f in "$g"/k8s/*.yaml; do
-    [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
-  done
+  # Secrets by reference only (AG-N-74 a): scripts/k8s-secret-refs.py.
+  check_k8s_secret_refs platform_gateway "$g/k8s"
   [ $FAILS -eq $before ] && ok platform_gateway
 }
 
@@ -1971,12 +2045,8 @@ check_platform_tenant_registry() {
   if [ -f "$p/k8s/migrate-job.yaml" ]; then
     grep -q 'REGISTRY_DB_MIGRATION_PASSWORD' "$p/k8s/migrate-job.yaml" || fail platform "tenant-registry migrate-job.yaml: the owner's password is not set"
   fi
-  # Secrets by reference only: every PASSWORD, SECRET, KEY or TOKEN variable carries a secretKeyRef, never a value.
-  for f in "$p"/k8s/*.yaml; do
-    [ -f "$f" ] || continue
-    awk '/- name: [A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*$/ {n=NR; next} n && NR==n+1 && !/secretKeyRef|valueFrom/ {bad=1} END {exit bad}' "$f" \
-      || fail platform "$f: a PASSWORD, SECRET, KEY or TOKEN variable without valueFrom/secretKeyRef"
-  done
+  # Secrets by reference only (AG-N-74 a): scripts/k8s-secret-refs.py.
+  check_k8s_secret_refs platform_tenant_registry "$p/k8s"
   # The README names what the other plans and the operators look for.
   if [ -f "$p/README.md" ]; then
     for phrase in platform-admin tenant_provisioner platform.tenant.v1 platform.tenant-command.v1; do
@@ -2145,6 +2215,9 @@ check_platform_analytics() {
     [ -f "$a/smt/src/main/java/com/elioo/analytics/smt/$rel.java" ] || fail platform_analytics "missing platform/analytics/smt/.../$rel.java"
   done
   compgen -G "$a/k8s/connectors/*.yaml" >/dev/null || fail platform_analytics "no platform/analytics/k8s/connectors/*.yaml"
+  # Secrets by reference only (AG-N-74 a): the connectors' credentials are ${secrets:...} (k8s) or ${file:...} (the
+  # demos' Connect bodies) references, and the CloudNativePG cluster's logins come from Secrets.
+  check_k8s_secret_refs platform_analytics "$a/k8s" demo/analytics demo-servlet/analytics
   # Every script parses.
   while IFS= read -r c; do
     bash -n "$c" 2>/dev/null || fail platform_analytics "bash -n failed: ${c#"$S"/}"
@@ -2244,15 +2317,57 @@ check_platform_quoted_roles() {
   [ $FAILS -eq $before ] && ok platform_quoted_roles
 }
 
+# --- changesets --------------------------------------------------------------
+# An applied changeset is never edited in place (GUIDE §10, AG-N-64): its checksum would fail every database that applied
+# the old text. scripts/changeset-guard.py compares each formatted SQL changeset under src/main/resources/ of the kit,
+# the platform services and the demos with the merge base of HEAD and $CHANGELOG_BASE_REF (default origin/main, else
+# main); a changed or deleted one fails unless its header carries --validCheckSum:. New changesets and files pass.
+# templates/ is not guarded: a template is rendered once into a new service and changes no applied changeset. Without
+# a base ref (a shallow clone) the comparison is skipped.
+check_changesets() {
+  local before=$FAILS out rc line
+  command -v python3 >/dev/null 2>&1 || { fail changesets "python3 not found: applied changesets are not compared"; return; }
+  out=$(python3 -I scripts/changeset-guard.py "$S/kit" "$S/platform" demo demo-servlet 2>&1); rc=$?
+  case $rc in
+    0) ;;
+    3) skip changesets "${out#note: }" ;;
+    *) while IFS= read -r line; do [ -n "$line" ] && fail changesets "$line"; done <<< "$out" ;;
+  esac
+  [ $FAILS -eq $before ] && ok changesets
+}
+
+# --- selftest ----------------------------------------------------------------
+# The guards above that a clean tree cannot prove: each test script builds fixtures that must fail and must pass.
+check_selftest() {
+  local before=$FAILS t out line
+  for t in scripts/test-changeset-guard.sh scripts/test-junit-results-guard.sh scripts/test-k8s-secret-refs.sh \
+           scripts/test-audit-core-copies.sh; do
+    # The k8s secret-reference test needs PyYAML, as the check it proves does: skipped without it.
+    if [ "$t" = scripts/test-k8s-secret-refs.sh ] && ! python3 -I -c 'import yaml' >/dev/null 2>&1; then
+      skip selftest "$t needs python3 with PyYAML"; continue
+    fi
+    out=$(bash "$t" 2>&1) && continue
+    while IFS= read -r line; do
+      case $line in FAIL*) fail selftest "$t: ${line#FAIL }" ;; esac
+    done <<< "$out"
+    [ $FAILS -eq $before ] && fail selftest "$t failed: $(printf '%s\n' "$out" | tail -1)"
+  done
+  [ $FAILS -eq $before ] && ok selftest
+}
+
 check_platform() {
-  local before=$FAILS
+  local before=$FAILS k8s=()
   check_demo_kit_copies
+  # A k8s/ directory the kit or a demo adds is held to the same rule as the platform services' (AG-N-74 a).
+  while IFS= read -r d; do k8s+=("$d"); done < <(find "$S/kit" demo demo-servlet -type d -name k8s -not -path '*/build/*' 2>/dev/null)
+  [ ${#k8s[@]} -eq 0 ] || check_k8s_secret_refs platform "${k8s[@]}"
   check_platform_quoted_roles
   check_platform_error_codes
   check_platform_demo_tenancy
   check_platform_kafka
   check_platform_auth
   check_platform_audit
+  check_platform_audit_core
   check_platform_flags_server
   check_platform_gateway
   check_platform_analytics
@@ -2263,11 +2378,11 @@ check_platform() {
 
 # --- dispatch ----------------------------------------------------------------
 [ "${1:-}" = --strict ] && { STRICT=1; shift; }
-[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|all ..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 [--strict] names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|all ..." >&2; exit 2; }
 for part in "$@"; do
   case $part in
-    names|decisions|guide|templates|kit|skill|hygiene|platform|platform_gateway|platform_tenant_registry|platform_analytics) "check_$part" ;;
-    all) for p in names decisions guide templates kit skill hygiene platform; do "check_$p"; done ;;
+    names|decisions|guide|templates|kit|skill|hygiene|platform|changesets|selftest|platform_gateway|platform_tenant_registry|platform_analytics|platform_audit_core) "check_$part" ;;
+    all) for p in names decisions guide templates kit skill hygiene platform changesets selftest; do "check_$p"; done ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
   esac
 done

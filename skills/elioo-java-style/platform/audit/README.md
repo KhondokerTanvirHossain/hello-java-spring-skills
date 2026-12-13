@@ -19,7 +19,9 @@ shared with nothing.
 - **Readers.** Auditors (support for disputes, the regulator's liaison) through the console, signed in
   with the realm role `auditor`. Every sign-in, refused sign-in, search, export, verify, digest download and
   refused read (`ACCESS_REFUSED`: another tenant's rows, a platform page) is itself an audit row, written before
-  the result is returned. Nobody else reads it; no service calls it.
+  the result is returned. Nobody else reads it; no service calls it. A verify of every stream runs one at a time and an
+  entity's verify two at a time (each reads every digest and walks whole streams on a pooled connection); one more is
+  asked to wait (409) and is not recorded.
 
 It is internal only and **never routed by the gateway**.
 
@@ -27,6 +29,12 @@ Build and prove it with `bash scripts/build-audit.sh` (unit and integration test
 `build/audit-logs/`); `--image [TAG]` builds the image only, and `--up [--demo servlet|reactive]` runs the smoke,
 `tests/audit/up.sh`, beside a demo's compose stack. `compose.yml` here is a local stack: Postgres, the migration and
 the service, without Kafka.
+
+`core/` holds copies of the kit's servlet files, rendered with `{{root}}` = `com.elioo.audit` and kept byte-identical,
+except the audit's own: the quarantine in place of a dead-letter topic (`core/messaging`: `BatchErrors`,
+`BatchListenerConfig`, `KafkaResultSender`, `ListenerErrors`, `Quarantine`, `QuarantineRecoverer`, `ResultSender`, and
+the drifts `CloudEventHeaders`, `MessagingErrorConfig`, `TransientFailures`), `ErrorCode` (no tenancy codes), and the
+tests that follow from those. The kit's cached lookups (`core/cache`) are not copied: the service has no lookup to cache.
 
 ## Environment variables
 
@@ -63,7 +71,7 @@ Secrets arrive by reference (Kubernetes `secretKeyRef`, or the platform's secret
 | `KAFKA_BOOTSTRAP_SERVERS` or `SPRING_KAFKA_*` | `localhost:9092` | brokers; production sets `SPRING_KAFKA_SECURITY_PROTOCOL`, the SASL and truststore variables of `platform/kafka/GO-LIVE.md` |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT` | `10`, `3000` | the pool |
-| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default; the service makes no downstream calls today) |
+| `HTTP_CLIENT_MAX_CONNECTIONS`, `HTTP_CLIENT_PENDING_ACQUIRE_MAX_COUNT`, `HTTP_CLIENT_CONNECT_TIMEOUT`, `HTTP_CLIENT_RESPONSE_TIMEOUT` | `50`, `100`, `2s`, `5s` | the outbound HTTP client pool (kit default). Its only calls are the console's sign-in calls to the identity provider (token, ID-token key set, userinfo), bounded by these timeouts and observed (span, `http.client.requests`); discovery keeps Spring Security's own 30 s bounds. The token call is built from the kit's `RestClient.Builder`; Spring Security takes only a `RestOperations` for the key set and userinfo, so those two are `RestTemplate`s on the kit's request factory with the application's `ObservationRegistry` |
 | `SHUTDOWN_PHASE_TIMEOUT` | `50s` | each shutdown phase; keep `terminationGracePeriodSeconds` above twice this |
 | `TRACING_SAMPLING` | `1.0` | share of root traces kept |
 | `APP_LOG_LEVEL` | `INFO` | log level of `com.elioo.audit` |
@@ -134,7 +142,9 @@ service and its console are exactly what they were.
     only with tenancy on; with it off the console admits `auditor` alone, as before.
   - The digests and quarantine pages hold every tenant's data: with tenancy on only the platform-auditor reads them
     (403 for the rest, and no link). A tenant user's verify covers their own tenant's streams only; the
-    platform-auditor's verify of every stream covers them all.
+    platform-auditor's verify of every stream covers them all. Every verify, whatever its scope, also lists each
+    digest file that does not parse or whose signature fails, by its file name, as `DIGEST_SIGNATURE_INVALID`, and is
+    then not intact: such a file may have named a stream in scope.
 - **The console's own rows about a tenant are the tenant's.** A tenant user's sign-in, refused sign-in, search, export,
   verify and `ACCESS_REFUSED`, and the platform-auditor's search, export or entity verify of one tenant, are rows of that tenant's
   stream `<slug>/console`, with `tenant_id` set: the tenant's auditor sees who read their data, an auditor of no tenant
@@ -178,7 +188,9 @@ location, the SHA-256 of the zip (hex) and its size. An object is never replaced
 
 The chains are verified first and each stream's audit rows are read only up to the seq its verification saw, so
 `verification.json` certifies the `audit-events.csv` it ships with; the unchained activity records are read as they are.
-A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. Each export is
+A chain that does not verify is exported as it is, with `"intact": false`; the export still succeeds. A digest file
+that does not parse or whose signature fails is listed in `streams` by its file name, as `DIGEST_SIGNATURE_INVALID`,
+and the export is then not intact. Each export is
 an `EXPORT` row of the `console` stream, written first. Without the registry, `--elioo.audit.tenant-export=<slug>`
 writes the same zip to `--elioo.audit.out` (default `./audit-tenant-<slug>-<time>.zip`; an existing file is never
 replaced), for the operator named by the required `--elioo.audit.operator`; it needs no tenancy settings.

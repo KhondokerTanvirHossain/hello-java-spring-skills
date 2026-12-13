@@ -450,6 +450,36 @@ class ChainVerifierIntegrationTest {
     }
 
     @Test
+    @DisplayName("a digest that no longer parses, or whose heads were stripped, is reported by every scope: entity,"
+            + " untenanted and tenant, as verifyAll reports it, and none of them says intact")
+    void rejectedDigestReportedInEveryScope() throws IOException {
+        UUID entity = UUID.randomUUID();
+        appendRows(STREAM, 2, entity);
+        appendTenantRows("acme/" + STREAM, "acme", 2);
+        HeadDigest garbled = digestJob.run();
+        Files.writeString(digests.resolve(garbled.name()), "{\"createdAt\": \"not a digest");
+        HeadDigest stripped = new DigestSigner(KEY).sign(NOW.minusSeconds(86_400),
+                List.of(new HeadDigest.Head("acme/" + STREAM, 2, "0".repeat(64))));
+        new FileDigestDestination(digests).write(new HeadDigest(stripped.createdAt(), List.of(), stripped.signature()));
+        StreamResult garbledDigest = new StreamResult(garbled.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID);
+        StreamResult strippedDigest = new StreamResult(stripped.name(), 0, null, Problem.DIGEST_SIGNATURE_INVALID);
+
+        VerificationReport entityReport = verifier.verifyEntity("Booking", entity);
+        VerificationReport untenanted = verifier.verifyUntenanted();
+        VerificationReport tenant = verifier.verifyTenant("acme");
+        VerificationReport snapshot = verifier.verifyTenantSnapshot("acme").report();
+
+        assertThat(List.of(entityReport, untenanted, tenant, snapshot)).allSatisfy(report -> {
+            assertThat(report.intact()).isFalse();
+            assertThat(report.streams()).endsWith(strippedDigest, garbledDigest);
+        });
+        assertThat(entityReport.streams().getFirst()).isEqualTo(new StreamResult(STREAM, 2, null, null));
+        assertThat(untenanted.streams().getFirst()).isEqualTo(new StreamResult(STREAM, 2, null, null));
+        assertThat(tenant.streams().getFirst()).isEqualTo(new StreamResult("acme/" + STREAM, 2, null, null));
+        assertThat(verifier.verifyAll().streams()).endsWith(strippedDigest, garbledDigest);
+    }
+
+    @Test
     @DisplayName("verifying an entity checks every stream holding it, and only those")
     void verifyEntityChecksItsStreams() throws SQLException {
         UUID entity = UUID.randomUUID();

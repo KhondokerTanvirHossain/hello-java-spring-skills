@@ -173,8 +173,14 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
         assertThat(tree(groupRow, "after").get("changed").get(0).asString()).isEqualTo(other);
     }
 
+    /**
+     * ff4j's console runs {@code createSchema} and {@code clearCache} only on a POST to {@code home} (its GET ignores
+     * {@code op}), as its Administration dialogs send them: same origin, no CSRF token. The POST's {@code createSchema}
+     * reaches the store's refusal, which ff4j shows as its message; {@code clearCache} finds no cache (this server has
+     * none) and touches no store.
+     */
     @Test
-    @DisplayName("clear and createSchema are refused, in the store and in the console, and change nothing")
+    @DisplayName("clear and createSchema are refused, in the store and in the console's own POST, and change nothing")
     void clearAndCreateSchemaAreRefused() {
         rawFeature(true, uniqueGroup());
         // Signed in first: the sign-in and the admin's password change write audit rows of their own.
@@ -185,12 +191,41 @@ class AuditedFeatureStoreIntegrationTest extends AbstractFlagsServerTest {
                 .hasMessage("clear is not available on this server");
         assertThatThrownBy(featureStore::createSchema).isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("createSchema is not available on this server");
-        for (String op : List.of("createSchema", "clearCache")) {
-            HttpResponse<String> answer = session.get(CONSOLE + "?op=" + op);
-            assertThat(answer.statusCode()).as(op).isLessThan(500);
-            assertThat(answer.body()).as(op).doesNotContain("UnsupportedOperationException", "java.lang.", "\tat ");
+        Map<String, String> shown = Map.of(
+                "createSchema", "Cannot create Schema:createSchema is not available on this server",
+                "clearCache", "Cache not present: it cannot be cleared!");
+        shown.forEach((op, message) -> {
+            HttpResponse<String> answer = session.postFormWithoutCsrf(CONSOLE + "home", Map.of("op", op),
+                    Map.of("Origin", baseUrl()));
+            assertThat(answer.statusCode()).as(op).isEqualTo(200);
+            assertThat(answer.body()).as(op).contains(message)
+                    .doesNotContain("UnsupportedOperationException", "java.lang.", "\tat ");
+        });
+
+        assertThat(counts()).isEqualTo(before);
+    }
+
+    /**
+     * The console's Import is not offered ({@code views/view-home.html}), and a hand-made one imports nothing: ff4j's
+     * servlet is registered without a multipart config, so ff4j cannot read the file. ff4j's page then fails while it
+     * renders, so the answer may be a 500 or cut short; what is checked is that nothing was written.
+     */
+    @Test
+    @DisplayName("a hand-made console import of a feature file creates nothing and writes no row")
+    void consoleImportImportsNothing() {
+        String imported = uid();
+        ConsoleSession session = signInAsAdmin();
+        Map<String, Long> before = counts();
+
+        try {
+            session.postFileWithoutCsrf(CONSOLE + "home", Map.of("op", "import"), "flipFile", "features.yml",
+                    "ff4j:\n  features:\n    - uid: " + imported + "\n      enable: true\n",
+                    Map.of("Origin", baseUrl()));
+        } catch (IllegalStateException ignored) {
+            // ff4j's page broke off mid-answer: the answer is not what this test is about.
         }
 
+        assertThat(rawStore.exist(imported)).isFalse();
         assertThat(counts()).isEqualTo(before);
     }
 

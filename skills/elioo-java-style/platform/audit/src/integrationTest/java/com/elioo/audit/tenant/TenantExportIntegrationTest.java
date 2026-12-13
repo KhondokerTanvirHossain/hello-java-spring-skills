@@ -246,6 +246,29 @@ class TenantExportIntegrationTest {
     }
 
     @Test
+    @DisplayName("a digest that no longer parses is in verification.json as DIGEST_SIGNATURE_INVALID, and the export is"
+            + " not intact: the tenant's streams may be among those it named")
+    void rejectedDigestMakesTheExportNotIntact() throws Exception {
+        Path garbled = AuditDatabase.DIGESTS.resolve("audit-heads-20000101T000000Z.json");
+        Files.writeString(garbled, "{\"createdAt\": \"not a digest");
+        UUID command = UUID.randomUUID();
+        try {
+            export(ACME, command);
+        } finally {
+            // The directory is shared with the other classes' runs: the bad digest must not stay for their verifications.
+            Files.delete(garbled);
+        }
+
+        JsonNode verification = JSON.readTree(entries(zipOf(ACME, command)).get("verification.json"));
+        assertThat(verification.get("intact").booleanValue()).isFalse();
+        Map<String, String> problems = new LinkedHashMap<>();
+        verification.get("streams").forEach(stream -> problems.put(stream.get("stream").stringValue(),
+                stream.get("problem").isNull() ? null : stream.get("problem").stringValue()));
+        assertThat(problems).containsEntry(ACME + "/appointment.audit.v1:0", null)
+                .containsEntry(garbled.getFileName().toString(), "DIGEST_SIGNATURE_INVALID");
+    }
+
+    @Test
     @DisplayName("an export never overwrites: the same command again fails with exists, and the first zip is untouched")
     void exportNeverOverwrites() throws Exception {
         UUID command = UUID.randomUUID();

@@ -163,9 +163,7 @@ public class ChainVerifier {
         SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(STREAMS, String.class)));
         streams.addAll(digests.heads().keySet());
         streams.addAll(digests.invalid().keySet());
-        List<StreamResult> results = new ArrayList<>(verify(streams, digests));
-        digests.rejected().forEach(name -> results.add(new StreamResult(name, 0, null, Problem.DIGEST_SIGNATURE_INVALID)));
-        return report(results);
+        return report(verify(streams, digests), digests);
     }
 
     /** Every stream holding a row about that entity, each verified whole. */
@@ -187,7 +185,7 @@ public class ChainVerifier {
         SortedSet<String> streams = new TreeSet<>(inSnapshot(() -> jdbc.queryForList(
                 "SELECT DISTINCT stream FROM audit.audit_event WHERE entity_type = ? AND entity_id = ?" + scope,
                 String.class, args)));
-        return report(verify(streams, digests));
+        return report(verify(streams, digests), digests);
     }
 
     /** Every stream of no tenant (no {@code /} in its name): those with a head, an anchor, a row, or a head in a digest. */
@@ -197,7 +195,7 @@ public class ChainVerifier {
                 "SELECT stream FROM (" + STREAMS + ") s WHERE position('/' in stream) = 0", String.class)));
         digests.heads().keySet().stream().filter(stream -> !stream.contains("/")).forEach(streams::add);
         digests.invalid().keySet().stream().filter(stream -> !stream.contains("/")).forEach(streams::add);
-        return report(verify(streams, digests));
+        return report(verify(streams, digests), digests);
     }
 
     /**
@@ -238,10 +236,17 @@ public class ChainVerifier {
             }
             return result;
         })).toList();
-        return new TenantVerification(report(results), lastSeq);
+        return new TenantVerification(report(results, digests), lastSeq);
     }
 
-    private VerificationReport report(List<StreamResult> results) {
+    /**
+     * The streams' results, then every digest rejected, under its own name, as {@link Problem#DIGEST_SIGNATURE_INVALID}:
+     * in every scope, as a rejected digest cannot be told apart by the streams it named (it may not parse, or name none),
+     * so it may have named a stream of this one, which is then not fully checked. A digest's name holds no tenant's data.
+     */
+    private VerificationReport report(List<StreamResult> streams, Digests digests) {
+        List<StreamResult> results = new ArrayList<>(streams);
+        digests.rejected().forEach(name -> results.add(new StreamResult(name, 0, null, Problem.DIGEST_SIGNATURE_INVALID)));
         return new VerificationReport(results.stream().noneMatch(StreamResult::broken), clock.instant(), results);
     }
 

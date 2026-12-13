@@ -82,14 +82,20 @@ Claude Code then loads it when a task involves Java or Spring Boot code.
 ## Check the content
 
 ```bash
-bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform
-                                         # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics)
+bash scripts/check-skill.sh all          # or one part: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest
+                                         # (or one platform part: platform_gateway | platform_tenant_registry | platform_analytics | platform_audit_core)
 bash scripts/check-skill.sh --strict all # the same, but a skipped check fails (CHECK_SKILL_STRICT=1 does the same)
 ```
 
 A check whose tool is missing (PyYAML, jq, shellcheck, promtool) prints a `skip` line, its part ends `skipped`
 instead of `ok`, and the run ends with `note: N check(s) skipped`. A plain run still passes; run `--strict`
 wherever green must mean that every check ran.
+
+`changesets` compares each applied changeset with the merge base of HEAD and `origin/main` (else `main`; set
+`CHANGELOG_BASE_REF` to compare with another ref, which must exist). A clone without that ref or its history, such
+as a shallow CI checkout, prints `skip changesets`, which `--strict` turns into a failure: fetch it first, e.g.
+`git fetch --unshallow origin main` (or, where only the ref is missing, `git fetch origin main:refs/remotes/origin/main`). `selftest`
+runs the guards' own test scripts in throwaway directories; its k8s test needs PyYAML, as that check does.
 
 It checks the guide's fixed headings, the required phrases and badged rules per section,
 the decisions log, that templates and kit exist and do not log `e.getMessage()` or header
@@ -99,8 +105,8 @@ holds nothing stack-specific, that the §2 build blocks match the kit files, and
 names every kit placeholder. `hygiene` covers `platform/` too, and also checks the Java import order and that
 every compose port binds 127.0.0.1. `kit` requires a row in kit/README.md's table for every kit file, and `templates`
 one in templates/README.md's placeholder table for every placeholder. The `platform` part checks the platform folders
-(the Kafka manifests and topic rules, the auth scripts, the audit service, the flags server's core copy, the gateway's
-and the registry's kit copies, the analytics renders and goldens, the error codes, the demos' tenancy files). It also
+(the Kafka manifests and topic rules, the auth scripts, the audit service and its core copy, the flags server's core copy,
+the gateway's and the registry's kit copies, the analytics renders and goldens, the error codes, the demos' tenancy files). It also
 holds the demos' copies of kit files to the kit (`scripts/sync-demo-copies.py --check`). After a kit change, `python3 scripts/sync-demo-copies.py` re-renders
 the demo copies; it never deletes a demo file, and reports what it cannot write.
 
