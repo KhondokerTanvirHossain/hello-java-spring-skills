@@ -92,6 +92,15 @@ with `KC_REALM must be t-<slug>`. `GATEWAY_ORIGINS` is required, a comma list of
 - The gateway client's redirect URIs become `<origin>/login/oauth2/code/tenant-<TENANT_ID>`, its
   post-logout redirect URIs `<origin>/` and its web origins `<origin>`, one of each per origin. They are
   added and never removed.
+- With the audit console set, its client's redirect URI is `<AUDIT_CONSOLE_BASE_URL>/login/oauth2/code/tenant-<TENANT_ID>`
+  (the console's registration for this tenant), not `.../keycloak`. It is added and never removed. A tenant realm made
+  before the overlay set it fails `audit-client` in `conformance.sh`; run the overlay on it once with the system's
+  overlay file and that tenant's values, and it reports `added client <id>: redirectUris ...`:
+
+  ```bash
+  TENANCY=tenant-realm TENANT_ID=acme KC_REALM=t-acme KC_ADMIN_REALM=master \
+    GATEWAY_ORIGINS=https://acme.example.org ./apply-overlay.sh --env overlay.env
+  ```
 - `--create-realm` creates `KC_REALM` (enabled) when it is missing, then runs the overlay as usual
   (`created realm <r>`). It needs an admin account that may create realms, so `KC_ADMIN_REALM=master`.
   Without `TENANCY=tenant-realm` it exits 2.

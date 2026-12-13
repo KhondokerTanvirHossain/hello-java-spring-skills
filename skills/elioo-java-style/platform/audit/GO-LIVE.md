@@ -65,8 +65,10 @@ In this order.
       `AUDIT_TENANT_EXPORT_DESTINATION` (a bucket and prefix for the exports, with `s3:PutObject` only, never delete;
       or `file:/dir` for local runs; in the Secret `audit-tenant-export`, key `destination`). The Kafka `audit` user may
       read `platform.tenant-command.v1` and write `platform.tenant-command-result.v1` (`platform/kafka/strimzi`). The
-      audit client in every tenant realm has the redirect URI `<console base>/login/oauth2/code/tenant-<slug>` (neither
-      the overlay nor the registry adds it: add it in each tenant realm's audit console client), a `tenant_id` mapper,
+      audit client in every tenant realm has the redirect URI `<console base>/login/oauth2/code/tenant-<slug>`. The
+      overlay adds it with `TENANCY=tenant-realm`, so every realm the registry makes has it. A realm made before
+      that lacks it: `conformance.sh --each-tenant-realm` names each one (`FAIL audit-client`), and running the overlay
+      on it once adds the URI (`platform/keycloak/README.md`, "Tenancy"). The client also has a `tenant_id` mapper,
       and the realm role `auditor` is given to named people of that tenant only; `platform-auditor` to named people of
       the platform realm only (with `TENANCY=shared-realm` the overlay creates the role; on a tenant-realm system create
       `platform-auditor` in the platform realm by hand, then assign it). Smoke: sign in as a tenant's auditor and see that tenant only; ask for another with `?tenant=` and

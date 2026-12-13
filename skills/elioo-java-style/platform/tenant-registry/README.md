@@ -147,7 +147,7 @@ secrets rendered in the answer to one POST and nowhere else.
 
 | Mode | What the identity step makes | Token claims |
 |---|---|---|
-| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>`, post-logout `<origin>/` and web origin `<origin>` for each host (a removed host's go with it), and the audit console's client when configured. | `tenant_id=<slug>`, `tenant_mode=realm` |
+| `realm` | Realm `t-<slug>` (the prefix is `keycloak.realm-prefix`), made by the overlay with `TENANCY=tenant-realm` and `--create-realm`; the gateway client (one shared secret in every tenant realm) with redirect URIs `<origin>/login/oauth2/code/tenant-<slug>`, post-logout `<origin>/` and web origin `<origin>` for each host (a removed host's go with it), and the audit console's client when configured, with the redirect URI `<console base>/login/oauth2/code/tenant-<slug>` (a realm made before the overlay set it: run the overlay on it once, `platform/keycloak/README.md`, "Tenancy"). | `tenant_id=<slug>`, `tenant_mode=realm` |
 | `organization` | An organization in the shared realm, alias = slug, with one unverified domain `<slug>.<organization-domain-suffix>`; the first admin is its member. | with scope `organization:<slug>`: `tenant_id`, `tenant_mode=organization`, `organization` |
 | `api-client` | The client `api-<slug>` (client credentials only) in the tenant's realm, or in the shared realm without `realm`; its service account holds `api-client-roles`. | `tenant_id=<slug>`, `tenant_mode=api-client` |
 

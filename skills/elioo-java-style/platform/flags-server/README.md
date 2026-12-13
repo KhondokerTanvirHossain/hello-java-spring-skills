@@ -22,7 +22,7 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 | Path | Who | How |
 |---|---|---|
 | `GET /ff4j/store/groups/{group}` | a service | `Authorization: Bearer <read token>`; a group's flags in ff4j's `FeatureApiBean` shape; an unknown or empty group is 404 |
-| `GET /ff4j/propertyStore/properties` | a service | read token; the switches in `PropertyApiBean` shape |
+| `GET /ff4j/propertyStore/properties?service=<name>` | a service | read token; the service's switches and its features' tenant overrides, in `PropertyApiBean` shape (what the kit asks for); without `service`, or with a blank one, every property |
 | `POST /flags/registrations` | a service | `Authorization: Bearer <register token>`; body at most 256 KB; answers 200 `{"created":n,"released":n,"unchanged":n}` |
 | `GET`, `PUT /flags/tenants/{slug}/overrides`, `DELETE /flags/tenants/{slug}` | the tenant registry | `Authorization: Bearer <tenant token>`; a tenant's route overrides (see Per-tenant switches) |
 | `/ff4j-console/**` | a person | ff4j's console, signed in, same-origin only: a change (an `op` parameter, or any method but GET) is refused unless `Sec-Fetch-Site` is `same-origin` or `none` (when the browser sends it) and the `Origin`, else `Referer`, it names is this server |

@@ -5,6 +5,7 @@ Output is sorted by key, so a re-render is byte-identical. Only secret reference
 import argparse
 import json
 import os
+import re
 import sys
 
 import yaml
@@ -22,6 +23,13 @@ STRIMZI_CLUSTER = "elioo-connect"
 KAFKA_CLUSTER = "elioo-kafka"
 KAFKA_TLS_BOOTSTRAP = KAFKA_CLUSTER + "-kafka-bootstrap:9093"
 KAFKA_USER_SECRET = "kafka-connect"
+# The names as the platform has them (the registry's RegistryProperties, the kit's ServiceNames): a service name fits its
+# logins (cdc_<service>) in Postgres' 63 bytes, a context name its tenant roles, and an alias is the rule of
+# placements.*.database in platform.tenant.v1. Each reaches SQL (the heartbeat query), a slot name or metadata.name.
+SERVICE_NAME = re.compile(r"[a-z][a-z0-9-]{0,58}")
+CONTEXT_NAME = re.compile(r"[a-z][a-z0-9_]{0,24}")
+DATABASE_ALIAS = re.compile(r"[a-z][a-z0-9-]{0,30}")
+RESERVED_SERVICE_NAMES = ("platform", "tenant")
 
 
 def db_id(text):
@@ -96,7 +104,7 @@ def source(tables, service, context, tenancy, alias, env, cdc_pw, hmac_key):
         "topic.prefix": service,
         "database.hostname": env["CDC_DB_HOST"],
         "database.port": env["CDC_DB_PORT"],
-        "database.dbname": env["CDC_DB_NAME"] or service,
+        "database.dbname": env["CDC_DB_NAME"] or db_id(service),
         "database.user": "cdc_" + db_id(service),
         "database.password": cdc_pw,
         "publication.name": "analytics_" + db_id(service),
@@ -204,6 +212,18 @@ def write(out_dir, name, cfg, fmt, namespace):
         f.write(text)
 
 
+def check_names(service, context, alias):
+    if not SERVICE_NAME.fullmatch(service):
+        fail("service '%s' must match [a-z][a-z0-9-]{0,58}" % service)
+    if service in RESERVED_SERVICE_NAMES:
+        fail("service '%s': spring.application.name must not be platform or tenant"
+             " (the platform's topics and the tenant flag overrides)" % service)
+    if not CONTEXT_NAME.fullmatch(context):
+        fail("context '%s' must match [a-z][a-z0-9_]{0,24}" % context)
+    if not DATABASE_ALIAS.fullmatch(alias):
+        fail("--database '%s' must match [a-z][a-z0-9-]{0,30}" % alias)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="render-connector.sh")
     ap.add_argument("allowlist")
@@ -214,6 +234,14 @@ def main():
     ap.add_argument("--format", choices=["json", "strimzi"], default="json")
     ap.add_argument("--out", default=".")
     a = ap.parse_args()
+    check_names(a.service, a.context, a.database)
+    if a.database != "main":
+        # A tenant's own database: the main database's host and name would give a second source on the main database,
+        # which streams its tenants again and never the alias's.
+        missing = [k for k in ("CDC_DB_HOST", "CDC_DB_NAME") if not os.environ.get(k)]
+        if missing:
+            fail("--database %s needs %s: the host and database of elioo.tenancy.databases.%s.jdbc-url"
+                 % (a.database, " and ".join(missing), a.database))
     default_bootstrap = KAFKA_TLS_BOOTSTRAP if a.format == "strimzi" else "kafka:9092"
     env = {
         "FORMAT": a.format,

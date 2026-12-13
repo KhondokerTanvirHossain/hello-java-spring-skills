@@ -48,7 +48,9 @@
     (`slot.failover=true`), and check the platform supports failover slots (Postgres 17 or later).
   - Render the connectors with `../analytics/render-connector.sh <allowlist> <service> <context> --format strimzi
     --out <dir>`, with `CDC_DB_HOST`, `ANALYTICS_DB_HOST` and `K8S_NAMESPACE` set (their defaults are the compose
-    names; see `../analytics/GO-LIVE.md`, the connectors), and apply them; check each `KafkaConnector` reports `Ready`.
+    names), and `CDC_DB_NAME` when the database is not the service's name with each `-` as `_` (see
+    `../analytics/README.md`, "Rendering the connectors", and `../analytics/GO-LIVE.md`, the connectors), and apply
+    them; check each `KafkaConnector` reports `Ready`.
 - [ ] Kafka UI. It reads every topic, the audit trail included, so it is closed to the cluster: its
       `NetworkPolicy` admits no pod, and it asks for a login. Before applying, create the Secret
       `kafka-ui-login` (keys `username`, `password`: a long random password) in the Kafka namespace, from the

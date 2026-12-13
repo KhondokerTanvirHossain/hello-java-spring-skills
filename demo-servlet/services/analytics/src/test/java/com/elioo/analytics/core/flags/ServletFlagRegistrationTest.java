@@ -71,7 +71,7 @@ class ServletFlagRegistrationTest {
 
     private static final String SERVICE = "meds";
     private static final String GROUP = "/ff4j/store/groups/meds";
-    private static final String PROPERTIES = "/ff4j/propertyStore/properties";
+    private static final String PROPERTIES = "/ff4j/propertyStore/properties?service=meds";
     private static final String READ_TOKEN = "read-s3cret";
     private static final String REGISTER_TOKEN = "register-s3cret";
     private static final Duration INTERVAL = Duration.ofHours(24);

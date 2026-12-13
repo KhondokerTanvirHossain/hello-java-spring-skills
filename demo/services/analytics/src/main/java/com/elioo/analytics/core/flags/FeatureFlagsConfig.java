@@ -24,6 +24,7 @@ import com.elioo.analytics.core.security.SecurityErrorWriter;
 
 import dev.openfeature.sdk.Client;
 import dev.openfeature.sdk.OpenFeatureAPI;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Feature flags, wired (P41, spec §5.1): the service's local ff4j ({@link FlagEngine}), the
@@ -56,13 +57,20 @@ public class FeatureFlagsConfig {
         return new FlagEngine(clock);
     }
 
+    /**
+     * Enabled, with a {@link MeterRegistry}: the refresh's meters ({@link FlagRefreshMetrics},
+     * F96). Disabled, no meters: nothing is fetched, so an age would only grow.
+     */
     @Bean
-    public FlagSnapshotUpdater flagSnapshotUpdater(FlagEngine flagEngine, FlagsProperties properties) {
-        FlagSnapshotUpdater updater = new FlagSnapshotUpdater(flagEngine);
+    public FlagSnapshotUpdater flagSnapshotUpdater(FlagEngine flagEngine, FlagsProperties properties, Clock clock,
+                                                   ObjectProvider<MeterRegistry> meterRegistry) {
         if (!properties.enabled()) {
+            FlagSnapshotUpdater updater = new FlagSnapshotUpdater(flagEngine);
             updater.succeeded(properties.localFlags());
+            return updater;
         }
-        return updater;
+        MeterRegistry registry = meterRegistry.getIfAvailable();
+        return new FlagSnapshotUpdater(flagEngine, registry == null ? null : new FlagRefreshMetrics(registry, clock));
     }
 
     @Bean

@@ -387,6 +387,7 @@ resources/db/changelog/analytics/create-raw-{{source_context}}-doctor-table.sql
 resources/db/changelog/analytics/create-raw-{{source_context}}-cdc-heartbeat-table.sql
 resources/db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
 resources/db/changelog/analytics/enable-row-level-security.sql
+resources/db/changelog/analytics/widen-raw-{{source_context}}-doctor-specialty.sql
 main/domain/AppointmentsPerDoctorDay.java
 main/domain/ReportRange.java
 main/application/port/in/dto/response/AppointmentsPerDoctorDayResponseDto.java
@@ -568,6 +569,7 @@ src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
 src/test/java/{{rootPath}}/core/validation/PageSizeRuleTest.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/flags/FlagRefreshMetrics.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
@@ -624,6 +626,7 @@ src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
 src/test/java/{{rootPath}}/core/flags/FlagDocumentTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRefreshMetricsTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
@@ -2054,7 +2057,8 @@ check_platform_demo_tenancy() {
 # files (the kit's common and stack folders, without tenancy/ and without MigrateAnalyticsIntegrationTest, which build-sample.sh
 # patches) equal the kit with {{root}}, {{rootPath}}, {{schema}} and {{service}} replaced. Part two: the analytics service's
 # template-rendered files equal the templates with tests/sample/values.env and tests/sample/analytics/service.env laid in
-# (sources.yaml without its published: line). A copy edited by hand in a demo fails here.
+# (sources.yaml without its published: line, a demo changeset without its versioned --validCheckSum lines). A copy edited by hand
+# in a demo fails here.
 check_demo_analytics_drift() {
   local S=$S d stack layer k f rel dest t tf sub n kv args=() dst
   local appt_args=(-e 's|{{root}}|com.elioo.appointment|g' -e 's|{{rootPath}}|com/elioo/appointment|g'
@@ -2104,7 +2108,10 @@ check_demo_analytics_drift() {
             test-resources/*) dst=$d/services/analytics/src/test/resources/${sub#test-resources/} ;;
           esac
           [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
-          sed "${args[@]}" "$t/$tf" | cmp -s - "$dst" \
+          # A demo's changeset may carry --validCheckSum lines its own databases need (GUIDE §10, F95): the
+          # checksums of a text it applied before the template changed. A rendered service has no such past.
+          # Only a versioned checksum is set aside: a demo's ANY would accept any edit, so it must differ here.
+          sed "${args[@]}" "$t/$tf" | cmp -s - <(grep -vE '^--validCheckSum: [0-9]+:[0-9a-f]{32}$' "$dst") \
             || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
           ;;
         main/*.java|test/*.java)
@@ -2167,16 +2174,16 @@ check_platform_analytics() {
       tmp=$(mktemp -d)
       mkdir -p "$tmp/plain" "$tmp/tenancy"
       # The renderer reads its hosts from the environment: run it with none of them set (the committed files hold the defaults),
-      # except the one the own-database source deliberately sets.
+      # except the two the own-database source must set (its database's host and name).
       "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --out "$tmp/plain" >/dev/null 2>&1 \
         && "${unset_render[@]}" "$a/render-connector.sh" "$rel" appointment appointment --tenancy --out "$tmp/tenancy" >/dev/null 2>&1 \
-        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
+        && "${unset_render[@]}" CDC_DB_HOST=hosp-postgres CDC_DB_NAME=appointment "$a/render-connector.sh" "$rel" appointment appointment --tenancy \
           --database "${own:-appointment-hosp}" --out "$tmp/tenancy" >/dev/null 2>&1 \
         || fail platform_analytics "render-connector.sh failed on $rel"
       diff -r "$tmp/plain" "$d/analytics/connectors" >/dev/null 2>&1 \
         || fail platform_analytics "$d/analytics/connectors is not a fresh render of $rel (render-connector.sh $rel appointment appointment)"
       diff -r "$tmp/tenancy" "$d/analytics/connectors-tenancy" >/dev/null 2>&1 \
-        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres)"
+        || fail platform_analytics "$d/analytics/connectors-tenancy is not a fresh render of $rel (--tenancy, and --tenancy --database ${own:-appointment-hosp} with CDC_DB_HOST=hosp-postgres CDC_DB_NAME=appointment)"
       rm -rf "$tmp"
     else
       skip platform_analytics "the re-render of $d's connector files needs python3 with PyYAML"

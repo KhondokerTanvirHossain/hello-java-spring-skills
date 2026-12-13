@@ -17,7 +17,8 @@ import org.springframework.transaction.support.TransactionOperations;
 /**
  * A tenant's route overrides (T§5.7), kept as ff4j properties named {@code tenant.<slug>.<feature>}
  * with the value {@code true} or {@code false} and the fixed values {@code {false, true}}: the shape
- * the kit's flags client reads from {@code GET /ff4j/propertyStore/properties}. Every write goes
+ * the kit's flags client reads from {@code GET /ff4j/propertyStore/properties?service=<name>}, where a
+ * service's answer holds the overrides of its group's features ({@code ServiceProperties}). Every write goes
  * through the audited {@link PropertyStore}, so each is one transaction with its audit row; the actor
  * is whoever the caller bound (the registry for the API, the signed-in user for the console).
  * A slug that does not match {@link #SLUG} is refused by every method, so no prefix this class

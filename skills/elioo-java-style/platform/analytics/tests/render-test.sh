@@ -9,15 +9,32 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 rc=0
 
-# Same environment for every render: no inherited CDC_*/ANALYTICS_* values.
-# render <name> <render-connector.sh args...>: <name> (also the output dir name under $WORK) names the render's
-# stderr file, $WORK/err.<name>; a failed render prints it and leaves $WORK/failed.<name> for the checks that need it.
+# Same environment for every render: no inherited CDC_*/ANALYTICS_* values, only the VAR=value words a render names.
+# render <name> [VAR=value...] <render-connector.sh args...>: <name> (also the output dir name under $WORK) names the
+# render's stderr file, $WORK/err.<name>; a failed render prints it and leaves $WORK/failed.<name> for the checks that
+# need it.
+UNSET=(-u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER)
 render() {
-  local name="$1" err; shift
+  local name="$1" err vars=(); shift
+  while [ $# -gt 0 ] && [[ $1 == [A-Z]*=* ]]; do vars+=("$1"); shift; done
   err="$WORK/err.$name"
-  if ! env -u CDC_DB_HOST -u CDC_DB_PORT -u CDC_DB_NAME -u ANALYTICS_DB_HOST -u KAFKA_BOOTSTRAP \
-    -u K8S_NAMESPACE -u CDC_SLOT_FAILOVER "$RENDER" "$@" >/dev/null 2>"$err"; then
+  if ! env "${UNSET[@]}" ${vars[@]+"${vars[@]}"} "$RENDER" "$@" >/dev/null 2>"$err"; then
     echo "FAIL render $name"; sed 's/^/  | /' "$err"; rc=1; : >"$WORK/failed.$name"
+  fi
+}
+# refuse <name> <message part> [VAR=value...] <render-connector.sh args...>: the render exits 2, says the message part on
+# stderr, and writes no file.
+refuse() {
+  local name="$1" want="$2" vars=() out code; shift 2
+  while [ $# -gt 0 ] && [[ $1 == [A-Z]*=* ]]; do vars+=("$1"); shift; done
+  out="$WORK/refused.$name"
+  mkdir -p "$out"
+  env "${UNSET[@]}" ${vars[@]+"${vars[@]}"} "$RENDER" "$@" --out "$out" >/dev/null 2>"$WORK/err.$name"
+  code=$?
+  if [ "$code" = 2 ] && grep -Fq -- "$want" "$WORK/err.$name" && [ -z "$(ls -A "$out")" ]; then
+    echo "ok $name"
+  else
+    echo "FAIL $name (exit $code, want 2 and \"$want\" with no file)"; sed 's/^/  | /' "$WORK/err.$name"; rc=1
   fi
 }
 check() { # name, command...
@@ -38,7 +55,8 @@ same_dir_nonempty() { same_dir "$@"; }
 mkdir -p "$WORK/single" "$WORK/tenancy" "$WORK/own" "$WORK/again" "$WORK/strimzi"
 render single "$FIX" appointment appointment --out "$WORK/single"
 render tenancy "$FIX" appointment appointment --tenancy --out "$WORK/tenancy"
-render own "$FIX" appointment appointment --tenancy --database own1 --out "$WORK/own"
+render own CDC_DB_HOST=own1-postgres CDC_DB_NAME=appointment "$FIX" appointment appointment --tenancy --database own1 \
+  --out "$WORK/own"
 render again "$FIX" appointment appointment --tenancy --out "$WORK/again"
 render strimzi "$FIX" appointment appointment --tenancy --format strimzi --out "$WORK/strimzi"
 
@@ -123,4 +141,28 @@ PY
 check_after "own tenancy" own_db_source_has_own_metrics_and_signal_group own_db_distinct
 
 check_after "tenancy again" rerender_is_identical same_dir_nonempty "$WORK/tenancy" "$WORK/again"
+
+# The database name defaults to the service's with each - as _, as its login, slot and publication are named.
+mkdir -p "$WORK/hyphen"
+render hyphen "$FIX" health-record health_record --out "$WORK/hyphen"
+hyphen_dbname() {
+  python3 -I - "$WORK/hyphen/analytics-source-health-record.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))["config"]
+sys.exit(0 if c["database.dbname"] == "health_record" and c["database.user"] == "cdc_health_record" else 1)
+PY
+}
+check_after "hyphen" dbname_defaults_to_the_underscore_form hyphen_dbname
+
+# A tenant's own database needs its own host and name: the defaults are the main database's (AG-N-70).
+refuse own_db_needs_host_and_name "needs CDC_DB_HOST and CDC_DB_NAME" "$FIX" appointment appointment --tenancy --database own1
+refuse own_db_needs_name "needs CDC_DB_NAME" CDC_DB_HOST=own1-postgres "$FIX" appointment appointment --tenancy --database own1
+# Names outside the platform's rules never reach the heartbeat SQL, a slot name or metadata.name.
+refuse refuses_upper_case_service "service 'Appointment' must match" "$FIX" Appointment appointment
+refuse refuses_reserved_service "must not be platform or tenant" "$FIX" platform appointment
+refuse refuses_hyphen_in_context "context 'app-ointment' must match" "$FIX" appointment app-ointment
+refuse refuses_quote_in_alias "--database 'own'1' must match" CDC_DB_HOST=h CDC_DB_NAME=d "$FIX" appointment appointment \
+  --database "own'1"
+refuse refuses_slash_in_alias "--database 'own/1' must match" CDC_DB_HOST=h CDC_DB_NAME=d "$FIX" appointment appointment \
+  --database own/1
 exit $rc

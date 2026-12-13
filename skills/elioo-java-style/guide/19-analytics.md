@@ -156,8 +156,11 @@ A service with tenancy (§18) publishes the same way:
   service's `topic.prefix`, so a signal on `cdc.signal.<service>` reaches every source of the service; it
   gets `custom.metric.tags=database=<alias>` (its own JMX beans and metric series) and its own signal group
   `cdc-signal-<service>-<alias>`.
-- Adding a tenant needs no connector change. Removing one needs the connector for that tenant's data
-  stopped or drained before the registry emits `removed` (below).
+- The topics are shared: every tenant of the context, own-database ones included, writes to the same
+  `cdc.<context>.<table>`, its records spread over every partition. Kafka cannot delete one tenant's
+  records from them.
+- Adding a tenant needs no connector change. Removing one needs the tenant's writes stopped (its
+  own-database source deleted) and the sink drained past them before the registry emits `removed` (below).
 
 ### The analytics service
 
@@ -223,8 +226,9 @@ specific. It is a normal hexagonal service (§4–§6), with a report as its use
 - **Tenant removal** (R19). On `removed` from `platform.tenant.v1` the service deletes that tenant's
   rows under `SET LOCAL app.tenant = '<slug>'`, so the policy itself bounds the delete; it needs
   `MESSAGING_ENABLED=true`, and its outbox relay stays off (it publishes nothing). Offboarding must stop
-  or drain the tenant's source connector first: a late change would write raw rows again, and the
-  compacted topic does not fire `removed` twice.
+  the tenant's writes and drain the sink first: a late change would write raw rows again, and the
+  compacted topic does not fire `removed` twice. The tenant's records then age out of the shared `cdc.*`
+  topics in their 7 days.
 - **What a report returns:** aggregates, or rows keyed by hashed ids. A report that reads an identifying
   column is `sensitive`, needs that column's `reason-identifying` at the source, and audits each read
   (§17, P46).
@@ -261,7 +265,8 @@ repository holds the connector configs, the `raw` DDL and `sources.yaml`.
   `max_slot_wal_keep_size` invalidates the slot. The rebuild also resets the reports: as the migrator,
   `TRUNCATE report.<report>, report.<report>_src, report.refresh_state` (`TRUNCATE`, because with tenancy
   `DELETE` by the owner deletes nothing under forced row-level security), and the next refresh builds them from
-  the raw rows. The runbook also covers removing a tenant (its rows stay in Kafka for the topics' 7 days),
+  the raw rows. The runbook also covers removing a tenant (its records stay in the shared topics for their
+  7 days; erasing them at once truncates every tenant's records the sink has already written, never to the end offset),
   removing a service from analytics, and spotting an unplanned snapshot.
 - **The checklist** in `GO-LIVE.md` follows `platform/kafka/GO-LIVE.md`: the analytics database and its
   roles, the Kafka secrets (`analytics-hmac`, `analytics-sink`, `analytics-cdc-<service>`; keep the HMAC
