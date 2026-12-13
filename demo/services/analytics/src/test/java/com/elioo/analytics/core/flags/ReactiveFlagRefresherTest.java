@@ -6,6 +6,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
@@ -47,16 +48,17 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The reactive refresher (P41, spec §5.1–§5.2) against WireMock serving ff4j-webapi 3.0.0's own
  * JSON ({@code src/test/resources/flags/}) under the service's group: a fetch replaces the snapshot,
- * even when empty; a failure keeps it with one WARN and one INFO on recovery; it runs on its own
- * scheduler, never an event loop, over its own pool of one connection; disabled, only
- * {@code elioo.flags.local.*} apply.
+ * even when empty; a failure keeps it with one WARN and one INFO on recovery, and counts on the
+ * meters; the properties are asked for the service only, and their failure does not stop the group
+ * (F96); it runs on its own scheduler, never an event loop, over its own pool of one connection;
+ * disabled, only {@code elioo.flags.local.*} apply.
  */
 @DisplayName("Reactive flag refresher")
 class ReactiveFlagRefresherTest {
 
     private static final String SERVICE = "meds";
     private static final String GROUP = "/ff4j/store/groups/meds";
-    private static final String PROPERTIES = "/ff4j/propertyStore/properties";
+    private static final String PROPERTIES = "/ff4j/propertyStore/properties?service=meds";
     private static final String SWITCH = "meds.appointment.cancellation";
     private static final Duration WAIT = Duration.ofSeconds(5);
 
@@ -384,7 +386,7 @@ class ReactiveFlagRefresherTest {
     }
 
     @Test
-    @DisplayName("a 404 from the properties (a wrong base URL) fails the fetch: one WARN HTTP_404, nothing loaded")
+    @DisplayName("a 404 from the properties and the group (a wrong base URL) fails the fetch: one WARN HTTP_404, nothing loaded")
     void wrongBaseUrlFailsWithHttp404() throws Exception {
         FlagEngine engine = new FlagEngine(Clock.systemUTC());
         FlagsProperties wrong = new FlagsProperties(true, new FlagsProperties.Server(FF4J.baseUrl() + "/wrong", null,
@@ -395,8 +397,91 @@ class ReactiveFlagRefresherTest {
             assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
                     assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_404"));
             assertThat(engine.isOn("meds.a", null)).isEmpty();
-            FF4J.verify(0, getRequestedFor(urlEqualTo("/wrong" + GROUP)));
+            FF4J.verify(getRequestedFor(urlEqualTo("/wrong" + GROUP)));
         });
+    }
+
+    @Test
+    @DisplayName("the properties are asked for the service only: ?service=<spring.application.name>")
+    void propertiesAskedForTheService() throws Exception {
+        serveFixtures();
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)),
+                new FlagSnapshotUpdater(new FlagEngine(Clock.systemUTC())), refresher -> {
+                    refresh(refresher);
+
+                    FF4J.verify(1, getRequestedFor(urlPathEqualTo("/ff4j/propertyStore/properties"))
+                            .withQueryParam("service", equalTo(SERVICE)));
+                    FF4J.verify(0, getRequestedFor(urlEqualTo("/ff4j/propertyStore/properties")));
+                });
+    }
+
+    @Test
+    @DisplayName("a failed properties call still applies the group with the last properties, counted and one WARN")
+    void propertiesFailureStillAppliesTheGroup() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        FlagSnapshotUpdater updater = new FlagSnapshotUpdater(engine, new FlagRefreshMetrics(registry, Clock.systemUTC()));
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), updater, refresher -> {
+            serveFixtures();
+            refresh(refresher);
+            assertThat(engine.isOn("meds.dark", null)).contains(false);
+
+            FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(aResponse().withStatus(500)
+                    .withHeader("Content-Type", "text/plain").withBody(BODY_MARKER)));
+            FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(fixture("features-group.json")
+                    .replace("{\"uid\":\"meds.dark\",\"enable\":false", "{\"uid\":\"meds.dark\",\"enable\":true"))));
+            refresh(refresher);
+
+            assertThat(engine.isOn("meds.dark", null)).as("the group applied").contains(true);
+            assertThat(engine.property(SWITCH)).as("the last properties kept").contains("refund");
+            assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                    assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_500"));
+            assertThat(registry.get("elioo.flags.refresh.failures").tag("error", "HTTP_500").counter().count())
+                    .isEqualTo(1.0);
+            assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .noneMatch(line -> line.contains(BODY_MARKER));
+        });
+    }
+
+    @Test
+    @DisplayName("a group 404 after a failed properties call is a failure, never \"no feature left\": the snapshot kept")
+    void groupNotFoundAfterPropertiesFailureKeepsTheSnapshot() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), new FlagSnapshotUpdater(engine),
+                refresher -> {
+                    serveFixtures();
+                    refresh(refresher);
+
+                    FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(aResponse().withStatus(503)));
+                    FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(aResponse().withStatus(404)));
+                    refresh(refresher);
+
+                    assertThat(engine.isOn("meds.a", null)).contains(true);
+                    assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                            assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_503"));
+                    assertThat(events(Level.INFO)).extracting(ILoggingEvent::getFormattedMessage)
+                            .noneMatch(line -> line.startsWith("Flag group"));
+                });
+    }
+
+    @Test
+    @DisplayName("before any properties have loaded, a failed properties call loads nothing, the group neither")
+    void firstLoadNeedsTheProperties() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), new FlagSnapshotUpdater(engine),
+                refresher -> {
+                    FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(fixture("features-group.json"))));
+                    FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(aResponse().withStatus(500)));
+                    refresh(refresher);
+
+                    assertThat(engine.isOn("meds.a", null)).isEmpty();
+                    assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                            assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_500"));
+
+                    serveFixtures();
+                    refresh(refresher);
+                    assertThat(engine.isOn("meds.a", null)).contains(true);
+                });
     }
 
     @Test

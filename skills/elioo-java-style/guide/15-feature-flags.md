@@ -220,6 +220,24 @@ For both:
 - A failed fetch (server down, slow, an error, a body over 1 MB) keeps the last good snapshot:
   one WARN when failures start, with the error code and never a URL; one INFO when it recovers;
   nothing per failed attempt.
+- The properties are asked with `?service=<spring.application.name>`: the flags server answers
+  only the service's switches and the tenant overrides of its group's features, so the answer
+  grows with the service's own flags, not with every service and every tenant (unfiltered, it is
+  every property in the store). The kit filters again, so a server without the filter never hands
+  a service another's flags. (F96)
+- A failed properties call never stops the group's: when the group answers, its features apply
+  with the last good properties, so a kill switch still lands; it still counts as a failure, with
+  the WARN. Before any properties have loaded, nothing loads; and a group 404 after a failed
+  properties call is a failure, not "no feature left" (a wrong base URL answers 404 to both).
+  (F96)
+- Two meters, with `elioo.flags.enabled=true` and a `MeterRegistry`: `elioo.flags.refresh.failures`
+  (Prometheus `elioo_flags_refresh_failures_total`), tagged `error` with the WARN's code, and
+  `elioo.flags.refresh.age` (`elioo_flags_refresh_age_seconds`), the seconds since the last
+  refresh that fetched both calls, counted from startup until the first. Alert on the age, not
+  the WARN: `elioo_flags_refresh_age_seconds > 300` means a pod has run on old flags for over
+  5 minutes (30 missed refreshes); `increase(elioo_flags_refresh_failures_total{error="BODY_TOO_LARGE"}[10m]) > 0`
+  means the service's flags outgrew 1 MB. The kit ships no alert rules: put these in the
+  platform's. (F96)
 - A changed flag logs one INFO, `Flag changed: flag=…, old -> new`; a changed strategy or
   permission is logged as `params changed` or `permissions changed`, never with the values.
 
@@ -288,7 +306,7 @@ two database users, the first sign-in, token rotation. (accepted: P47)
 
 | Contract | Request | Answers |
 |---|---|---|
-| Read | `GET /ff4j/store/groups/{group}` and `GET /ff4j/propertyStore/properties`, with the read token (`elioo.flags.server.token`) | what the refresher already reads; any other `/ff4j/**` path is 404, and nothing there writes |
+| Read | `GET /ff4j/store/groups/{group}` and `GET /ff4j/propertyStore/properties?service={group}`, with the read token (`elioo.flags.server.token`) | what the refresher already reads: the group, and the service's switches and its features' tenant overrides (without `service`, every property); any other `/ff4j/**` path is 404, and nothing there writes |
 | Registration | `POST /flags/registrations`, with the register token (`elioo.flags.server.register-token`); the service, every mapped route (its flag, and whether it is `@Unreleased`) and every switch (name, variants, default); at most 256 KB | 200 `{"created":n,"released":n,"unchanged":n}`, or 400 in the envelope with nothing written |
 
 **Registration is create-only**, one transaction per request:
@@ -377,7 +395,7 @@ return route()
 - **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean), an `@Unreleased` mapping identical to a released one, path-variable names aside, and an `@Unreleased` mapping whose route flag a released one names, whatever its params or headers (`FeatureGateWiringTest`). (accepted: P41, P47)
 - **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes, or an unreleased route whose flag a released one names, refuses startup (`FeatureGateTest`). (accepted: P41, P47)
-- **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, replaces the snapshot on success and keeps the last good one on failure, with one WARN when failing starts and one INFO on recovery (the stack's `*FlagRefresherTest`). (accepted: P41)
+- **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, asks for the service's own properties (`?service=`), replaces the snapshot on success and keeps the last good one on failure (a failed properties call still applies the group, with the last properties), with one WARN when failing starts, one INFO on recovery, and the meters `elioo.flags.refresh.failures` and `elioo.flags.refresh.age` (the stack's `*FlagRefresherTest`, `FlagRefreshMetricsTest`). (accepted: P41, F96)
 - **Enforced (kit)** ff4j rules run as ff4j defines them, with the caller's id and roles; a permission only narrows; a missing custom strategy class falls back to `enable` with one WARN; a strategy that cannot be configured is off (`FlagEngineTest`). (accepted: P41)
 - **Convention** Users are targeted with a whitelist, never a percentage (ponderation is random per request); ff4j's expression, server-filter and office-hour strategies are never subclassed. (accepted: P41)
 - **Convention** A switch is one port picked by `FeatureSwitches.choose(…)` in the slice's `config/*SwitchConfig`, one switch per port type: a domain policy's interface and variants are plain Java in `domain/`, built in the `*SwitchConfig` (no `@Primary`); an outbound choice is a `*ClientPort` with one `*ClientAdapter` per variant and a `@Primary` switch bean. Switches are global, never per caller. (accepted: P41)

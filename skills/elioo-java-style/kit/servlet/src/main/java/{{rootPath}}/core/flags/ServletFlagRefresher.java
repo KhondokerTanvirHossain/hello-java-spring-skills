@@ -31,11 +31,16 @@ import io.micrometer.observation.ObservationRegistry;
  *       {@code elioo.http-client.*}. Each call also has its own deadline,
  *       {@code elioo.flags.server.connect-timeout} plus {@code response-timeout}; past it the call is
  *       interrupted, which cancels the request.</li>
- *   <li>Two calls, one after the other: {@link FlagDocument#PROPERTIES_PATH}, then
- *       {@link FlagDocument#GROUP_PATH} for the group named after the service. A 404 from the group is
- *       "no feature left" (ff4j's answer for an empty group); any other status but 2xx fails the
- *       fetch with its code only, so no body reaches an exception or a log line. An answer over
- *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
+ *   <li>Two calls, one after the other: {@link FlagDocument#SERVICE_PROPERTIES_PATH}, the service's
+ *       share of the properties (F96), then {@link FlagDocument#GROUP_PATH} for the group named after
+ *       the service. A 404 from the group is "no feature left" (ff4j's answer for an empty group);
+ *       any other status but 2xx fails the call with its code only, so no body reaches an exception
+ *       or a log line. An answer over {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
+ *   <li>A failed properties call does not stop the group's: when the group answers, its features
+ *       apply with the last properties ({@link FlagSnapshotUpdater#featuresOnly}) and the failure is
+ *       reported. A group 404 after a failed properties call is a failure, not "no feature left":
+ *       a wrong base URL answers 404 to both. When both fail, the properties' failure is the one
+ *       reported.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>No trace per poll: the client records no observations.</li>
  *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
@@ -123,11 +128,37 @@ public final class ServletFlagRefresher implements SmartLifecycle {
      */
     void refreshOnce() {
         try {
-            String properties = call(FlagDocument.PROPERTIES_PATH, false);
-            String group = call(FlagDocument.GROUP_PATH, true);
-            updater.groupFound(service, group != null);
-            updater.succeeded(FlagDocument.forService(service, group == null ? FlagDocument.NO_FEATURES : group,
-                    properties));
+            String properties = null;
+            Exception propertiesError = null;
+            try {
+                properties = call(FlagDocument.SERVICE_PROPERTIES_PATH, false);
+            } catch (InterruptedException e) {
+                throw e;
+            } catch (Exception e) {
+                propertiesError = e;
+            }
+            String group;
+            try {
+                group = call(FlagDocument.GROUP_PATH, true);
+            } catch (InterruptedException e) {
+                throw e;
+            } catch (Exception e) {
+                if (propertiesError == null) {
+                    throw e;
+                }
+                group = null; // both failed: the properties' failure is the one reported
+            }
+            if (propertiesError == null) {
+                updater.groupFound(service, group != null);
+                updater.succeeded(FlagDocument.forService(service, group == null ? FlagDocument.NO_FEATURES : group,
+                        properties));
+            } else if (group != null) {
+                updater.groupFound(service, true);
+                updater.featuresOnly(FlagDocument.forService(service, group, FlagDocument.NO_PROPERTIES),
+                        propertiesError);
+            } else {
+                updater.failed(propertiesError);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return;
@@ -163,7 +194,7 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         }
     }
 
-    /** The body of one call; {@code null} for the group's 404 (no feature left). */
+    /** The body of one call; {@code null} for the group's 404. */
     private String call(String path, boolean group) throws Exception {
         return withinDeadline(() -> client.get().uri(path, service)
                 .exchange((request, response) -> body(response, group)));

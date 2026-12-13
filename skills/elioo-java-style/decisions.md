@@ -828,6 +828,24 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   `ChangelogUpgradeIntegrationTest` (the changelog from before F81, then today's, on one database), the demos'
   `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back), `check-skill.sh platform`
   (`check_demo_analytics_drift`).
+- F96 2026-12-13 (AG-N-63): every service's refresher read the whole property store (`GET
+  /ff4j/propertyStore/properties`: every service's switches and every tenant's overrides) and filtered it in the
+  service, so the answer grew with tenants × overrides until it passed the 1 MB cap; then the refresh failed for good,
+  the group with it, and only one WARN said so. The flags server now takes `?service=<name>` and answers only that
+  service's switches and the tenant overrides of its group's features, in one query (`ServiceProperties`); without
+  `service` it answers as before. Its group read runs in one read-only transaction, so ff4j's 1 + 3 per feature queries
+  share one connection. The kit (both stacks) asks with `?service=<spring.application.name>` and still filters
+  (`FlagDocument.forService`). Ruling, read from the refreshers: the properties call came first and its failure ended
+  the fetch before the group was asked; now a failed properties call does not stop the group, whose features apply
+  with the last good properties (`FlagSnapshotUpdater.featuresOnly`), still reported as a failure. Two limits: before
+  any properties have loaded nothing loads, and a group 404 after a failed properties call is a failure, not "no
+  feature left" (a wrong base URL answers 404 to both). New meters (`FlagRefreshMetrics`, only when enabled and a
+  `MeterRegistry` is there): `elioo.flags.refresh.failures{error}` and `elioo.flags.refresh.age`, the seconds since
+  the last whole refresh. The kit ships no Prometheus rules for flags, so GUIDE §15 names the alerts instead. Tests:
+  `ReadContractIntegrationTest` (`?service=` answers only the service's share and agrees with `forService` on the
+  whole answer; no `service`, every property), the stacks' `*FlagRefresherTest` (the request carries the service; a
+  failed properties call counts, warns once, keeps the properties and applies the group; group 404 after it; first
+  load), `*FlagRegistrationTest` (the call order with the query), `FlagRefreshMetricsTest`.
 
 ## Amendments
 

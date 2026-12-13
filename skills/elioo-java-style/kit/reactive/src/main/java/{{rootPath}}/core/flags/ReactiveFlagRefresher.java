@@ -42,11 +42,17 @@ import reactor.netty.resources.ConnectionProvider;
  *       rule), not left at Reactor Netty's defaults, and no service call shares it.</li>
  *   <li>Each call also has a deadline, {@code connect-timeout} plus {@code response-timeout}, as on
  *       the servlet stack: a server that trickles its answer cannot stall refreshing.</li>
- *   <li>Two calls: {@link FlagDocument#PROPERTIES_PATH}, then {@link FlagDocument#GROUP_PATH} for
- *       the group named after the service. A 404 from the group is "no feature left" (ff4j's answer
- *       for an empty group); any other status but 2xx fails the fetch with its code only, the body
- *       released unread, so no body reaches an exception or a log line. An answer over
- *       {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
+ *   <li>Two calls: {@link FlagDocument#SERVICE_PROPERTIES_PATH}, the service's share of the
+ *       properties (F96), then {@link FlagDocument#GROUP_PATH} for the group named after the
+ *       service. A 404 from the group is "no feature left" (ff4j's answer for an empty group); any
+ *       other status but 2xx fails the call with its code only, the body released unread, so no
+ *       body reaches an exception or a log line. An answer over {@link FlagDocument#MAX_BODY_BYTES}
+ *       fails it too.</li>
+ *   <li>A failed properties call does not stop the group's: when the group answers, its features
+ *       apply with the last properties ({@link FlagSnapshotUpdater#featuresOnly}) and the failure is
+ *       reported. A group 404 after a failed properties call is a failure, not "no feature left":
+ *       a wrong base URL answers 404 to both. When both fail, the properties' failure is the one
+ *       reported.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
  *       (P47, spec §5.4), {@code POST} {@link FlagRegistration#PATH} as JSON with
@@ -169,21 +175,50 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
         return fetch().then(registerIfDue());
     }
 
-    /** The fetch; a failure is the updater's to report. */
+    /**
+     * The fetch; a failure is the updater's to report. A failed properties call is kept as its
+     * error, so the group is still asked.
+     */
     private Mono<Void> fetch() {
-        return call(FlagDocument.PROPERTIES_PATH, false)
+        return call(FlagDocument.SERVICE_PROPERTIES_PATH, false)
+                .map(PropertiesAnswer::body)
+                .onErrorResume(error -> Mono.just(PropertiesAnswer.failed(error)))
                 .zipWhen(properties -> call(FlagDocument.GROUP_PATH, true).map(Optional::of)
+                        // Both failed: the properties' failure is the one reported.
+                        .onErrorResume(error -> properties.error() != null, error -> Mono.empty())
                         .defaultIfEmpty(Optional.empty()))
                 .publishOn(scheduler)
-                .doOnNext(fetched -> {
-                    Optional<String> group = fetched.getT2();
-                    updater.groupFound(service, group.isPresent());
-                    updater.succeeded(FlagDocument.forService(service, group.orElse(FlagDocument.NO_FEATURES),
-                            fetched.getT1()));
-                })
+                .doOnNext(fetched -> apply(fetched.getT1(), fetched.getT2()))
                 .doOnError(updater::failed)
                 .onErrorComplete()
                 .then();
+    }
+
+    /** Hands one fetch to the updater; a group 404 after a failed properties call is that failure. */
+    private void apply(PropertiesAnswer properties, Optional<String> group) {
+        if (properties.error() == null) {
+            updater.groupFound(service, group.isPresent());
+            updater.succeeded(FlagDocument.forService(service, group.orElse(FlagDocument.NO_FEATURES),
+                    properties.json()));
+        } else if (group.isPresent()) {
+            updater.groupFound(service, true);
+            updater.featuresOnly(FlagDocument.forService(service, group.get(), FlagDocument.NO_PROPERTIES),
+                    properties.error());
+        } else {
+            updater.failed(properties.error());
+        }
+    }
+
+    /** The properties call's answer: its body, or the error it failed with. */
+    private record PropertiesAnswer(String json, Throwable error) {
+
+        static PropertiesAnswer body(String json) {
+            return new PropertiesAnswer(json, null);
+        }
+
+        static PropertiesAnswer failed(Throwable error) {
+            return new PropertiesAnswer(null, error);
+        }
     }
 
     /**
@@ -215,7 +250,7 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
                 .onErrorComplete();
     }
 
-    /** The body of one call, within its deadline; empty for the group's 404 (no feature left). */
+    /** The body of one call, within its deadline; empty for the group's 404. */
     private Mono<String> call(String path, boolean group) {
         return client.get().uri(path, service).exchangeToMono(response -> body(response, group))
                 .onErrorMap(ReactiveFlagRefresher::overCap,

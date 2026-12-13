@@ -569,6 +569,7 @@ src/test/java/{{rootPath}}/core/idempotency/RequestFingerprintTest.java
 src/test/java/{{rootPath}}/core/validation/PageSizeRuleTest.java
 src/main/java/{{rootPath}}/core/flags/Unreleased.java
 src/main/java/{{rootPath}}/core/flags/FlagDocument.java
+src/main/java/{{rootPath}}/core/flags/FlagRefreshMetrics.java
 src/main/java/{{rootPath}}/core/config/HttpClientProperties.java
 src/main/java/{{rootPath}}/core/config/HttpClientPool.java
 src/main/java/{{rootPath}}/core/flags/FlagEngine.java
@@ -625,6 +626,7 @@ src/test/java/{{rootPath}}/core/flags/FeatureSwitchesTest.java
 src/test/java/{{rootPath}}/core/flags/RouteGateRuleTest.java
 src/test/java/{{rootPath}}/core/flags/FlagsPropertiesTest.java
 src/test/java/{{rootPath}}/core/flags/FlagDocumentTest.java
+src/test/java/{{rootPath}}/core/flags/FlagRefreshMetricsTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrationTest.java
 src/test/java/{{rootPath}}/core/flags/FlagRegistrarTest.java
 src/test/resources/archunit.properties
