@@ -36,8 +36,9 @@ import reactor.netty.resources.ConnectionProvider;
  *   <li>Its own {@link WebClient} on its own pool, {@value #POOL_NAME}: one connection and one
  *       pending slot, connect and response timeouts from {@code elioo.flags.server.*}. The two calls
  *       run one after the other, but Reactor Netty hands a connection back to the pool just after
- *       the response completes, so the next call may wait that moment in the pending slot; nothing
- *       else ever waits there. The pool is named, sized and measured
+ *       the response completes, or closes it after a call that was cut off, so the next call may
+ *       wait that moment in the pending slot, up to a call deadline; nothing else ever waits
+ *       there. The pool is named, sized and measured
  *       ({@code reactor.netty.connection.provider.*}, tag {@code name}) on purpose (GUIDE §9 pool
  *       rule), not left at Reactor Netty's defaults, and no service call shares it.</li>
  *   <li>Each call also has a deadline, {@code connect-timeout} plus {@code response-timeout}, as on
@@ -48,11 +49,13 @@ import reactor.netty.resources.ConnectionProvider;
  *       other status but 2xx fails the call with its code only, the body released unread, so no
  *       body reaches an exception or a log line. An answer over {@link FlagDocument#MAX_BODY_BYTES}
  *       fails it too.</li>
- *   <li>A failed properties call does not stop the group's: when the group answers, its features
- *       apply with the last properties ({@link FlagSnapshotUpdater#featuresOnly}) and the failure is
- *       reported. A group 404 after a failed properties call is a failure, not "no feature left":
- *       a wrong base URL answers 404 to both. When both fail, the properties' failure is the one
- *       reported.</li>
+ *   <li>A failed properties call does not stop the group's: when the group answers, its
+ *       switch-offs apply with the last properties ({@link FlagSnapshotUpdater#switchOffsOnly}) and
+ *       the failure is reported. A group 404 after a failed properties call is a failure, not "no
+ *       feature left": a wrong base URL answers 404 to both. When the group fails too, or answers
+ *       what does not parse, the properties' failure is the one reported.</li>
+ *   <li>A timeout is {@code TIMEOUT}, whichever fired: the call's deadline or the response
+ *       timeout.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
  *       (P47, spec §5.4), {@code POST} {@link FlagRegistration#PATH} as JSON with
@@ -115,7 +118,11 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
         return ConnectionProvider.builder(POOL_NAME)
                 .maxConnections(1)
                 .pendingAcquireMaxCount(1)
-                .pendingAcquireTimeout(server.connectTimeout())
+                // A call deadline, not the connect timeout: after a call cut off at its deadline (a
+                // slow properties answer), the group's call waits here while the cut-off connection
+                // closes, and a failed wait would also lose the group's switch-offs. The call's own
+                // deadline still bounds the whole call.
+                .pendingAcquireTimeout(server.connectTimeout().plus(server.responseTimeout()))
                 .maxIdleTime(MAX_IDLE_TIME)
                 .maxLifeTime(MAX_LIFE_TIME)
                 .evictInBackground(MAX_IDLE_TIME)
@@ -194,19 +201,36 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
                 .then();
     }
 
-    /** Hands one fetch to the updater; a group 404 after a failed properties call is that failure. */
+    /** Hands one fetch to the updater. */
     private void apply(PropertiesAnswer properties, Optional<String> group) {
         if (properties.error() == null) {
             updater.groupFound(service, group.isPresent());
             updater.succeeded(FlagDocument.forService(service, group.orElse(FlagDocument.NO_FEATURES),
                     properties.json()));
-        } else if (group.isPresent()) {
-            updater.groupFound(service, true);
-            updater.featuresOnly(FlagDocument.forService(service, group.get(), FlagDocument.NO_PROPERTIES),
-                    properties.error());
         } else {
-            updater.failed(properties.error());
+            propertiesFailed(group, properties.error());
         }
+    }
+
+    /**
+     * The properties call failed: the group's switch-offs apply when it answered features that parse;
+     * otherwise (its 404, its failure, a body that does not parse) the properties' failure is reported.
+     */
+    private void propertiesFailed(Optional<String> group, Throwable propertiesError) {
+        FlagDocument fetched = null;
+        if (group.isPresent()) {
+            try {
+                fetched = FlagDocument.forService(service, group.get(), FlagDocument.NO_PROPERTIES);
+            } catch (RuntimeException e) {
+                fetched = null;
+            }
+        }
+        if (fetched == null) {
+            updater.failed(propertiesError);
+            return;
+        }
+        updater.groupFound(service, true);
+        updater.switchOffsOnly(fetched, propertiesError);
     }
 
     /** The properties call's answer: its body, or the error it failed with. */
@@ -255,6 +279,8 @@ public final class ReactiveFlagRefresher implements SmartLifecycle, DisposableBe
         return client.get().uri(path, service).exchangeToMono(response -> body(response, group))
                 .onErrorMap(ReactiveFlagRefresher::overCap,
                         e -> new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.BODY_TOO_LARGE))
+                .onErrorMap(ReactiveFlagRefresher::timedOut,
+                        e -> new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.TIMEOUT))
                 .timeout(callDeadline, Mono.error(() -> new FlagSnapshotUpdater.FetchFailure(
                         FlagSnapshotUpdater.FetchFailure.TIMEOUT)), scheduler);
     }

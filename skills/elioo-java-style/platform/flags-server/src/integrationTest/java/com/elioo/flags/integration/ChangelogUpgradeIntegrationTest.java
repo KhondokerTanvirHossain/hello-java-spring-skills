@@ -84,6 +84,8 @@ class ChangelogUpgradeIntegrationTest {
     void databaseMigratedBeforeF81Upgrades() throws Exception {
         try (Connection owner = DriverManager.getConnection(AbstractFlagsServerTest.POSTGRES.getJdbcUrl(), OWNER, OWNER);
              Statement statement = owner.createStatement()) {
+            // Re-runnable on a reused container.
+            statement.executeUpdate("DROP DATABASE IF EXISTS " + DATABASE);
             statement.executeUpdate("CREATE DATABASE " + DATABASE + " OWNER " + OWNER);
         }
         // Liquibase closes its connection when it is closed: each run, and the reads between, take their own.
@@ -118,8 +120,9 @@ class ChangelogUpgradeIntegrationTest {
 
             assertThat(scalar(connection, "SELECT count(*) FROM databasechangelog")).isEqualTo(12);
             assertThat(scalar(connection, "SELECT count(*) FROM databasechangelog WHERE id IN"
-                    + " ('2026-12-04-create-schema', '2026-12-04-grant-runtime-user')"))
-                    .as("the edited changesets are not run again").isEqualTo(2);
+                    + " ('2026-12-04-create-schema', '2026-12-04-grant-runtime-user')"
+                    + " AND orderexecuted <= 10 AND exectype = 'EXECUTED'"))
+                    .as("the edited changesets are not run again: their rows are the first run's").isEqualTo(2);
             assertThat(scalar(connection, "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'flags'"
                     + " AND table_name = 'console_user' AND column_name = 'credentials_version'")).isEqualTo(1);
             assertThat(may(connection, "flags.ff4j_features", "DELETE")).isTrue();

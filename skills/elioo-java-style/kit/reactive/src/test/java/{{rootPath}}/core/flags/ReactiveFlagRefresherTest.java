@@ -121,6 +121,16 @@ class ReactiveFlagRefresherTest {
         serve(fixture("features-group.json"), fixture("properties.json"));
     }
 
+    /** How the group fixture writes a feature's uid and its on/off state. */
+    private static String enabled(String uid, boolean enable) {
+        return "{\"uid\":\"" + uid + "\",\"enable\":" + enable;
+    }
+
+    /** The group fixture with {@code uid} (on in it) switched off. */
+    private static String switchedOff(String uid) {
+        return fixture("features-group.json").replace(enabled(uid, true), enabled(uid, false));
+    }
+
     private static FlagsProperties properties(String token, Duration responseTimeout, Duration interval) {
         return new FlagsProperties(true, new FlagsProperties.Server(FF4J.baseUrl(), token, Duration.ofMillis(200),
                 responseTimeout), interval, Map.of());
@@ -416,23 +426,25 @@ class ReactiveFlagRefresherTest {
     }
 
     @Test
-    @DisplayName("a failed properties call still applies the group with the last properties, counted and one WARN")
-    void propertiesFailureStillAppliesTheGroup() throws Exception {
+    @DisplayName("a failed properties call still lands the group's switch-offs, never a switch-on; counted, one WARN")
+    void propertiesFailureLandsOnlySwitchOffs() throws Exception {
         FlagEngine engine = new FlagEngine(Clock.systemUTC());
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         FlagSnapshotUpdater updater = new FlagSnapshotUpdater(engine, new FlagRefreshMetrics(registry, Clock.systemUTC()));
         withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), updater, refresher -> {
             serveFixtures();
             refresh(refresher);
+            assertThat(engine.isOn("meds.a", null)).contains(true);
             assertThat(engine.isOn("meds.dark", null)).contains(false);
 
             FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(aResponse().withStatus(500)
                     .withHeader("Content-Type", "text/plain").withBody(BODY_MARKER)));
-            FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(fixture("features-group.json")
-                    .replace("{\"uid\":\"meds.dark\",\"enable\":false", "{\"uid\":\"meds.dark\",\"enable\":true"))));
+            FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(switchedOff("meds.a")
+                    .replace(enabled("meds.dark", false), enabled("meds.dark", true)))));
             refresh(refresher);
 
-            assertThat(engine.isOn("meds.dark", null)).as("the group applied").contains(true);
+            assertThat(engine.isOn("meds.a", null)).as("the kill switch landed").contains(false);
+            assertThat(engine.isOn("meds.dark", null)).as("never switched on with old properties").contains(false);
             assertThat(engine.property(SWITCH)).as("the last properties kept").contains("refund");
             assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
                     assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_500"));
@@ -440,6 +452,26 @@ class ReactiveFlagRefresherTest {
                     .isEqualTo(1.0);
             assertThat(logged.list).extracting(ILoggingEvent::getFormattedMessage)
                     .noneMatch(line -> line.contains(BODY_MARKER));
+        });
+    }
+
+    @Test
+    @DisplayName("the client's response timeout counts as TIMEOUT, as the call's deadline does")
+    void responseTimeoutIsTimeout() throws Exception {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        FlagSnapshotUpdater updater = new FlagSnapshotUpdater(new FlagEngine(Clock.systemUTC()),
+                new FlagRefreshMetrics(registry, Clock.systemUTC()));
+        // A response timeout of 300 ms fires before the call's deadline (connect 200 ms + 300 ms).
+        withRefresher(properties(null, Duration.ofMillis(300), Duration.ofHours(1)), updater, refresher -> {
+            FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(fixture("features-group.json"))));
+            FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson(fixture("properties.json"))
+                    .withFixedDelay(1500)));
+            refresh(refresher);
+
+            assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                    assertThat(warn.getFormattedMessage()).endsWith("error=TIMEOUT"));
+            assertThat(registry.get("elioo.flags.refresh.failures").tag("error", "TIMEOUT").counter().count())
+                    .isEqualTo(1.0);
         });
     }
 
@@ -461,6 +493,25 @@ class ReactiveFlagRefresherTest {
                             assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_503"));
                     assertThat(events(Level.INFO)).extracting(ILoggingEvent::getFormattedMessage)
                             .noneMatch(line -> line.startsWith("Flag group"));
+                });
+    }
+
+    @Test
+    @DisplayName("a group answer that does not parse after a failed properties call reports the properties' failure")
+    void unreadableGroupAfterPropertiesFailureReportsTheProperties() throws Exception {
+        FlagEngine engine = new FlagEngine(Clock.systemUTC());
+        withRefresher(properties(null, Duration.ofSeconds(1), Duration.ofHours(1)), new FlagSnapshotUpdater(engine),
+                refresher -> {
+                    serveFixtures();
+                    refresh(refresher);
+
+                    FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(aResponse().withStatus(503)));
+                    FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson("{ \"" + BODY_MARKER + "\" }")));
+                    refresh(refresher);
+
+                    assertThat(engine.isOn("meds.a", null)).contains(true);
+                    assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
+                            assertThat(warn.getFormattedMessage()).endsWith("error=HTTP_503"));
                 });
     }
 
@@ -497,11 +548,14 @@ class ReactiveFlagRefresherTest {
                     // answer is far past the deadline (connect 200 ms + response 1 s).
                     FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson(fixture("properties.json"))
                             .withChunkedDribbleDelay(40, 4000)));
+                    FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(switchedOff("meds.a"))));
                     long start = System.nanoTime();
                     refresh(refresher);
 
                     assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(3000));
                     assertThat(engine.property(SWITCH)).contains("refund");
+                    assertThat(engine.isOn("meds.a", null)).as("the group's switch-off landed after the timeout")
+                            .contains(false);
                     assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
                             assertThat(warn.getFormattedMessage()).endsWith("error=TIMEOUT"));
                 });
@@ -518,10 +572,13 @@ class ReactiveFlagRefresherTest {
 
                     FF4J.stubFor(get(urlEqualTo(PROPERTIES)).willReturn(okJson("[ { \"name\" : \"meds.big\", \"value\" : \""
                             + "x".repeat(FlagDocument.MAX_BODY_BYTES) + "\" } ]")));
+                    FF4J.stubFor(get(urlEqualTo(GROUP)).willReturn(okJson(switchedOff("meds.a"))));
                     refresh(refresher);
 
                     assertThat(engine.property(SWITCH)).contains("refund");
                     assertThat(engine.property("meds.big")).isEmpty();
+                    assertThat(engine.isOn("meds.a", null)).as("the group's switch-off landed despite the 1 MB answer")
+                            .contains(false);
                     assertThat(events(Level.WARN)).singleElement().satisfies(warn ->
                             assertThat(warn.getFormattedMessage()).endsWith("error=BODY_TOO_LARGE"));
                 });

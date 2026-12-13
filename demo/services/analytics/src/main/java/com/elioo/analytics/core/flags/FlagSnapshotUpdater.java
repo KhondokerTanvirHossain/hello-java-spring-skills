@@ -23,12 +23,13 @@ import lombok.extern.slf4j.Slf4j;
  *       error code (an HTTP status, {@code TIMEOUT}, {@code BODY_TOO_LARGE}, or the failure's
  *       class), never a URL, a message or a body; one INFO when it recovers; no line per failed
  *       attempt.</li>
- *   <li>A fetch whose properties failed but whose group answered ({@link #featuresOnly}) applies the
- *       group's features with the last properties: a properties answer the server cannot give
- *       (over the cap, too slow) never also freezes the features, a kill switch among them. It is
- *       still a failure (the WARN, the counter), since the switches and tenant overrides are old.
- *       Before any properties have loaded it is a plain failure: the group alone is never the
- *       first snapshot.</li>
+ *   <li>A fetch whose properties failed but whose group answered ({@link #switchOffsOnly}) applies
+ *       only the features the group switched off, with the last properties: a properties answer the
+ *       server cannot give (over the cap, too slow) never also freezes a kill switch. Nothing is
+ *       switched on, added or removed: a feature switched on may come with tenant overrides that
+ *       keep it off for a tenant, and those are in the properties that failed. It is still a
+ *       failure (the WARN, the counter). Before any properties have loaded it is a plain failure:
+ *       the group alone is never the first snapshot.</li>
  *   <li>With {@link FlagRefreshMetrics}, every failure counts on {@code elioo.flags.refresh.failures}
  *       and only a whole fetch resets {@code elioo.flags.refresh.age} (F96).</li>
  *   <li>A changed flag logs one INFO line: name, old value, new value. A feature's value is
@@ -89,14 +90,22 @@ public class FlagSnapshotUpdater {
 
     /**
      * The properties call failed with {@code propertiesError}, the group answered {@code fetched}
-     * (its properties are ignored): the group's features become the snapshot with the last
-     * properties, and the failure is reported as {@link #failed} reports it. Before any properties
-     * have loaded, it is only that failure. Never call it for the group's 404: with the properties
-     * failing too, a 404 is as likely a wrong base URL as an empty group.
+     * (its properties are ignored): of the group's features, only those switched off replace the
+     * snapshot's (a kill switch lands); the rest of the snapshot, the properties included, stays.
+     * Nothing is switched on, added or removed with old properties: a tenant override that narrows
+     * a newly enabled feature would be missing. The failure is reported as {@link #failed} reports
+     * it. Before any properties have loaded, it is only that failure. Never call it for the group's
+     * 404: with the properties failing too, a 404 is as likely a wrong base URL as an empty group.
      */
-    public synchronized void featuresOnly(FlagDocument fetched, Throwable propertiesError) {
+    public synchronized void switchOffsOnly(FlagDocument fetched, Throwable propertiesError) {
         if (lastDocument != null) {
-            FlagDocument document = new FlagDocument(fetched.features(), lastDocument.properties());
+            Map<String, Feature> features = new LinkedHashMap<>(lastDocument.features());
+            fetched.features().forEach((uid, feature) -> {
+                if (!feature.isEnable() && features.containsKey(uid)) {
+                    features.put(uid, feature);
+                }
+            });
+            FlagDocument document = new FlagDocument(features, lastDocument.properties());
             engine.replace(document);
             remember(document);
         }

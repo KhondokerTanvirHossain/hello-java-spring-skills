@@ -1,6 +1,8 @@
 package {{root}}.core.flags;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.Callable;
@@ -17,6 +19,7 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.web.client.RestClient;
 
 import io.micrometer.observation.ObservationRegistry;
+import io.netty.handler.timeout.ReadTimeoutException;
 
 /**
  * Fetches the service's flags from the ff4j server every {@code elioo.flags.refresh-interval} and
@@ -36,11 +39,13 @@ import io.micrometer.observation.ObservationRegistry;
  *       the service. A 404 from the group is "no feature left" (ff4j's answer for an empty group);
  *       any other status but 2xx fails the call with its code only, so no body reaches an exception
  *       or a log line. An answer over {@link FlagDocument#MAX_BODY_BYTES} fails it too.</li>
- *   <li>A failed properties call does not stop the group's: when the group answers, its features
- *       apply with the last properties ({@link FlagSnapshotUpdater#featuresOnly}) and the failure is
- *       reported. A group 404 after a failed properties call is a failure, not "no feature left":
- *       a wrong base URL answers 404 to both. When both fail, the properties' failure is the one
- *       reported.</li>
+ *   <li>A failed properties call does not stop the group's: when the group answers, its
+ *       switch-offs apply with the last properties ({@link FlagSnapshotUpdater#switchOffsOnly}) and
+ *       the failure is reported. A group 404 after a failed properties call is a failure, not "no
+ *       feature left": a wrong base URL answers 404 to both. When the group fails too, or answers
+ *       what does not parse, the properties' failure is the one reported.</li>
+ *   <li>A timeout is {@code TIMEOUT}, whichever fired: the call's deadline, or the client's
+ *       response timeout from {@code elioo.http-client.*}.</li>
  *   <li>{@code Authorization: Bearer <token>} when {@code elioo.flags.server.token} is set.</li>
  *   <li>No trace per poll: the client records no observations.</li>
  *   <li>After the fetch, when {@link FlagRegistrar#due()}: the service's {@link FlagRegistration}
@@ -152,12 +157,8 @@ public final class ServletFlagRefresher implements SmartLifecycle {
                 updater.groupFound(service, group != null);
                 updater.succeeded(FlagDocument.forService(service, group == null ? FlagDocument.NO_FEATURES : group,
                         properties));
-            } else if (group != null) {
-                updater.groupFound(service, true);
-                updater.featuresOnly(FlagDocument.forService(service, group, FlagDocument.NO_PROPERTIES),
-                        propertiesError);
             } else {
-                updater.failed(propertiesError);
+                propertiesFailed(group, propertiesError);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -166,6 +167,27 @@ public final class ServletFlagRefresher implements SmartLifecycle {
             updater.failed(e);
         }
         register();
+    }
+
+    /**
+     * The properties call failed: the group's switch-offs apply when it answered features that parse;
+     * otherwise (its 404, its failure, a body that does not parse) the properties' failure is reported.
+     */
+    private void propertiesFailed(String group, Exception propertiesError) {
+        FlagDocument fetched = null;
+        if (group != null) {
+            try {
+                fetched = FlagDocument.forService(service, group, FlagDocument.NO_PROPERTIES);
+            } catch (RuntimeException e) {
+                fetched = null;
+            }
+        }
+        if (fetched == null) {
+            updater.failed(propertiesError);
+            return;
+        }
+        updater.groupFound(service, true);
+        updater.switchOffsOnly(fetched, propertiesError);
     }
 
     /** Sends the registration when it is due; a failure is the registrar's to report, never the fetch's. */
@@ -210,6 +232,9 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         try {
             return call.get(callDeadline.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
+            if (timedOut(e.getCause())) {
+                throw new FlagSnapshotUpdater.FetchFailure(FlagSnapshotUpdater.FetchFailure.TIMEOUT);
+            }
             if (e.getCause() instanceof Exception cause) {
                 throw cause;
             }
@@ -219,6 +244,20 @@ public final class ServletFlagRefresher implements SmartLifecycle {
         } finally {
             call.cancel(true);
         }
+    }
+
+    /**
+     * The client's own timeout, wherever it sits in the cause chain: Reactor Netty's response timeout
+     * (the kit's request factory), or a socket's or the JDK client's for a builder given another one.
+     */
+    static boolean timedOut(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof ReadTimeoutException || cause instanceof SocketTimeoutException
+                    || cause instanceof HttpTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String body(ClientHttpResponse response, boolean group) throws IOException {

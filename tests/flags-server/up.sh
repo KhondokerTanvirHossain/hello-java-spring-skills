@@ -104,6 +104,11 @@ step "read API: the released route is on, the unreleased off, the switch is a pr
 [ "$(enable_of "$UNRELEASED")" = false ] || die "$UNRELEASED is not off"
 curl -s -H "Authorization: Bearer $READ_TOKEN" "$BASE/ff4j/propertyStore/properties" | grep -q '"smoke.mode"' \
   || die "the property smoke.mode is missing"
+# The kit asks with ?service=<its name> (F96): only that service's share answers.
+own=$(curl -s -H "Authorization: Bearer $READ_TOKEN" "$BASE/ff4j/propertyStore/properties?service=smoke")
+grep -q '"smoke.mode"' <<<"$own" || die "the property smoke.mode is missing from ?service=smoke"
+other=$(curl -s -H "Authorization: Bearer $READ_TOKEN" "$BASE/ff4j/propertyStore/properties?service=nosuchservice")
+[ "$other" = "[]" ] || die "?service=nosuchservice answered more than []: $(head -c 300 <<<"$other")"
 
 step "console toggle disables the released route, and the read API shows it off"
 toggle_ok "the console toggle" "$(toggle disable)"

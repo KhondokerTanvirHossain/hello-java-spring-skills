@@ -158,18 +158,17 @@ class ReadContractIntegrationTest extends AbstractFlagsServerTest {
     }
 
     @Test
-    @DisplayName("with ?service=, only the service's switches and its features' tenant overrides, as forService keeps them")
+    @DisplayName("with ?service=, exactly the share forService keeps of the whole store: the switches and the features' tenant overrides")
     void serviceFilterAnswersOnlyTheServicesShare() throws Exception {
         HttpResponse<String> answer = get("/ff4j/propertyStore/properties?service=" + GROUP);
 
         assertThat(answer.statusCode()).isEqualTo(200);
-        FlagDocument filtered = FlagDocument.parse("[]", answer.body());
-        assertThat(filtered.properties()).containsOnlyKeys("meds.appointment.cancellation", "meds.page-size",
-                "tenant.acme.meds.dark", "tenant.acme." + ROUTE);
-        String group = get("/ff4j/store/groups/" + GROUP).body();
-        assertThat(FlagDocument.forService(GROUP, group, answer.body()).properties())
-                .as("the same share the client keeps of the whole store")
-                .isEqualTo(FlagDocument.forService(GROUP, group, get("/ff4j/propertyStore/properties").body()).properties());
+        assertThat(FlagDocument.parse("[]", answer.body()).properties().keySet())
+                .as("exactly the share the client keeps of the whole store, no more and no less")
+                .isEqualTo(clientShare(GROUP))
+                .contains("meds.appointment.cancellation", "meds.page-size", "tenant.acme.meds.dark",
+                        "tenant.acme." + ROUTE)
+                .doesNotContain("other.x", "medsx.y", "tenant.acme." + OTHER_FEATURE);
         JsonNode cancellation = propertyNode(answer.body(), "meds.appointment.cancellation");
         assertThat(cancellation.get("fixedValues").valueStream().map(JsonNode::asString)).containsExactly("plain", "refund");
         assertThat(propertyNode(answer.body(), "meds.page-size").get("type").asString())
@@ -177,14 +176,35 @@ class ReadContractIntegrationTest extends AbstractFlagsServerTest {
     }
 
     @Test
-    @DisplayName("without ?service=, every property, another service's and its tenants' included, as before")
-    void noServiceFilterAnswersEveryProperty() throws Exception {
-        HttpResponse<String> answer = get("/ff4j/propertyStore/properties");
+    @DisplayName("another service's ?service= answers its own share, none of meds'")
+    void serviceFilterAnswersAnotherServicesShare() throws Exception {
+        HttpResponse<String> answer = get("/ff4j/propertyStore/properties?service=other");
 
         assertThat(answer.statusCode()).isEqualTo(200);
-        assertThat(FlagDocument.parse("[]", answer.body()).properties()).containsKeys(PROPERTIES.toArray(String[]::new));
-        assertThat(FlagDocument.parse("[]", get("/ff4j/propertyStore/properties?service=other").body()).properties())
-                .as("the other service's share").containsOnlyKeys("other.x", "tenant.acme." + OTHER_FEATURE);
+        assertThat(FlagDocument.parse("[]", answer.body()).properties().keySet())
+                .isEqualTo(clientShare("other"))
+                .contains("other.x", "tenant.acme." + OTHER_FEATURE)
+                .doesNotContain("meds.page-size", "tenant.acme.meds.dark");
+    }
+
+    @Test
+    @DisplayName("without ?service=, or with a blank one, every property, another service's and its tenants' included, as before")
+    void noServiceFilterAnswersEveryProperty() throws Exception {
+        for (String path : List.of("/ff4j/propertyStore/properties", "/ff4j/propertyStore/properties?service=",
+                "/ff4j/propertyStore/properties?service=%20")) {
+            HttpResponse<String> answer = get(path);
+
+            assertThat(answer.statusCode()).as(path).isEqualTo(200);
+            assertThat(FlagDocument.parse("[]", answer.body()).properties()).as(path)
+                    .containsKeys(PROPERTIES.toArray(String[]::new));
+        }
+    }
+
+    /** What the kit keeps for {@code service} of the whole, unfiltered store. */
+    private Set<String> clientShare(String service) throws Exception {
+        String group = get("/ff4j/store/groups/" + service).body();
+        return FlagDocument.forService(service, group, get("/ff4j/propertyStore/properties").body()).properties()
+                .keySet();
     }
 
     @ParameterizedTest(name = "group {0}")

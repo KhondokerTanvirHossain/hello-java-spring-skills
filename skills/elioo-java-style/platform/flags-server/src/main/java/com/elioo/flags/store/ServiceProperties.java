@@ -24,14 +24,15 @@ public class ServiceProperties {
      * A tenant override names its feature after the slug, which holds no dot ({@code TenantOverrides.SLUG}), so the
      * feature is everything after the second dot: the same split as the kit's {@code TenantFlagProperty.featureOf}.
      * {@code starts_with} rather than {@code LIKE}: a service name may hold {@code _}, which {@code LIKE} reads as any
-     * character.
+     * character. Only a {@code tenant.} row goes through the pattern: the service's own switches never do.
      */
     private static final String SQL = """
             SELECT p.PROPERTY_ID, p.CLAZZ, p.CURRENTVALUE, p.DESCRIPTION, p.FIXEDVALUES
             FROM flags.FF4J_PROPERTIES p
             WHERE starts_with(p.PROPERTY_ID, :prefix)
-               OR substring(p.PROPERTY_ID FROM '^tenant\\.[^.]+\\.(.+)$') IN (
-                   SELECT f.FEAT_UID FROM flags.FF4J_FEATURES f WHERE f.GROUPNAME = :service)
+               OR (starts_with(p.PROPERTY_ID, 'tenant.')
+                   AND substring(p.PROPERTY_ID FROM '^tenant\\.[^.]+\\.(.+)$') IN (
+                       SELECT f.FEAT_UID FROM flags.FF4J_FEATURES f WHERE f.GROUPNAME = :service))
             ORDER BY p.PROPERTY_ID
             """;
 

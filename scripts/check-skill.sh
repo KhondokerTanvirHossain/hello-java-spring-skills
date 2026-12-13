@@ -2057,7 +2057,7 @@ check_platform_demo_tenancy() {
 # files (the kit's common and stack folders, without tenancy/ and without MigrateAnalyticsIntegrationTest, which build-sample.sh
 # patches) equal the kit with {{root}}, {{rootPath}}, {{schema}} and {{service}} replaced. Part two: the analytics service's
 # template-rendered files equal the templates with tests/sample/values.env and tests/sample/analytics/service.env laid in
-# (sources.yaml without its published: line, a demo changeset without its --validCheckSum lines). A copy edited by hand
+# (sources.yaml without its published: line, a demo changeset without its versioned --validCheckSum lines). A copy edited by hand
 # in a demo fails here.
 check_demo_analytics_drift() {
   local S=$S d stack layer k f rel dest t tf sub n kv args=() dst
@@ -2110,7 +2110,8 @@ check_demo_analytics_drift() {
           [ -f "$dst" ] || { fail platform_analytics "$dst is missing"; continue; }
           # A demo's changeset may carry --validCheckSum lines its own databases need (GUIDE §10, F95): the
           # checksums of a text it applied before the template changed. A rendered service has no such past.
-          sed "${args[@]}" "$t/$tf" | cmp -s - <(grep -v '^--validCheckSum: ' "$dst") \
+          # Only a versioned checksum is set aside: a demo's ANY would accept any edit, so it must differ here.
+          sed "${args[@]}" "$t/$tf" | cmp -s - <(grep -vE '^--validCheckSum: [0-9]+:[0-9a-f]{32}$' "$dst") \
             || fail platform_analytics "$dst differs from templates/common/analytics/$tf (rendered with tests/sample/analytics/service.env)"
           ;;
         main/*.java|test/*.java)

@@ -1,0 +1,26 @@
+# The changelog as a database made before raw.appointment_doctor.specialty was widened applied it
+# (AnalyticsChangelogUpgradeIntegrationTest, F95): the same ten changesets in the same order. Nine are the service's
+# own files, unchanged since; create-raw-appointment-doctor-table.sql here is its text from then (specialty 64
+# characters), with only a logicalFilePath added to the --changeset line, so Liquibase records it under the service's
+# own path, as that database did. The --changeset line is not part of a changeset's checksum.
+databaseChangeLog:
+  - include:
+      file: db/changelog/create-schema.sql
+  - include:
+      file: db/changelog/create-idempotency-key-table.sql
+  - include:
+      file: db/changelog/create-outbox-event-table.sql
+  - include:
+      file: db/changelog/analytics/grant-app-on-kit-tables.sql
+  - include:
+      file: db/changelog/analytics/create-raw-and-report-schemas.sql
+  - include:
+      file: db/changelog/analytics/create-raw-appointment-appointment-table.sql
+  - include:
+      file: changelog-before-widening/create-raw-appointment-doctor-table.sql
+  - include:
+      file: db/changelog/analytics/create-raw-appointment-cdc-heartbeat-table.sql
+  - include:
+      file: db/changelog/analytics/create-report-appointments-per-doctor-day-tables.sql
+  - include:
+      file: db/changelog/analytics/enable-row-level-security.sql

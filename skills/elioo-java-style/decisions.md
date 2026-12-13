@@ -823,29 +823,42 @@ Review 2's fixes (2026-12-13; `R3-N-<n>`, `R3-R-<n>` and `AG-…` are the two re
   changeset: the demos' copies carry its earlier checksum (`9:1134fc19a51701dee2c02fa21c57375c`, computed by Liquibase
   5.0.4; the text holds no parameter), and a new changeset, `widen-raw-appointment-doctor-specialty.sql`, widens a
   database that applied the 64 (on one made at 80 it changes nothing). The analytics template has the new changeset
-  too, so a rendered service and the demos stay alike, and `check-skill.sh` compares a demo changeset with the template
-  without its `--validCheckSum` lines. GUIDE §10 says how an applied file that was edited anyway stays valid. Tests:
-  `ChangelogUpgradeIntegrationTest` (the changelog from before F81, then today's, on one database), the demos'
-  `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back), `check-skill.sh platform`
-  (`check_demo_analytics_drift`).
+  too, so a rendered service and the demos stay alike (on a service rendered since, it changes nothing), and
+  `check-skill.sh` compares a demo changeset with the template without its versioned `--validCheckSum` lines (a demo's
+  `ANY` would still differ). The demos' copy of the new changeset is dated `2026-11-21`, the date the check renders
+  the template with, not the day it was written: an id only has to be unique, so neither copy is to be "fixed". GUIDE
+  §10 says how an applied file that was edited anyway stays valid. Tests: `ChangelogUpgradeIntegrationTest` (the
+  changelog from before F81, then today's, on one database), the demos' `AnalyticsChangelogUpgradeIntegrationTest`
+  (the changelog from before the widening, whose stored checksum must be the listed one, then today's, which validates
+  and widens the column), the demos' `AnalyticsSchemaIntegrationTest` (applies, types, every changeset rolls back),
+  `check-skill.sh platform` (`check_demo_analytics_drift`).
 - F96 2026-12-13 (AG-N-63): every service's refresher read the whole property store (`GET
   /ff4j/propertyStore/properties`: every service's switches and every tenant's overrides) and filtered it in the
   service, so the answer grew with tenants × overrides until it passed the 1 MB cap; then the refresh failed for good,
   the group with it, and only one WARN said so. The flags server now takes `?service=<name>` and answers only that
   service's switches and the tenant overrides of its group's features, in one query (`ServiceProperties`); without
-  `service` it answers as before. Its group read runs in one read-only transaction, so ff4j's 1 + 3 per feature queries
-  share one connection. The kit (both stacks) asks with `?service=<spring.application.name>` and still filters
-  (`FlagDocument.forService`). Ruling, read from the refreshers: the properties call came first and its failure ended
-  the fetch before the group was asked; now a failed properties call does not stop the group, whose features apply
-  with the last good properties (`FlagSnapshotUpdater.featuresOnly`), still reported as a failure. Two limits: before
-  any properties have loaded nothing loads, and a group 404 after a failed properties call is a failure, not "no
-  feature left" (a wrong base URL answers 404 to both). New meters (`FlagRefreshMetrics`, only when enabled and a
-  `MeterRegistry` is there): `elioo.flags.refresh.failures{error}` and `elioo.flags.refresh.age`, the seconds since
-  the last whole refresh. The kit ships no Prometheus rules for flags, so GUIDE §15 names the alerts instead. Tests:
-  `ReadContractIntegrationTest` (`?service=` answers only the service's share and agrees with `forService` on the
-  whole answer; no `service`, every property), the stacks' `*FlagRefresherTest` (the request carries the service; a
-  failed properties call counts, warns once, keeps the properties and applies the group; group 404 after it; first
-  load), `*FlagRegistrationTest` (the call order with the query), `FlagRefreshMetricsTest`.
+  `service` (or with a blank one) it answers as before. Its group read runs in one read-only transaction, so ff4j's 1
+  + 3 per feature queries share one connection. The kit (both stacks) asks with `?service=<spring.application.name>`
+  and still filters (`FlagDocument.forService`). Ruling, read from the refreshers: the properties call came first and
+  its failure ended the fetch before the group was asked; now a failed properties call does not stop the group, and
+  the features the group switched off apply with the last good properties (`FlagSnapshotUpdater.switchOffsOnly`),
+  still reported as a failure. Only switch-offs (review of this fix): a feature switched on, added or removed may come
+  with tenant overrides that narrow it, and those are in the properties that failed, so applying it could widen a
+  feature for a tenant; a kill switch is what must not wait. Limits: before any properties have loaded nothing loads;
+  a group 404 after a failed properties call is a failure, not "no feature left" (a wrong base URL answers 404 to
+  both); when the group fails too, or answers what does not parse, the properties' failure is the one reported. A
+  timeout is `TIMEOUT` whichever fired (the call's deadline, Reactor Netty's response timeout, a socket's), so the
+  meter's `error` tag is stable; the reactive pool's pending wait is a call deadline, not the connect timeout, so the
+  group's call outwaits the close of a properties call cut off at its deadline. New meters (`FlagRefreshMetrics`, only
+  when enabled and a `MeterRegistry` is there): `elioo.flags.refresh.failures{error}` and `elioo.flags.refresh.age`,
+  the seconds since the last whole refresh. The kit ships no Prometheus rules for flags, so GUIDE §15 names the alerts
+  instead. Tests: `ReadContractIntegrationTest` (`?service=` answers exactly the share `forService` keeps of the whole
+  answer, for meds and for another service; no or a blank `service`, every property), the stacks' `*FlagRefresherTest`
+  (the request carries the service; a failed properties call counts, warns once, keeps the properties, lands a
+  switch-off and never a switch-on; the switch-off lands after a properties timeout and after a 1 MB answer; group 404
+  and an unreadable group after it; the client's response timeout is `TIMEOUT`; first load), `*FlagRegistrationTest`
+  (the call order with the query), `FlagRefreshMetricsTest`, `tests/flags-server/up.sh` (`?service=` on the running
+  server).
 
 ## Amendments
 

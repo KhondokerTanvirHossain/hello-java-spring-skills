@@ -225,13 +225,17 @@ For both:
   grows with the service's own flags, not with every service and every tenant (unfiltered, it is
   every property in the store). The kit filters again, so a server without the filter never hands
   a service another's flags. (F96)
-- A failed properties call never stops the group's: when the group answers, its features apply
-  with the last good properties, so a kill switch still lands; it still counts as a failure, with
-  the WARN. Before any properties have loaded, nothing loads; and a group 404 after a failed
-  properties call is a failure, not "no feature left" (a wrong base URL answers 404 to both).
+- A failed properties call never stops the group's: when the group answers, the features it
+  switched off apply with the last good properties, so a kill switch still lands. Nothing is
+  switched on, added or removed until the properties answer again: a feature switched on may come
+  with a tenant override that keeps it off for a tenant, and that override is in the properties.
+  It still counts as a failure, with the WARN. Before any properties have loaded, nothing loads; a
+  group 404 after a failed properties call is a failure, not "no feature left" (a wrong base URL
+  answers 404 to both); when the group fails too, the properties' failure is the one reported.
   (F96)
 - Two meters, with `elioo.flags.enabled=true` and a `MeterRegistry`: `elioo.flags.refresh.failures`
-  (Prometheus `elioo_flags_refresh_failures_total`), tagged `error` with the WARN's code, and
+  (Prometheus `elioo_flags_refresh_failures_total`), tagged `error` with the WARN's code (`TIMEOUT`
+  for any timeout, `BODY_TOO_LARGE`, `HTTP_<status>`, else the failure's class), and
   `elioo.flags.refresh.age` (`elioo_flags_refresh_age_seconds`), the seconds since the last
   refresh that fetched both calls, counted from startup until the first. Alert on the age, not
   the WARN: `elioo_flags_refresh_age_seconds > 300` means a pod has run on old flags for over
@@ -370,8 +374,10 @@ return route()
   chosen when the method is called, without blocking.
 - The refresher has its own `WebClient` on a `ConnectionProvider` named `elioo-flags`: one
   connection and one pending slot, the timeouts above. The two calls of a refresh run back to
-  back, and Reactor Netty hands the connection back just after a response completes, so the
-  second call may wait that moment in the slot; nothing else ever waits there.
+  back, and Reactor Netty hands the connection back just after a response completes, or closes it
+  after a call cut off at its deadline, so the second call may wait that moment in the slot, for
+  up to a call deadline (connect plus response timeout), so the group still lands after a slow
+  properties answer; nothing else ever waits there.
 
 ### Servlet
 
@@ -395,7 +401,7 @@ return route()
 - **Enforced (kit)** The gate runs after the security chain and after mapping: a request without a token is 401 on an unreleased route as on a missing one (`FeatureGateIntegrationTest`); startup refuses a request mapping that is not the gate's (`@EnableWeb…` or an extra mapping bean), an `@Unreleased` mapping identical to a released one, path-variable names aside, and an `@Unreleased` mapping whose route flag a released one names, whatever its params or headers (`FeatureGateWiringTest`). (accepted: P41, P47)
 - **Enforced (kit)** [servlet] Startup refuses `spring.mvc.pathmatch.matching-strategy=ant-path-matcher` (`FeatureGateWiringTest`). (accepted: P41)
 - **Enforced (kit)** [reactive] A functional route is unreleased by the route attribute `Unreleased.class.getName()` = `true` right after it or on its `.path(…)`/`.nest(…)` group; a marker on an `.add()` of several routes, or an unreleased route whose flag a released one names, refuses startup (`FeatureGateTest`). (accepted: P41, P47)
-- **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, asks for the service's own properties (`?service=`), replaces the snapshot on success and keeps the last good one on failure (a failed properties call still applies the group, with the last properties), with one WARN when failing starts, one INFO on recovery, and the meters `elioo.flags.refresh.failures` and `elioo.flags.refresh.age` (the stack's `*FlagRefresherTest`, `FlagRefreshMetricsTest`). (accepted: P41, F96)
+- **Enforced (kit)** Every flag check is an in-memory lookup on a local ff4j; the refresher runs off the request path, asks for the service's own properties (`?service=`), replaces the snapshot on success and keeps the last good one on failure (a failed properties call still applies the switch-offs the group answers, never a switch-on), with one WARN when failing starts, one INFO on recovery, and the meters `elioo.flags.refresh.failures` and `elioo.flags.refresh.age` (the stack's `*FlagRefresherTest`, `FlagRefreshMetricsTest`). (accepted: P41, F96)
 - **Enforced (kit)** ff4j rules run as ff4j defines them, with the caller's id and roles; a permission only narrows; a missing custom strategy class falls back to `enable` with one WARN; a strategy that cannot be configured is off (`FlagEngineTest`). (accepted: P41)
 - **Convention** Users are targeted with a whitelist, never a percentage (ponderation is random per request); ff4j's expression, server-filter and office-hour strategies are never subclassed. (accepted: P41)
 - **Convention** A switch is one port picked by `FeatureSwitches.choose(…)` in the slice's `config/*SwitchConfig`, one switch per port type: a domain policy's interface and variants are plain Java in `domain/`, built in the `*SwitchConfig` (no `@Primary`); an outbound choice is a `*ClientPort` with one `*ClientAdapter` per variant and a `@Primary` switch bean. Switches are global, never per caller. (accepted: P41)

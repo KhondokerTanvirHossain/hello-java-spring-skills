@@ -86,13 +86,13 @@ public class FlagReadController {
 
     /**
      * The properties a service reads. With {@code service} (the kit's refreshers send their own name), only that
-     * service's share ({@link ServiceProperties}): its switches and its features' tenant overrides. Without it, every
-     * property, as before, for a client that does not send it. Either way the client keeps only the ones for its
-     * service.
+     * service's share ({@link ServiceProperties}): its switches and its features' tenant overrides. Without it, or
+     * with a blank one, every property, as before, for a client that does not send it: a blank name is no service,
+     * and answering none would empty a client's switches. Either way the client keeps only the ones for its service.
      */
     @GetMapping("/ff4j/propertyStore/properties")
     public List<PropertyJson> properties(@RequestParam(required = false) String service) {
-        Collection<Property<?>> found = service == null ? properties.readAllProperties().values()
+        Collection<Property<?>> found = service == null || service.isBlank() ? properties.readAllProperties().values()
                 : serviceProperties.of(service);
         return found.stream().map(PropertyJson::of).toList();
     }
