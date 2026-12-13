@@ -8,9 +8,15 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * ff4j's own console ({@code ff4j-web} 3.0.0, §4), mounted as a servlet at {@value #CONSOLE_PATH}
- * on the server's {@link FF4j}. ff4j's pages are untouched except its navigation fragment,
- * {@code views/view-navbar.html}, which this application overrides: ff4j's template resolver reads
- * {@code views/view-*.html} from the class path, where the application's own resources come first.
+ * on the server's {@link FF4j}. ff4j's pages are untouched except two, which this application overrides:
+ * its navigation fragment, {@code views/view-navbar.html}, and its home page, {@code views/view-home.html}.
+ * ff4j's template resolver reads {@code views/view-*.html} from the class path, where the application's
+ * own resources come first.
+ *
+ * <p>The home page's override removes only the Import shortcut and its dialog. The servlet is registered
+ * without a multipart config, so ff4j cannot read an uploaded file, and it stays so: an import through
+ * ff4j's console writes each item in its own transaction and may switch on ff4j's autocreate and event
+ * audit. Flags come from the services' registrations at deploy time (README, "The console's tabs").
  *
  * <p>The override drops the donation form, the external images and the language menu, adds links to
  * the server's own pages, and unlinks from the navigation bar the one tab that fails here

@@ -106,6 +106,16 @@ class ConsoleTabsIntegrationTest extends AbstractFlagsServerTest {
         assertThat(hrefs(navigation)).contains("/flags/stale", "/audit", "/admin/users", "/account/password");
     }
 
+    @Test
+    @DisplayName("the home page offers no Import (it cannot work here); its other administration shortcuts stay")
+    void homeOffersNoImport() {
+        String home = page(CONSOLE);
+
+        assertThat(home).doesNotContain("modalImport", "open-ImportDialog", "name=\"flipFile\"")
+                .doesNotContain("enctype=\"multipart/form-data\"")
+                .contains("href=\"#modalExport\"", "href=\"#modalCreateSchema\"");
+    }
+
     /**
      * The console's home, the features page, and every page their sub-navigation links, followed
      * page by page until no new one appears, as paths.
