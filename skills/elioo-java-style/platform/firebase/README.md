@@ -57,7 +57,9 @@ cd roles-tool
 | `show <email>` | Prints the roles, or `(none)`. |
 | `revoke <email>` | Revokes the user's refresh tokens, so the gateway's revocation check refuses the tokens they hold now. It does not disable the account: the user can sign in again and get new tokens. |
 
-Exit codes: 0 done, 1 Firebase error or unknown user, 2 usage (a blank email included). On a
+Exit codes: 0 done, 1 Firebase error, unknown user or unreadable key, 2 usage (a blank email
+included) or `GOOGLE_APPLICATION_CREDENTIALS` unset. Through `./gradlew run` any non-zero code shows
+as a failed build; the installed app (`./gradlew installDist`) returns them as they are. On a
 Firebase error it prints the error codes, never the message.
 
 **Removing access.** `set` refuses an empty list, so the tool cannot take every role away, and
@@ -77,7 +79,7 @@ user's token at its next refresh (up to 1 hour), or when the app forces one
 ../keycloak/conformance.sh --firebase <project> --token -   # the ID token on stdin
 ```
 
-It checks the token level only: the issuer, `aud` equal to the project, `sub`, and `roles`
-present. Copy the token from the app and paste it on stdin (or redirect it from a file you delete
+It checks the token level only: the issuer's discovery document, the issuer, `aud` equal to the
+project, `sub`, and `roles` present. Copy the token from the app and paste it on stdin (or redirect it from a file you delete
 afterwards); a token given as `--token <id-token>` would sit in the shell history and the process
 list. It needs a real project, so it is not part of the build.

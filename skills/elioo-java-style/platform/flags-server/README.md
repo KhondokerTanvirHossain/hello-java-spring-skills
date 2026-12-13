@@ -12,8 +12,9 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 1. **Security is its own** (design §6), not the kit's JWT modes (`standard`, `strict`,
    `trust-gateway`): its callers are people with local accounts and services with static tokens.
 2. **No slices.** It has no domain of its own. Its parts are `config/`, `console/` (ff4j's servlet
-   and our pages), `api/` (read and registration endpoints), `audit/`, `account/` and `store/` (the
-   ff4j stores and their audit decorators), next to the kit's `core/`. It does not read flags
+   and our pages), `api/` (read and registration endpoints), `tenant/` (the tenant overrides API and
+   the tenant switches page), `audit/`, `account/` and `store/` (the ff4j stores and their audit
+   decorators), next to the kit's `core/`. It does not read flags
    itself: the kit's `core/flags` is not copied.
 
 ## Paths
@@ -28,6 +29,7 @@ written to an audit trail in the same transaction. It is a servlet-stack Spring 
 | `/login`, `/account/password` | a person | form sign-in; change your own password |
 | `/admin/users` | a person | accounts: create, disable, enable, reset a password |
 | `/flags/stale` | a person | flags no service has registered for `FLAGS_STALE_AFTER` |
+| `/flags/tenant-switches` | a person | one tenant's route switches (see Per-tenant switches) |
 | `/audit` | a person | the audit trail, filtered by target, actor and date |
 | `/actuator/health` | the platform | the only actuator endpoint; includes the database |
 
@@ -118,7 +120,8 @@ Each list holds one or two tokens, so a rotation never stops a service:
 2. Move the services to the new value, one at a time.
 3. Remove the old value from the list and restart.
 
-Do the same for `FLAGS_REGISTER_TOKENS`. Tokens are never logged and never appear in the audit trail.
+Do the same for `FLAGS_REGISTER_TOKENS`, and for `FLAGS_TENANT_TOKENS` (its other end is the tenant
+registry's `REGISTRY_FLAGS_TOKEN`). Tokens are never logged and never appear in the audit trail.
 
 ## What not to expose
 

@@ -28,7 +28,8 @@ team's.
    audience mappers. One puts `SYSTEM_AUDIENCE` into `aud`, in the access token and in
    introspection; the services check it. The other puts the gateway client into `aud`: Keycloak 26
    answers an introspection call only for a client in the token's audience, and the gateway
-   introspects every token. The scope is a default scope of the gateway and mobile clients.
+   introspects every token. The scope is a realm default scope and a default scope of the gateway
+   and mobile clients.
 2. **The gateway client** (confidential). Standard flow on; direct grants, implicit and service
    accounts off; PKCE S256. Redirect URI `<GATEWAY_BASE_URL>/login/oauth2/code/keycloak`,
    post-logout redirect `<GATEWAY_BASE_URL>/`. No back-channel logout URL: the gateway introspects
@@ -62,11 +63,13 @@ team's.
    and to nobody else; the Keycloak team assigns it, the overlay never assigns it.
 7. **The registry console** (only when `REGISTRY_CONSOLE_CLIENT_ID` and `REGISTRY_CONSOLE_BASE_URL`
    are both set; one alone stops the overlay). The realm role `platform-admin` and a client built as
-   the audit console's, with one difference: it keeps the audience scope (as a default scope), because
-   the registry's API takes only tokens whose `aud` holds `SYSTEM_AUDIENCE`. The secret goes into the
+   the audit console's, with two differences: it keeps the audience scope (as a default scope), because
+   the registry's API takes only tokens whose `aud` holds `SYSTEM_AUDIENCE`, and it may also sign out
+   to `<REGISTRY_CONSOLE_BASE_URL>/tenants`, the console's start page. The secret goes into the
    registry's secret store as `REGISTRY_CONSOLE_CLIENT_SECRET`.
-8. **`basic` and `roles` as realm default scopes.** `sub` comes from `basic` since Keycloak 25.
-   `roles` puts `realm_access.roles` into tokens and into introspection.
+8. **`basic`, `roles` and the audience scope as realm default scopes** (in a tenant realm the tenant
+   scope too, see "Tenancy"). `sub` comes from `basic` since Keycloak 25. `roles` puts
+   `realm_access.roles` into tokens and into introspection.
 
 **It never touches** flows, the theme, identity providers (Google stays the team's), user
 federation, events, the User Profile, the SSO and offline-session lifetimes, or the instance.
@@ -174,7 +177,7 @@ disagree.
 | `REGISTRY_CONSOLE_CLIENT_ID`, `REGISTRY_CONSOLE_BASE_URL` | `health-registry`, `https://registry.internal.example` | optional, both or neither: the tenant registry's console client, and its address |
 | `TENANCY`, `TENANT_ID`, `TENANT_REALM_PREFIX`, `GATEWAY_ORIGINS` | `tenant-realm`, `acme`, `t-`, `https://acme.example` | optional, see "Tenancy" above |
 | `API_CLIENT_ROLES`, `API_CLIENT_AUTH`, `API_CLIENT_JWKS_URL` | `doctor`, `private-key-jwt`, `https://…/jwks.json` | the API client of `--api-client`, see "Tenancy" above |
-| `ENVIRONMENT` | `dev`, `staging` or `prod` | the test client and the token level run in `dev` and `staging` only; any other value refuses them |
+| `ENVIRONMENT` | `dev`, `staging` or `prod` | the test client and the token level run in `dev` and `staging` only; any other value refuses the overlay (exit 2) |
 | `TEST_USERNAME`, `TEST_ROLE`, `TEST_USER_ATTRIBUTES` | `conformance-user`, `patient`, `mobile=01700000000` | the test user (dev and staging only) |
 
 **Never in the file.** Admin credentials and secrets come from the environment only. The overlay
