@@ -3,16 +3,19 @@
 In this order. The registry is internal: nothing here is reachable from the public gateway.
 
 - [ ] **The registry's database users.** The registry's database is its own; no other service has a user on it. Both users
-      exist (README, "The database bootstrap (I5) and roles"): the owner (the migrate job only) and the runtime user. Their
+      exist, provisioned as `compose/init-users.sql` does (README, "The database bootstrap (I5) and roles") with your own
+      passwords: the owner (the migrate job only), which owns the database, and the runtime user with `CONNECT`. Their
       passwords are in the secret store as `registry-db-owner` and `registry-db-runtime`; the connection uses TLS
-      (`sslmode=verify-full` in `REGISTRY_DB_URL`).
+      (`sslmode=verify-full` in `REGISTRY_DB_URL`), and the database's CA is mounted in the pod and named in the URL with
+      `sslrootcert=<path>`, in the Deployment and the migrate Job alike: without it the driver looks for
+      `~/.postgresql/root.crt`, which the image does not have.
 - [ ] **`tenant_provisioner` in every context database.** Per database that holds a bounded context: plan 1's `bootstrap.sql`
       has run (a DBA, as a superuser, once), then `docker/context-db-bootstrap.sql`, connected to that database, with
       `-v PROVISIONER_PASSWORD=<the Secret's value>`. The password is generated into the secret store first, one Secret per
       database (`registry-tenant-provisioner-<alias>`), and the DBA passes that value: the script holds none and stops
       without it. Databases on one server share the role, so their Secrets hold the same value (the script leaves an existing
-      role's password as it is). The Secrets are named in `k8s/configmap.yaml` as
-      `REGISTRY_<ALIAS>_DB_PASSWORD` and in `k8s/deployment.yaml`. Only the registry holds this login; no service does. Each
+      role's password as it is). The config file in `k8s/configmap.yaml` names the variable
+      `REGISTRY_<ALIAS>_DB_PASSWORD`, and `k8s/deployment.yaml` fills it from the Secret. Only the registry holds this login; no service does. Each
       database of the config file has its `url`, `username` and `password`; each context names its default database and its
       services.
 - [ ] **The Keycloak admin account.** One account in the **master** realm for the registry, with the realm role
@@ -59,12 +62,16 @@ In this order. The registry is internal: nothing here is reachable from the publ
       and the removal goes on without a hand-over. Only when the tenant agreed to leave without its copy, or the failing
       service's owners confirm it cannot export; never for a temporary outage (that is a `retry`).
 - [ ] **The migrate job, then one replica.** `kubectl apply -f k8s/migrate-job.yaml`, wait for it to complete (exit 0), and run
-      it again before every release that changes the schema. Then `kubectl apply -f k8s/configmap.yaml -f k8s/deployment.yaml
+      it again before every release that changes the schema: the Job keeps its name for a day after it ends, and a second
+      apply then runs nothing (or is refused for a new image), so delete it first,
+      `kubectl delete job tenant-registry-migrate --ignore-not-found && kubectl apply -f k8s/migrate-job.yaml`. Then `kubectl apply -f k8s/configmap.yaml -f k8s/deployment.yaml
       -f k8s/service.yaml -f k8s/ingress-internal.yaml -f k8s/networkpolicy.yaml`. One replica, `Recreate`. Check it is Ready,
       and that it carries no owner credentials: `kubectl get deploy tenant-registry -o yaml | grep -c REGISTRY_DB_MIGRATION`
       prints `0`.
-- [ ] **Internal ingress only.** `ingress-internal.yaml` uses the internal ingress class, and `networkpolicy.yaml` admits only the
-      internal ingress controller's namespace and lets the pod reach only its databases, Kafka, Keycloak and the flags server. The
+- [ ] **Internal ingress only.** `ingress-internal.yaml` uses the internal ingress class and the TLS Secret `tenant-registry-tls`
+      (create it in the registry's namespace for the internal host), and `networkpolicy.yaml` admits only the
+      internal ingress controller's namespace and lets the pod reach only its databases, Kafka, Keycloak, the flags server,
+      the telemetry collector and DNS. The
       public gateway's routes and the public ingress classes do not name it.
 - [ ] **The Keycloak egress rule.** The URLs in `configmap.yaml` and `deployment.yaml` (`keycloak.url`, `REGISTRY_JWT_ISSUER_URI`,
       `REGISTRY_OIDC_ISSUER_URI`) are a public-style host (`https://auth.example.org`, port 443), and the pod reaches it by the
