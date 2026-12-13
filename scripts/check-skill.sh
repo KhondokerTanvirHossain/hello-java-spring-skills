@@ -3,7 +3,8 @@
 # repository that holds text, not a program.
 #
 # Usage: bash scripts/check-skill.sh [--strict] <part> [<part> ...]
-#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest | platform_gateway | all
+#   parts: names | decisions | guide | templates | kit | skill | hygiene | platform | changesets | selftest | all
+#   or one platform part: platform_gateway | platform_tenant_registry | platform_analytics | platform_audit_core
 # Exit 0 when every requested part passes; otherwise prints one
 # "FAIL <part>: <reason>" line per failure and exits 1.
 # A check that needs a missing tool (PyYAML, promtool, shellcheck, jq) prints "skip <part>: <what>", and its part ends with
@@ -1755,7 +1756,6 @@ check_platform_auth() {
   fi
 }
 
-# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17). Plain text checks.
 # check_k8s_secret_refs <part> <dir or file>...: secrets by reference only (AG-N-74 a). scripts/k8s-secret-refs.py reads
 # the manifests with PyYAML (quoted names and flow style included): a secret-like env variable comes from
 # valueFrom.secretKeyRef only (not a value, configMapKeyRef or fieldRef); a ConfigMap, and the YAML, properties and env
@@ -1833,6 +1833,8 @@ check_platform_audit_core() {
   [ $FAILS -eq $before ] && ok platform_audit_core
 }
 
+# platform/audit/: the audit service's docs and Kubernetes manifests (GUIDE §17); its secret references through
+# check_k8s_secret_refs (PyYAML). Its kit copies are check_platform_audit_core's.
 check_platform_audit() {
   local a=$S/platform/audit rel f
   for rel in README.md GO-LIVE.md k8s/deployment.yaml k8s/service.yaml k8s/ingress-internal.yaml k8s/networkpolicy.yaml \

@@ -91,6 +91,12 @@ A check whose tool is missing (PyYAML, jq, shellcheck, promtool) prints a `skip`
 instead of `ok`, and the run ends with `note: N check(s) skipped`. A plain run still passes; run `--strict`
 wherever green must mean that every check ran.
 
+`changesets` compares each applied changeset with the merge base of HEAD and `origin/main` (else `main`; set
+`CHANGELOG_BASE_REF` to compare with another ref, which must exist). A clone without that ref or its history, such
+as a shallow CI checkout, prints `skip changesets`, which `--strict` turns into a failure: fetch it first, e.g.
+`git fetch --unshallow origin main` (or, where only the ref is missing, `git fetch origin main:refs/remotes/origin/main`). `selftest`
+runs the guards' own test scripts in throwaway directories; its k8s test needs PyYAML, as that check does.
+
 It checks the guide's fixed headings, the required phrases and badged rules per section,
 the decisions log, that templates and kit exist and do not log `e.getMessage()` or header
 values or call `findById`/`findAll`, and that no employer platform name appears anywhere. It also
