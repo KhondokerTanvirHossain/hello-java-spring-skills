@@ -45,7 +45,14 @@ class ReadContractIntegrationTest extends AbstractFlagsServerTest {
     // gives back "meds.beta " for "meds.beta & meds.dark" (a limit of ff4j 3.0.0, outside this contract).
     private static final String EXPRESSION = "meds.beta | meds.dark";
     private static final List<String> FEATURES = List.of(ROUTE, "meds.dark", "meds.beta", "meds.expr");
-    private static final List<String> PROPERTIES = List.of("meds.appointment.cancellation", "other.x", "meds.page-size");
+    /** A feature of another service's group, so a tenant override of it belongs to that service. */
+    private static final String OTHER_FEATURE = "other.flag";
+    private static final List<String> SEEDED_FEATURES = List.of(ROUTE, "meds.dark", "meds.beta", "meds.expr",
+            OTHER_FEATURE);
+    private static final List<String> OVERRIDES = List.of("tenant.acme.meds.dark", "tenant.acme." + ROUTE,
+            "tenant.acme." + OTHER_FEATURE);
+    private static final List<String> PROPERTIES = List.of("meds.appointment.cancellation", "other.x", "meds.page-size",
+            "medsx.y", OVERRIDES.get(0), OVERRIDES.get(1), OVERRIDES.get(2));
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -71,11 +78,16 @@ class ReadContractIntegrationTest extends AbstractFlagsServerTest {
                 Set.of("plain", "refund")));
         properties.createProperty(new PropertyString("other.x", "1"));
         properties.createProperty(new PropertyInt("meds.page-size", "20"));
+        properties.createProperty(new PropertyString("medsx.y", "1"));
+        features.create(new Feature(OTHER_FEATURE, true, "other", "other"));
+        for (String override : OVERRIDES) {
+            properties.createProperty(new PropertyString(override, "false", Set.of("false", "true")));
+        }
     }
 
     @AfterEach
     void cleanUp() {
-        for (String uid : FEATURES) {
+        for (String uid : SEEDED_FEATURES) {
             if (features.exist(uid)) {
                 features.delete(uid);
             }
@@ -143,6 +155,36 @@ class ReadContractIntegrationTest extends AbstractFlagsServerTest {
 
         assertThat(document.properties()).containsKeys("meds.appointment.cancellation", "meds.page-size")
                 .doesNotContainKey("other.x");
+    }
+
+    @Test
+    @DisplayName("with ?service=, only the service's switches and its features' tenant overrides, as forService keeps them")
+    void serviceFilterAnswersOnlyTheServicesShare() throws Exception {
+        HttpResponse<String> answer = get("/ff4j/propertyStore/properties?service=" + GROUP);
+
+        assertThat(answer.statusCode()).isEqualTo(200);
+        FlagDocument filtered = FlagDocument.parse("[]", answer.body());
+        assertThat(filtered.properties()).containsOnlyKeys("meds.appointment.cancellation", "meds.page-size",
+                "tenant.acme.meds.dark", "tenant.acme." + ROUTE);
+        String group = get("/ff4j/store/groups/" + GROUP).body();
+        assertThat(FlagDocument.forService(GROUP, group, answer.body()).properties())
+                .as("the same share the client keeps of the whole store")
+                .isEqualTo(FlagDocument.forService(GROUP, group, get("/ff4j/propertyStore/properties").body()).properties());
+        JsonNode cancellation = propertyNode(answer.body(), "meds.appointment.cancellation");
+        assertThat(cancellation.get("fixedValues").valueStream().map(JsonNode::asString)).containsExactly("plain", "refund");
+        assertThat(propertyNode(answer.body(), "meds.page-size").get("type").asString())
+                .isEqualTo(PropertyInt.class.getName());
+    }
+
+    @Test
+    @DisplayName("without ?service=, every property, another service's and its tenants' included, as before")
+    void noServiceFilterAnswersEveryProperty() throws Exception {
+        HttpResponse<String> answer = get("/ff4j/propertyStore/properties");
+
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(FlagDocument.parse("[]", answer.body()).properties()).containsKeys(PROPERTIES.toArray(String[]::new));
+        assertThat(FlagDocument.parse("[]", get("/ff4j/propertyStore/properties?service=other").body()).properties())
+                .as("the other service's share").containsOnlyKeys("other.x", "tenant.acme." + OTHER_FEATURE);
     }
 
     @ParameterizedTest(name = "group {0}")
